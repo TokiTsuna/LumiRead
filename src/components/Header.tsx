@@ -13,6 +13,7 @@ import {
   Minus,
   Square,
   X,
+  Package,
 } from 'lucide-react';
 import { BookMetadata, ReaderSettings, THEME_CONFIGS } from '../types/reader';
 
@@ -30,6 +31,7 @@ interface HeaderProps {
   onToggleTts: () => void;
   isTtsActive: boolean;
   onOpenHelp: () => void;
+  onOpenMacInstaller?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -46,6 +48,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTts,
   isTtsActive,
   onOpenHelp,
+  onOpenMacInstaller,
 }) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
@@ -192,6 +195,19 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
+
+        {/* Mac Installer preview button */}
+        {onOpenMacInstaller && (
+          <button
+            onClick={onOpenMacInstaller}
+            title="体验 Mac 风格安装器 (DMG 拖拽 / 向导)"
+            className="flex items-center gap-1 p-1.5 border border-current/20 hover:border-blue-500 hover:bg-blue-500/10 transition-colors text-current cursor-pointer"
+            aria-label="Mac Installer"
+          >
+            <Package className="w-3.5 h-3.5 text-blue-400" />
+            <span className="hidden xl:inline text-[10px] font-mono font-bold text-blue-400">MAC SETUP</span>
+          </button>
+        )}
 
         {/* Native Electron Window Controls (Minimize, Maximize, Close) */}
         {isElectron && (

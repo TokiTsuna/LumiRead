@@ -25,6 +25,7 @@ import { TextSelectionMenu } from './components/TextSelectionMenu';
 import { TtsPlayer } from './components/TtsPlayer';
 import { BottomBar } from './components/BottomBar';
 import { DropZone } from './components/DropZone';
+import { MacInstallerWindow } from './components/MacInstaller';
 import { SAMPLE_MARKDOWN } from './assets/sampleMarkdown';
 import { createSampleEpubBlob } from './assets/sampleEpub';
 
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+  const [isMacInstallerOpen, setIsMacInstallerOpen] = useState<boolean>(false);
 
   // Selection Menu State
   const [textSelection, setTextSelection] = useState<TextSelectionData | null>(null);
@@ -541,10 +543,11 @@ export const App: React.FC = () => {
       }
 
       // If modal is open, only allow Escape to close, block reader shortcuts to prevent modal key-passthrough
-      if (isSettingsOpen || isHelpOpen) {
+      if (isSettingsOpen || isHelpOpen || isMacInstallerOpen) {
         if (e.key === 'Escape') {
           setIsSettingsOpen(false);
           setIsHelpOpen(false);
+          setIsMacInstallerOpen(false);
         }
         return;
       }
@@ -592,7 +595,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [settings.theme, isSettingsOpen, isHelpOpen]);
+  }, [settings.theme, isSettingsOpen, isHelpOpen, isMacInstallerOpen]);
 
   const handleScrollToTop = () => {
     const container = document.getElementById('reader-scroll-container');
@@ -627,6 +630,7 @@ export const App: React.FC = () => {
         onToggleTts={handleToggleTts}
         isTtsActive={ttsState.isPlaying || ttsState.isPaused}
         onOpenHelp={() => setIsHelpOpen(true)}
+        onOpenMacInstaller={() => setIsMacInstallerOpen(true)}
       />
 
       {/* Main Workspace Area */}
@@ -794,6 +798,12 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* macOS Style Installer Experience Modal */}
+      <MacInstallerWindow
+        isOpen={isMacInstallerOpen}
+        onClose={() => setIsMacInstallerOpen(false)}
+      />
     </div>
   );
 };
