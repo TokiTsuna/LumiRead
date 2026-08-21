@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useCallback, useMemo } from 'react';
-import mermaid from 'mermaid';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
+import { renderMermaidSvg, initMermaidOnce } from '../services/mermaidService';
 
 interface MarkdownViewerProps {
   htmlContent: string;
@@ -91,7 +91,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Render Mermaid diagrams using direct SVG compilation
+  // Render Mermaid diagrams using dedicated service
   useEffect(() => {
     if (!contentRef.current) return;
 
@@ -101,50 +101,30 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       if (!contentRef.current || !isMounted) return;
 
       const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
-
-      try {
-        mermaid.initialize({
-          startOnLoad: false,
-          theme: isDark ? 'dark' : 'neutral',
-          themeVariables: {
-            fontFamily: 'Inter, system-ui, sans-serif',
-            fontSize: '12px',
-            darkMode: isDark,
-            primaryColor: isDark ? '#27272a' : '#f4f4f5',
-            primaryTextColor: isDark ? '#fafafa' : '#09090b',
-            primaryBorderColor: isDark ? '#52525b' : '#d4d4d8',
-            lineColor: isDark ? '#a1a1aa' : '#52525b',
-            textColor: isDark ? '#fafafa' : '#09090b',
-          },
-          securityLevel: 'loose',
-          suppressErrorRendering: true,
-          logLevel: 'error',
-          flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-          sequence: { useMaxWidth: true },
-        });
-      } catch (e) {
-        console.warn('Mermaid initialize warning:', e);
-      }
+      initMermaidOnce(isDark);
 
       const cards = contentRef.current.querySelectorAll<HTMLElement>('.mermaid-card');
       if (cards.length === 0) return;
 
       for (let i = 0; i < cards.length; i++) {
         const card = cards[i];
+        if (card.getAttribute('data-rendered-theme') === settings.theme) continue;
+
         const rawEncoded = card.getAttribute('data-mermaid-code');
         if (!rawEncoded) continue;
+
+        const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
 
         try {
           const rawCode = decodeURIComponent(rawEncoded).trim();
           if (!rawCode) continue;
 
-          const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
-          const chartId = `lumi_chart_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
-
-          const { svg } = await mermaid.render(chartId, rawCode);
+          const chartId = `lumi_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
+          const svg = await renderMermaidSvg(chartId, rawCode, isDark);
 
           if (isMounted) {
             target.innerHTML = svg;
+            card.setAttribute('data-rendered-theme', settings.theme);
             const svgEl = target.querySelector('svg');
             if (svgEl) {
               svgEl.style.maxWidth = '100%';
@@ -154,28 +134,21 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
             }
           }
         } catch (err) {
-          console.warn('Mermaid render error for card', i, err);
+          console.warn('Mermaid diagram render error on card', i, err);
           if (isMounted) {
-            const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
             target.innerHTML = `
               <div class="p-3 border border-current/20 bg-current/3 text-xs font-mono text-center opacity-70 w-full">
-                <span class="text-swiss-red font-bold block mb-1">图表语法解析异常</span>
+                <span class="text-swiss-red font-bold block mb-1">图表渲染异常</span>
                 <span class="text-[10px] opacity-60">请检查 Mermaid 语法</span>
               </div>
             `;
+            card.setAttribute('data-rendered-theme', 'error');
           }
         }
       }
-
-      // Cleanup any error divs Mermaid might have appended to body
-      document.querySelectorAll('div[id^="dlumi_chart_"], div[id^="lumi_chart_"]').forEach(el => {
-        if (el.parentElement === document.body) {
-          el.remove();
-        }
-      });
     };
 
-    const timer = setTimeout(renderMermaidDiagrams, 50);
+    const timer = setTimeout(renderMermaidDiagrams, 40);
     return () => {
       isMounted = false;
       clearTimeout(timer);
