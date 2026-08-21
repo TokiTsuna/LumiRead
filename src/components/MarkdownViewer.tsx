@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useCallback, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { renderMermaidSvg, initMermaidOnce } from '../services/mermaidService';
+import { createRoot, Root } from 'react-dom/client';
+import { MermaidDiagram } from './MermaidDiagram';
 
 interface MarkdownViewerProps {
   htmlContent: string;
@@ -91,69 +93,51 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Render Mermaid diagrams using dedicated service
+  // Track React roots for Mermaid diagrams
+  const mermaidRootsRef = useRef<Map<HTMLElement, Root>>(new Map());
+
+  // Render Mermaid diagrams using React Portals/Roots
   useEffect(() => {
     if (!contentRef.current) return;
 
-    let isMounted = true;
-
-    const renderMermaidDiagrams = async () => {
-      if (!contentRef.current || !isMounted) return;
-
-      const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
-      initMermaidOnce(isDark);
-
-      const cards = contentRef.current.querySelectorAll<HTMLElement>('.mermaid-card');
-      if (cards.length === 0) return;
-
-      for (let i = 0; i < cards.length; i++) {
-        const card = cards[i];
-        if (card.getAttribute('data-rendered-theme') === settings.theme) continue;
-
-        const rawEncoded = card.getAttribute('data-mermaid-code');
-        if (!rawEncoded) continue;
-
-        const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
-
-        try {
-          const rawCode = decodeURIComponent(rawEncoded).trim();
-          if (!rawCode) continue;
-
-          const chartId = `lumi_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
-          const svg = await renderMermaidSvg(chartId, rawCode, isDark);
-
-          if (isMounted) {
-            target.innerHTML = svg;
-            card.setAttribute('data-rendered-theme', settings.theme);
-            const svgEl = target.querySelector('svg');
-            if (svgEl) {
-              svgEl.style.maxWidth = '100%';
-              svgEl.style.height = 'auto';
-              svgEl.style.display = 'block';
-              svgEl.style.margin = '0 auto';
-            }
-          }
-        } catch (err) {
-          console.warn('Mermaid diagram render error on card', i, err);
-          if (isMounted) {
-            target.innerHTML = `
-              <div class="p-3 border border-current/20 bg-current/3 text-xs font-mono text-center opacity-70 w-full">
-                <span class="text-swiss-red font-bold block mb-1">图表渲染异常</span>
-                <span class="text-[10px] opacity-60">请检查 Mermaid 语法</span>
-              </div>
-            `;
-            card.setAttribute('data-rendered-theme', 'error');
-          }
-        }
+    // Find all container nodes
+    const rootNodes = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-root'));
+    const currentNodes = new Set(rootNodes);
+    
+    // Cleanup removed nodes
+    for (const [node, root] of mermaidRootsRef.current.entries()) {
+      if (!currentNodes.has(node)) {
+        setTimeout(() => root.unmount(), 0);
+        mermaidRootsRef.current.delete(node);
       }
-    };
+    }
 
-    const timer = setTimeout(renderMermaidDiagrams, 40);
-    return () => {
-      isMounted = false;
-      clearTimeout(timer);
-    };
+    // Mount new nodes
+    rootNodes.forEach((node) => {
+      const rawEncoded = node.getAttribute('data-mermaid-code');
+      if (!rawEncoded) return;
+      
+      const rawCode = decodeURIComponent(rawEncoded);
+      
+      let root = mermaidRootsRef.current.get(node);
+      if (!root) {
+        root = createRoot(node);
+        mermaidRootsRef.current.set(node, root);
+      }
+      
+      root.render(<MermaidDiagram code={rawCode} theme={settings.theme} />);
+    });
   }, [processedHtml, settings.theme]);
+
+  // Global unmount cleanup
+  useEffect(() => {
+    return () => {
+      for (const root of mermaidRootsRef.current.values()) {
+        setTimeout(() => root.unmount(), 0);
+      }
+      mermaidRootsRef.current.clear();
+    };
+  }, []);
 
   // Bind copy-code buttons
   useEffect(() => {
