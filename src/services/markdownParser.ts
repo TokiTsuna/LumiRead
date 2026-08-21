@@ -197,7 +197,8 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       code({ text, lang }) {
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
-          return `<!--LUMI_MERMAID_START--><div class="mermaid-container my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex justify-center"><pre class="mermaid">${cleanCode}</pre></div><!--LUMI_MERMAID_END-->`;
+          const encoded = encodeURIComponent(cleanCode);
+          return `<!--LUMI_MERMAID_START--><div class="mermaid-card my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex flex-col items-center justify-center" data-mermaid-code="${encoded}"><div class="mermaid-svg-target w-full flex justify-center py-2"><span class="mermaid-loading font-mono text-[10px] opacity-40 animate-pulse">正在生成图表...</span></div></div><!--LUMI_MERMAID_END-->`;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
@@ -250,7 +251,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // Sanitize HTML safely preserving all custom data attributes and comments
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
     ALLOW_DATA_ATTR: true,
   });
 

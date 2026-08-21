@@ -22,29 +22,26 @@ function injectHighlightsSafely(
 ): string {
   if (!html) return '';
 
-  // 1. Protect all marked blocks cleanly using delimiter comments
+  const hasHighlights = highlights && highlights.length > 0;
+  const hasSearch = activeSearchQuery && activeSearchQuery.trim().length > 1;
+
+  if (!hasHighlights && !hasSearch) {
+    return html;
+  }
+
+  // 1. Protect all critical blocks: mermaid-card, code-block-wrapper, katex-display-wrapper, pre/code/svg
   const protectedBlocks: string[] = [];
   let protectedHtml = html.replace(
-    /<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->/gi,
+    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="mermaid-card[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
     match => {
-      const token = `<!--__LUMI_P_${protectedBlocks.length}__-->`;
+      const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
       protectedBlocks.push(match);
       return token;
     }
   );
 
-  // 2. Also protect any raw pre/svg/table blocks
-  protectedHtml = protectedHtml.replace(
-    /<(pre|svg)[\s\S]*?<\/\1>/gi,
-    match => {
-      const token = `<!--__LUMI_P_${protectedBlocks.length}__-->`;
-      protectedBlocks.push(match);
-      return token;
-    }
-  );
-
-  // 3. Inject user's saved highlights safely on regular text
-  if (highlights && highlights.length > 0) {
+  // 2. Inject user's saved highlights
+  if (hasHighlights) {
     highlights.forEach(h => {
       if (!h.text || h.text.trim().length < 2) return;
       const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -56,9 +53,9 @@ function injectHighlightsSafely(
     });
   }
 
-  // 4. Inject search keyword highlight safely on regular text
-  if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
-    const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // 3. Inject search keyword highlight
+  if (hasSearch) {
+    const escapedQuery = activeSearchQuery!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
     protectedHtml = protectedHtml.replace(
       searchRegex,
@@ -66,9 +63,9 @@ function injectHighlightsSafely(
     );
   }
 
-  // 5. Restore protected blocks
+  // 4. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
-    const token = `<!--__LUMI_P_${idx}__-->`;
+    const token = `<!--__LUMI_PROT_${idx}__-->`;
     protectedHtml = protectedHtml.replace(token, block);
   });
 
@@ -94,13 +91,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Configure and run Mermaid on DOM elements
+  // Render Mermaid diagrams using direct SVG compilation
   useEffect(() => {
     if (!contentRef.current) return;
 
     let isMounted = true;
 
-    const renderMermaid = async () => {
+    const renderMermaidDiagrams = async () => {
       if (!contentRef.current || !isMounted) return;
 
       const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
@@ -125,30 +122,60 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
           sequence: { useMaxWidth: true },
         });
-
-        const nodes = contentRef.current.querySelectorAll<HTMLElement>('.mermaid');
-        if (nodes.length === 0) return;
-
-        await mermaid.run({
-          nodes: Array.from(nodes),
-          suppressErrors: true,
-        });
-
-        // Ensure rendered SVGs scale properly
-        if (contentRef.current) {
-          contentRef.current.querySelectorAll('.mermaid svg').forEach(svg => {
-            (svg as HTMLElement).style.maxWidth = '100%';
-            (svg as HTMLElement).style.height = 'auto';
-            (svg as HTMLElement).style.display = 'block';
-            (svg as HTMLElement).style.margin = '0 auto';
-          });
-        }
-      } catch (err) {
-        console.warn('Mermaid rendering caught error:', err);
+      } catch (e) {
+        console.warn('Mermaid initialize warning:', e);
       }
+
+      const cards = contentRef.current.querySelectorAll<HTMLElement>('.mermaid-card');
+      if (cards.length === 0) return;
+
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        const rawEncoded = card.getAttribute('data-mermaid-code');
+        if (!rawEncoded) continue;
+
+        try {
+          const rawCode = decodeURIComponent(rawEncoded).trim();
+          if (!rawCode) continue;
+
+          const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
+          const chartId = `lumi_chart_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
+
+          const { svg } = await mermaid.render(chartId, rawCode);
+
+          if (isMounted) {
+            target.innerHTML = svg;
+            const svgEl = target.querySelector('svg');
+            if (svgEl) {
+              svgEl.style.maxWidth = '100%';
+              svgEl.style.height = 'auto';
+              svgEl.style.display = 'block';
+              svgEl.style.margin = '0 auto';
+            }
+          }
+        } catch (err) {
+          console.warn('Mermaid render error for card', i, err);
+          if (isMounted) {
+            const target = card.querySelector<HTMLElement>('.mermaid-svg-target') || card;
+            target.innerHTML = `
+              <div class="p-3 border border-current/20 bg-current/3 text-xs font-mono text-center opacity-70 w-full">
+                <span class="text-swiss-red font-bold block mb-1">图表语法解析异常</span>
+                <span class="text-[10px] opacity-60">请检查 Mermaid 语法</span>
+              </div>
+            `;
+          }
+        }
+      }
+
+      // Cleanup any error divs Mermaid might have appended to body
+      document.querySelectorAll('div[id^="dlumi_chart_"], div[id^="lumi_chart_"]').forEach(el => {
+        if (el.parentElement === document.body) {
+          el.remove();
+        }
+      });
     };
 
-    const timer = setTimeout(renderMermaid, 50);
+    const timer = setTimeout(renderMermaidDiagrams, 50);
     return () => {
       isMounted = false;
       clearTimeout(timer);
