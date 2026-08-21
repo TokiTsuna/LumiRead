@@ -76,10 +76,10 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           onClick={onOpenFilePicker}
           title="打开本地文档"
-          className="flex items-center gap-1.5 px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-mono font-medium cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline uppercase text-[10px] tracking-wider">OPEN</span>
+          <span className="hidden sm:inline text-xs">打开</span>
         </button>
 
         {currentBook && (
