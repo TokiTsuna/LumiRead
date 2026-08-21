@@ -28,10 +28,10 @@ export function searchDocument(
     }
   } else if (book.format === 'epub' && chapters) {
     let matchIdx = 0;
-    chapters.forEach((ch, chIdx) => {
-      const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = ch.htmlContent;
-      const text = tempDiv.textContent || '';
+    for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
+      const ch = chapters[chIdx];
+      // Fast text stripping without creating DOM nodes
+      const text = ch.htmlContent.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/gi, ' ').replace(/\s+/g, ' ');
       let pos = 0;
       while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
         const start = Math.max(0, pos - 40);
@@ -48,7 +48,8 @@ export function searchDocument(
         pos += query.length;
         if (results.length >= 60) break;
       }
-    });
+      if (results.length >= 60) break;
+    }
   }
 
   return results;

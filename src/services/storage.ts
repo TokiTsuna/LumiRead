@@ -88,16 +88,44 @@ export const StorageService = {
 
   async deleteBook(id: string): Promise<void> {
     const db = await getDB();
-    await db.delete('books', id);
-    // Also clean up highlights & bookmarks
-    const highlights = await this.getHighlights(id);
-    for (const h of highlights) {
-      await db.delete('highlights', h.id);
+    const tx = db.transaction(['books', 'highlights', 'bookmarks'], 'readwrite');
+    
+    // 1. Delete book record
+    await tx.objectStore('books').delete(id);
+    
+    // 2. Atomically delete all associated highlights via cursor
+    const hlIndex = tx.objectStore('highlights').index('by-bookId');
+    let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
+    while (hlCursor) {
+      await tx.objectStore('highlights').delete(hlCursor.primaryKey);
+      hlCursor = await hlCursor.continue();
     }
-    const bookmarks = await this.getBookmarks(id);
-    for (const b of bookmarks) {
-      await db.delete('bookmarks', b.id);
+    
+    // 3. Atomically delete all associated bookmarks via cursor
+    const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
+    let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
+    while (bmCursor) {
+      await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
+      bmCursor = await bmCursor.continue();
     }
+    
+    await tx.done;
+  },
+
+  async getStorageUsage(): Promise<{ usedBytes: number; quotaBytes: number; percentage: number } | null> {
+    if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.estimate) {
+      try {
+        const { usage = 0, quota = 0 } = await navigator.storage.estimate();
+        return {
+          usedBytes: usage,
+          quotaBytes: quota,
+          percentage: quota > 0 ? Math.round((usage / quota) * 100) : 0,
+        };
+      } catch {
+        return null;
+      }
+    }
+    return null;
   },
 
   async updateProgress(bookId: string, progress: number, currentLocation?: string, chapterIndex?: number): Promise<void> {

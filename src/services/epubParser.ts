@@ -289,3 +289,17 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     blobUrls,
   };
 }
+
+/**
+ * Release all Blob Object URLs created during EPUB parsing to prevent memory leaks
+ */
+export function cleanupEpubBlobUrls(blobUrls: string[] | undefined): void {
+  if (!blobUrls || !blobUrls.length) return;
+  blobUrls.forEach(url => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore if already revoked
+    }
+  });
+}

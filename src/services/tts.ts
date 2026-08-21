@@ -25,9 +25,29 @@ class TtsService {
     currentSentence: '',
   };
 
+  private keepAliveTimer: any = null;
+
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.synth = window.speechSynthesis;
+    }
+  }
+
+  // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback
+  private startKeepAlive() {
+    this.stopKeepAlive();
+    this.keepAliveTimer = setInterval(() => {
+      if (this.synth && this.state.isPlaying && !this.state.isPaused) {
+        this.synth.pause();
+        this.synth.resume();
+      }
+    }, 10000);
+  }
+
+  private stopKeepAlive() {
+    if (this.keepAliveTimer) {
+      clearInterval(this.keepAliveTimer);
+      this.keepAliveTimer = null;
     }
   }
 
@@ -84,6 +104,7 @@ class TtsService {
       currentText: fullText,
     });
 
+    this.startKeepAlive();
     this.speakSentence(this.currentSentenceIndex);
   }
 
@@ -134,6 +155,7 @@ class TtsService {
 
   public pause() {
     if (this.synth && this.state.isPlaying) {
+      this.stopKeepAlive();
       this.synth.pause();
       this.updateState({ isPaused: true });
     }
@@ -142,6 +164,7 @@ class TtsService {
   public resume() {
     if (this.synth && this.state.isPlaying && this.state.isPaused) {
       this.synth.resume();
+      this.startKeepAlive();
       this.updateState({ isPaused: false });
     }
   }
@@ -167,6 +190,7 @@ class TtsService {
   }
 
   public stop() {
+    this.stopKeepAlive();
     if (this.synth) {
       this.synth.cancel();
     }

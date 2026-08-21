@@ -259,8 +259,10 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
 
   // Sanitize HTML safely preserving all custom data attributes and comments
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
-    ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+    ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation', 'mark'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-line', 'data-highlight-id', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan', 'title'],
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
     ALLOW_DATA_ATTR: true,
   });
 

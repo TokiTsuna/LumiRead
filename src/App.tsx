@@ -12,7 +12,7 @@ import {
 } from './types/reader';
 import { StorageService, DEFAULT_SETTINGS } from './services/storage';
 import { parseMarkdown, MarkdownParseResult } from './services/markdownParser';
-import { parseEpub, EpubParseResult } from './services/epubParser';
+import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from './services/epubParser';
 import { ttsService, TtsState } from './services/tts';
 import { searchDocument } from './services/search';
 import { exportHighlightsToMarkdown } from './utils/exporter';
@@ -73,6 +73,14 @@ export const App: React.FC = () => {
   });
 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
+  const activeBlobUrlsRef = useRef<string[]>([]);
+
+  // Cleanup Blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    };
+  }, []);
 
   // 2. Load Initial Settings & Books from IndexedDB
   useEffect(() => {
@@ -137,6 +145,10 @@ export const App: React.FC = () => {
 
   // 3. Load Book Handlers
   const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata) => {
+    // Release previous EPUB blob URLs if any
+    cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    activeBlobUrlsRef.current = [];
+
     const result = parseMarkdown(rawText);
     setMdParseResult(result);
     setEpubParseResult(null);
@@ -151,7 +163,12 @@ export const App: React.FC = () => {
 
   const loadEpubBlob = useCallback(async (blob: Blob, metadata: BookMetadata) => {
     try {
+      // Release previous EPUB blob URLs if any
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+
       const result = await parseEpub(blob);
+      activeBlobUrlsRef.current = result.blobUrls || [];
+
       setEpubParseResult(result);
       setMdParseResult(null);
       setToc(result.toc);
@@ -261,6 +278,8 @@ export const App: React.FC = () => {
   const handleDeleteBook = async (bookId: string) => {
     await StorageService.deleteBook(bookId);
     if (currentBook?.id === bookId) {
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      activeBlobUrlsRef.current = [];
       setCurrentBook(null);
       setMdParseResult(null);
       setEpubParseResult(null);
