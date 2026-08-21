@@ -22,18 +22,28 @@ function injectHighlightsSafely(
 ): string {
   if (!html) return '';
 
-  // 1. Protect all critical blocks: mermaid-diagram, code-block-wrapper, katex-display-wrapper, pre/code
+  // 1. Protect all marked blocks cleanly using delimiter comments
   const protectedBlocks: string[] = [];
   let protectedHtml = html.replace(
-    /(<div class="mermaid-diagram[\s\S]*?<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<div class="katex-display-wrapper[\s\S]*?<\/div>|<span class="katex-inline-wrapper[\s\S]*?<\/span>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
+    /<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->/gi,
     match => {
-      const token = `<!--__LUMI_PROTECTED_BLOCK_${protectedBlocks.length}__-->`;
+      const token = `<!--__LUMI_P_${protectedBlocks.length}__-->`;
       protectedBlocks.push(match);
       return token;
     }
   );
 
-  // 2. Inject user's saved highlights
+  // 2. Also protect any pre/svg/table blocks if any
+  protectedHtml = protectedHtml.replace(
+    /<(pre|svg)[\s\S]*?<\/\1>/gi,
+    match => {
+      const token = `<!--__LUMI_P_${protectedBlocks.length}__-->`;
+      protectedBlocks.push(match);
+      return token;
+    }
+  );
+
+  // 3. Inject user's saved highlights safely on regular text
   if (highlights && highlights.length > 0) {
     highlights.forEach(h => {
       if (!h.text || h.text.trim().length < 2) return;
@@ -46,7 +56,7 @@ function injectHighlightsSafely(
     });
   }
 
-  // 3. Inject search keyword highlight
+  // 4. Inject search keyword highlight safely on regular text
   if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
     const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
@@ -56,9 +66,9 @@ function injectHighlightsSafely(
     );
   }
 
-  // 4. Restore protected blocks
+  // 5. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
-    const token = `<!--__LUMI_PROTECTED_BLOCK_${idx}__-->`;
+    const token = `<!--__LUMI_P_${idx}__-->`;
     protectedHtml = protectedHtml.replace(token, block);
   });
 
@@ -115,63 +125,65 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
 
   // Render Mermaid diagrams asynchronously
   useEffect(() => {
-    if (!contentRef.current || !settings.enableMermaid) return;
+    // Default enableMermaid to true unless explicitly disabled
+    const isMermaidEnabled = settings.enableMermaid !== false;
+    if (!contentRef.current || !isMermaidEnabled) return;
 
     let isMounted = true;
 
     const renderAllMermaidDiagrams = async () => {
-      const diagramContainers = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid-diagram');
-      if (!diagramContainers || diagramContainers.length === 0) return;
+      const blocks = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid-block');
+      if (!blocks || blocks.length === 0) return;
 
-      for (let i = 0; i < diagramContainers.length; i++) {
-        const container = diagramContainers[i];
-        if (container.getAttribute('data-rendered') === 'true') continue;
+      for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
+        if (block.getAttribute('data-rendered') === 'true') continue;
 
-        const encodedSource = container.getAttribute('data-mermaid-source');
-        if (!encodedSource) continue;
+        const rawEncoded = block.getAttribute('data-mermaid-raw');
+        if (!rawEncoded) continue;
 
         try {
-          const rawCode = decodeURIComponent(encodedSource).trim();
+          const rawCode = decodeURIComponent(rawEncoded).trim();
           if (!rawCode) continue;
 
-          // Generate clean unique ID conforming to Mermaid's requirements
-          const id = `lumiread_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+          // Unique ID starting with letter
+          const id = `mermaid_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
           const { svg } = await mermaid.render(id, rawCode);
 
           if (isMounted) {
-            container.innerHTML = `<div class="mermaid-rendered w-full flex justify-center py-2">${svg}</div>`;
-            container.setAttribute('data-rendered', 'true');
-            // Ensure SVG fills nicely
-            const svgEl = container.querySelector('svg');
+            block.innerHTML = svg;
+            block.setAttribute('data-rendered', 'true');
+            const svgEl = block.querySelector('svg');
             if (svgEl) {
               svgEl.style.maxWidth = '100%';
               svgEl.style.height = 'auto';
+              svgEl.style.display = 'block';
+              svgEl.style.margin = '0 auto';
             }
           }
         } catch (err) {
-          console.warn('Mermaid render failure:', err);
+          console.warn('Mermaid render error:', err);
           if (isMounted) {
-            container.innerHTML = `
-              <div class="p-3 border border-current/20 bg-current/3 text-xs font-mono w-full text-center opacity-70">
-                <span class="text-swiss-red font-bold block mb-1">⚠️ 图表渲染格式异常</span>
-                <span class="text-[10px] opacity-60">请检查 Mermaid 语法或节点特殊字符</span>
+            block.innerHTML = `
+              <div class="p-3 border border-current/20 bg-current/5 text-xs font-mono text-center opacity-75">
+                <span class="text-swiss-red font-bold block mb-1">图表语法解析异常</span>
+                <span class="text-[10px] opacity-60">请检查 Mermaid 语法</span>
               </div>
             `;
-            container.setAttribute('data-rendered', 'error');
+            block.setAttribute('data-rendered', 'error');
           }
         }
       }
 
-      // Cleanup any error divs Mermaid might have appended to body
-      const strayErrors = document.querySelectorAll('div[id^="dmermaid"], div[id^="lumiread_diag_"]');
-      strayErrors.forEach(el => {
+      // Cleanup orphan Mermaid error containers from body
+      document.querySelectorAll('div[id^="dmermaid_"], div[id^="mermaid_diag_"]').forEach(el => {
         if (el.parentElement === document.body) {
           el.remove();
         }
       });
     };
 
-    const timer = setTimeout(renderAllMermaidDiagrams, 60);
+    const timer = setTimeout(renderAllMermaidDiagrams, 50);
     return () => {
       isMounted = false;
       clearTimeout(timer);

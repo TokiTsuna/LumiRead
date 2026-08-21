@@ -58,9 +58,15 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
         displayMode: true,
         throwOnError: false,
       });
-      mathMap.set(placeholder, `<div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div>`);
+      mathMap.set(
+        placeholder,
+        `<!--LUMI_KATEX_START--><div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div><!--LUMI_KATEX_END-->`
+      );
     } catch {
-      mathMap.set(placeholder, `<pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre>`);
+      mathMap.set(
+        placeholder,
+        `<!--LUMI_KATEX_START--><pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre><!--LUMI_KATEX_END-->`
+      );
     }
     return placeholder;
   });
@@ -74,9 +80,15 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
         displayMode: false,
         throwOnError: false,
       });
-      mathMap.set(placeholder, `<span class="katex-inline-wrapper">${rendered}</span>`);
+      mathMap.set(
+        placeholder,
+        `<!--LUMI_KATEX_START--><span class="katex-inline-wrapper">${rendered}</span><!--LUMI_KATEX_END-->`
+      );
     } catch {
-      mathMap.set(placeholder, `<code class="katex-error text-red-500 text-xs">${equation}</code>`);
+      mathMap.set(
+        placeholder,
+        `<!--LUMI_KATEX_START--><code class="katex-error text-red-500 text-xs">${equation}</code><!--LUMI_KATEX_END-->`
+      );
     }
     return placeholder;
   });
@@ -186,7 +198,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
-          return `<div class="mermaid-diagram my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex flex-col items-center justify-center" data-mermaid-source="${encoded}"><div class="mermaid-loading text-[11px] font-mono opacity-50 py-4">RENDERING DIAGRAM...</div></div>`;
+          return `<!--LUMI_MERMAID_START--><div class="mermaid-block my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex justify-center" data-mermaid-raw="${encoded}"><span class="mermaid-placeholder font-mono text-[11px] opacity-40 py-2">RENDERING DIAGRAM...</span></div><!--LUMI_MERMAID_END-->`;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
@@ -197,7 +209,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const encodedCode = encodeURIComponent(text);
 
         return `
-          <div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm">
+          <!--LUMI_CODE_START--><div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm">
             <div class="code-header flex items-center justify-between px-3.5 py-1.5 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-400 select-none font-mono">
               <span class="font-bold uppercase tracking-wider text-neutral-300">${validLang || 'CODE'}</span>
               <button 
@@ -210,7 +222,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
               </button>
             </div>
             <pre class="p-3.5 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
-          </div>
+          </div><!--LUMI_CODE_END-->
         `;
       },
       table({ header, rows }) {
@@ -236,10 +248,11 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // Process Alert Callouts
   rawHtml = processAlerts(rawHtml);
 
-  // Sanitize HTML
+  // Sanitize HTML safely preserving all custom data attributes and comments
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-source', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-raw', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+    ALLOW_DATA_ATTR: true,
   });
 
   // Calculate statistics
