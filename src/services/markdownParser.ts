@@ -58,16 +58,15 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
         displayMode: true,
         throwOnError: false,
       });
-      mathMap.set(placeholder, `<div class="katex-display-wrapper my-4 overflow-x-auto py-2">${rendered}</div>`);
+      mathMap.set(placeholder, `<div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div>`);
     } catch {
-      mathMap.set(placeholder, `<pre class="katex-error text-red-500 font-mono text-sm">${equation}</pre>`);
+      mathMap.set(placeholder, `<pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre>`);
     }
     return placeholder;
   });
 
-  // 2. Inline math: $...$ (avoid matching literal escaped \$ or currency)
+  // 2. Inline math: $...$
   processed = processed.replace(/(?<!\\)\$((?!\$)[\s\S]+?)(?<!\\)\$/g, (_, equation) => {
-    // Ignore empty or invalid
     if (!equation.trim()) return '$' + equation + '$';
     const placeholder = `%%KATEX_INLINE_${placeholderCount++}%%`;
     try {
@@ -91,39 +90,39 @@ function processAlerts(html: string): string {
   
   const alertStyles: Record<string, { title: string; border: string; bg: string; text: string; icon: string }> = {
     NOTE: {
-      title: '提示 / Note',
+      title: '提示 / NOTE',
       border: 'border-blue-500',
       bg: 'bg-blue-500/10',
       text: 'text-blue-600 dark:text-blue-400',
-      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>',
+      icon: '<svg class="w-4 h-4 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>',
     },
     TIP: {
-      title: '建议 / Tip',
+      title: '技巧 / TIP',
       border: 'border-emerald-500',
       bg: 'bg-emerald-500/10',
       text: 'text-emerald-600 dark:text-emerald-400',
-      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>',
+      icon: '<svg class="w-4 h-4 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>',
     },
     IMPORTANT: {
-      title: '重要 / Important',
+      title: '重要 / IMPORTANT',
       border: 'border-purple-500',
       bg: 'bg-purple-500/10',
       text: 'text-purple-600 dark:text-purple-400',
-      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
+      icon: '<svg class="w-4 h-4 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
     },
     WARNING: {
-      title: '警告 / Warning',
+      title: '警告 / WARNING',
       border: 'border-amber-500',
       bg: 'bg-amber-500/10',
       text: 'text-amber-600 dark:text-amber-400',
-      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
+      icon: '<svg class="w-4 h-4 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
     },
     CAUTION: {
-      title: '小心 / Caution',
+      title: '注意 / CAUTION',
       border: 'border-red-500',
       bg: 'bg-red-500/10',
       text: 'text-red-600 dark:text-red-400',
-      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>',
+      icon: '<svg class="w-4 h-4 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>',
     },
   };
 
@@ -131,12 +130,12 @@ function processAlerts(html: string): string {
     const key = type.toUpperCase();
     const style = alertStyles[key] || alertStyles.NOTE;
     return `
-      <div class="my-5 rounded-r-lg border-l-4 p-4 ${style.border} ${style.bg} transition-all duration-200">
-        <div class="flex items-center font-semibold text-sm mb-1.5 ${style.text}">
+      <div class="my-5 border-l-3 p-3.5 ${style.border} ${style.bg} transition-all duration-150 font-sans">
+        <div class="flex items-center font-bold text-xs mb-1 ${style.text}">
           ${style.icon}
           <span>${style.title}</span>
         </div>
-        <div class="text-sm leading-relaxed opacity-95">
+        <div class="text-xs leading-relaxed opacity-90">
           ${content}
         </div>
       </div>
@@ -172,14 +171,13 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     renderer: {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens);
-        // Strip html tags for plain title in TOC
         const plainTitle = text.replace(/<[^>]+>/g, '').trim();
         const id = `heading-${headingCounter++}`;
         flatHeadings.push({ id, title: plainTitle || `Heading ${depth}`, level: depth });
 
         return `
           <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative">
-            <span class="heading-anchor absolute -left-6 opacity-0 group-hover:opacity-100 transition-opacity text-amber-500 select-none">#</span>
+            <span class="heading-anchor absolute -left-5 opacity-0 group-hover:opacity-100 transition-opacity text-swiss-red select-none">#</span>
             ${text}
           </h${depth}>
         `;
@@ -187,7 +185,8 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       code({ text, lang }) {
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
-          return `<div class="mermaid-diagram my-6 p-4 rounded-xl border border-current/10 flex justify-center bg-black/5 dark:bg-white/5 overflow-x-auto" data-mermaid="${encodeURIComponent(cleanCode)}"><div class="mermaid">${cleanCode}</div></div>`;
+          const encoded = encodeURIComponent(cleanCode);
+          return `<div class="mermaid-diagram my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex flex-col items-center justify-center" data-mermaid-source="${encoded}"><div class="mermaid-loading text-[11px] font-mono opacity-50 py-4">RENDERING DIAGRAM...</div></div>`;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
@@ -198,28 +197,28 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const encodedCode = encodeURIComponent(text);
 
         return `
-          <div class="code-block-wrapper my-5 rounded-xl overflow-hidden border border-current/10 bg-[#1e1e24] text-[#d4d4d4] font-mono text-sm shadow-md">
-            <div class="code-header flex items-center justify-between px-4 py-2 bg-[#18181d] border-b border-white/5 text-xs text-neutral-400 select-none">
-              <span class="font-medium uppercase tracking-wider text-neutral-300">${validLang || 'Code'}</span>
+          <div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm">
+            <div class="code-header flex items-center justify-between px-3.5 py-1.5 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-400 select-none font-mono">
+              <span class="font-bold uppercase tracking-wider text-neutral-300">${validLang || 'CODE'}</span>
               <button 
                 type="button" 
-                class="copy-code-btn flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors text-xs font-sans cursor-pointer"
+                class="copy-code-btn flex items-center gap-1 px-2 py-0.5 border border-white/20 hover:border-white text-neutral-300 hover:text-white transition-colors text-[10px] cursor-pointer uppercase font-bold"
                 data-code="${encodedCode}"
               >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                <span>复制</span>
+                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                <span>COPY</span>
               </button>
             </div>
-            <pre class="p-4 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
+            <pre class="p-3.5 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
           </div>
         `;
       },
       table({ header, rows }) {
         return `
-          <div class="table-wrapper my-6 overflow-x-auto rounded-lg border border-current/10">
-            <table class="min-w-full divide-y divide-current/10 text-sm">
-              <thead class="bg-black/5 dark:bg-white/5 font-semibold">${header}</thead>
-              <tbody class="divide-y divide-current/10">${rows}</tbody>
+          <div class="table-wrapper my-6 overflow-x-auto border border-current/15">
+            <table class="min-w-full divide-y divide-current/15 text-xs">
+              <thead class="bg-current/5 font-bold uppercase tracking-wider">${header}</thead>
+              <tbody class="divide-y divide-current/15">${rows}</tbody>
             </table>
           </div>
         `;
@@ -240,12 +239,11 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // Sanitize HTML
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-source', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
   });
 
   // Calculate statistics
   const plainText = markdownText.replace(/[#*`~_>[\]()\-+]/g, ' ').replace(/\s+/g, ' ').trim();
-  // Count Chinese chars + English words
   const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;
   const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || []).length;
   const wordCount = cjkCount + englishWords;

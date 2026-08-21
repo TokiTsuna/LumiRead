@@ -11,8 +11,58 @@ interface MarkdownViewerProps {
   onTextSelected: (selection: TextSelectionData) => void;
   highlights: Highlight[];
   activeSearchQuery?: string;
-  activeSearchIndex?: number;
   initialScrollPosition?: string;
+}
+
+// Safely inject highlights and search marks without corrupting diagrams, code blocks, math, or HTML attributes
+function injectHighlightsSafely(
+  html: string,
+  highlights: Highlight[],
+  activeSearchQuery?: string
+): string {
+  if (!html) return '';
+
+  // 1. Protect all critical blocks: mermaid-diagram, code-block-wrapper, katex-display-wrapper, pre/code
+  const protectedBlocks: string[] = [];
+  let protectedHtml = html.replace(
+    /(<div class="mermaid-diagram[\s\S]*?<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<div class="katex-display-wrapper[\s\S]*?<\/div>|<span class="katex-inline-wrapper[\s\S]*?<\/span>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
+    match => {
+      const token = `<!--__LUMI_PROTECTED_BLOCK_${protectedBlocks.length}__-->`;
+      protectedBlocks.push(match);
+      return token;
+    }
+  );
+
+  // 2. Inject user's saved highlights
+  if (highlights && highlights.length > 0) {
+    highlights.forEach(h => {
+      if (!h.text || h.text.trim().length < 2) return;
+      const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
+      protectedHtml = protectedHtml.replace(
+        regex,
+        `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
+      );
+    });
+  }
+
+  // 3. Inject search keyword highlight
+  if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
+    const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
+    protectedHtml = protectedHtml.replace(
+      searchRegex,
+      `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">$&</mark>`
+    );
+  }
+
+  // 4. Restore protected blocks
+  protectedBlocks.forEach((block, idx) => {
+    const token = `<!--__LUMI_PROTECTED_BLOCK_${idx}__-->`;
+    protectedHtml = protectedHtml.replace(token, block);
+  });
+
+  return protectedHtml;
 }
 
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
@@ -29,98 +79,104 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
 
-  // Inject Highlights & Search Highlights into HTML
+  // Process highlights safely
   const processedHtml = useMemo(() => {
-    let result = htmlContent;
-
-    // 1. Inject saved highlights
-    if (highlights && highlights.length > 0) {
-      highlights.forEach(h => {
-        if (!h.text || h.text.length < 2) return;
-        // Escape regex characters
-        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        // Match occurrences inside text nodes (simplistic safe replace)
-        const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
-        result = result.replace(
-          regex,
-          `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
-        );
-      });
-    }
-
-    // 2. Inject search highlight if active
-    if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
-      const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
-      result = result.replace(
-        searchRegex,
-        `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
-      );
-    }
-
-    return result;
+    return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Initialize Mermaid
+  // Configure Mermaid theme
   useEffect(() => {
     try {
+      const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
       mermaid.initialize({
         startOnLoad: false,
-        theme: settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber' ? 'dark' : 'default',
+        theme: isDark ? 'dark' : 'neutral',
+        themeVariables: {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: '12px',
+          darkMode: isDark,
+          primaryColor: isDark ? '#27272a' : '#f4f4f5',
+          primaryTextColor: isDark ? '#fafafa' : '#09090b',
+          primaryBorderColor: isDark ? '#52525b' : '#d4d4d8',
+          lineColor: isDark ? '#a1a1aa' : '#52525b',
+          textColor: isDark ? '#fafafa' : '#09090b',
+        },
         securityLevel: 'loose',
-        fontFamily: 'inherit',
+        suppressErrorRendering: true,
+        logLevel: 'error',
+        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+        sequence: { useMaxWidth: true },
+        gantt: { useMaxWidth: true },
       });
     } catch {
       // ignore
     }
   }, [settings.theme]);
 
-  // Render Mermaid diagrams after HTML injection
+  // Render Mermaid diagrams asynchronously
   useEffect(() => {
     if (!contentRef.current || !settings.enableMermaid) return;
 
     let isMounted = true;
 
-    const renderMermaid = async () => {
-      const diagramEls = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid');
-      if (!diagramEls || diagramEls.length === 0) return;
+    const renderAllMermaidDiagrams = async () => {
+      const diagramContainers = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid-diagram');
+      if (!diagramContainers || diagramContainers.length === 0) return;
 
-      for (let i = 0; i < diagramEls.length; i++) {
-        const el = diagramEls[i];
-        if (el.getAttribute('data-processed') === 'true') continue;
+      for (let i = 0; i < diagramContainers.length; i++) {
+        const container = diagramContainers[i];
+        if (container.getAttribute('data-rendered') === 'true') continue;
+
+        const encodedSource = container.getAttribute('data-mermaid-source');
+        if (!encodedSource) continue;
 
         try {
-          const parent = el.closest('.mermaid-diagram');
-          const rawCode = parent?.getAttribute('data-mermaid')
-            ? decodeURIComponent(parent.getAttribute('data-mermaid') || '')
-            : el.textContent || '';
+          const rawCode = decodeURIComponent(encodedSource).trim();
+          if (!rawCode) continue;
 
-          const trimmed = rawCode.trim();
-          if (!trimmed) continue;
+          // Generate clean unique ID conforming to Mermaid's requirements
+          const id = `lumiread_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+          const { svg } = await mermaid.render(id, rawCode);
 
-          const id = `mermaid_svg_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
-          const { svg } = await mermaid.render(id, trimmed);
           if (isMounted) {
-            el.innerHTML = svg;
-            el.setAttribute('data-processed', 'true');
+            container.innerHTML = `<div class="mermaid-rendered w-full flex justify-center py-2">${svg}</div>`;
+            container.setAttribute('data-rendered', 'true');
+            // Ensure SVG fills nicely
+            const svgEl = container.querySelector('svg');
+            if (svgEl) {
+              svgEl.style.maxWidth = '100%';
+              svgEl.style.height = 'auto';
+            }
           }
         } catch (err) {
-          console.warn('Mermaid render warning:', err);
+          console.warn('Mermaid render failure:', err);
           if (isMounted) {
-            el.setAttribute('data-processed', 'error');
-            // Clean up any mermaid error UI injected by mermaid library into the element
-            el.classList.add('mermaid-error-fallback');
+            container.innerHTML = `
+              <div class="p-3 border border-current/20 bg-current/3 text-xs font-mono w-full text-center opacity-70">
+                <span class="text-swiss-red font-bold block mb-1">⚠️ 图表渲染格式异常</span>
+                <span class="text-[10px] opacity-60">请检查 Mermaid 语法或节点特殊字符</span>
+              </div>
+            `;
+            container.setAttribute('data-rendered', 'error');
           }
         }
       }
+
+      // Cleanup any error divs Mermaid might have appended to body
+      const strayErrors = document.querySelectorAll('div[id^="dmermaid"], div[id^="lumiread_diag_"]');
+      strayErrors.forEach(el => {
+        if (el.parentElement === document.body) {
+          el.remove();
+        }
+      });
     };
 
-    const timer = setTimeout(renderMermaid, 50);
+    const timer = setTimeout(renderAllMermaidDiagrams, 60);
     return () => {
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [processedHtml, settings.enableMermaid]);
+  }, [processedHtml, settings.enableMermaid, settings.theme]);
 
   // Bind copy-code buttons
   useEffect(() => {
@@ -136,10 +192,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       try {
         await navigator.clipboard.writeText(code);
         const originalHtml = target.innerHTML;
-        target.innerHTML = `<svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">已复制!</span>`;
+        target.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
         setTimeout(() => {
           target.innerHTML = originalHtml;
-        }, 2000);
+        }, 1800);
       } catch {
         // Fallback
       }
@@ -238,7 +294,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       id="reader-scroll-container"
       ref={containerRef}
       onScroll={handleScroll}
-      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200"
+      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150"
     >
       <article
         ref={contentRef}

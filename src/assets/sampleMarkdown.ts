@@ -132,6 +132,35 @@ flowchart TD
     Unified --> View["现代化响应式排版阅读界面"]
 \`\`\`
 
+### 4.2 离线存储与同步时序图
+
+\`\`\`mermaid
+sequenceDiagram
+    autonumber
+    actor User as 用户
+    participant UI as 阅读器界面
+    participant Parser as 解析服务
+    participant DB as IndexedDB 本地库
+
+    User->>UI: 拖拽导入电子书/文档
+    UI->>Parser: 异步解析章节与大纲
+    Parser-->>UI: 返回 HTML 与 TOC 树
+    UI->>DB: 缓存书籍数据与阅读进度
+    DB-->>UI: 持久化成功
+    UI-->>User: 即时呈现排版内容
+\`\`\`
+
+### 4.3 阅读功能技术构成饼图
+
+\`\`\`mermaid
+pie title LumiRead 核心模块架构占比
+    "Markdown 解析引擎" : 35
+    "EPUB OCF/Spine 解包" : 30
+    "IndexedDB 本地书库" : 15
+    "Web Speech 朗读" : 10
+    "KaTeX 与 Mermaid 渲染" : 10
+\`\`\`
+
 ---
 
 ## 5. 提示信息块 (Admonition Callouts)
