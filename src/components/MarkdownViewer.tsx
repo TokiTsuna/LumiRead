@@ -33,7 +33,7 @@ function injectHighlightsSafely(
     }
   );
 
-  // 2. Also protect any pre/svg/table blocks if any
+  // 2. Also protect any raw pre/svg/table blocks
   protectedHtml = protectedHtml.replace(
     /<(pre|svg)[\s\S]*?<\/\1>/gi,
     match => {
@@ -94,101 +94,66 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Configure Mermaid theme
+  // Configure and run Mermaid on DOM elements
   useEffect(() => {
-    try {
-      const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
-      mermaid.initialize({
-        startOnLoad: false,
-        theme: isDark ? 'dark' : 'neutral',
-        themeVariables: {
-          fontFamily: 'Inter, system-ui, sans-serif',
-          fontSize: '12px',
-          darkMode: isDark,
-          primaryColor: isDark ? '#27272a' : '#f4f4f5',
-          primaryTextColor: isDark ? '#fafafa' : '#09090b',
-          primaryBorderColor: isDark ? '#52525b' : '#d4d4d8',
-          lineColor: isDark ? '#a1a1aa' : '#52525b',
-          textColor: isDark ? '#fafafa' : '#09090b',
-        },
-        securityLevel: 'loose',
-        suppressErrorRendering: true,
-        logLevel: 'error',
-        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-        sequence: { useMaxWidth: true },
-        gantt: { useMaxWidth: true },
-      });
-    } catch {
-      // ignore
-    }
-  }, [settings.theme]);
-
-  // Render Mermaid diagrams asynchronously
-  useEffect(() => {
-    // Default enableMermaid to true unless explicitly disabled
-    const isMermaidEnabled = settings.enableMermaid !== false;
-    if (!contentRef.current || !isMermaidEnabled) return;
+    if (!contentRef.current) return;
 
     let isMounted = true;
 
-    const renderAllMermaidDiagrams = async () => {
-      const blocks = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid-block');
-      if (!blocks || blocks.length === 0) return;
+    const renderMermaid = async () => {
+      if (!contentRef.current || !isMounted) return;
 
-      for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i];
-        if (block.getAttribute('data-rendered') === 'true') continue;
+      const isDark = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
 
-        const rawEncoded = block.getAttribute('data-mermaid-raw');
-        if (!rawEncoded) continue;
+      try {
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark ? 'dark' : 'neutral',
+          themeVariables: {
+            fontFamily: 'Inter, system-ui, sans-serif',
+            fontSize: '12px',
+            darkMode: isDark,
+            primaryColor: isDark ? '#27272a' : '#f4f4f5',
+            primaryTextColor: isDark ? '#fafafa' : '#09090b',
+            primaryBorderColor: isDark ? '#52525b' : '#d4d4d8',
+            lineColor: isDark ? '#a1a1aa' : '#52525b',
+            textColor: isDark ? '#fafafa' : '#09090b',
+          },
+          securityLevel: 'loose',
+          suppressErrorRendering: true,
+          logLevel: 'error',
+          flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+          sequence: { useMaxWidth: true },
+        });
 
-        try {
-          const rawCode = decodeURIComponent(rawEncoded).trim();
-          if (!rawCode) continue;
+        const nodes = contentRef.current.querySelectorAll<HTMLElement>('.mermaid');
+        if (nodes.length === 0) return;
 
-          // Unique ID starting with letter
-          const id = `mermaid_diag_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
-          const { svg } = await mermaid.render(id, rawCode);
+        await mermaid.run({
+          nodes: Array.from(nodes),
+          suppressErrors: true,
+        });
 
-          if (isMounted) {
-            block.innerHTML = svg;
-            block.setAttribute('data-rendered', 'true');
-            const svgEl = block.querySelector('svg');
-            if (svgEl) {
-              svgEl.style.maxWidth = '100%';
-              svgEl.style.height = 'auto';
-              svgEl.style.display = 'block';
-              svgEl.style.margin = '0 auto';
-            }
-          }
-        } catch (err) {
-          console.warn('Mermaid render error:', err);
-          if (isMounted) {
-            block.innerHTML = `
-              <div class="p-3 border border-current/20 bg-current/5 text-xs font-mono text-center opacity-75">
-                <span class="text-swiss-red font-bold block mb-1">图表语法解析异常</span>
-                <span class="text-[10px] opacity-60">请检查 Mermaid 语法</span>
-              </div>
-            `;
-            block.setAttribute('data-rendered', 'error');
-          }
+        // Ensure rendered SVGs scale properly
+        if (contentRef.current) {
+          contentRef.current.querySelectorAll('.mermaid svg').forEach(svg => {
+            (svg as HTMLElement).style.maxWidth = '100%';
+            (svg as HTMLElement).style.height = 'auto';
+            (svg as HTMLElement).style.display = 'block';
+            (svg as HTMLElement).style.margin = '0 auto';
+          });
         }
+      } catch (err) {
+        console.warn('Mermaid rendering caught error:', err);
       }
-
-      // Cleanup orphan Mermaid error containers from body
-      document.querySelectorAll('div[id^="dmermaid_"], div[id^="mermaid_diag_"]').forEach(el => {
-        if (el.parentElement === document.body) {
-          el.remove();
-        }
-      });
     };
 
-    const timer = setTimeout(renderAllMermaidDiagrams, 50);
+    const timer = setTimeout(renderMermaid, 50);
     return () => {
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [processedHtml, settings.enableMermaid, settings.theme]);
+  }, [processedHtml, settings.theme]);
 
   // Bind copy-code buttons
   useEffect(() => {
