@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
-
-import { createRoot, Root } from 'react-dom/client';
-import { MermaidDiagram } from './MermaidDiagram';
+import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
+import { MermaidModal } from './MermaidModal';
 
 interface MarkdownViewerProps {
   htmlContent: string;
@@ -31,10 +30,10 @@ function injectHighlightsSafely(
     return html;
   }
 
-  // 1. Protect all critical blocks: mermaid-card, code-block-wrapper, katex-display-wrapper, pre/code/svg
+  // 1. Protect all critical blocks: lumi-mermaid-container, code-block-wrapper, katex-display-wrapper, pre/code/svg
   const protectedBlocks: string[] = [];
   let protectedHtml = html.replace(
-    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="mermaid-card[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
+    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
     match => {
       const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
       protectedBlocks.push(match);
@@ -47,10 +46,11 @@ function injectHighlightsSafely(
     highlights.forEach(h => {
       if (!h.text || h.text.trim().length < 2) return;
       const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
       const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
       protectedHtml = protectedHtml.replace(
         regex,
-        `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
+        () => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">$&</mark>`
       );
     });
   }
@@ -61,7 +61,7 @@ function injectHighlightsSafely(
     const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
     protectedHtml = protectedHtml.replace(
       searchRegex,
-      `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">$&</mark>`
+      () => `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">$&</mark>`
     );
   }
 
@@ -88,98 +88,200 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
 
+  // State for Fullscreen Zoom Modal
+  const [modalDiagram, setModalDiagram] = useState<{
+    isOpen: boolean;
+    svgHtml: string;
+    code: string;
+  } | null>(null);
+
   // Process highlights safely
   const processedHtml = useMemo(() => {
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
   }, [htmlContent, highlights, activeSearchQuery]);
 
-  // Track React roots for Mermaid diagrams
-  const mermaidRootsRef = useRef<Map<HTMLElement, Root>>(new Map());
-
-  // Render Mermaid diagrams using React Portals/Roots
-  useEffect(() => {
+  /**
+   * Native DOM Hydration Pipeline for Mermaid Diagrams
+   * Completely avoids React createRoot within dangerouslySetInnerHTML
+   */
+  const hydrateMermaidContainers = useCallback(async () => {
     if (!contentRef.current) return;
 
-    // Find all container nodes
-    const rootNodes = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-root'));
-    const currentNodes = new Set(rootNodes);
-    
-    // Cleanup removed nodes safely
-    for (const [node, root] of mermaidRootsRef.current.entries()) {
-      if (!currentNodes.has(node)) {
-        setTimeout(() => {
-          try {
-            root.unmount();
-          } catch (e) {
-            // Container may already be removed by React
+    const containers = contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-container');
+    if (containers.length === 0) return;
+
+    for (const container of Array.from(containers)) {
+      const rawEncoded = container.getAttribute('data-mermaid-code');
+      if (!rawEncoded) continue;
+
+      const bodyEl = container.querySelector<HTMLElement>('.lumi-mermaid-body');
+      if (!bodyEl) continue;
+
+      let rawCode = '';
+      try {
+        rawCode = decodeURIComponent(rawEncoded);
+      } catch {
+        rawCode = rawEncoded;
+      }
+
+      // Check current render state
+      const currentThemeState = container.getAttribute('data-mermaid-rendered');
+      const hasSvg = !!bodyEl.querySelector('svg');
+
+      // 1. Instant Cache Check (0ms synchronous-like restore)
+      const cachedSvg = getCachedMermaidSvg(rawCode, settings.theme);
+      if (cachedSvg) {
+        if (currentThemeState !== settings.theme || !hasSvg) {
+          bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${cachedSvg}</div>`;
+          container.setAttribute('data-mermaid-rendered', settings.theme);
+        }
+        continue;
+      }
+
+      // 2. Asynchronous Render through Sequential Mutex Queue
+      if (currentThemeState !== 'loading' && (currentThemeState !== settings.theme || !hasSvg)) {
+        container.setAttribute('data-mermaid-rendered', 'loading');
+        bodyEl.innerHTML = `
+          <div class="lumi-mermaid-loading flex items-center gap-2 opacity-60 font-mono text-xs py-4">
+            <span class="inline-block w-2 h-2 bg-swiss-red rounded-full animate-ping"></span>
+            <span>RENDERING DIAGRAM...</span>
+          </div>
+        `;
+
+        renderMermaidSvgSafe(rawCode, settings.theme).then(result => {
+          if (!container.isConnected) return; // Node detached
+
+          if (result.success && result.svg) {
+            bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
+            container.setAttribute('data-mermaid-rendered', settings.theme);
+          } else {
+            // 3. Graceful Error Fallback
+            const errorMsg = result.error || '图表语法解析异常';
+            bodyEl.innerHTML = `
+              <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
+                <div class="flex items-center gap-1.5 text-red-500 font-bold text-xs">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
+                  <span>图表渲染异常</span>
+                </div>
+                <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${errorMsg}</p>
+                <details class="w-full text-left text-xs opacity-75 mt-2">
+                  <summary class="cursor-pointer font-mono text-[10px] text-neutral-400 hover:text-neutral-200 uppercase select-none">// 查看图表源码</summary>
+                  <pre class="mt-2 p-3 bg-black/40 border border-current/10 font-mono text-[10px] overflow-x-auto leading-relaxed text-neutral-300">${result.code}</pre>
+                </details>
+              </div>
+            `;
+            container.setAttribute('data-mermaid-rendered', 'error');
           }
-        }, 0);
-        mermaidRootsRef.current.delete(node);
+        });
       }
     }
+  }, [settings.theme]);
 
-    // Mount new nodes
-    rootNodes.forEach((node) => {
-      const rawEncoded = node.getAttribute('data-mermaid-code');
-      if (!rawEncoded) return;
-      
-      try {
-        const rawCode = decodeURIComponent(rawEncoded);
-        let root = mermaidRootsRef.current.get(node);
-        if (!root) {
-          root = createRoot(node);
-          mermaidRootsRef.current.set(node, root);
-        }
-        root.render(<MermaidDiagram code={rawCode} theme={settings.theme} />);
-      } catch (err) {
-        console.warn('Failed to mount Mermaid root:', err);
-      }
-    });
-  }, [processedHtml, settings.theme]);
-
-  // Global unmount cleanup
+  // Initial and reactive hydration + MutationObserver guardian against React DOM reconciliation wipes
   useEffect(() => {
-    return () => {
-      for (const root of mermaidRootsRef.current.values()) {
-        setTimeout(() => {
-          try {
-            root.unmount();
-          } catch (e) {
-            // Safe cleanup
-          }
-        }, 0);
-      }
-      mermaidRootsRef.current.clear();
-    };
-  }, []);
+    hydrateMermaidContainers();
 
-  // Bind copy-code buttons
+    if (!contentRef.current) return;
+
+    const observer = new MutationObserver(() => {
+      hydrateMermaidContainers();
+    });
+
+    observer.observe(contentRef.current, {
+      childList: true,
+      subtree: true,
+    });
+
+    return () => observer.disconnect();
+  }, [processedHtml, settings.theme, hydrateMermaidContainers]);
+
+  // Handle Toolbar Click Events (Copy Code & Zoom Modal)
   useEffect(() => {
     if (!contentRef.current) return;
 
-    const handleCopyClick = async (e: MouseEvent) => {
-      const target = (e.target as HTMLElement).closest('.copy-code-btn') as HTMLButtonElement | null;
-      if (!target) return;
+    const handleClick = async (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
 
-      const code = decodeURIComponent(target.getAttribute('data-code') || '');
-      if (!code) return;
+      // 1. Copy Code button in standard code blocks
+      const copyCodeBtn = target.closest('.copy-code-btn') as HTMLButtonElement | null;
+      if (copyCodeBtn) {
+        const code = decodeURIComponent(copyCodeBtn.getAttribute('data-code') || '');
+        if (code) {
+          try {
+            await navigator.clipboard.writeText(code);
+            const originalHtml = copyCodeBtn.innerHTML;
+            copyCodeBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
+            setTimeout(() => {
+              copyCodeBtn.innerHTML = originalHtml;
+            }, 1800);
+          } catch {
+            // Ignore clipboard errors
+          }
+        }
+        return;
+      }
 
-      try {
-        await navigator.clipboard.writeText(code);
-        const originalHtml = target.innerHTML;
-        target.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-        setTimeout(() => {
-          target.innerHTML = originalHtml;
-        }, 1800);
-      } catch {
-        // Fallback
+      // 2. Copy Code button in Mermaid header
+      const mermaidCopyBtn = target.closest('.lumi-mermaid-copy-btn') as HTMLButtonElement | null;
+      if (mermaidCopyBtn) {
+        const code = decodeURIComponent(mermaidCopyBtn.getAttribute('data-code') || '');
+        if (code) {
+          try {
+            await navigator.clipboard.writeText(code);
+            const originalHtml = mermaidCopyBtn.innerHTML;
+            mermaidCopyBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
+            setTimeout(() => {
+              mermaidCopyBtn.innerHTML = originalHtml;
+            }, 1800);
+          } catch {
+            // Ignore
+          }
+        }
+        return;
+      }
+
+      // 3. Zoom / Fullscreen button in Mermaid header
+      const mermaidZoomBtn = target.closest('.lumi-mermaid-zoom-btn') as HTMLButtonElement | null;
+      if (mermaidZoomBtn) {
+        const container = mermaidZoomBtn.closest('.lumi-mermaid-container');
+        if (container) {
+          const bodyEl = container.querySelector('.lumi-mermaid-body');
+          const rawEncoded = container.getAttribute('data-mermaid-code') || '';
+          let code = '';
+          try {
+            code = decodeURIComponent(rawEncoded);
+          } catch {
+            code = rawEncoded;
+          }
+
+          const svgEl = bodyEl?.querySelector('svg');
+          if (svgEl) {
+            setModalDiagram({
+              isOpen: true,
+              svgHtml: svgEl.outerHTML,
+              code,
+            });
+          } else {
+            // Fallback: render directly if not yet completed
+            renderMermaidSvgSafe(code, settings.theme).then(res => {
+              if (res.success && res.svg) {
+                setModalDiagram({
+                  isOpen: true,
+                  svgHtml: res.svg,
+                  code,
+                });
+              }
+            });
+          }
+        }
+        return;
       }
     };
 
     const contentEl = contentRef.current;
-    contentEl.addEventListener('click', handleCopyClick);
-    return () => contentEl.removeEventListener('click', handleCopyClick);
-  }, [processedHtml]);
+    contentEl.addEventListener('click', handleClick);
+    return () => contentEl.removeEventListener('click', handleClick);
+  }, [settings.theme]);
 
   // ScrollSpy & Progress Tracker
   const handleScroll = useCallback(() => {
@@ -283,6 +385,16 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         }}
         dangerouslySetInnerHTML={{ __html: processedHtml }}
       />
+
+      {/* Fullscreen Interactive Mermaid Modal */}
+      {modalDiagram && (
+        <MermaidModal
+          isOpen={modalDiagram.isOpen}
+          onClose={() => setModalDiagram(null)}
+          svgHtml={modalDiagram.svgHtml}
+          code={modalDiagram.code}
+        />
+      )}
     </div>
   );
 };

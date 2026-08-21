@@ -219,7 +219,32 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
-          return `<!--LUMI_MERMAID_START--><div class="lumi-mermaid-root my-6 w-full" data-mermaid-code="${encoded}"></div><!--LUMI_MERMAID_END-->`;
+          return `
+            <!--LUMI_MERMAID_START--><div class="lumi-mermaid-container my-6 border border-current/15 bg-current/2 rounded-md overflow-hidden font-sans select-none" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
+              <div class="lumi-mermaid-header flex items-center justify-between px-3 py-1.5 bg-current/5 border-b border-current/10 text-xs font-mono select-none">
+                <div class="flex items-center gap-1.5 font-bold tracking-wider opacity-80 text-[11px]">
+                  <span class="w-2 h-2 bg-swiss-red inline-block"></span>
+                  <span class="text-current">MERMAID DIAGRAM</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" class="lumi-mermaid-copy-btn flex items-center gap-1 px-2 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors text-[10px] cursor-pointer uppercase font-bold text-current" data-code="${encoded}" title="复制 Mermaid 源码">
+                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                    <span>COPY</span>
+                  </button>
+                  <button type="button" class="lumi-mermaid-zoom-btn flex items-center gap-1 px-2 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors text-[10px] cursor-pointer uppercase font-bold text-current" data-code="${encoded}" title="全屏放大与漫游 (Zoom/Pan)">
+                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
+                    <span>ZOOM</span>
+                  </button>
+                </div>
+              </div>
+              <div class="lumi-mermaid-body p-4 sm:p-6 flex justify-center overflow-x-auto min-h-[100px] items-center">
+                <div class="lumi-mermaid-loading flex items-center gap-2 opacity-50 font-mono text-xs">
+                  <span class="inline-block w-2 h-2 bg-current rounded-full animate-ping"></span>
+                  <span>RENDERING DIAGRAM...</span>
+                </div>
+              </div>
+            </div><!--LUMI_MERMAID_END-->
+          `;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
@@ -277,7 +302,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // Sanitize HTML safely preserving all custom data attributes and comments
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation', 'mark'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-line', 'data-highlight-id', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan', 'title'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan', 'title'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
     ALLOW_DATA_ATTR: true,
