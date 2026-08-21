@@ -194,11 +194,15 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           </h${depth}>
         `;
       },
-      code({ text, lang }) {
+      code(token) {
+        // Marked v15 token
+        const text = 'text' in token ? token.text : '';
+        const lang = 'lang' in token ? token.lang : '';
+
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
-          return `<!--LUMI_MERMAID_START--><div class="mermaid-card my-6 p-4 border border-current/15 bg-current/2 overflow-x-auto flex flex-col items-center justify-center" data-mermaid-code="${encoded}"><div class="mermaid-svg-target w-full flex justify-center py-2"><span class="mermaid-loading font-mono text-[10px] opacity-40 animate-pulse">正在生成图表...</span></div></div><!--LUMI_MERMAID_END-->`;
+          return `<!--LUMI_MERMAID_START--><div class="lumi-mermaid-root my-6 w-full" data-mermaid-code="${encoded}"></div><!--LUMI_MERMAID_END-->`;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
@@ -225,12 +229,17 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           </div><!--LUMI_CODE_END-->
         `;
       },
-      table({ header, rows }) {
+      table(token) {
+        // @ts-ignore - marked types don't fully expose v15 AST yet
+        const headerRows = token.header.map((cell: any) => `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`).join('');
+        // @ts-ignore
+        const bodyRows = token.rows.map((row: any) => `<tr>${row.map((cell: any) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`).join('');
+
         return `
-          <div class="table-wrapper my-6 overflow-x-auto border border-current/15">
-            <table class="min-w-full divide-y divide-current/15 text-xs">
-              <thead class="bg-current/5 font-bold uppercase tracking-wider">${header}</thead>
-              <tbody class="divide-y divide-current/15">${rows}</tbody>
+          <div class="table-wrapper my-6 overflow-x-auto border border-current/15 rounded-md">
+            <table class="min-w-full text-xs">
+              <thead class="bg-current/5 font-bold uppercase tracking-wider"><tr>${headerRows}</tr></thead>
+              <tbody>${bodyRows}</tbody>
             </table>
           </div>
         `;
