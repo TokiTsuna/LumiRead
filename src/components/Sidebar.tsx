@@ -111,53 +111,122 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return highlights.filter(h => h.color === highlightColorFilter);
   }, [highlights, highlightColorFilter]);
 
-  // Recursive TOC renderer
-  const renderTocList = (items: TocItem[], level = 1) => {
+  // Check if an item or any of its descendants is currently active
+  const isItemOrChildActive = (item: TocItem): boolean => {
+    if (activeTocId === item.id || (item.targetId && activeTocId === item.targetId) || (item.href && activeTocId === item.href)) {
+      return true;
+    }
+    if (item.children) {
+      return item.children.some(child => isItemOrChildActive(child));
+    }
+    return false;
+  };
+
+  // Recursive TOC renderer with Swiss Guide-Line Hierarchical Tree (Option A)
+  const renderTocList = (items: TocItem[], level = 1, parentPrefix = '') => {
     if (!items || items.length === 0) return null;
 
     return (
-      <ul className={`space-y-0.5 ${level > 1 ? 'ml-2 pl-2 border-l border-current/15' : ''}`}>
+      <ul
+        className={`space-y-1 ${
+          level > 1
+            ? 'ml-3 pl-2.5 border-l-2 transition-colors duration-150'
+            : ''
+        }`}
+        style={level > 1 ? { borderColor: 'currentColor', opacity: 0.95 } : undefined}
+      >
         {items.map((item, idx) => {
           const isCollapsed = !!collapsedItems[item.id];
           const hasChildren = item.children && item.children.length > 0;
-          const isActive = activeTocId === item.id || (item.targetId && activeTocId === item.targetId) || (item.href && activeTocId === item.href);
+          const isDirectActive =
+            activeTocId === item.id ||
+            (item.targetId && activeTocId === item.targetId) ||
+            (item.href && activeTocId === item.href);
+          const hasActiveDescendant = !isDirectActive && isItemOrChildActive(item);
+
+          // Numbering scheme: Level 1: "01", Level 2: "1.1", Level 3: "1.1.1"
+          const currentPrefix =
+            level === 1
+              ? String(idx + 1).padStart(2, '0')
+              : parentPrefix
+              ? `${parentPrefix}.${idx + 1}`
+              : String(idx + 1);
 
           return (
-            <li key={item.id}>
+            <li key={item.id} className="relative">
               <div
                 onClick={() => onSelectTocItem(item)}
-                className={`group flex items-center justify-between py-1.5 px-2 text-xs cursor-pointer transition-colors ${
-                  isActive
-                    ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-current'
-                    : 'text-current/80 hover:bg-current/5 hover:text-current'
+                className={`group flex items-center justify-between py-1.5 px-2 rounded-xs cursor-pointer transition-all duration-150 ${
+                  level === 1
+                    ? isDirectActive
+                      ? 'border-l-3 border-swiss-red bg-current/10 font-bold text-current shadow-xs text-xs'
+                      : hasActiveDescendant
+                      ? 'border-l-2 border-swiss-red/50 bg-current/4 font-semibold text-current text-xs'
+                      : 'text-current font-semibold hover:bg-current/5 text-xs'
+                    : level === 2
+                    ? isDirectActive
+                      ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red dark:text-rose-400 text-[11.5px]'
+                      : 'text-current/85 hover:bg-current/5 hover:text-current font-medium text-[11.5px]'
+                    : isDirectActive
+                    ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red text-[11px]'
+                    : 'text-current/70 hover:bg-current/5 hover:text-current font-normal text-[11px]'
                 }`}
-                style={{ paddingLeft: `${Math.min(level * 4, 16)}px` }}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {/* Expand/collapse button or Tree marker */}
                   {hasChildren ? (
                     <button
                       type="button"
                       onClick={e => toggleCollapse(item.id, e)}
-                      className="p-0.5 hover:bg-current/15 transition-colors"
+                      className="p-0.5 hover:bg-current/20 rounded transition-colors shrink-0"
+                      title={isCollapsed ? '展开子节' : '折叠子节'}
                     >
                       {isCollapsed ? (
-                        <ChevronRight className="w-3 h-3 text-current/60" />
+                        <ChevronRight className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100" />
                       ) : (
-                        <ChevronDown className="w-3 h-3 text-current/60" />
+                        <ChevronDown className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100" />
                       )}
                     </button>
-                  ) : (
-                    <span className="font-mono text-[9px] text-current/30 w-3 inline-block">
-                      {String(idx + 1).padStart(2, '0')}
+                  ) : level > 1 ? (
+                    <span className="font-mono text-[9px] opacity-35 shrink-0 select-none">
+                      └
                     </span>
-                  )}
-                  <span className="truncate tracking-tight" title={item.title}>
+                  ) : null}
+
+                  {/* Prefix badge */}
+                  <span
+                    className={`font-mono shrink-0 select-none ${
+                      level === 1
+                        ? isDirectActive
+                          ? 'text-swiss-red font-bold text-[10px]'
+                          : 'opacity-40 group-hover:opacity-80 text-[10px]'
+                        : 'text-[9.5px] opacity-40 group-hover:opacity-75'
+                    }`}
+                  >
+                    {currentPrefix}
+                  </span>
+
+                  {/* Title */}
+                  <span
+                    className={`truncate tracking-tight ${
+                      level === 1 ? 'leading-tight' : 'leading-snug'
+                    }`}
+                    title={item.title}
+                  >
                     {item.title}
                   </span>
+
+                  {/* Reading Status Pill for active child */}
+                  {isDirectActive && level > 1 && (
+                    <span className="ml-auto font-mono text-[8px] bg-swiss-red text-white px-1 py-0.2 rounded-xs font-bold shrink-0">
+                      READING
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {hasChildren && !isCollapsed && renderTocList(item.children!, level + 1)}
+              {/* Recursive child list */}
+              {hasChildren && !isCollapsed && renderTocList(item.children!, level + 1, currentPrefix)}
             </li>
           );
         })}
@@ -409,7 +478,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }}
                         className="opacity-0 group-hover:opacity-100 hover:text-swiss-red p-0.5"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                     <blockquote className="border-l-2 border-current/40 pl-2 text-[11px] opacity-90 line-clamp-3 mb-1.5 font-serif">
