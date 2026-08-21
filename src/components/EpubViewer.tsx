@@ -26,9 +26,11 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
   onTextSelected,
   highlights,
   activeSearchQuery,
+  initialLocation,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const isInitialScrollApplied = useRef(false);
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
 
@@ -46,10 +48,11 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       chapterHighlights.forEach(h => {
         if (!h.text || h.text.length < 2) return;
         const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
         const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
         result = result.replace(
           regex,
-          `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
+          () => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">$&</mark>`
         );
       });
     }
@@ -60,7 +63,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
       result = result.replace(
         searchRegex,
-        `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
+        () => `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
       );
     }
 
@@ -87,9 +90,25 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     onScrollProgress(Math.min(100, Math.max(0, totalProgress)));
   }, [currentChapterIndex, chapters.length, onScrollProgress]);
 
-  // Scroll to top when chapter changes
+  // Restore initial scroll position if specified
   useEffect(() => {
-    if (containerRef.current) {
+    if (initialLocation && !isInitialScrollApplied.current && containerRef.current) {
+      const percent = parseFloat(initialLocation);
+      if (!isNaN(percent)) {
+        setTimeout(() => {
+          if (containerRef.current) {
+            const { scrollHeight, clientHeight } = containerRef.current;
+            containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+            isInitialScrollApplied.current = true;
+          }
+        }, 120);
+      }
+    }
+  }, [initialLocation, currentChapterIndex]);
+
+  // Scroll to top when chapter changes (except initial restore)
+  useEffect(() => {
+    if (containerRef.current && isInitialScrollApplied.current) {
       containerRef.current.scrollTop = 0;
     }
   }, [currentChapterIndex]);
@@ -123,9 +142,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
 
       if (hash) {
         setTimeout(() => {
-          const targetEl = contentRef.current?.querySelector(`#${hash}, [name="${hash}"]`);
-          if (targetEl && containerRef.current) {
-            targetEl.scrollIntoView({ behavior: 'smooth' });
+          try {
+            const targetEl =
+              document.getElementById(hash) ||
+              contentRef.current?.querySelector(`[name="${CSS.escape(hash)}"]`);
+            if (targetEl && containerRef.current) {
+              targetEl.scrollIntoView({ behavior: 'smooth' });
+            }
+          } catch {
+            // Fallback for non-standard IDs
           }
         }, 150);
       }

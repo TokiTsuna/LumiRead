@@ -1,0 +1,25 @@
+export interface ElectronFilePayload {
+  name: string;
+  path: string;
+  content?: string;
+  dataBase64?: string;
+  isBinary: boolean;
+}
+
+export interface IElectronAPI {
+  isElectron: boolean;
+  platform: string;
+  minimizeWindow: () => void;
+  maximizeWindow: () => void;
+  closeWindow: () => void;
+  isWindowMaximized: () => Promise<boolean>;
+  onWindowStateChange: (callback: (isMaximized: boolean) => void) => () => void;
+  onOpenFile: (callback: (payload: ElectronFilePayload) => void) => () => void;
+  openNativeFileDialog: () => Promise<ElectronFilePayload | null>;
+}
+
+declare global {
+  interface Window {
+    electronAPI?: IElectronAPI;
+  }
+}

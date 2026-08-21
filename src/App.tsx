@@ -184,7 +184,50 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Open file from local system
+  // Open file from Electron IPC (File association, CLI, or Native Dialog)
+  const handleElectronFilePayload = useCallback(async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
+    const ext = payload.name.split('.').pop()?.toLowerCase() || '';
+    const isEpub = ext === 'epub' || payload.isBinary;
+    const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const metadata: BookMetadata = {
+      id: bookId,
+      title: payload.name.replace(/\.[^/.]+$/, ''),
+      format: isEpub ? 'epub' : 'markdown',
+      fileSize: payload.content ? payload.content.length : (payload.dataBase64 ? Math.round(payload.dataBase64.length * 0.75) : 0),
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+    };
+
+    if (isEpub && payload.dataBase64) {
+      const binaryString = atob(payload.dataBase64);
+      const bytes = new Uint8Array(binaryString.length);
+      for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'application/epub+zip' });
+      await loadEpubBlob(blob, metadata);
+      await StorageService.saveBook({ ...metadata, epubBlob: blob });
+    } else if (payload.content !== undefined) {
+      loadMarkdownContent(payload.content, metadata);
+      await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+    }
+
+    const updatedBooks = await StorageService.getAllBooks();
+    setBooks(updatedBooks);
+  }, [loadEpubBlob, loadMarkdownContent]);
+
+  // Listen to Electron file open events
+  useEffect(() => {
+    if (window.electronAPI?.onOpenFile) {
+      const unsubscribe = window.electronAPI.onOpenFile(payload => {
+        handleElectronFilePayload(payload);
+      });
+      return () => unsubscribe();
+    }
+  }, [handleElectronFilePayload]);
+
+  // Open file from local system (Web file picker)
   const handleFileLoaded = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
     const isEpub = ext === 'epub';
@@ -217,6 +260,22 @@ export const App: React.FC = () => {
 
     const updatedBooks = await StorageService.getAllBooks();
     setBooks(updatedBooks);
+  };
+
+  // Open file picker handler (prioritizes native dialog in Electron)
+  const handleOpenFilePicker = async () => {
+    if (window.electronAPI?.openNativeFileDialog) {
+      try {
+        const payload = await window.electronAPI.openNativeFileDialog();
+        if (payload) {
+          await handleElectronFilePayload(payload);
+          return;
+        }
+      } catch (err) {
+        console.error('Failed to open native file dialog:', err);
+      }
+    }
+    hiddenFileInputRef.current?.click();
   };
 
   // Open Sample Markdown Demo
@@ -325,7 +384,7 @@ export const App: React.FC = () => {
     (progress: number) => {
       setReadingProgress(progress);
       if (currentBook) {
-        StorageService.updateProgress(currentBook.id, progress, undefined, currentChapterIndex);
+        StorageService.updateProgress(currentBook.id, progress, String(progress), currentChapterIndex);
       }
     },
     [currentBook, currentChapterIndex]
@@ -543,7 +602,7 @@ export const App: React.FC = () => {
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         onOpenSettingsModal={() => setIsSettingsOpen(true)}
-        onOpenFilePicker={() => hiddenFileInputRef.current?.click()}
+        onOpenFilePicker={handleOpenFilePicker}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
         onAddBookmark={handleAddBookmark}

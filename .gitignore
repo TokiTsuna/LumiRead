@@ -10,7 +10,12 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-electron
+release
 *.local
+
+# Temporary test scripts
+test*.mjs
 
 # Editor directories and files
 .vscode/*

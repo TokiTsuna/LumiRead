@@ -26,6 +26,7 @@ class TtsService {
   };
 
   private keepAliveTimer: any = null;
+  private rateDebounceTimer: any = null;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -48,6 +49,10 @@ class TtsService {
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
+    }
+    if (this.rateDebounceTimer) {
+      clearTimeout(this.rateDebounceTimer);
+      this.rateDebounceTimer = null;
     }
   }
 
@@ -74,8 +79,10 @@ class TtsService {
   public setRate(rate: number) {
     this.rate = rate;
     if (this.state.isPlaying && !this.state.isPaused) {
-      // Re-trigger current sentence with new rate
-      this.speakSentence(this.currentSentenceIndex);
+      if (this.rateDebounceTimer) clearTimeout(this.rateDebounceTimer);
+      this.rateDebounceTimer = setTimeout(() => {
+        this.speakSentence(this.currentSentenceIndex);
+      }, 150);
     }
   }
 

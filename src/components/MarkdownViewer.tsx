@@ -68,7 +68,7 @@ function injectHighlightsSafely(
   // 4. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
     const token = `<!--__LUMI_PROT_${idx}__-->`;
-    protectedHtml = protectedHtml.replace(token, block);
+    protectedHtml = protectedHtml.replace(token, () => block);
   });
 
   return protectedHtml;

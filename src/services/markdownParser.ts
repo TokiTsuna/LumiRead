@@ -50,8 +50,19 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
   const mathMap = new Map<string, string>();
   let placeholderCount = 0;
 
+  // 0. Protect fenced code blocks (``` or ~~~) and inline code (`...`) from math regex
+  const protectedCodeBlocks: string[] = [];
+  let processed = markdown.replace(
+    /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g,
+    match => {
+      const token = `%%LUMI_CODE_PROT_${protectedCodeBlocks.length}%%`;
+      protectedCodeBlocks.push(match);
+      return token;
+    }
+  );
+
   // 1. Display math: $$...$$
-  let processed = markdown.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
+  processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
     const placeholder = `%%KATEX_BLOCK_${placeholderCount++}%%`;
     try {
       const rendered = katex.renderToString(equation.trim(), {
@@ -91,6 +102,12 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
       );
     }
     return placeholder;
+  });
+
+  // 3. Restore protected code blocks
+  protectedCodeBlocks.forEach((codeBlock, idx) => {
+    const token = `%%LUMI_CODE_PROT_${idx}%%`;
+    processed = processed.replace(token, () => codeBlock);
   });
 
   return { processed, mathMap };
@@ -251,7 +268,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
 
   // Restore Math placeholders
   for (const [placeholder, katexHtml] of mathMap.entries()) {
-    rawHtml = rawHtml.replace(placeholder, katexHtml);
+    rawHtml = rawHtml.replace(placeholder, () => katexHtml);
   }
 
   // Process Alert Callouts

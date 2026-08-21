@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sidebar as SidebarIcon,
   Sun,
@@ -10,6 +10,9 @@ import {
   HelpCircle,
   BookmarkPlus,
   SlidersHorizontal,
+  Minus,
+  Square,
+  X,
 } from 'lucide-react';
 import { BookMetadata, ReaderSettings, THEME_CONFIGS } from '../types/reader';
 
@@ -44,6 +47,17 @@ export const Header: React.FC<HeaderProps> = ({
   isTtsActive,
   onOpenHelp,
 }) => {
+  const [isMaximized, setIsMaximized] = useState(false);
+  const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
+
+  useEffect(() => {
+    if (isElectron && window.electronAPI?.onWindowStateChange) {
+      const unsub = window.electronAPI.onWindowStateChange(max => setIsMaximized(max));
+      window.electronAPI.isWindowMaximized().then(setIsMaximized).catch(() => {});
+      return () => unsub();
+    }
+  }, [isElectron]);
+
   const cycleTheme = () => {
     const idx = THEME_CONFIGS.findIndex(t => t.id === settings.theme);
     const nextIdx = (idx + 1) % THEME_CONFIGS.length;
@@ -53,9 +67,12 @@ export const Header: React.FC<HeaderProps> = ({
   const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
 
   return (
-    <header className="h-12 border-b border-current/15 px-4 flex items-center justify-between transition-colors duration-150 select-none z-30 relative shrink-0 bg-inherit font-sans">
+    <header
+      className="h-12 border-b border-current/15 px-4 flex items-center justify-between transition-colors duration-150 select-none z-30 relative shrink-0 bg-inherit font-sans"
+      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+    >
       {/* Left section: Logo & File Action */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <button
           onClick={onToggleSidebar}
           title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
@@ -104,7 +121,7 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Right controls */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         {currentBook && (
           <>
             <button
@@ -175,6 +192,36 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
+
+        {/* Native Electron Window Controls (Minimize, Maximize, Close) */}
+        {isElectron && (
+          <div className="flex items-center gap-1 pl-2 ml-1 border-l border-current/20">
+            <button
+              onClick={() => window.electronAPI?.minimizeWindow()}
+              title="最小化"
+              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10 transition-colors text-current cursor-pointer"
+              aria-label="Minimize Window"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => window.electronAPI?.maximizeWindow()}
+              title={isMaximized ? '向下还原' : '最大化'}
+              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10 transition-colors text-current cursor-pointer"
+              aria-label="Maximize Window"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => window.electronAPI?.closeWindow()}
+              title="关闭"
+              className="p-1.5 border border-current/20 hover:border-red-500 hover:bg-red-500 hover:text-white transition-colors text-current cursor-pointer"
+              aria-label="Close Window"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

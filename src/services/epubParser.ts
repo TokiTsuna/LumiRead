@@ -228,12 +228,17 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     // Replace relative image URLs with generated Blob URLs
     const imgElements = chapterDoc.querySelectorAll('img, image');
     imgElements.forEach(img => {
-      const src = img.getAttribute('src') || img.getAttribute('xlink:href') || '';
+      const src = img.getAttribute('src') || img.getAttribute('href') || img.getAttribute('xlink:href') || '';
       if (src && !src.startsWith('data:') && !src.startsWith('http')) {
         const resolved = resolvePath(chapterDir, src);
         const blobUrl = imageMap.get(resolved) || imageMap.get(src);
         if (blobUrl) {
-          img.setAttribute('src', blobUrl);
+          if (img.tagName.toLowerCase() === 'image') {
+            img.setAttribute('href', blobUrl);
+            img.setAttribute('xlink:href', blobUrl);
+          } else {
+            img.setAttribute('src', blobUrl);
+          }
         }
       }
     });
