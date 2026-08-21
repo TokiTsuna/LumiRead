@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useId } from 'react';
+import React, { useEffect, useState, useId, useRef } from 'react';
 import { renderMermaidSvg } from '../services/mermaidService';
 
 interface MermaidDiagramProps {
@@ -10,8 +10,8 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   const [svgContent, setSvgContent] = useState<string>('');
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string>('');
-  const uniqueId = useId().replace(/:/g, '');
-  const chartId = `lumi_diag_${uniqueId}_${Math.random().toString(36).slice(2, 7)}`;
+  const uniqueId = useId().replace(/[^a-zA-Z0-9]/g, '_');
+  const chartIdRef = useRef<string>(`lumi_diag_${uniqueId}_${Math.random().toString(36).slice(2, 7)}`);
 
   useEffect(() => {
     let isMounted = true;
@@ -19,7 +19,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
 
     const render = async () => {
       try {
-        const svg = await renderMermaidSvg(chartId, code, theme);
+        const svg = await renderMermaidSvg(chartIdRef.current, code, theme);
         if (isMounted) {
           setSvgContent(svg);
           setStatus('success');
@@ -38,7 +38,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
     return () => {
       isMounted = false;
     };
-  }, [code, theme, chartId]);
+  }, [code, theme]);
 
   if (status === 'loading') {
     return (

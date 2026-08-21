@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useCallback, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
-import { renderMermaidSvg, initMermaidOnce } from '../services/mermaidService';
+
 import { createRoot, Root } from 'react-dom/client';
 import { MermaidDiagram } from './MermaidDiagram';
 
@@ -104,10 +104,16 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     const rootNodes = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-root'));
     const currentNodes = new Set(rootNodes);
     
-    // Cleanup removed nodes
+    // Cleanup removed nodes safely
     for (const [node, root] of mermaidRootsRef.current.entries()) {
       if (!currentNodes.has(node)) {
-        setTimeout(() => root.unmount(), 0);
+        setTimeout(() => {
+          try {
+            root.unmount();
+          } catch (e) {
+            // Container may already be removed by React
+          }
+        }, 0);
         mermaidRootsRef.current.delete(node);
       }
     }
@@ -117,15 +123,17 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       const rawEncoded = node.getAttribute('data-mermaid-code');
       if (!rawEncoded) return;
       
-      const rawCode = decodeURIComponent(rawEncoded);
-      
-      let root = mermaidRootsRef.current.get(node);
-      if (!root) {
-        root = createRoot(node);
-        mermaidRootsRef.current.set(node, root);
+      try {
+        const rawCode = decodeURIComponent(rawEncoded);
+        let root = mermaidRootsRef.current.get(node);
+        if (!root) {
+          root = createRoot(node);
+          mermaidRootsRef.current.set(node, root);
+        }
+        root.render(<MermaidDiagram code={rawCode} theme={settings.theme} />);
+      } catch (err) {
+        console.warn('Failed to mount Mermaid root:', err);
       }
-      
-      root.render(<MermaidDiagram code={rawCode} theme={settings.theme} />);
     });
   }, [processedHtml, settings.theme]);
 
@@ -133,7 +141,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   useEffect(() => {
     return () => {
       for (const root of mermaidRootsRef.current.values()) {
-        setTimeout(() => root.unmount(), 0);
+        setTimeout(() => {
+          try {
+            root.unmount();
+          } catch (e) {
+            // Safe cleanup
+          }
+        }, 0);
       }
       mermaidRootsRef.current.clear();
     };

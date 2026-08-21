@@ -44,12 +44,18 @@ export async function renderMermaidSvg(id: string, rawCode: string, theme: strin
 
   // Inject theme dynamically via pragma to avoid initialize() deadlocks
   const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
-  const themePragma = `%%{init: {'theme': '${isDark ? 'dark' : 'neutral'}', 'themeVariables': { 'darkMode': ${isDark} }}}%%\n`;
+  const themePragma = `%%{init: {"theme": "${isDark ? 'dark' : 'neutral'}", "themeVariables": { "darkMode": ${isDark} }}}%%\n`;
   const finalCode = themePragma + cleanCode;
 
   const renderPromise = (async () => {
-    const { svg } = await mermaid.render(id, finalCode);
-    return svg;
+    try {
+      const { svg } = await mermaid.render(id, finalCode);
+      return svg;
+    } catch (e) {
+      // Fallback: try rendering cleanCode without pragma in case pragma is rejected by specific chart type
+      const { svg } = await mermaid.render(`${id}_fb`, cleanCode);
+      return svg;
+    }
   })();
 
   const timeoutPromise = new Promise<string>((_, reject) => {
