@@ -79,26 +79,47 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   useEffect(() => {
     if (!contentRef.current || !settings.enableMermaid) return;
 
+    let isMounted = true;
+
     const renderMermaid = async () => {
       const diagramEls = contentRef.current?.querySelectorAll<HTMLElement>('.mermaid');
       if (!diagramEls || diagramEls.length === 0) return;
 
-      diagramEls.forEach(async (el, index) => {
-        if (el.getAttribute('data-processed')) return;
+      for (let i = 0; i < diagramEls.length; i++) {
+        const el = diagramEls[i];
+        if (el.getAttribute('data-processed') === 'true') continue;
+
         try {
-          const rawCode = decodeURIComponent(el.parentElement?.getAttribute('data-mermaid') || el.textContent || '');
-          const id = `mermaid-svg-${Date.now()}-${index}`;
-          const { svg } = await mermaid.render(id, rawCode);
-          el.innerHTML = svg;
-          el.setAttribute('data-processed', 'true');
-        } catch {
-          el.setAttribute('data-processed', 'error');
+          const parent = el.closest('.mermaid-diagram');
+          const rawCode = parent?.getAttribute('data-mermaid')
+            ? decodeURIComponent(parent.getAttribute('data-mermaid') || '')
+            : el.textContent || '';
+
+          const trimmed = rawCode.trim();
+          if (!trimmed) continue;
+
+          const id = `mermaid_svg_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
+          const { svg } = await mermaid.render(id, trimmed);
+          if (isMounted) {
+            el.innerHTML = svg;
+            el.setAttribute('data-processed', 'true');
+          }
+        } catch (err) {
+          console.warn('Mermaid render warning:', err);
+          if (isMounted) {
+            el.setAttribute('data-processed', 'error');
+            // Clean up any mermaid error UI injected by mermaid library into the element
+            el.classList.add('mermaid-error-fallback');
+          }
         }
-      });
+      }
     };
 
     const timer = setTimeout(renderMermaid, 50);
-    return () => clearTimeout(timer);
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
   }, [processedHtml, settings.enableMermaid]);
 
   // Bind copy-code buttons

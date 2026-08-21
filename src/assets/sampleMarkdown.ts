@@ -113,23 +113,23 @@ LumiRead 支持纯文本编写 Mermaid 图表并即时矢量绘制：
 
 \`\`\`mermaid
 flowchart TD
-    File[本地文件 / 书架书籍] --> Decider{检测格式}
-    Decider -->|.md / .txt| MD[Markdown 解析引擎]
-    Decider -->|.epub| EPUB[EPUB 解压与容器解析]
+    File["本地文件 / 书架书籍"] --> Decider{"检测格式"}
+    Decider -->|".md / .txt"| MD["Markdown 解析引擎"]
+    Decider -->|".epub"| EPUB["EPUB 解压与容器解析"]
     
-    MD --> TOC1[提取多级标题 TOC]
-    MD --> Code[Highlight.js + KaTeX + Mermaid]
+    MD --> TOC1["提取多级标题 TOC"]
+    MD --> Code["Highlight.js + KaTeX + Mermaid"]
     
-    EPUB --> OPF[解析 container.xml & OPF 清单]
-    EPUB --> TOC2[递归提取 NCX / NAV 目录树]
-    EPUB --> Res[Blob URL 资源映射与样式隔离]
+    EPUB --> OPF["解析 container.xml 与 OPF 清单"]
+    EPUB --> TOC2["递归提取 NCX / NAV 目录树"]
+    EPUB --> Res["Blob URL 资源映射与样式隔离"]
     
-    TOC1 --> Unified[统一阅读容器 LumiRead Core]
+    TOC1 --> Unified["统一阅读容器 LumiRead Core"]
     Code --> Unified
     TOC2 --> Unified
     Res --> Unified
     
-    Unified --> View[现代化响应式排版阅读界面]
+    Unified --> View["现代化响应式排版阅读界面"]
 \`\`\`
 
 ---

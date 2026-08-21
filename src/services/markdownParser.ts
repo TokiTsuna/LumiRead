@@ -158,7 +158,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       langPrefix: 'hljs language-',
       highlight(code, lang) {
         if (lang === 'mermaid') {
-          return `<div class="mermaid-diagram my-4 p-3 bg-white/5 rounded-lg border border-current/10 flex justify-center" data-mermaid="${encodeURIComponent(code)}"></div>`;
+          return code;
         }
         const language = hljs.getLanguage(lang) ? lang : 'plaintext';
         const highlighted = hljs.highlight(code, { language }).value;
@@ -186,7 +186,8 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       },
       code({ text, lang }) {
         if (lang === 'mermaid') {
-          return `<div class="mermaid-diagram my-6 p-4 rounded-xl border border-current/10 flex justify-center bg-black/5 dark:bg-white/5 overflow-x-auto" data-mermaid="${encodeURIComponent(text)}"><div class="mermaid">${text}</div></div>`;
+          const cleanCode = text.trim();
+          return `<div class="mermaid-diagram my-6 p-4 rounded-xl border border-current/10 flex justify-center bg-black/5 dark:bg-white/5 overflow-x-auto" data-mermaid="${encodeURIComponent(cleanCode)}"><div class="mermaid">${cleanCode}</div></div>`;
         }
 
         const validLang = lang && hljs.getLanguage(lang) ? lang : '';
