@@ -1,0 +1,262 @@
+import { Marked } from 'marked';
+import { markedHighlight } from 'marked-highlight';
+import hljs from 'highlight.js';
+import katex from 'katex';
+import DOMPurify from 'dompurify';
+import { TocItem } from '../types/reader';
+
+export interface MarkdownParseResult {
+  html: string;
+  toc: TocItem[];
+  wordCount: number;
+  readingTimeMinutes: number;
+  plainText: string;
+}
+
+// Convert flat headings list to hierarchical tree
+function buildHeadingTree(flatHeadings: { id: string; title: string; level: number }[]): TocItem[] {
+  const root: TocItem[] = [];
+  const stack: { item: TocItem; level: number }[] = [];
+
+  for (const h of flatHeadings) {
+    const node: TocItem = {
+      id: h.id,
+      title: h.title,
+      level: h.level,
+      targetId: h.id,
+      children: [],
+    };
+
+    while (stack.length > 0 && stack[stack.length - 1].level >= h.level) {
+      stack.pop();
+    }
+
+    if (stack.length === 0) {
+      root.push(node);
+    } else {
+      const parent = stack[stack.length - 1].item;
+      if (!parent.children) parent.children = [];
+      parent.children.push(node);
+    }
+
+    stack.push({ item: node, level: h.level });
+  }
+
+  return root;
+}
+
+// Pre-process math expressions before Marked parser to avoid interference with Markdown syntax
+function processMath(markdown: string): { processed: string; mathMap: Map<string, string> } {
+  const mathMap = new Map<string, string>();
+  let placeholderCount = 0;
+
+  // 1. Display math: $$...$$
+  let processed = markdown.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
+    const placeholder = `%%KATEX_BLOCK_${placeholderCount++}%%`;
+    try {
+      const rendered = katex.renderToString(equation.trim(), {
+        displayMode: true,
+        throwOnError: false,
+      });
+      mathMap.set(placeholder, `<div class="katex-display-wrapper my-4 overflow-x-auto py-2">${rendered}</div>`);
+    } catch {
+      mathMap.set(placeholder, `<pre class="katex-error text-red-500 font-mono text-sm">${equation}</pre>`);
+    }
+    return placeholder;
+  });
+
+  // 2. Inline math: $...$ (avoid matching literal escaped \$ or currency)
+  processed = processed.replace(/(?<!\\)\$((?!\$)[\s\S]+?)(?<!\\)\$/g, (_, equation) => {
+    // Ignore empty or invalid
+    if (!equation.trim()) return '$' + equation + '$';
+    const placeholder = `%%KATEX_INLINE_${placeholderCount++}%%`;
+    try {
+      const rendered = katex.renderToString(equation.trim(), {
+        displayMode: false,
+        throwOnError: false,
+      });
+      mathMap.set(placeholder, `<span class="katex-inline-wrapper">${rendered}</span>`);
+    } catch {
+      mathMap.set(placeholder, `<code class="katex-error text-red-500 text-xs">${equation}</code>`);
+    }
+    return placeholder;
+  });
+
+  return { processed, mathMap };
+}
+
+// Transform GitHub Alert Callouts (> [!NOTE], etc.)
+function processAlerts(html: string): string {
+  const alertRegex = /<blockquote>\s*<p>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:<br>)?([\s\S]*?)<\/p>\s*<\/blockquote>/gi;
+  
+  const alertStyles: Record<string, { title: string; border: string; bg: string; text: string; icon: string }> = {
+    NOTE: {
+      title: '提示 / Note',
+      border: 'border-blue-500',
+      bg: 'bg-blue-500/10',
+      text: 'text-blue-600 dark:text-blue-400',
+      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>',
+    },
+    TIP: {
+      title: '建议 / Tip',
+      border: 'border-emerald-500',
+      bg: 'bg-emerald-500/10',
+      text: 'text-emerald-600 dark:text-emerald-400',
+      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>',
+    },
+    IMPORTANT: {
+      title: '重要 / Important',
+      border: 'border-purple-500',
+      bg: 'bg-purple-500/10',
+      text: 'text-purple-600 dark:text-purple-400',
+      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
+    },
+    WARNING: {
+      title: '警告 / Warning',
+      border: 'border-amber-500',
+      bg: 'bg-amber-500/10',
+      text: 'text-amber-600 dark:text-amber-400',
+      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>',
+    },
+    CAUTION: {
+      title: '小心 / Caution',
+      border: 'border-red-500',
+      bg: 'bg-red-500/10',
+      text: 'text-red-600 dark:text-red-400',
+      icon: '<svg class="w-5 h-5 inline mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>',
+    },
+  };
+
+  return html.replace(alertRegex, (_, type, content) => {
+    const key = type.toUpperCase();
+    const style = alertStyles[key] || alertStyles.NOTE;
+    return `
+      <div class="my-5 rounded-r-lg border-l-4 p-4 ${style.border} ${style.bg} transition-all duration-200">
+        <div class="flex items-center font-semibold text-sm mb-1.5 ${style.text}">
+          ${style.icon}
+          <span>${style.title}</span>
+        </div>
+        <div class="text-sm leading-relaxed opacity-95">
+          ${content}
+        </div>
+      </div>
+    `;
+  });
+}
+
+export function parseMarkdown(markdownText: string): MarkdownParseResult {
+  const flatHeadings: { id: string; title: string; level: number }[] = [];
+  let headingCounter = 0;
+
+  // 1. Math preprocessing
+  const { processed: withMath, mathMap } = processMath(markdownText);
+
+  // 2. Configure Marked
+  const marked = new Marked(
+    markedHighlight({
+      emptyLangClass: 'hljs',
+      langPrefix: 'hljs language-',
+      highlight(code, lang) {
+        if (lang === 'mermaid') {
+          return `<div class="mermaid-diagram my-4 p-3 bg-white/5 rounded-lg border border-current/10 flex justify-center" data-mermaid="${encodeURIComponent(code)}"></div>`;
+        }
+        const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+        const highlighted = hljs.highlight(code, { language }).value;
+        return highlighted;
+      },
+    })
+  );
+
+  // Custom renderer for headings with IDs and copyable code blocks
+  marked.use({
+    renderer: {
+      heading({ tokens, depth }) {
+        const text = this.parser.parseInline(tokens);
+        // Strip html tags for plain title in TOC
+        const plainTitle = text.replace(/<[^>]+>/g, '').trim();
+        const id = `heading-${headingCounter++}`;
+        flatHeadings.push({ id, title: plainTitle || `Heading ${depth}`, level: depth });
+
+        return `
+          <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative">
+            <span class="heading-anchor absolute -left-6 opacity-0 group-hover:opacity-100 transition-opacity text-amber-500 select-none">#</span>
+            ${text}
+          </h${depth}>
+        `;
+      },
+      code({ text, lang }) {
+        if (lang === 'mermaid') {
+          return `<div class="mermaid-diagram my-6 p-4 rounded-xl border border-current/10 flex justify-center bg-black/5 dark:bg-white/5 overflow-x-auto" data-mermaid="${encodeURIComponent(text)}"><div class="mermaid">${text}</div></div>`;
+        }
+
+        const validLang = lang && hljs.getLanguage(lang) ? lang : '';
+        const highlighted = validLang
+          ? hljs.highlight(text, { language: validLang }).value
+          : hljs.highlightAuto(text).value;
+
+        const encodedCode = encodeURIComponent(text);
+
+        return `
+          <div class="code-block-wrapper my-5 rounded-xl overflow-hidden border border-current/10 bg-[#1e1e24] text-[#d4d4d4] font-mono text-sm shadow-md">
+            <div class="code-header flex items-center justify-between px-4 py-2 bg-[#18181d] border-b border-white/5 text-xs text-neutral-400 select-none">
+              <span class="font-medium uppercase tracking-wider text-neutral-300">${validLang || 'Code'}</span>
+              <button 
+                type="button" 
+                class="copy-code-btn flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors text-xs font-sans cursor-pointer"
+                data-code="${encodedCode}"
+              >
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                <span>复制</span>
+              </button>
+            </div>
+            <pre class="p-4 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
+          </div>
+        `;
+      },
+      table({ header, rows }) {
+        return `
+          <div class="table-wrapper my-6 overflow-x-auto rounded-lg border border-current/10">
+            <table class="min-w-full divide-y divide-current/10 text-sm">
+              <thead class="bg-black/5 dark:bg-white/5 font-semibold">${header}</thead>
+              <tbody class="divide-y divide-current/10">${rows}</tbody>
+            </table>
+          </div>
+        `;
+      },
+    },
+  });
+
+  let rawHtml = marked.parse(withMath) as string;
+
+  // Restore Math placeholders
+  for (const [placeholder, katexHtml] of mathMap.entries()) {
+    rawHtml = rawHtml.replace(placeholder, katexHtml);
+  }
+
+  // Process Alert Callouts
+  rawHtml = processAlerts(rawHtml);
+
+  // Sanitize HTML
+  const cleanHtml = DOMPurify.sanitize(rawHtml, {
+    ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid', 'data-line', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan'],
+  });
+
+  // Calculate statistics
+  const plainText = markdownText.replace(/[#*`~_>[\]()\-+]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Count Chinese chars + English words
+  const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || []).length;
+  const wordCount = cjkCount + englishWords;
+  const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 300));
+
+  const toc = buildHeadingTree(flatHeadings);
+
+  return {
+    html: cleanHtml,
+    toc,
+    wordCount,
+    readingTimeMinutes,
+    plainText,
+  };
+}

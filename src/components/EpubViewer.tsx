@@ -1,0 +1,219 @@
+import React, { useEffect, useRef, useCallback } from 'react';
+import { EpubChapter, ReaderSettings, Highlight } from '../types/reader';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+interface EpubViewerProps {
+  chapters: EpubChapter[];
+  currentChapterIndex: number;
+  onChapterChange: (index: number) => void;
+  settings: ReaderSettings;
+  onScrollProgress: (progress: number) => void;
+  onActiveTocChange: (href: string) => void;
+  onTextSelected: (selection: { text: string; rect: DOMRect; chapterHref?: string }) => void;
+  highlights: Highlight[];
+  initialLocation?: string;
+}
+
+export const EpubViewer: React.FC<EpubViewerProps> = ({
+  chapters,
+  currentChapterIndex,
+  onChapterChange,
+  settings,
+  onScrollProgress,
+  onActiveTocChange,
+  onTextSelected,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const currentChapter = chapters[currentChapterIndex] || chapters[0];
+
+  // Notify active TOC item when chapter changes
+  useEffect(() => {
+    if (currentChapter) {
+      onActiveTocChange(currentChapter.href);
+    }
+  }, [currentChapter, onActiveTocChange]);
+
+  // Handle scroll progress within current chapter and across the whole book
+  const handleScroll = useCallback(() => {
+    if (!containerRef.current || chapters.length === 0) return;
+
+    const container = containerRef.current;
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    const maxScroll = scrollHeight - clientHeight;
+    const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
+
+    // Total book progress = (currentChapterIndex + chapterScrollRatio) / totalChapters * 100
+    const totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
+    onScrollProgress(Math.min(100, Math.max(0, totalProgress)));
+  }, [currentChapterIndex, chapters.length, onScrollProgress]);
+
+  // Scroll to top or anchor when chapter changes
+  useEffect(() => {
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0;
+    }
+  }, [currentChapterIndex]);
+
+  // Intercept internal links in EPUB content
+  useEffect(() => {
+    if (!contentRef.current) return;
+
+    const handleLinkClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement).closest('a');
+      if (!anchor) return;
+
+      const rawHref = anchor.getAttribute('href');
+      if (!rawHref) return;
+
+      // If external web link
+      if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
+        return;
+      }
+
+      e.preventDefault();
+      const [path, hash] = rawHref.split('#');
+
+      // Find matching chapter
+      if (path) {
+        const targetChapterIdx = chapters.findIndex(
+          c => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+        );
+        if (targetChapterIdx !== -1) {
+          onChapterChange(targetChapterIdx);
+        }
+      }
+
+      // If hash exists, jump to anchor after chapter loads
+      if (hash) {
+        setTimeout(() => {
+          const targetEl = contentRef.current?.querySelector(`#${hash}, [name="${hash}"]`);
+          if (targetEl && containerRef.current) {
+            targetEl.scrollIntoView({ behavior: 'smooth' });
+          }
+        }, 150);
+      }
+    };
+
+    const el = contentRef.current;
+    el.addEventListener('click', handleLinkClick);
+    return () => el.removeEventListener('click', handleLinkClick);
+  }, [chapters, onChapterChange]);
+
+  // Listen to Text Selection for Highlights
+  useEffect(() => {
+    const handleMouseUp = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed) return;
+
+      const selectedText = selection.toString().trim();
+      if (!selectedText || selectedText.length < 2) return;
+
+      const range = selection.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+
+      onTextSelected({
+        text: selectedText,
+        rect,
+        chapterHref: currentChapter?.href,
+      });
+    };
+
+    document.addEventListener('mouseup', handleMouseUp);
+    return () => document.removeEventListener('mouseup', handleMouseUp);
+  }, [currentChapter, onTextSelected]);
+
+  // Map font family to class
+  const getFontFamilyClass = () => {
+    switch (settings.fontFamily) {
+      case 'serif':
+        return 'font-serif';
+      case 'mono':
+        return 'font-mono';
+      case 'kaiti':
+        return 'font-kaiti';
+      default:
+        return 'font-sans';
+    }
+  };
+
+  const hasPrev = currentChapterIndex > 0;
+  const hasNext = currentChapterIndex < chapters.length - 1;
+
+  return (
+    <div
+      ref={containerRef}
+      onScroll={handleScroll}
+      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200 flex flex-col justify-between"
+    >
+      <div className="w-full">
+        {/* Chapter Header meta */}
+        <div
+          className="mx-auto mb-8 pb-3 border-b border-current/10 flex items-center justify-between text-xs opacity-60 font-mono select-none"
+          style={{ maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px` }}
+        >
+          <span className="truncate">{currentChapter?.title || 'Chapter'}</span>
+          <span>
+            {currentChapterIndex + 1} / {chapters.length} 节
+          </span>
+        </div>
+
+        {/* Chapter Content Body */}
+        <article
+          ref={contentRef}
+          className={`reader-content epub-content mx-auto ${getFontFamilyClass()}`}
+          style={{
+            maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
+            fontSize: `${settings.fontSize}px`,
+            lineHeight: settings.lineHeight,
+            textAlign: settings.textAlign,
+          }}
+          dangerouslySetInnerHTML={{ __html: currentChapter?.htmlContent || '' }}
+        />
+      </div>
+
+      {/* Chapter Pagination Navigation */}
+      <div
+        className="mx-auto mt-16 pt-8 border-t border-current/10 flex items-center justify-between gap-4 select-none w-full"
+        style={{ maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px` }}
+      >
+        <button
+          disabled={!hasPrev}
+          onClick={() => hasPrev && onChapterChange(currentChapterIndex - 1)}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border border-current/15 text-xs font-medium transition-all ${
+            hasPrev
+              ? 'hover:border-amber-500/50 hover:bg-amber-500/10 cursor-pointer'
+              : 'opacity-30 cursor-not-allowed'
+          }`}
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <div className="text-left">
+            <div className="text-[10px] opacity-60">上一节</div>
+            <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
+              {hasPrev ? chapters[currentChapterIndex - 1].title : '已是第一节'}
+            </div>
+          </div>
+        </button>
+
+        <button
+          disabled={!hasNext}
+          onClick={() => hasNext && onChapterChange(currentChapterIndex + 1)}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border border-current/15 text-xs font-medium transition-all ${
+            hasNext
+              ? 'hover:border-amber-500/50 hover:bg-amber-500/10 cursor-pointer'
+              : 'opacity-30 cursor-not-allowed'
+          }`}
+        >
+          <div className="text-right">
+            <div className="text-[10px] opacity-60">下一节</div>
+            <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
+              {hasNext ? chapters[currentChapterIndex + 1].title : '已至末尾'}
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
