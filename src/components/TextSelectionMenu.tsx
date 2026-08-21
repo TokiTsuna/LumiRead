@@ -24,9 +24,11 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
 
   const { rect, text } = selection;
 
-  // Position above or below selection
-  const top = Math.max(10, rect.top - 46 + window.scrollY);
-  const left = Math.max(10, Math.min(window.innerWidth - 280, rect.left + rect.width / 2 - 130));
+  // Viewport-relative positioning for position: fixed (no window.scrollY accumulation)
+  // Smart vertical flipping: if selection is too close to top of viewport (< 60px), flip below selection
+  const toolbarWidth = 260;
+  const top = rect.top < 60 ? rect.bottom + 8 : Math.max(12, rect.top - 46);
+  const left = Math.max(16, Math.min(window.innerWidth - toolbarWidth - 16, rect.left + rect.width / 2 - toolbarWidth / 2));
 
   const colors: { id: Highlight['color']; bg: string }[] = [
     { id: 'yellow', bg: 'bg-yellow-400' },
@@ -65,7 +67,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
       style={{ top: `${top}px`, left: `${left}px` }}
       onClick={e => e.stopPropagation()}
     >
-      <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs">
+      <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
         {/* Colors */}
         <div className="flex items-center gap-1 pr-1.5 border-r border-white/30">
           {colors.map(c => (
@@ -147,13 +149,13 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
           <div className="flex justify-end gap-1.5">
             <button
               onClick={() => setIsNoteInputOpen(false)}
-              className="px-2 py-1 border border-white/20 hover:bg-white/20 text-[10px] uppercase font-bold"
+              className="px-2 py-1 border border-white/20 hover:bg-white/20 text-[10px] uppercase font-bold cursor-pointer"
             >
               CANCEL
             </button>
             <button
               onClick={handleSaveNote}
-              className="px-3 py-1 bg-white text-black hover:bg-neutral-200 font-bold text-[10px] uppercase"
+              className="px-3 py-1 bg-white text-black hover:bg-neutral-200 font-bold text-[10px] uppercase cursor-pointer"
             >
               SAVE NOTE
             </button>

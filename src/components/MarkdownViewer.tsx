@@ -15,7 +15,10 @@ interface MarkdownViewerProps {
   initialScrollPosition?: string;
 }
 
-// Safely inject highlights and search marks without corrupting diagrams, code blocks, math, or HTML attributes
+/**
+ * Segment-based safe HTML highlight and search marker injection algorithm
+ * Splits HTML into tags and text segments to strictly prevent tag/attribute corruption
+ */
 function injectHighlightsSafely(
   html: string,
   highlights: Highlight[],
@@ -24,16 +27,16 @@ function injectHighlightsSafely(
   if (!html) return '';
 
   const hasHighlights = highlights && highlights.length > 0;
-  const hasSearch = activeSearchQuery && activeSearchQuery.trim().length > 1;
+  const hasSearch = activeSearchQuery && activeSearchQuery.trim().length >= 1;
 
   if (!hasHighlights && !hasSearch) {
     return html;
   }
 
-  // 1. Protect all critical blocks: lumi-mermaid-container, code-block-wrapper, katex-display-wrapper, pre/code/svg
+  // 1. Protect special verbatim blocks that should not be touched at all
   const protectedBlocks: string[] = [];
   let protectedHtml = html.replace(
-    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>)/gi,
+    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi,
     match => {
       const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
       protectedBlocks.push(match);
@@ -41,37 +44,57 @@ function injectHighlightsSafely(
     }
   );
 
-  // 2. Inject user's saved highlights
-  if (hasHighlights) {
-    highlights.forEach(h => {
-      if (!h.text || h.text.trim().length < 2) return;
-      const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
-      const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
-      protectedHtml = protectedHtml.replace(
-        regex,
-        () => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">$&</mark>`
+  // 2. Split HTML by tags: /(<[^>]+>)/g
+  // Even elements are text, odd elements (or those starting with '<') are tags
+  const segments = protectedHtml.split(/(<[^>]+>)/g);
+
+  const validHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
+  const cleanSearchQuery = (activeSearchQuery || '').trim();
+
+  // 3. Process each pure text segment
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || seg.startsWith('<')) {
+      continue;
+    }
+
+    let textSeg = seg;
+
+    // Apply user saved highlights
+    if (validHighlights.length > 0) {
+      for (const h of validHighlights) {
+        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+        const regex = new RegExp(escaped, 'gi');
+        textSeg = textSeg.replace(
+          regex,
+          match => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">${match}</mark>`
+        );
+      }
+    }
+
+    // Apply search keyword highlight
+    if (cleanSearchQuery.length >= 1) {
+      const escapedQuery = cleanSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedQuery, 'gi');
+      textSeg = textSeg.replace(
+        searchRegex,
+        match => `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">${match}</mark>`
       );
-    });
+    }
+
+    segments[i] = textSeg;
   }
 
-  // 3. Inject search keyword highlight
-  if (hasSearch) {
-    const escapedQuery = activeSearchQuery!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
-    protectedHtml = protectedHtml.replace(
-      searchRegex,
-      () => `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">$&</mark>`
-    );
-  }
+  let resultHtml = segments.join('');
 
   // 4. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
     const token = `<!--__LUMI_PROT_${idx}__-->`;
-    protectedHtml = protectedHtml.replace(token, () => block);
+    resultHtml = resultHtml.replace(token, () => block);
   });
 
-  return protectedHtml;
+  return resultHtml;
 }
 
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
@@ -102,7 +125,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
 
   /**
    * Native DOM Hydration Pipeline for Mermaid Diagrams
-   * Completely avoids React createRoot within dangerouslySetInnerHTML
    */
   const hydrateMermaidContainers = useCallback(async () => {
     if (!contentRef.current) return;
@@ -128,7 +150,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       const currentThemeState = container.getAttribute('data-mermaid-rendered');
       const hasSvg = !!bodyEl.querySelector('svg');
 
-      // 1. Instant Cache Check (0ms synchronous-like restore)
+      // 1. Instant Cache Check (0ms restore)
       const cachedSvg = getCachedMermaidSvg(rawCode, settings.theme);
       if (cachedSvg) {
         if (currentThemeState !== settings.theme || !hasSvg) {
@@ -149,7 +171,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         `;
 
         renderMermaidSvgSafe(rawCode, settings.theme).then(result => {
-          if (!container.isConnected) return; // Node detached
+          if (!container.isConnected) return;
 
           if (result.success && result.svg) {
             bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
@@ -177,7 +199,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     }
   }, [settings.theme]);
 
-  // Initial and reactive hydration + MutationObserver guardian against React DOM reconciliation wipes
+  // Initial and reactive hydration + MutationObserver guardian
   useEffect(() => {
     hydrateMermaidContainers();
 
@@ -215,7 +237,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
               copyCodeBtn.innerHTML = originalHtml;
             }, 1800);
           } catch {
-            // Ignore clipboard errors
+            // Ignore
           }
         }
         return;
@@ -262,7 +284,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
               code,
             });
           } else {
-            // Fallback: render directly if not yet completed
             renderMermaidSvgSafe(code, settings.theme).then(res => {
               if (res.success && res.svg) {
                 setModalDiagram({
@@ -333,17 +354,26 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     }
   }, [initialScrollPosition, processedHtml]);
 
-  // Listen to Text Selection for Highlights
+  // Listen to Text Selection for Highlights with strict container boundary checking
   useEffect(() => {
     const handleMouseUp = () => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
+      // Container boundary check: must be inside contentRef.current
+      if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
+        return;
+      }
+      if (selection.focusNode && !contentRef.current.contains(selection.focusNode)) {
+        return;
+      }
+
       const selectedText = selection.toString().trim();
-      if (!selectedText || selectedText.length < 2) return;
+      if (!selectedText || selectedText.length < 1) return;
 
       const range = selection.getRangeAt(0);
       const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
 
       let targetId: string | undefined;
       let node: Node | null = range.startContainer;

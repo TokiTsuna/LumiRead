@@ -16,6 +16,87 @@ interface EpubViewerProps {
   initialLocation?: string;
 }
 
+/**
+ * Segment-based safe HTML highlight and search marker injection algorithm
+ * Splits HTML into tags and text segments to strictly prevent tag/attribute corruption
+ */
+function injectEpubHighlightsSafely(
+  html: string,
+  chapterHighlights: Highlight[],
+  activeSearchQuery?: string
+): string {
+  if (!html) return '';
+
+  const hasHighlights = chapterHighlights && chapterHighlights.length > 0;
+  const hasSearch = activeSearchQuery && activeSearchQuery.trim().length >= 1;
+
+  if (!hasHighlights && !hasSearch) {
+    return html;
+  }
+
+  // 1. Protect SVG, style, script, code and pre blocks
+  const protectedBlocks: string[] = [];
+  let protectedHtml = html.replace(
+    /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi,
+    match => {
+      const token = `<!--__LUMI_EPUB_PROT_${protectedBlocks.length}__-->`;
+      protectedBlocks.push(match);
+      return token;
+    }
+  );
+
+  // 2. Split HTML by tags: /(<[^>]+>)/g
+  const segments = protectedHtml.split(/(<[^>]+>)/g);
+
+  const validHighlights = (chapterHighlights || []).filter(h => h.text && h.text.trim().length >= 1);
+  const cleanSearchQuery = (activeSearchQuery || '').trim();
+
+  // 3. Process each pure text segment
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || seg.startsWith('<')) {
+      continue;
+    }
+
+    let textSeg = seg;
+
+    // Apply user saved highlights
+    if (validHighlights.length > 0) {
+      for (const h of validHighlights) {
+        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+        const regex = new RegExp(escaped, 'gi');
+        textSeg = textSeg.replace(
+          regex,
+          match => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">${match}</mark>`
+        );
+      }
+    }
+
+    // Apply search keyword highlight
+    if (cleanSearchQuery.length >= 1) {
+      const escapedQuery = cleanSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedQuery, 'gi');
+      textSeg = textSeg.replace(
+        searchRegex,
+        match => `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">${match}</mark>`
+      );
+    }
+
+    segments[i] = textSeg;
+  }
+
+  let resultHtml = segments.join('');
+
+  // 4. Restore protected blocks
+  protectedBlocks.forEach((block, idx) => {
+    const token = `<!--__LUMI_EPUB_PROT_${idx}__-->`;
+    resultHtml = resultHtml.replace(token, () => block);
+  });
+
+  return resultHtml;
+}
+
 export const EpubViewer: React.FC<EpubViewerProps> = ({
   chapters,
   currentChapterIndex,
@@ -34,40 +115,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
 
-  // Inject Highlights & Search Highlights into HTML
+  // Inject Highlights & Search Highlights into HTML safely
   const processedHtml = useMemo(() => {
     if (!currentChapter) return '';
-    let result = currentChapter.htmlContent;
 
-    // 1. Inject saved highlights for current chapter
     const chapterHighlights = highlights.filter(
       h => !h.chapterHref || h.chapterHref === currentChapter.href || currentChapter.href.endsWith(h.chapterHref)
     );
 
-    if (chapterHighlights.length > 0) {
-      chapterHighlights.forEach(h => {
-        if (!h.text || h.text.length < 2) return;
-        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
-        const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
-        result = result.replace(
-          regex,
-          () => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">$&</mark>`
-        );
-      });
-    }
-
-    // 2. Inject search highlight if active
-    if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
-      const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
-      result = result.replace(
-        searchRegex,
-        () => `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
-      );
-    }
-
-    return result;
+    return injectEpubHighlightsSafely(currentChapter.htmlContent, chapterHighlights, activeSearchQuery);
   }, [currentChapter, highlights, activeSearchQuery]);
 
   // Notify active TOC item when chapter changes
@@ -113,7 +169,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     }
   }, [currentChapterIndex]);
 
-  // Intercept internal links in EPUB content
+  // Intercept internal links in EPUB content and navigate safely
   useEffect(() => {
     if (!contentRef.current) return;
 
@@ -143,14 +199,26 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       if (hash) {
         setTimeout(() => {
           try {
-            const targetEl =
-              document.getElementById(hash) ||
-              contentRef.current?.querySelector(`[name="${CSS.escape(hash)}"]`);
+            // 1. Try getElementById first (safest and immune to selector syntax restrictions)
+            let targetEl: HTMLElement | null = document.getElementById(hash);
+
+            // 2. If not found, use CSS.escape to prevent DOMException with numbers or special chars
+            if (!targetEl && contentRef.current) {
+              try {
+                targetEl =
+                  contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
+                  contentRef.current.querySelector(`[id="${CSS.escape(hash)}"]`) ||
+                  contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
+              } catch {
+                // Fallback ignore
+              }
+            }
+
             if (targetEl && containerRef.current) {
               targetEl.scrollIntoView({ behavior: 'smooth' });
             }
-          } catch {
-            // Fallback for non-standard IDs
+          } catch (err) {
+            console.warn('EPUB anchor jump failed:', err);
           }
         }, 150);
       }
@@ -161,17 +229,26 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     return () => el.removeEventListener('click', handleLinkClick);
   }, [chapters, onChapterChange]);
 
-  // Listen to Text Selection for Highlights
+  // Listen to Text Selection for Highlights with strict container boundary check
   useEffect(() => {
     const handleMouseUp = () => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
+      // Container boundary check: must be inside contentRef.current
+      if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
+        return;
+      }
+      if (selection.focusNode && !contentRef.current.contains(selection.focusNode)) {
+        return;
+      }
+
       const selectedText = selection.toString().trim();
-      if (!selectedText || selectedText.length < 2) return;
+      if (!selectedText || selectedText.length < 1) return;
 
       const range = selection.getRangeAt(0);
       const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
 
       onTextSelected({
         text: selectedText,

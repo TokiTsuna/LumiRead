@@ -379,13 +379,21 @@ export const App: React.FC = () => {
     }
   };
 
-  // Handle Reading Progress update
+  const progressDebounceTimerRef = useRef<any>(null);
+
+  // Handle Reading Progress update with instant UI state and 400ms IndexedDB storage debounce
   const handleScrollProgress = useCallback(
     (progress: number) => {
       setReadingProgress(progress);
-      if (currentBook) {
-        StorageService.updateProgress(currentBook.id, progress, String(progress), currentChapterIndex);
+      if (!currentBook) return;
+
+      if (progressDebounceTimerRef.current) {
+        clearTimeout(progressDebounceTimerRef.current);
       }
+
+      progressDebounceTimerRef.current = setTimeout(() => {
+        StorageService.updateProgress(currentBook.id, progress, String(progress), currentChapterIndex);
+      }, 400);
     },
     [currentBook, currentChapterIndex]
   );
@@ -527,7 +535,17 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore when focused in form inputs/textareas
       if (['input', 'textarea'].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
+        return;
+      }
+
+      // If modal is open, only allow Escape to close, block reader shortcuts to prevent modal key-passthrough
+      if (isSettingsOpen || isHelpOpen) {
+        if (e.key === 'Escape') {
+          setIsSettingsOpen(false);
+          setIsHelpOpen(false);
+        }
         return;
       }
 
@@ -574,7 +592,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [settings.theme]);
+  }, [settings.theme, isSettingsOpen, isHelpOpen]);
 
   const handleScrollToTop = () => {
     const container = document.getElementById('reader-scroll-container');

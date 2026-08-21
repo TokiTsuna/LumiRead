@@ -8,6 +8,30 @@ export interface TtsState {
 
 type TtsListener = (state: TtsState) => void;
 
+/**
+ * Smart Sentence Segmentation for Chinese and English text
+ */
+function splitTextIntoSentences(fullText: string): string[] {
+  if (!fullText) return [];
+  // Normalize whitespace while preserving line structure
+  const normalized = fullText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+
+  // Comprehensive sentence regex:
+  // 1. Chinese/CJK: matches sentences ending with 。！？；… and optional trailing quotes ”’"』」）)
+  // 2. English/Western: matches sentences ending with [.!?]+ followed by whitespace or EOF, avoiding isolated decimal dots
+  // 3. Newlines: paragraphs and line breaks
+  const sentenceRegex = /[^。！？；\n.!?]+(?:[。！？；…]+[”’"』」）)]?|(?:\.|\!|\?)+(?:\s+|$)|(?:\n+|$))/g;
+  const matches = normalized.match(sentenceRegex);
+
+  if (!matches || matches.length === 0) {
+    return [normalized];
+  }
+
+  return matches
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
+}
+
 class TtsService {
   private synth: SpeechSynthesis | null = null;
   private listeners: Set<TtsListener> = new Set();
@@ -31,10 +55,17 @@ class TtsService {
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.synth = window.speechSynthesis;
+
+      // Listen to asynchronous voice loading in Chromium / WebKit / Electron
+      if (this.synth.onvoiceschanged !== undefined) {
+        this.synth.onvoiceschanged = () => {
+          this.getVoices();
+        };
+      }
     }
   }
 
-  // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback
+  // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback after ~15s
   private startKeepAlive() {
     this.stopKeepAlive();
     this.keepAliveTimer = setInterval(() => {
@@ -94,13 +125,7 @@ class TtsService {
     if (!this.synth) return;
     this.stop();
 
-    // Clean text into readable sentences
-    const cleanText = fullText.replace(/[\r\n]+/g, ' ').trim();
-    // Split on Chinese and English sentence delimiters
-    this.sentences = cleanText
-      .split(/(?<=[。！？!?\n])\s*/)
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
+    this.sentences = splitTextIntoSentences(fullText);
 
     if (this.sentences.length === 0) return;
 
