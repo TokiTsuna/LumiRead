@@ -36,8 +36,6 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   maxWidth: 820,
   textAlign: 'left',
   readingMode: 'scroll',
-  showLineNumbers: false,
-  autoHideHeader: false,
   enableMermaid: true,
   ttsRate: 1,
   ttsPitch: 1,

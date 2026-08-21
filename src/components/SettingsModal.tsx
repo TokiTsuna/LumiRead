@@ -9,7 +9,7 @@ import {
   Volume2,
   Sliders,
 } from 'lucide-react';
-import { ReaderSettings, ThemeMode, FontFamily } from '../types/reader';
+import { ReaderSettings, FontFamily, THEME_CONFIGS } from '../types/reader';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -27,14 +27,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetSettings,
 }) => {
   if (!isOpen) return null;
-
-  const themes: { id: ThemeMode; name: string; desc: string; bg: string; text: string; border: string }[] = [
-    { id: 'paper', name: '纸白日间', desc: '经典白纸，清晰高对比', bg: 'bg-[#fdfbf7]', text: 'text-[#1c1917]', border: 'border-[#e7e5e4]' },
-    { id: 'sepia', name: '羊皮纸', desc: '暖色柔和，呵护双眼', bg: 'bg-[#f4ecd8]', text: 'text-[#3d3425]', border: 'border-[#d8ceb6]' },
-    { id: 'dark', name: '暗夜深空', desc: '深色省电，夜间舒适', bg: 'bg-[#121214]', text: 'text-[#e2e8f0]', border: 'border-[#2e2e36]' },
-    { id: 'forest', name: '森林静谧', desc: '墨绿雅致，静心沉浸', bg: 'bg-[#17221e]', text: 'text-[#e1ebe6]', border: 'border-[#2d3f38]' },
-    { id: 'amber', name: '暮光琥珀', desc: '暖棕复古，沉静温和', bg: 'bg-[#1f1914]', text: 'text-[#f5ebe1]', border: 'border-[#3d322a]' },
-  ];
 
   const fontFamilies: { id: FontFamily; name: string; sample: string; cssClass: string }[] = [
     { id: 'sans', name: '无衬线 (Inter / 系统)', sample: '现代清晰，屏读首选', cssClass: 'font-sans' },
@@ -72,7 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>阅读主题配色</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {themes.map(t => (
+              {THEME_CONFIGS.map(t => (
                 <button
                   key={t.id}
                   onClick={() => onUpdateSettings({ theme: t.id })}
@@ -168,6 +160,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             </div>
 
+            {/* Letter Spacing */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between font-medium">
+                <span className="opacity-80">字间距 (Letter Spacing)</span>
+                <span className="font-mono text-amber-600 dark:text-amber-400">{settings.letterSpacing || 0} px</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="4"
+                step="0.5"
+                value={settings.letterSpacing || 0}
+                onChange={e => onUpdateSettings({ letterSpacing: Number(e.target.value) })}
+                className="w-full accent-amber-500 h-1.5 bg-current/15 rounded-lg cursor-pointer"
+              />
+            </div>
+
             {/* Max Reading Width */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between font-medium">
@@ -234,7 +243,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     settings.readingMode === 'paginated' ? 'bg-inherit font-bold shadow-xs text-amber-600 dark:text-amber-400' : 'opacity-70'
                   }`}
                 >
-                  <span>分页翻章</span>
+                  <span>分页多栏</span>
                 </button>
               </div>
             </div>

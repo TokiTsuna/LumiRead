@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
-import { Highlight } from '../types/reader';
+import { Highlight, TextSelectionData } from '../types/reader';
 
 interface TextSelectionMenuProps {
-  selection: { text: string; rect: DOMRect; targetId?: string; chapterHref?: string } | null;
+  selection: TextSelectionData | null;
   onClose: () => void;
   onAddHighlight: (color: Highlight['color'], note?: string) => void;
   onSpeakText: (text: string) => void;

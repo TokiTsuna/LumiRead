@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useCallback } from 'react';
-import { EpubChapter, ReaderSettings, Highlight } from '../types/reader';
+import React, { useEffect, useRef, useCallback, useMemo } from 'react';
+import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { getFontFamilyClass } from '../utils/typography';
 
 interface EpubViewerProps {
   chapters: EpubChapter[];
@@ -9,8 +10,9 @@ interface EpubViewerProps {
   settings: ReaderSettings;
   onScrollProgress: (progress: number) => void;
   onActiveTocChange: (href: string) => void;
-  onTextSelected: (selection: { text: string; rect: DOMRect; chapterHref?: string }) => void;
+  onTextSelected: (selection: TextSelectionData) => void;
   highlights: Highlight[];
+  activeSearchQuery?: string;
   initialLocation?: string;
 }
 
@@ -22,11 +24,48 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
   onScrollProgress,
   onActiveTocChange,
   onTextSelected,
+  highlights,
+  activeSearchQuery,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
+
+  // Inject Highlights & Search Highlights into HTML
+  const processedHtml = useMemo(() => {
+    if (!currentChapter) return '';
+    let result = currentChapter.htmlContent;
+
+    // 1. Inject saved highlights for current chapter
+    const chapterHighlights = highlights.filter(
+      h => !h.chapterHref || h.chapterHref === currentChapter.href || currentChapter.href.endsWith(h.chapterHref)
+    );
+
+    if (chapterHighlights.length > 0) {
+      chapterHighlights.forEach(h => {
+        if (!h.text || h.text.length < 2) return;
+        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
+        result = result.replace(
+          regex,
+          `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
+        );
+      });
+    }
+
+    // 2. Inject search highlight if active
+    if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
+      const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
+      result = result.replace(
+        searchRegex,
+        `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
+      );
+    }
+
+    return result;
+  }, [currentChapter, highlights, activeSearchQuery]);
 
   // Notify active TOC item when chapter changes
   useEffect(() => {
@@ -44,12 +83,11 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     const maxScroll = scrollHeight - clientHeight;
     const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
 
-    // Total book progress = (currentChapterIndex + chapterScrollRatio) / totalChapters * 100
     const totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
     onScrollProgress(Math.min(100, Math.max(0, totalProgress)));
   }, [currentChapterIndex, chapters.length, onScrollProgress]);
 
-  // Scroll to top or anchor when chapter changes
+  // Scroll to top when chapter changes
   useEffect(() => {
     if (containerRef.current) {
       containerRef.current.scrollTop = 0;
@@ -67,7 +105,6 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       const rawHref = anchor.getAttribute('href');
       if (!rawHref) return;
 
-      // If external web link
       if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
         return;
       }
@@ -75,7 +112,6 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       e.preventDefault();
       const [path, hash] = rawHref.split('#');
 
-      // Find matching chapter
       if (path) {
         const targetChapterIdx = chapters.findIndex(
           c => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
@@ -85,7 +121,6 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
         }
       }
 
-      // If hash exists, jump to anchor after chapter loads
       if (hash) {
         setTimeout(() => {
           const targetEl = contentRef.current?.querySelector(`#${hash}, [name="${hash}"]`);
@@ -124,28 +159,19 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     return () => document.removeEventListener('mouseup', handleMouseUp);
   }, [currentChapter, onTextSelected]);
 
-  // Map font family to class
-  const getFontFamilyClass = () => {
-    switch (settings.fontFamily) {
-      case 'serif':
-        return 'font-serif';
-      case 'mono':
-        return 'font-mono';
-      case 'kaiti':
-        return 'font-kaiti';
-      default:
-        return 'font-sans';
-    }
-  };
-
   const hasPrev = currentChapterIndex > 0;
   const hasNext = currentChapterIndex < chapters.length - 1;
 
+  const isPaginated = settings.readingMode === 'paginated';
+
   return (
     <div
+      id="reader-scroll-container"
       ref={containerRef}
       onScroll={handleScroll}
-      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200 flex flex-col justify-between"
+      className={`flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200 flex flex-col justify-between ${
+        isPaginated ? 'overflow-x-hidden' : ''
+      }`}
     >
       <div className="w-full">
         {/* Chapter Header meta */}
@@ -162,14 +188,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
         {/* Chapter Content Body */}
         <article
           ref={contentRef}
-          className={`reader-content epub-content mx-auto ${getFontFamilyClass()}`}
+          className={`reader-content epub-content mx-auto ${getFontFamilyClass(settings.fontFamily)} ${
+            isPaginated ? 'columns-1 md:columns-2 gap-8 md:gap-12' : ''
+          }`}
           style={{
             maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
             fontSize: `${settings.fontSize}px`,
             lineHeight: settings.lineHeight,
+            letterSpacing: `${settings.letterSpacing || 0}px`,
             textAlign: settings.textAlign,
           }}
-          dangerouslySetInnerHTML={{ __html: currentChapter?.htmlContent || '' }}
+          dangerouslySetInnerHTML={{ __html: processedHtml }}
         />
       </div>
 
@@ -189,7 +218,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
         >
           <ChevronLeft className="w-4 h-4" />
           <div className="text-left">
-            <div className="text-[10px] opacity-60">上一节</div>
+            <div className="text-[10px] opacity-60">上一节 (K / ↑)</div>
             <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
               {hasPrev ? chapters[currentChapterIndex - 1].title : '已是第一节'}
             </div>
@@ -206,7 +235,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
           }`}
         >
           <div className="text-right">
-            <div className="text-[10px] opacity-60">下一节</div>
+            <div className="text-[10px] opacity-60">下一节 (J / ↓)</div>
             <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
               {hasNext ? chapters[currentChapterIndex + 1].title : '已至末尾'}
             </div>

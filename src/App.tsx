@@ -7,13 +7,17 @@ import {
   Bookmark,
   SearchMatch,
   ThemeMode,
+  THEME_CONFIGS,
+  TextSelectionData,
 } from './types/reader';
 import { StorageService, DEFAULT_SETTINGS } from './services/storage';
 import { parseMarkdown, MarkdownParseResult } from './services/markdownParser';
 import { parseEpub, EpubParseResult } from './services/epubParser';
 import { ttsService, TtsState } from './services/tts';
+import { searchDocument } from './services/search';
+import { exportHighlightsToMarkdown } from './utils/exporter';
 import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SidebarTab } from './components/Sidebar';
 import { SettingsModal } from './components/SettingsModal';
 import { MarkdownViewer } from './components/MarkdownViewer';
 import { EpubViewer } from './components/EpubViewer';
@@ -46,6 +50,10 @@ export const App: React.FC = () => {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [readingProgress, setReadingProgress] = useState<number>(0);
 
+  // Search State
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('toc');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
   // UI Panels State
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -53,12 +61,7 @@ export const App: React.FC = () => {
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
   // Selection Menu State
-  const [textSelection, setTextSelection] = useState<{
-    text: string;
-    rect: DOMRect;
-    targetId?: string;
-    chapterHref?: string;
-  } | null>(null);
+  const [textSelection, setTextSelection] = useState<TextSelectionData | null>(null);
 
   // TTS State
   const [ttsState, setTtsState] = useState<TtsState>({
@@ -90,6 +93,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     const unsubscribe = ttsService.subscribe(state => setTtsState(state));
     return () => unsubscribe();
+  }, []);
+
+  // Listen to fullscreen changes from browser
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
   }, []);
 
   // Apply theme class to root body
@@ -337,34 +349,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Export highlights to Markdown
-  const handleExportHighlights = () => {
-    if (!currentBook || highlights.length === 0) return;
-
-    let mdText = `# 《${currentBook.title}》 读书笔记与划词摘录\n\n`;
-    mdText += `- **作者**：${currentBook.author || '未知'}\n`;
-    mdText += `- **格式**：${currentBook.format.toUpperCase()}\n`;
-    mdText += `- **导出时间**：${new Date().toLocaleString()}\n`;
-    mdText += `- **高亮总数**：${highlights.length} 条\n\n---\n\n`;
-
-    highlights.forEach((h, idx) => {
-      mdText += `### 摘录 ${idx + 1} [${h.color.toUpperCase()}]\n\n`;
-      mdText += `> ${h.text}\n\n`;
-      if (h.note) {
-        mdText += `✍️ **批注**：${h.note}\n\n`;
-      }
-      mdText += `*标记时间：${new Date(h.createdAt).toLocaleString()}*\n\n---\n\n`;
-    });
-
-    const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${currentBook.title}_读书笔记.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   // 6. Bookmarks
   const handleAddBookmark = async () => {
     if (!currentBook) return;
@@ -406,51 +390,26 @@ export const App: React.FC = () => {
 
   // 7. Full-text Search in Book
   const handleSearch = (query: string): SearchMatch[] => {
-    if (!query.trim()) return [];
-    const results: SearchMatch[] = [];
-    const lower = query.toLowerCase();
-
-    if (currentBook?.format === 'markdown' && mdParseResult) {
-      const text = mdParseResult.plainText;
-      let pos = 0;
-      while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
-        const start = Math.max(0, pos - 40);
-        const end = Math.min(text.length, pos + query.length + 40);
-        const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
-        results.push({ snippet, matchIndex: pos, rawText: query });
-        pos += query.length;
-        if (results.length >= 50) break;
-      }
-    } else if (currentBook?.format === 'epub' && epubParseResult) {
-      epubParseResult.chapters.forEach((ch, chIdx) => {
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = ch.htmlContent;
-        const text = tempDiv.textContent || '';
-        let pos = 0;
-        while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
-          const start = Math.max(0, pos - 40);
-          const end = Math.min(text.length, pos + query.length + 40);
-          const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
-          results.push({
-            chapterIndex: chIdx,
-            chapterTitle: ch.title,
-            snippet,
-            matchIndex: pos,
-            rawText: query,
-          });
-          pos += query.length;
-          if (results.length >= 50) break;
-        }
-      });
-    }
-
-    return results;
+    if (!currentBook) return [];
+    return searchDocument(
+      currentBook,
+      mdParseResult?.plainText,
+      epubParseResult?.chapters,
+      query
+    );
   };
 
   const handleSelectSearchResult = (match: SearchMatch) => {
     if (match.chapterIndex !== undefined && epubParseResult) {
       setCurrentChapterIndex(match.chapterIndex);
     }
+    // Scroll to first search highlight in view
+    setTimeout(() => {
+      const firstMark = document.querySelector('mark.search-highlight');
+      if (firstMark) {
+        firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 150);
   };
 
   // 8. TTS Reading Control
@@ -490,27 +449,62 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Avoid triggering when user is in input/textarea
+      // Avoid triggering when user is typing in input or textarea
       if (['input', 'textarea'].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
         return;
       }
 
+      // 1. M / m -> toggle sidebar
       if (e.key === 'm' || e.key === 'M') {
         setIsSidebarOpen(prev => !prev);
-      } else if (e.key === 't' || e.key === 'T') {
-        const themeList: ThemeMode[] = ['paper', 'sepia', 'dark', 'forest', 'amber'];
-        const nextIdx = (themeList.indexOf(settings.theme) + 1) % themeList.length;
-        handleUpdateSettings({ theme: themeList[nextIdx] });
-      } else if (e.key === 'Escape') {
+      }
+      // 2. T / t -> cycle theme
+      else if (e.key === 't' || e.key === 'T') {
+        const idx = THEME_CONFIGS.findIndex(t => t.id === settings.theme);
+        const nextIdx = (idx + 1) % THEME_CONFIGS.length;
+        handleUpdateSettings({ theme: THEME_CONFIGS[nextIdx].id });
+      }
+      // 3. Ctrl+F / Cmd+F -> quick open search tab
+      else if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        setIsSidebarOpen(true);
+        setSidebarTab('search');
+      }
+      // 4. J / ArrowDown -> scroll down or next chapter
+      else if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown') {
+        const container = document.getElementById('reader-scroll-container');
+        if (container) {
+          container.scrollBy({ top: 300, behavior: 'smooth' });
+        }
+      }
+      // 5. K / ArrowUp -> scroll up or prev chapter
+      else if (e.key === 'k' || e.key === 'K' || e.key === 'ArrowUp') {
+        const container = document.getElementById('reader-scroll-container');
+        if (container) {
+          container.scrollBy({ top: -300, behavior: 'smooth' });
+        }
+      }
+      // 6. Escape -> close modals & menu
+      else if (e.key === 'Escape') {
         setIsSettingsOpen(false);
         setIsHelpOpen(false);
         setTextSelection(null);
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [settings.theme]);
+
+  const handleScrollToTop = () => {
+    const container = document.getElementById('reader-scroll-container');
+    if (container) {
+      container.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden select-text">
@@ -546,6 +540,8 @@ export const App: React.FC = () => {
         <Sidebar
           isOpen={isSidebarOpen}
           onClose={() => setIsSidebarOpen(false)}
+          activeTab={sidebarTab}
+          onTabChange={setSidebarTab}
           toc={toc}
           activeTocId={activeTocId}
           onSelectTocItem={handleSelectTocItem}
@@ -556,7 +552,7 @@ export const App: React.FC = () => {
           highlights={highlights}
           onSelectHighlight={handleSelectHighlight}
           onDeleteHighlight={handleDeleteHighlight}
-          onExportHighlights={handleExportHighlights}
+          onExportHighlights={() => currentBook && exportHighlightsToMarkdown(currentBook, highlights)}
           bookmarks={bookmarks}
           onSelectBookmark={handleSelectBookmark}
           onDeleteBookmark={handleDeleteBookmark}
@@ -564,6 +560,8 @@ export const App: React.FC = () => {
           onSelectSearchResult={handleSelectSearchResult}
           onOpenSampleMd={handleOpenSampleMd}
           onOpenSampleEpub={handleOpenSampleEpub}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
         />
 
         {/* Reader Display Container */}
@@ -578,6 +576,7 @@ export const App: React.FC = () => {
                   onScrollProgress={handleScrollProgress}
                   onTextSelected={setTextSelection}
                   highlights={highlights}
+                  activeSearchQuery={searchQuery}
                   initialScrollPosition={currentBook.currentLocation}
                 />
               )}
@@ -592,6 +591,7 @@ export const App: React.FC = () => {
                   onActiveTocChange={setActiveTocId}
                   onTextSelected={setTextSelection}
                   highlights={highlights}
+                  activeSearchQuery={searchQuery}
                   initialLocation={currentBook.currentLocation}
                 />
               )}
@@ -633,10 +633,7 @@ export const App: React.FC = () => {
         progress={readingProgress}
         wordCount={mdParseResult?.wordCount}
         readingTimeMinutes={mdParseResult?.readingTimeMinutes}
-        onScrollToTop={() => {
-          const scroller = document.querySelector('main > div');
-          if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onScrollToTop={handleScrollToTop}
       />
 
       {/* Settings Modal */}
@@ -671,6 +668,18 @@ export const App: React.FC = () => {
                 <span>循环切换阅读主题</span>
               </div>
               <div className="flex justify-between py-1 border-b border-current/5">
+                <span className="font-mono font-semibold">Ctrl + F / ⌘ + F</span>
+                <span>快速激活全文搜索</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-current/5">
+                <span className="font-mono font-semibold">J / ↓</span>
+                <span>向下平滑滚动</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-current/5">
+                <span className="font-mono font-semibold">K / ↑</span>
+                <span>向上平滑滚动</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-current/5">
                 <span className="font-mono font-semibold">划词选中文本</span>
                 <span>呼出荧光笔高亮与笔记批注菜单</span>
               </div>
@@ -680,7 +689,7 @@ export const App: React.FC = () => {
               </div>
               <div className="flex justify-between py-1">
                 <span className="font-mono font-semibold">Esc</span>
-                <span>关闭弹窗面板与全屏</span>
+                <span>关闭弹窗面板与退出全屏</span>
               </div>
             </div>
             <button

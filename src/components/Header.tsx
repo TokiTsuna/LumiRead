@@ -12,7 +12,7 @@ import {
   HelpCircle,
   BookmarkPlus,
 } from 'lucide-react';
-import { BookMetadata, ReaderSettings, ThemeMode } from '../types/reader';
+import { BookMetadata, ReaderSettings, THEME_CONFIGS } from '../types/reader';
 
 interface HeaderProps {
   currentBook: BookMetadata | null;
@@ -45,19 +45,13 @@ export const Header: React.FC<HeaderProps> = ({
   isTtsActive,
   onOpenHelp,
 }) => {
-  const themes: { id: ThemeMode; name: string }[] = [
-    { id: 'paper', name: '纸白' },
-    { id: 'sepia', name: '羊皮纸' },
-    { id: 'dark', name: '暗夜' },
-    { id: 'forest', name: '森林' },
-    { id: 'amber', name: '暮光' },
-  ];
-
   const cycleTheme = () => {
-    const idx = themes.findIndex(t => t.id === settings.theme);
-    const nextIdx = (idx + 1) % themes.length;
-    onUpdateSettings({ theme: themes[nextIdx].id });
+    const idx = THEME_CONFIGS.findIndex(t => t.id === settings.theme);
+    const nextIdx = (idx + 1) % THEME_CONFIGS.length;
+    onUpdateSettings({ theme: THEME_CONFIGS[nextIdx].id });
   };
+
+  const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
 
   return (
     <header className="h-14 border-b border-current/10 px-4 flex items-center justify-between transition-colors duration-200 select-none z-30 relative shrink-0 bg-inherit/90 backdrop-blur-md">
@@ -140,7 +134,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Theme quick switcher */}
         <button
           onClick={cycleTheme}
-          title={`当前主题: ${themes.find(t => t.id === settings.theme)?.name} (点击切换 / 快捷键 T)`}
+          title={`当前主题: ${currentTheme?.name} (点击切换 / 快捷键 T)`}
           className="p-2 rounded-lg hover:bg-current/10 transition-colors flex items-center justify-center cursor-pointer"
           aria-label="Switch Theme"
         >

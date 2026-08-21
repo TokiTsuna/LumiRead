@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ListTree,
   Library,
@@ -16,11 +16,13 @@ import {
 } from 'lucide-react';
 import { TocItem, BookMetadata, Highlight, Bookmark, SearchMatch } from '../types/reader';
 
-type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
+export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  activeTab: SidebarTab;
+  onTabChange: (tab: SidebarTab) => void;
   toc: TocItem[];
   activeTocId: string | null;
   onSelectTocItem: (item: TocItem) => void;
@@ -39,11 +41,15 @@ interface SidebarProps {
   onSelectSearchResult: (match: SearchMatch) => void;
   onOpenSampleMd: () => void;
   onOpenSampleEpub: () => void;
+  searchQuery: string;
+  onSearchQueryChange: (q: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
+  activeTab,
+  onTabChange,
   toc,
   activeTocId,
   onSelectTocItem,
@@ -62,13 +68,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectSearchResult,
   onOpenSampleMd,
   onOpenSampleEpub,
+  searchQuery,
+  onSearchQueryChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<SidebarTab>('toc');
   const [tocFilter, setTocFilter] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (activeTab === 'search') {
+      setTimeout(() => searchInputRef.current?.focus(), 100);
+    }
+  }, [activeTab]);
 
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -185,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Tab Switcher */}
       <div className="grid grid-cols-5 p-1.5 gap-1 border-b border-current/10 bg-current/5 text-xs">
         <button
-          onClick={() => setActiveTab('toc')}
+          onClick={() => onTabChange('toc')}
           title="目录大纲"
           className={`py-1.5 rounded flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
             activeTab === 'toc'
@@ -198,7 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveTab('library')}
+          onClick={() => onTabChange('library')}
           title="我的书架"
           className={`py-1.5 rounded flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
             activeTab === 'library'
@@ -211,8 +224,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveTab('search')}
-          title="全文搜索"
+          onClick={() => onTabChange('search')}
+          title="全文搜索 (Ctrl+F)"
           className={`py-1.5 rounded flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
             activeTab === 'search'
               ? 'bg-inherit shadow-xs font-semibold text-amber-600 dark:text-amber-400'
@@ -224,7 +237,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveTab('highlights')}
+          onClick={() => onTabChange('highlights')}
           title="高亮与笔记"
           className={`py-1.5 rounded flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
             activeTab === 'highlights'
@@ -237,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveTab('bookmarks')}
+          onClick={() => onTabChange('bookmarks')}
           title="书签"
           className={`py-1.5 rounded flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
             activeTab === 'bookmarks'
@@ -380,10 +393,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-40" />
                 <input
+                  ref={searchInputRef}
                   type="text"
-                  placeholder="搜索全文关键字..."
+                  placeholder="搜索全文关键字 (回车确认)..."
                   value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
+                  onChange={e => onSearchQueryChange(e.target.value)}
                   className="w-full pl-8 pr-3 py-1.5 bg-current/5 border border-current/10 rounded-lg text-xs outline-none focus:border-amber-500/50"
                 />
               </div>
@@ -400,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="text-[11px] opacity-60">找到 {searchResults.length} 条匹配结果</div>
                 {searchResults.map((m, idx) => (
                   <div
-                    key={idx}
+                    key={m.id || idx}
                     onClick={() => onSelectSearchResult(m)}
                     className="p-2.5 rounded-lg border border-current/10 hover:border-amber-500/40 hover:bg-current/5 transition-all text-xs cursor-pointer"
                   >

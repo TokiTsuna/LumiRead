@@ -1,14 +1,17 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback, useMemo } from 'react';
 import mermaid from 'mermaid';
-import { ReaderSettings, Highlight } from '../types/reader';
+import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
+import { getFontFamilyClass } from '../utils/typography';
 
 interface MarkdownViewerProps {
   htmlContent: string;
   settings: ReaderSettings;
   onActiveHeadingChange: (headingId: string) => void;
   onScrollProgress: (progress: number) => void;
-  onTextSelected: (selection: { text: string; rect: DOMRect; targetId?: string }) => void;
+  onTextSelected: (selection: TextSelectionData) => void;
   highlights: Highlight[];
+  activeSearchQuery?: string;
+  activeSearchIndex?: number;
   initialScrollPosition?: string;
 }
 
@@ -18,11 +21,45 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
   onActiveHeadingChange,
   onScrollProgress,
   onTextSelected,
+  highlights,
+  activeSearchQuery,
   initialScrollPosition,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
+
+  // Inject Highlights & Search Highlights into HTML
+  const processedHtml = useMemo(() => {
+    let result = htmlContent;
+
+    // 1. Inject saved highlights
+    if (highlights && highlights.length > 0) {
+      highlights.forEach(h => {
+        if (!h.text || h.text.length < 2) return;
+        // Escape regex characters
+        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Match occurrences inside text nodes (simplistic safe replace)
+        const regex = new RegExp(`(?<!<[^>]*)${escaped}(?![^<]*>)`, 'gi');
+        result = result.replace(
+          regex,
+          `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${h.note || '高亮标记'}">$&</mark>`
+        );
+      });
+    }
+
+    // 2. Inject search highlight if active
+    if (activeSearchQuery && activeSearchQuery.trim().length > 1) {
+      const escapedQuery = activeSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(`(?<!<[^>]*)${escapedQuery}(?![^<]*>)`, 'gi');
+      result = result.replace(
+        searchRegex,
+        `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">$&</mark>`
+      );
+    }
+
+    return result;
+  }, [htmlContent, highlights, activeSearchQuery]);
 
   // Initialize Mermaid
   useEffect(() => {
@@ -47,7 +84,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       if (!diagramEls || diagramEls.length === 0) return;
 
       diagramEls.forEach(async (el, index) => {
-        // Only render if not already processed
         if (el.getAttribute('data-processed')) return;
         try {
           const rawCode = decodeURIComponent(el.parentElement?.getAttribute('data-mermaid') || el.textContent || '');
@@ -56,7 +92,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
           el.innerHTML = svg;
           el.setAttribute('data-processed', 'true');
         } catch {
-          // Keep raw text on syntax error
           el.setAttribute('data-processed', 'error');
         }
       });
@@ -64,7 +99,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
 
     const timer = setTimeout(renderMermaid, 50);
     return () => clearTimeout(timer);
-  }, [htmlContent, settings.enableMermaid]);
+  }, [processedHtml, settings.enableMermaid]);
 
   // Bind copy-code buttons
   useEffect(() => {
@@ -92,7 +127,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     const contentEl = contentRef.current;
     contentEl.addEventListener('click', handleCopyClick);
     return () => contentEl.removeEventListener('click', handleCopyClick);
-  }, [htmlContent]);
+  }, [processedHtml]);
 
   // ScrollSpy & Progress Tracker
   const handleScroll = useCallback(() => {
@@ -116,7 +151,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     for (let i = 0; i < headings.length; i++) {
       const heading = headings[i];
       const rect = heading.getBoundingClientRect();
-      // If heading is near or above top threshold
       if (rect.top - containerTop <= 120) {
         currentHeadingId = heading.id;
       } else {
@@ -143,7 +177,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
         }, 100);
       }
     }
-  }, [initialScrollPosition, htmlContent]);
+  }, [initialScrollPosition, processedHtml]);
 
   // Listen to Text Selection for Highlights
   useEffect(() => {
@@ -157,7 +191,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
       const range = selection.getRangeAt(0);
       const rect = range.getBoundingClientRect();
 
-      // Find nearest heading / container ID
       let targetId: string | undefined;
       let node: Node | null = range.startContainer;
       while (node && node !== contentRef.current) {
@@ -179,36 +212,24 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     return () => document.removeEventListener('mouseup', handleMouseUp);
   }, [onTextSelected]);
 
-  // Map font family to class
-  const getFontFamilyClass = () => {
-    switch (settings.fontFamily) {
-      case 'serif':
-        return 'font-serif';
-      case 'mono':
-        return 'font-mono';
-      case 'kaiti':
-        return 'font-kaiti';
-      default:
-        return 'font-sans';
-    }
-  };
-
   return (
     <div
+      id="reader-scroll-container"
       ref={containerRef}
       onScroll={handleScroll}
       className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200"
     >
       <article
         ref={contentRef}
-        className={`reader-content mx-auto ${getFontFamilyClass()}`}
+        className={`reader-content mx-auto ${getFontFamilyClass(settings.fontFamily)}`}
         style={{
           maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
           fontSize: `${settings.fontSize}px`,
           lineHeight: settings.lineHeight,
+          letterSpacing: `${settings.letterSpacing || 0}px`,
           textAlign: settings.textAlign,
         }}
-        dangerouslySetInnerHTML={{ __html: htmlContent }}
+        dangerouslySetInnerHTML={{ __html: processedHtml }}
       />
     </div>
   );
