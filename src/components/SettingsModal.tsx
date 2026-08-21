@@ -1,14 +1,5 @@
 import React from 'react';
-import {
-  X,
-  Type,
-  Palette,
-  AlignLeft,
-  AlignJustify,
-  Maximize,
-  Volume2,
-  Sliders,
-} from 'lucide-react';
+import { X, Sliders } from 'lucide-react';
 import { ReaderSettings, FontFamily, THEME_CONFIGS } from '../types/reader';
 
 interface SettingsModalProps {
@@ -29,58 +20,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!isOpen) return null;
 
   const fontFamilies: { id: FontFamily; name: string; sample: string; cssClass: string }[] = [
-    { id: 'sans', name: '无衬线 (Inter / 系统)', sample: '现代清晰，屏读首选', cssClass: 'font-sans' },
-    { id: 'serif', name: '衬线 (Source Serif / 宋体)', sample: '典雅排版，纸书质感', cssClass: 'font-serif' },
-    { id: 'mono', name: '等宽 (JetBrains Mono)', sample: '严谨对齐，代码利器', cssClass: 'font-mono' },
-    { id: 'kaiti', name: '楷体 (KaiTi)', sample: '笔意流转，传统温润', cssClass: 'font-kaiti' },
+    { id: 'sans', name: 'INTER / SANS-SERIF', sample: '现代清晰 · 国际主义经典', cssClass: 'font-sans' },
+    { id: 'serif', name: 'SOURCE SERIF / 衬线', sample: '经典排版 · 传统纸质感', cssClass: 'font-serif' },
+    { id: 'mono', name: 'JETBRAINS MONO / 等宽', sample: '技术代码 · 严谨等宽对齐', cssClass: 'font-mono' },
+    { id: 'kaiti', name: 'KAITI / 楷体', sample: '温润传统 · 笔画流转自然', cssClass: 'font-kaiti' },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none font-sans">
       <div
-        className="w-full max-w-lg max-h-[90vh] bg-inherit border border-current/15 rounded-2xl shadow-2xl overflow-hidden flex flex-col transition-all text-current"
+        className="w-full max-w-xl max-h-[90vh] bg-inherit border-2 border-current shadow-2xl overflow-hidden flex flex-col text-current"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="p-4 border-b border-current/10 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-5 h-5 text-amber-600 dark:text-amber-400" />
-            <h3 className="font-semibold text-sm tracking-wide">排版与阅读偏好设置</h3>
+        <div className="p-4 border-b-2 border-current flex items-center justify-between font-mono">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider">
+            <Sliders className="w-4 h-4 text-swiss-red" />
+            <span>TYPOGRAPHY & SETTINGS // 01</span>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg hover:bg-current/10 text-current/70 hover:text-current transition-colors cursor-pointer"
+            className="p-1 hover:bg-current hover:text-theme-paper-bg transition-colors cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6 text-xs">
+        <div className="flex-1 overflow-y-auto p-5 space-y-6 text-xs font-mono">
           {/* 1. Theme Selection */}
           <section className="space-y-2.5">
-            <label className="font-semibold flex items-center gap-1.5 opacity-80">
-              <Palette className="w-4 h-4 text-amber-500" />
-              <span>阅读主题配色</span>
+            <label className="font-bold uppercase tracking-wider opacity-80 block text-[11px]">
+              // 01 COLOR PALETTE
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {THEME_CONFIGS.map(t => (
                 <button
                   key={t.id}
                   onClick={() => onUpdateSettings({ theme: t.id })}
-                  className={`p-2.5 rounded-xl border flex flex-col items-start gap-1 transition-all cursor-pointer ${t.bg} ${t.text} ${
+                  className={`p-3 border flex flex-col items-start gap-1 transition-all cursor-pointer ${t.bg} ${t.text} ${
                     settings.theme === t.id
-                      ? 'ring-2 ring-amber-500 shadow-md font-bold scale-[1.02]'
-                      : `${t.border} opacity-85 hover:opacity-100 hover:scale-[1.01]`
+                      ? 'border-2 border-swiss-red font-bold ring-1 ring-swiss-red scale-[1.01]'
+                      : 'border-current/25 opacity-80 hover:opacity-100 hover:border-current'
                   }`}
                 >
-                  <div className="flex items-center justify-between w-full">
-                    <span className="text-xs">{t.name}</span>
+                  <div className="flex items-center justify-between w-full font-bold text-xs">
+                    <span>{t.name}</span>
                     {settings.theme === t.id && (
-                      <span className="w-2 h-2 rounded-full bg-amber-500" />
+                      <span className="w-2 h-2 bg-swiss-red" />
                     )}
                   </div>
-                  <span className="text-[10px] opacity-70 leading-tight">{t.desc}</span>
+                  <span className="text-[10px] opacity-70 leading-tight font-sans">{t.desc}</span>
                 </button>
               ))}
             </div>
@@ -88,42 +78,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* 2. Font Family */}
           <section className="space-y-2.5">
-            <label className="font-semibold flex items-center gap-1.5 opacity-80">
-              <Type className="w-4 h-4 text-amber-500" />
-              <span>字体系列</span>
+            <label className="font-bold uppercase tracking-wider opacity-80 block text-[11px]">
+              // 02 TYPEFACE FAMILY
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {fontFamilies.map(f => (
                 <button
                   key={f.id}
                   onClick={() => onUpdateSettings({ fontFamily: f.id })}
-                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${f.cssClass} ${
+                  className={`p-2.5 border text-left transition-all cursor-pointer ${
                     settings.fontFamily === f.id
-                      ? 'border-amber-500 bg-amber-500/10 font-bold ring-1 ring-amber-500'
-                      : 'border-current/10 hover:border-current/25 hover:bg-current/5'
+                      ? 'border-2 border-swiss-red bg-current/5 font-bold'
+                      : 'border-current/20 hover:border-current'
                   }`}
                 >
-                  <div className="text-xs mb-0.5">{f.name}</div>
-                  <div className="text-[11px] opacity-65 truncate">{f.sample}</div>
+                  <div className="text-xs mb-0.5 tracking-tight font-bold">{f.name}</div>
+                  <div className={`text-[11px] opacity-70 truncate ${f.cssClass}`}>{f.sample}</div>
                 </button>
               ))}
             </div>
           </section>
 
           {/* 3. Typography Sliders */}
-          <section className="space-y-4">
+          <section className="space-y-4 pt-2 border-t border-current/15">
+            <label className="font-bold uppercase tracking-wider opacity-80 block text-[11px]">
+              // 03 GEOMETRIC METRICS
+            </label>
+
             {/* Font Size */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between font-medium">
-                <span className="opacity-80">字号大小</span>
-                <span className="font-mono text-amber-600 dark:text-amber-400">{settings.fontSize} px</span>
+              <div className="flex items-center justify-between font-bold">
+                <span className="opacity-80">FONT SIZE</span>
+                <span className="text-swiss-red">[{settings.fontSize}PX]</span>
               </div>
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
-                  className="w-7 h-7 rounded bg-current/10 hover:bg-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
+                  className="w-7 h-7 border border-current/30 hover:border-current flex items-center justify-center font-bold text-xs cursor-pointer"
                 >
-                  A-
+                  -
                 </button>
                 <input
                   type="range"
@@ -132,22 +125,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   step="1"
                   value={settings.fontSize}
                   onChange={e => onUpdateSettings({ fontSize: Number(e.target.value) })}
-                  className="flex-1 accent-amber-500 h-1.5 bg-current/15 rounded-lg cursor-pointer"
+                  className="flex-1 accent-swiss-red h-1 bg-current/20 cursor-pointer"
                 />
                 <button
                   onClick={() => onUpdateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
-                  className="w-7 h-7 rounded bg-current/10 hover:bg-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
+                  className="w-7 h-7 border border-current/30 hover:border-current flex items-center justify-center font-bold text-xs cursor-pointer"
                 >
-                  A+
+                  +
                 </button>
               </div>
             </div>
 
             {/* Line Height */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between font-medium">
-                <span className="opacity-80">行间距 (Line Height)</span>
-                <span className="font-mono text-amber-600 dark:text-amber-400">{settings.lineHeight}x</span>
+              <div className="flex items-center justify-between font-bold">
+                <span className="opacity-80">LINE HEIGHT</span>
+                <span className="text-swiss-red">[{settings.lineHeight}X]</span>
               </div>
               <input
                 type="range"
@@ -156,15 +149,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 step="0.05"
                 value={settings.lineHeight}
                 onChange={e => onUpdateSettings({ lineHeight: Number(e.target.value) })}
-                className="w-full accent-amber-500 h-1.5 bg-current/15 rounded-lg cursor-pointer"
+                className="w-full accent-swiss-red h-1 bg-current/20 cursor-pointer"
               />
             </div>
 
             {/* Letter Spacing */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between font-medium">
-                <span className="opacity-80">字间距 (Letter Spacing)</span>
-                <span className="font-mono text-amber-600 dark:text-amber-400">{settings.letterSpacing || 0} px</span>
+              <div className="flex items-center justify-between font-bold">
+                <span className="opacity-80">LETTER SPACING</span>
+                <span className="text-swiss-red">[+{settings.letterSpacing || 0}PX]</span>
               </div>
               <input
                 type="range"
@@ -173,19 +166,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 step="0.5"
                 value={settings.letterSpacing || 0}
                 onChange={e => onUpdateSettings({ letterSpacing: Number(e.target.value) })}
-                className="w-full accent-amber-500 h-1.5 bg-current/15 rounded-lg cursor-pointer"
+                className="w-full accent-swiss-red h-1 bg-current/20 cursor-pointer"
               />
             </div>
 
             {/* Max Reading Width */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between font-medium">
-                <span className="opacity-80 flex items-center gap-1">
-                  <Maximize className="w-3.5 h-3.5" />
-                  <span>最大阅读宽度</span>
-                </span>
-                <span className="font-mono text-amber-600 dark:text-amber-400">
-                  {settings.maxWidth >= 1400 ? '铺满 (Full)' : `${settings.maxWidth} px`}
+              <div className="flex items-center justify-between font-bold">
+                <span className="opacity-80">MAX CONTAINER WIDTH</span>
+                <span className="text-swiss-red">
+                  [{settings.maxWidth >= 1400 ? '100% / FULL' : `${settings.maxWidth}PX`}]
                 </span>
               </div>
               <input
@@ -195,81 +185,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 step="50"
                 value={settings.maxWidth}
                 onChange={e => onUpdateSettings({ maxWidth: Number(e.target.value) })}
-                className="w-full accent-amber-500 h-1.5 bg-current/15 rounded-lg cursor-pointer"
+                className="w-full accent-swiss-red h-1 bg-current/20 cursor-pointer"
               />
             </div>
           </section>
 
           {/* 4. Text Alignment & Reading Mode */}
-          <section className="grid grid-cols-2 gap-4">
+          <section className="grid grid-cols-2 gap-4 pt-2 border-t border-current/15">
             <div className="space-y-1.5">
-              <label className="font-semibold opacity-80 block">对齐方式</label>
-              <div className="flex rounded-lg border border-current/10 p-0.5 bg-current/5">
+              <label className="font-bold uppercase tracking-wider opacity-80 block text-[10px]">
+                TEXT ALIGNMENT
+              </label>
+              <div className="flex border border-current/20">
                 <button
                   onClick={() => onUpdateSettings({ textAlign: 'left' })}
-                  className={`flex-1 py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                    settings.textAlign === 'left' ? 'bg-inherit font-bold shadow-xs text-amber-600 dark:text-amber-400' : 'opacity-70'
+                  className={`flex-1 py-1.5 font-bold text-center cursor-pointer transition-colors ${
+                    settings.textAlign === 'left' ? 'bg-current text-theme-paper-bg' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <AlignLeft className="w-3.5 h-3.5" />
-                  <span>左对齐</span>
+                  LEFT
                 </button>
                 <button
                   onClick={() => onUpdateSettings({ textAlign: 'justify' })}
-                  className={`flex-1 py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                    settings.textAlign === 'justify' ? 'bg-inherit font-bold shadow-xs text-amber-600 dark:text-amber-400' : 'opacity-70'
+                  className={`flex-1 py-1.5 font-bold text-center border-l border-current/20 cursor-pointer transition-colors ${
+                    settings.textAlign === 'justify' ? 'bg-current text-theme-paper-bg' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <AlignJustify className="w-3.5 h-3.5" />
-                  <span>两端对齐</span>
+                  JUSTIFY
                 </button>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-semibold opacity-80 block">EPUB 翻页模式</label>
-              <div className="flex rounded-lg border border-current/10 p-0.5 bg-current/5">
+              <label className="font-bold uppercase tracking-wider opacity-80 block text-[10px]">
+                EPUB FLOW MODE
+              </label>
+              <div className="flex border border-current/20">
                 <button
                   onClick={() => onUpdateSettings({ readingMode: 'scroll' })}
-                  className={`flex-1 py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                    settings.readingMode === 'scroll' ? 'bg-inherit font-bold shadow-xs text-amber-600 dark:text-amber-400' : 'opacity-70'
+                  className={`flex-1 py-1.5 font-bold text-center cursor-pointer transition-colors ${
+                    settings.readingMode === 'scroll' ? 'bg-current text-theme-paper-bg' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <span>连读滚动</span>
+                  SCROLL
                 </button>
                 <button
                   onClick={() => onUpdateSettings({ readingMode: 'paginated' })}
-                  className={`flex-1 py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                    settings.readingMode === 'paginated' ? 'bg-inherit font-bold shadow-xs text-amber-600 dark:text-amber-400' : 'opacity-70'
+                  className={`flex-1 py-1.5 font-bold text-center border-l border-current/20 cursor-pointer transition-colors ${
+                    settings.readingMode === 'paginated' ? 'bg-current text-theme-paper-bg' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <span>分页多栏</span>
+                  COLUMNS
                 </button>
               </div>
             </div>
           </section>
 
           {/* 5. TTS Voice Rate */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between font-semibold opacity-80">
-              <span className="flex items-center gap-1.5">
-                <Volume2 className="w-4 h-4 text-amber-500" />
-                <span>语音朗读语速</span>
-              </span>
-              <span className="font-mono text-amber-600 dark:text-amber-400">{settings.ttsRate}x</span>
+          <section className="space-y-2 pt-2 border-t border-current/15">
+            <div className="flex items-center justify-between font-bold">
+              <span className="opacity-80">TTS SPEECH RATE</span>
+              <span className="text-swiss-red">[{settings.ttsRate}X]</span>
             </div>
             <div className="flex items-center gap-2">
               {[0.75, 1, 1.25, 1.5, 2].map(rate => (
                 <button
                   key={rate}
                   onClick={() => onUpdateSettings({ ttsRate: rate })}
-                  className={`flex-1 py-1 rounded-md border text-[11px] cursor-pointer transition-colors ${
+                  className={`flex-1 py-1 border text-[10px] font-bold cursor-pointer transition-colors ${
                     settings.ttsRate === rate
-                      ? 'border-amber-500 bg-amber-500/15 font-bold text-amber-700 dark:text-amber-300'
-                      : 'border-current/10 hover:bg-current/5'
+                      ? 'border-2 border-swiss-red bg-current/10'
+                      : 'border-current/20 hover:border-current'
                   }`}
                 >
-                  {rate}x
+                  {rate}X
                 </button>
               ))}
             </div>
@@ -277,18 +266,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-current/10 flex items-center justify-between bg-current/5">
+        <div className="p-4 border-t-2 border-current flex items-center justify-between font-mono">
           <button
             onClick={onResetSettings}
-            className="px-3 py-1.5 rounded-lg hover:bg-current/10 text-xs opacity-70 hover:opacity-100 transition-colors cursor-pointer"
+            className="px-3 py-1.5 border border-current/20 hover:border-current text-xs uppercase cursor-pointer"
           >
-            恢复默认排版
+            RESET DEFAULTS
           </button>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="px-5 py-1.5 bg-current text-theme-paper-bg font-bold text-xs uppercase cursor-pointer hover:opacity-90"
           >
-            完成
+            CONFIRM & CLOSE
           </button>
         </div>
       </div>

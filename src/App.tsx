@@ -114,7 +114,7 @@ export const App: React.FC = () => {
       amber: 'theme-amber',
     };
 
-    document.body.className = `antialiased transition-colors duration-200 ${themeClasses[settings.theme]}`;
+    document.body.className = `antialiased transition-colors duration-150 ${themeClasses[settings.theme]}`;
   }, [settings.theme]);
 
   // Update Settings
@@ -449,7 +449,6 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Avoid triggering when user is typing in input or textarea
       if (['input', 'textarea'].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
         return;
       }
@@ -507,7 +506,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden select-text">
+    <div className="h-screen w-screen flex flex-col overflow-hidden select-text font-sans">
       {/* Hidden File Input */}
       <input
         ref={hiddenFileInputRef}
@@ -627,7 +626,7 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Bottom Progress Bar */}
+      {/* Bottom Telemetry Bar */}
       <BottomBar
         currentBook={currentBook}
         progress={readingProgress}
@@ -645,58 +644,58 @@ export const App: React.FC = () => {
         onResetSettings={handleResetSettings}
       />
 
-      {/* Help Modal */}
+      {/* Swiss Style Help Modal */}
       {isHelpOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs select-none">
-          <div className="w-full max-w-md bg-inherit border border-current/15 rounded-2xl shadow-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-current/10 pb-3">
-              <h3 className="font-bold text-sm">快捷键与功能说明</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none font-mono">
+          <div className="w-full max-w-md bg-inherit border-2 border-current shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b-2 border-current pb-3">
+              <h3 className="font-bold text-xs uppercase tracking-wider">// SHORTCUTS & HELP</h3>
               <button
                 onClick={() => setIsHelpOpen(false)}
-                className="p-1 rounded hover:bg-current/10"
+                className="p-1 hover:bg-current hover:text-theme-paper-bg"
               >
                 ✕
               </button>
             </div>
-            <div className="space-y-2 text-xs opacity-85">
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">M</span>
-                <span>展开 / 收起左侧大纲</span>
+            <div className="space-y-2 text-xs opacity-90">
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">M</span>
+                <span>展开 / 收起大纲面板</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">T</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">T</span>
                 <span>循环切换阅读主题</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">Ctrl + F / ⌘ + F</span>
-                <span>快速激活全文搜索</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">Ctrl + F / ⌘ + F</span>
+                <span>快速唤起全文搜索</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">J / ↓</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">J / ↓</span>
                 <span>向下平滑滚动</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">K / ↑</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">K / ↑</span>
                 <span>向上平滑滚动</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">划词选中文本</span>
-                <span>呼出荧光笔高亮与笔记批注菜单</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">划词选中</span>
+                <span>呼出荧光笔高亮与批注菜单</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-current/5">
-                <span className="font-mono font-semibold">F11</span>
+              <div className="flex justify-between py-1 border-b border-current/10">
+                <span className="font-bold">F11</span>
                 <span>全屏沉浸阅读</span>
               </div>
               <div className="flex justify-between py-1">
-                <span className="font-mono font-semibold">Esc</span>
-                <span>关闭弹窗面板与退出全屏</span>
+                <span className="font-bold">Esc</span>
+                <span>关闭弹窗面板 / 退出全屏</span>
               </div>
             </div>
             <button
               onClick={() => setIsHelpOpen(false)}
-              className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold"
+              className="w-full py-2 bg-current text-theme-paper-bg font-bold text-xs uppercase cursor-pointer"
             >
-              我知道了
+              CONFIRM & CLOSE
             </button>
           </div>
         </div>

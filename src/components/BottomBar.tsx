@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUp, BookOpen, Clock } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { BookMetadata } from '../types/reader';
 
 interface BottomBarProps {
@@ -22,45 +22,39 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   const roundedProgress = Math.min(100, Math.max(0, Math.round(progress)));
 
   return (
-    <footer className="h-9 border-t border-current/10 px-4 flex items-center justify-between text-[11px] opacity-75 select-none bg-inherit/90 backdrop-blur-sm z-20 relative shrink-0 font-sans">
-      {/* Left: Progress bar & percentage */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="w-20 sm:w-32 h-1.5 bg-current/15 rounded-full overflow-hidden shrink-0">
+    <footer className="h-8 border-t border-current/15 px-4 flex items-center justify-between text-[10px] select-none bg-inherit z-20 relative shrink-0 font-mono tracking-wider">
+      {/* Left telemetry: Progress percentage */}
+      <div className="flex items-center gap-3">
+        <div className="w-16 sm:w-28 h-1 border border-current/30 overflow-hidden shrink-0">
           <div
-            className="h-full bg-amber-500 transition-all duration-200"
+            className="h-full bg-current transition-all duration-150"
             style={{ width: `${roundedProgress}%` }}
           />
         </div>
-        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-          {roundedProgress}%
+        <span className="font-bold">
+          PROGRESS: {roundedProgress}%
         </span>
       </div>
 
-      {/* Center: Estimated Reading Time / Word Count */}
-      <div className="hidden sm:flex items-center gap-3 opacity-80 text-[10px]">
+      {/* Center telemetry: Word count and Time */}
+      <div className="hidden sm:flex items-center gap-4 opacity-75 uppercase">
         {wordCount !== undefined && wordCount > 0 && (
-          <span className="flex items-center gap-1">
-            <BookOpen className="w-3 h-3 text-current/60" />
-            <span>{wordCount.toLocaleString()} 字</span>
-          </span>
+          <span>WORDS: {wordCount.toLocaleString()}</span>
         )}
         {readingTimeMinutes !== undefined && readingTimeMinutes > 0 && (
-          <span className="flex items-center gap-1">
-            <Clock className="w-3 h-3 text-current/60" />
-            <span>预计 {readingTimeMinutes} 分钟</span>
-          </span>
+          <span>EST. TIME: ~{readingTimeMinutes} MIN</span>
         )}
       </div>
 
-      {/* Right: Scroll to top */}
+      {/* Right control */}
       <div className="flex items-center gap-2">
         <button
           onClick={onScrollToTop}
-          title="返回顶部"
-          className="flex items-center gap-1 px-2 py-0.5 rounded hover:bg-current/10 transition-colors text-[10px] cursor-pointer"
+          title="回到顶部"
+          className="flex items-center gap-1 px-1.5 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors uppercase cursor-pointer"
         >
-          <ArrowUp className="w-3 h-3" />
-          <span className="hidden xs:inline">顶部</span>
+          <ArrowUp className="w-2.5 h-2.5" />
+          <span>TOP</span>
         </button>
       </div>
     </footer>

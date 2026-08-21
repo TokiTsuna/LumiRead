@@ -24,16 +24,16 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
 
   const { rect, text } = selection;
 
-  // Calculate position centered above or below selection
-  const top = Math.max(10, rect.top - 54 + window.scrollY);
-  const left = Math.max(10, Math.min(window.innerWidth - 300, rect.left + rect.width / 2 - 140));
+  // Position above or below selection
+  const top = Math.max(10, rect.top - 46 + window.scrollY);
+  const left = Math.max(10, Math.min(window.innerWidth - 280, rect.left + rect.width / 2 - 130));
 
-  const colors: { id: Highlight['color']; bg: string; border: string }[] = [
-    { id: 'yellow', bg: 'bg-yellow-400', border: 'border-yellow-500' },
-    { id: 'green', bg: 'bg-green-400', border: 'border-green-500' },
-    { id: 'blue', bg: 'bg-blue-400', border: 'border-blue-500' },
-    { id: 'pink', bg: 'bg-pink-400', border: 'border-pink-500' },
-    { id: 'purple', bg: 'bg-purple-400', border: 'border-purple-500' },
+  const colors: { id: Highlight['color']; bg: string }[] = [
+    { id: 'yellow', bg: 'bg-yellow-400' },
+    { id: 'green', bg: 'bg-emerald-400' },
+    { id: 'blue', bg: 'bg-blue-400' },
+    { id: 'pink', bg: 'bg-pink-400' },
+    { id: 'purple', bg: 'bg-purple-400' },
   ];
 
   const handleColorClick = (color: Highlight['color']) => {
@@ -61,19 +61,19 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
 
   return (
     <div
-      className="fixed z-50 selection-toolbar select-none"
+      className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
       onClick={e => e.stopPropagation()}
     >
-      <div className="bg-neutral-900/95 text-white backdrop-blur-md px-2.5 py-1.5 rounded-full shadow-2xl border border-white/15 flex items-center gap-1.5 text-xs">
-        {/* Highlight Colors */}
-        <div className="flex items-center gap-1.5 px-1 border-r border-white/20">
+      <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs">
+        {/* Colors */}
+        <div className="flex items-center gap-1 pr-1.5 border-r border-white/30">
           {colors.map(c => (
             <button
               key={c.id}
               onClick={() => handleColorClick(c.id)}
-              className={`w-5 h-5 rounded-full ${c.bg} ${c.border} border hover:scale-125 transition-transform cursor-pointer shadow-xs`}
-              title={`用${c.id}色高亮`}
+              className={`w-3.5 h-3.5 ${c.bg} border border-black/40 hover:scale-125 transition-transform cursor-pointer`}
+              title={`Highlight with ${c.id}`}
             />
           ))}
         </div>
@@ -81,10 +81,10 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
         {/* Note button */}
         <button
           onClick={() => setIsNoteInputOpen(!isNoteInputOpen)}
-          className={`p-1.5 rounded-full hover:bg-white/15 transition-colors cursor-pointer ${
-            isNoteInputOpen ? 'bg-amber-500 text-white' : 'text-neutral-200'
+          className={`p-1 hover:bg-white/20 transition-colors cursor-pointer ${
+            isNoteInputOpen ? 'bg-swiss-red text-white' : 'text-neutral-200'
           }`}
-          title="写批注笔记"
+          title="写批注"
         >
           <Edit3 className="w-3.5 h-3.5" />
         </button>
@@ -95,8 +95,8 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
             onSpeakText(text);
             onClose();
           }}
-          className="p-1.5 rounded-full hover:bg-white/15 text-neutral-200 transition-colors cursor-pointer"
-          title="朗读选中文本"
+          className="p-1 hover:bg-white/20 text-neutral-200 transition-colors cursor-pointer"
+          title="朗读所选"
         >
           <Volume2 className="w-3.5 h-3.5" />
         </button>
@@ -104,7 +104,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
         {/* Copy button */}
         <button
           onClick={handleCopy}
-          className="p-1.5 rounded-full hover:bg-white/15 text-neutral-200 transition-colors cursor-pointer"
+          className="p-1 hover:bg-white/20 text-neutral-200 transition-colors cursor-pointer"
           title="复制文本"
         >
           {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -113,7 +113,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
         {/* Close */}
         <button
           onClick={onClose}
-          className="p-1.5 rounded-full hover:bg-white/15 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+          className="p-1 hover:bg-white/20 text-neutral-400 hover:text-white transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -121,16 +121,16 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
 
       {/* Note input popover */}
       {isNoteInputOpen && (
-        <div className="mt-2 w-72 p-3 bg-neutral-900/95 text-white backdrop-blur-md rounded-xl shadow-2xl border border-white/15 space-y-2 text-xs">
-          <div className="flex items-center justify-between text-[11px] text-neutral-300">
-            <span>添加笔记批注</span>
+        <div className="mt-2 w-72 p-3 bg-neutral-950 text-white border-2 border-white shadow-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between text-[10px] text-neutral-300 font-bold uppercase">
+            <span>// ADD ANNOTATION</span>
             <div className="flex gap-1">
               {colors.map(c => (
                 <button
                   key={c.id}
                   onClick={() => setSelectedColor(c.id)}
-                  className={`w-3.5 h-3.5 rounded-full ${c.bg} ${
-                    selectedColor === c.id ? 'ring-2 ring-white' : 'opacity-60'
+                  className={`w-3 h-3 ${c.bg} ${
+                    selectedColor === c.id ? 'ring-2 ring-white scale-110' : 'opacity-50'
                   }`}
                 />
               ))}
@@ -139,23 +139,23 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
           <textarea
             autoFocus
             rows={3}
-            placeholder="写下你对这段文字的想法..."
+            placeholder="写下对这段文字的思考..."
             value={noteText}
             onChange={e => setNoteText(e.target.value)}
-            className="w-full p-2 bg-white/10 rounded-lg text-neutral-100 placeholder-neutral-400 border border-white/10 outline-none focus:border-amber-400 resize-none text-xs"
+            className="w-full p-2 bg-neutral-900 text-neutral-100 placeholder-neutral-500 border border-white/20 outline-none focus:border-white resize-none text-xs font-sans"
           />
           <div className="flex justify-end gap-1.5">
             <button
               onClick={() => setIsNoteInputOpen(false)}
-              className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-neutral-300 transition-colors"
+              className="px-2 py-1 border border-white/20 hover:bg-white/20 text-[10px] uppercase font-bold"
             >
-              取消
+              CANCEL
             </button>
             <button
               onClick={handleSaveNote}
-              className="px-3 py-1 rounded bg-amber-500 hover:bg-amber-600 font-semibold text-white transition-colors"
+              className="px-3 py-1 bg-white text-black hover:bg-neutral-200 font-bold text-[10px] uppercase"
             >
-              保存
+              SAVE NOTE
             </button>
           </div>
         </div>

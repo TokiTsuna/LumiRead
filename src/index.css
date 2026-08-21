@@ -3,43 +3,48 @@
 @tailwind utilities;
 
 :root {
-  --color-paper-bg: #fdfbf7;
-  --color-paper-surface: #ffffff;
-  --color-paper-text: #1c1917;
-  --color-paper-muted: #78716c;
-  --color-paper-border: #e7e5e4;
-  --color-paper-accent: #d97706;
+  /* Swiss Pure Light */
+  --color-paper-bg: #ffffff;
+  --color-paper-surface: #f4f4f5;
+  --color-paper-text: #09090b;
+  --color-paper-muted: #71717a;
+  --color-paper-border: #e4e4e7;
+  --color-paper-accent: #e11d48;
 
-  --color-sepia-bg: #f4ecd8;
-  --color-sepia-surface: #eae0c8;
-  --color-sepia-text: #3d3425;
-  --color-sepia-muted: #7d705c;
-  --color-sepia-border: #d8ceb6;
+  /* Swiss Warm Editorial */
+  --color-sepia-bg: #f9f6f0;
+  --color-sepia-surface: #efe9de;
+  --color-sepia-text: #262320;
+  --color-sepia-muted: #857b72;
+  --color-sepia-border: #e0d6c8;
   --color-sepia-accent: #b45309;
 
-  --color-dark-bg: #121214;
-  --color-dark-surface: #1a1a1e;
-  --color-dark-text: #e2e8f0;
-  --color-dark-muted: #94a3b8;
-  --color-dark-border: #2e2e36;
-  --color-dark-accent: #38bdf8;
+  /* Swiss Matte Dark */
+  --color-dark-bg: #09090b;
+  --color-dark-surface: #141416;
+  --color-dark-text: #fafafa;
+  --color-dark-muted: #a1a1aa;
+  --color-dark-border: #27272a;
+  --color-dark-accent: #f43f5e;
 
-  --color-forest-bg: #17221e;
-  --color-forest-surface: #1e2d28;
-  --color-forest-text: #e1ebe6;
-  --color-forest-muted: #8aa399;
-  --color-forest-border: #2d3f38;
-  --color-forest-accent: #34d399;
+  /* Swiss Alpine Forest */
+  --color-forest-bg: #0b1310;
+  --color-forest-surface: #131f1a;
+  --color-forest-text: #ecfdf5;
+  --color-forest-muted: #6ee7b7;
+  --color-forest-border: #1f352c;
+  --color-forest-accent: #10b981;
 
-  --color-amber-bg: #1f1914;
-  --color-amber-surface: #29211b;
-  --color-amber-text: #f5ebe1;
-  --color-amber-muted: #a8998c;
-  --color-amber-border: #3d322a;
+  /* Swiss Bauhaus Amber */
+  --color-amber-bg: #14100d;
+  --color-amber-surface: #201a15;
+  --color-amber-text: #fef3c7;
+  --color-amber-muted: #d97706;
+  --color-amber-border: #3d3126;
   --color-amber-accent: #f59e0b;
 }
 
-/* Theme helper classes applied to reader container */
+/* Base Theme Classes */
 .theme-paper {
   background-color: var(--color-paper-bg);
   color: var(--color-paper-text);
@@ -61,79 +66,83 @@
   color: var(--color-amber-text);
 }
 
-/* Custom Scrollbar */
+/* Minimalist Swiss Hairline Scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 113, 108, 0.25);
-  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.2;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 113, 108, 0.45);
+  opacity: 0.5;
 }
 
-/* Typography in Reader Body */
+/* Swiss Editorial Typography in Reader Body */
 .reader-content {
   color: inherit;
   transition: font-size 0.15s ease, line-height 0.15s ease;
 }
 
 .reader-content h1 {
-  font-size: 2em;
-  font-weight: 700;
-  margin-top: 1.8em;
+  font-size: 2.25em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin-top: 2em;
   margin-bottom: 0.8em;
-  line-height: 1.25;
-  border-bottom: 1px solid currentColor;
-  padding-bottom: 0.3em;
-  opacity: 0.95;
+  line-height: 1.15;
+  border-bottom: 2px solid currentColor;
+  padding-bottom: 0.4em;
 }
 
 .reader-content h2 {
-  font-size: 1.5em;
-  font-weight: 600;
-  margin-top: 1.5em;
+  font-size: 1.6em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 1.8em;
   margin-bottom: 0.6em;
-  line-height: 1.3;
-  opacity: 0.92;
+  line-height: 1.25;
+  border-bottom: 1px solid currentColor;
+  opacity: 0.9;
+  padding-bottom: 0.2em;
 }
 
 .reader-content h3 {
   font-size: 1.25em;
   font-weight: 600;
-  margin-top: 1.2em;
+  letter-spacing: -0.01em;
+  margin-top: 1.4em;
   margin-bottom: 0.5em;
   line-height: 1.35;
-  opacity: 0.88;
-}
-
-.reader-content h4, .reader-content h5, .reader-content h6 {
-  font-size: 1.1em;
-  font-weight: 600;
-  margin-top: 1em;
-  margin-bottom: 0.4em;
   opacity: 0.85;
 }
 
+.reader-content h4, .reader-content h5, .reader-content h6 {
+  font-size: 1.05em;
+  font-weight: 600;
+  margin-top: 1.2em;
+  margin-bottom: 0.4em;
+  opacity: 0.8;
+}
+
 .reader-content p {
-  margin-top: 0.8em;
-  margin-bottom: 0.8em;
+  margin-top: 1em;
+  margin-bottom: 1em;
   line-height: inherit;
 }
 
 .reader-content ul, .reader-content ol {
   padding-left: 1.5em;
-  margin-top: 0.8em;
-  margin-bottom: 0.8em;
+  margin-top: 1em;
+  margin-bottom: 1em;
 }
 
 .reader-content ul {
-  list-style-type: disc;
+  list-style-type: square;
 }
 
 .reader-content ol {
@@ -141,25 +150,25 @@
 }
 
 .reader-content li {
-  margin-top: 0.3em;
-  margin-bottom: 0.3em;
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
 }
 
 .reader-content blockquote:not(.callout) {
-  border-left: 4px solid currentColor;
-  padding-left: 1rem;
-  margin: 1.2rem 0;
+  border-left: 3px solid currentColor;
+  padding-left: 1.2rem;
+  margin: 1.5rem 0;
   opacity: 0.85;
-  font-style: italic;
+  font-style: normal;
 }
 
 .reader-content img {
   max-width: 100%;
   height: auto;
-  border-radius: 0.5rem;
-  margin: 1.5rem auto;
+  margin: 2rem auto;
   display: block;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  border: 1px solid currentColor;
+  opacity: 0.95;
 }
 
 .reader-content hr {
@@ -167,77 +176,74 @@
   height: 1px;
   background: currentColor;
   opacity: 0.15;
-  margin: 2rem 0;
+  margin: 2.5rem 0;
 }
 
 .reader-content a {
-  color: #d97706;
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.theme-dark .reader-content a {
-  color: #38bdf8;
-}
-.theme-forest .reader-content a {
-  color: #34d399;
+  font-weight: 500;
 }
 
 .reader-content mark.search-highlight {
   background-color: #fef08a;
-  color: #854d0e;
-  padding: 0.1em 0.25em;
-  border-radius: 0.2em;
+  color: #000000;
+  padding: 0.1em 0.3em;
+  font-weight: 700;
 }
 
 .reader-content code:not(pre code) {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.875em;
-  background-color: rgba(120, 113, 108, 0.15);
+  font-size: 0.85em;
+  background-color: rgba(0, 0, 0, 0.06);
   padding: 0.15em 0.4em;
-  border-radius: 0.25rem;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+.theme-dark .reader-content code:not(pre code),
+.theme-forest .reader-content code:not(pre code),
+.theme-amber .reader-content code:not(pre code) {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
 }
 
-/* KaTeX custom styles in reader */
+/* KaTeX custom styles */
 .katex-display-wrapper {
   text-align: center;
-  margin: 1.2rem 0;
+  margin: 1.5rem 0;
 }
 
-.katex {
-  font-size: 1.1em;
-}
-
-/* User Text Highlights */
+/* Swiss Highlighters */
 .hl-yellow {
-  background-color: rgba(250, 204, 21, 0.4) !important;
-  border-radius: 2px;
+  background-color: rgba(253, 224, 71, 0.45) !important;
+  color: inherit;
 }
 .hl-green {
-  background-color: rgba(74, 222, 128, 0.4) !important;
-  border-radius: 2px;
+  background-color: rgba(110, 231, 183, 0.45) !important;
+  color: inherit;
 }
 .hl-blue {
-  background-color: rgba(96, 165, 250, 0.4) !important;
-  border-radius: 2px;
+  background-color: rgba(147, 197, 253, 0.45) !important;
+  color: inherit;
 }
 .hl-pink {
-  background-color: rgba(244, 114, 182, 0.4) !important;
-  border-radius: 2px;
+  background-color: rgba(244, 114, 182, 0.45) !important;
+  color: inherit;
 }
 .hl-purple {
-  background-color: rgba(192, 132, 252, 0.4) !important;
-  border-radius: 2px;
+  background-color: rgba(192, 132, 252, 0.45) !important;
+  color: inherit;
 }
 
-/* Selection menu */
+/* Swiss Selection Menu */
 .selection-toolbar {
-  animation: fadeIn 0.15s ease-out;
+  animation: swissFadeIn 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@keyframes fadeIn {
+@keyframes swissFadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
