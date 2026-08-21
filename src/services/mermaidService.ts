@@ -3,24 +3,16 @@ import mermaid from 'mermaid';
 let isInitialized = false;
 
 // Initialize Mermaid once globally
-export function initMermaidOnce(isDark = false): void {
+export function initMermaidOnce(): void {
+  if (isInitialized) return;
   try {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'loose',
       suppressErrorRendering: true,
       logLevel: 'error',
-      theme: isDark ? 'dark' : 'neutral',
-      themeVariables: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: '12px',
-        darkMode: isDark,
-        primaryColor: isDark ? '#27272a' : '#f4f4f5',
-        primaryTextColor: isDark ? '#fafafa' : '#09090b',
-        primaryBorderColor: isDark ? '#52525b' : '#d4d4d8',
-        lineColor: isDark ? '#a1a1aa' : '#52525b',
-        textColor: isDark ? '#fafafa' : '#09090b',
-      },
+      // Base styling, dynamic theming will be handled via pragmas
+      fontFamily: 'Inter, system-ui, sans-serif',
       flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
       sequence: { useMaxWidth: true },
       gantt: { useMaxWidth: true },
@@ -44,16 +36,19 @@ function decodeEntities(str: string): string {
 /**
  * Safely render a Mermaid diagram string to SVG with timeout protection
  */
-export async function renderMermaidSvg(id: string, rawCode: string, isDark = false): Promise<string> {
-  if (!isInitialized) {
-    initMermaidOnce(isDark);
-  }
+export async function renderMermaidSvg(id: string, rawCode: string, theme: string): Promise<string> {
+  initMermaidOnce();
 
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) return '';
 
+  // Inject theme dynamically via pragma to avoid initialize() deadlocks
+  const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
+  const themePragma = `%%{init: {'theme': '${isDark ? 'dark' : 'neutral'}', 'themeVariables': { 'darkMode': ${isDark} }}}%%\n`;
+  const finalCode = themePragma + cleanCode;
+
   const renderPromise = (async () => {
-    const { svg } = await mermaid.render(id, cleanCode);
+    const { svg } = await mermaid.render(id, finalCode);
     return svg;
   })();
 
