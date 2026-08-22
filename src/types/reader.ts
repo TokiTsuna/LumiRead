@@ -6,6 +6,8 @@ export type FontFamily = 'sans' | 'serif' | 'mono' | 'kaiti';
 
 export type ReadingMode = 'scroll' | 'paginated';
 
+export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
+
 export interface ThemeConfig {
   id: ThemeMode;
   name: string;
