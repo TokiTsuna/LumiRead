@@ -2,7 +2,7 @@ import React, { createContext, useState, useEffect, useCallback, useRef, ReactNo
 import { BookMetadata, TocItem } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
-import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
+import { parseEpub, EpubParseResult, cleanupEpubBlobUrls, matchEpubHref } from '../services/epubParser';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 
@@ -32,6 +32,8 @@ export interface ReaderContextType {
   persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
   scrollToSection: (id: string) => void;
   selectTocItem: (item: TocItem) => void;
+  pendingAnchor: string | null;
+  setPendingAnchor: (anchor: string | null) => void;
 }
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
@@ -45,6 +47,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const [toc, setToc] = useState<TocItem[]>([]);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
   const [readingProgress, setReadingProgress] = useState<number>(0);
+  const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
@@ -125,6 +128,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata, explicitSeq?: number) => {
     const seq = explicitSeq ?? ++loadSeqRef.current;
+    setPendingAnchor(null);
     setIsLoading(true);
     try {
       cleanupEpubBlobUrls(activeBlobUrlsRef.current);
@@ -149,6 +153,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const loadEpubBlob = useCallback(async (blob: Blob, metadata: BookMetadata, explicitSeq?: number): Promise<BookMetadata | null> => {
     const seq = explicitSeq ?? ++loadSeqRef.current;
+    setPendingAnchor(null);
     setIsLoading(true);
     try {
       // 1. Parse first so failure doesn't destroy existing active reader assets
@@ -164,6 +169,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       cleanupEpubBlobUrls(activeBlobUrlsRef.current);
       activeBlobUrlsRef.current = result.blobUrls || [];
 
+      const rawChapter = metadata.currentChapterIndex ?? 0;
+      const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
+
       // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
       const mergedMetadata: BookMetadata = {
         ...metadata,
@@ -171,7 +179,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         id: metadata.id,
         title: metadata.title || result.metadata.title,
         readingProgress: metadata.readingProgress || 0,
-        currentChapterIndex: metadata.currentChapterIndex ?? 0,
+        currentChapterIndex: initialChapter,
         currentLocation: metadata.currentLocation,
         totalChapters: result.chapters.length,
       };
@@ -184,8 +192,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setActiveTocId(null);
       setCurrentBook(mergedMetadata);
 
-      const rawChapter = mergedMetadata.currentChapterIndex || 0;
-      const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
       setCurrentChapterIndex(initialChapter);
       setReadingProgress(mergedMetadata.readingProgress || 0);
 
@@ -205,6 +211,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const openFilePayload = useCallback(
     async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
       const seq = ++loadSeqRef.current;
+      setPendingAnchor(null);
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -261,6 +268,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const handleFileLoaded = useCallback(
     async (file: File) => {
       const seq = ++loadSeqRef.current;
+      setPendingAnchor(null);
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub';
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -323,6 +331,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [openFilePayload]);
 
   const handleOpenSampleMd = useCallback(async () => {
+    setPendingAnchor(null);
     const bookId = 'sample-lumi-markdown-guide';
     const existing = await StorageService.getBook(bookId);
 
@@ -349,6 +358,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [loadMarkdownContent]);
 
   const handleOpenSampleEpub = useCallback(async () => {
+    setPendingAnchor(null);
     const bookId = 'sample-suntzu-art-of-war';
     const existing = await StorageService.getBook(bookId);
     const epubBlob = await createSampleEpubBlob();
@@ -382,6 +392,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const handleSelectBook = useCallback(
     async (bookId: string) => {
       const seq = ++loadSeqRef.current;
+      setPendingAnchor(null);
       const fullBook = await StorageService.getBook(bookId);
       if (seq !== loadSeqRef.current || !fullBook) return;
 
@@ -389,7 +400,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       await StorageService.saveBook(fullBook);
       if (seq !== loadSeqRef.current) return;
 
-      if (fullBook.format === 'markdown' && fullBook.rawContent) {
+      if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
         loadMarkdownContent(fullBook.rawContent, fullBook, seq);
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
         await loadEpubBlob(fullBook.epubBlob, fullBook, seq);
@@ -405,6 +416,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
+      setPendingAnchor(null);
       await StorageService.deleteBook(bookId);
       if (currentBook?.id === bookId) {
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
@@ -447,25 +459,23 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const [path, hash] = item.href.split('#');
       if (path) {
         const chapterIdx = epubParseResult.chapters.findIndex(
-          (c) => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+          (c) => matchEpubHref(c.href, path) || c.id === path
         );
 
         if (chapterIdx !== -1) {
-          setCurrentChapterIndex(chapterIdx);
+          if (chapterIdx !== currentChapterIndex) {
+            setCurrentChapterIndex(chapterIdx);
+          }
           if (hash) {
-            setTimeout(() => {
-              const anchorEl = document.getElementById(hash) || document.querySelector(`[name="${hash}"]`);
-              if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 150);
+            setPendingAnchor(hash);
           }
         }
       } else if (hash) {
         // Pure in-chapter anchor jump (path is empty)
-        const anchorEl = document.getElementById(hash) || document.querySelector(`[name="${hash}"]`);
-        if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setPendingAnchor(hash);
       }
     }
-  }, [currentBook?.format, epubParseResult]);
+  }, [currentBook?.format, epubParseResult, currentChapterIndex]);
 
   return (
     <ReaderContext.Provider
@@ -478,6 +488,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         toc,
         activeTocId,
         readingProgress,
+        pendingAnchor,
+        setPendingAnchor,
         isLoading,
         hiddenFileInputRef,
         loadMarkdownContent,

@@ -48,6 +48,7 @@ function buildHeadingTree(flatHeadings: { id: string; title: string; level: numb
 // Pre-process math expressions before Marked parser to avoid interference with Markdown syntax
 function processMath(markdown: string): { processed: string; mathMap: Map<string, string> } {
   const mathMap = new Map<string, string>();
+  const randPrefix = Math.random().toString(36).substring(2, 10);
   let placeholderCount = 0;
 
   // 0. Protect fenced code blocks (``` or ~~~) and inline code (`...`) from math regex
@@ -55,7 +56,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
   let processed = markdown.replace(
     /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g,
     match => {
-      const token = `%%LUMI_CODE_PROT_${protectedCodeBlocks.length}%%`;
+      const token = `%%LUMI_CODE_PROT_${randPrefix}_${protectedCodeBlocks.length}%%`;
       protectedCodeBlocks.push(match);
       return token;
     }
@@ -63,7 +64,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
 
   // 1. Display math: $$...$$
   processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
-    const placeholder = `%%KATEX_BLOCK_${placeholderCount++}%%`;
+    const placeholder = `%%KATEX_BLOCK_${randPrefix}_${placeholderCount++}%%`;
     try {
       const rendered = katex.renderToString(equation.trim(), {
         displayMode: true,
@@ -85,7 +86,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
   // 2. Inline math: $...$
   processed = processed.replace(/(?<!\\)\$((?!\$)[\s\S]+?)(?<!\\)\$/g, (_, equation) => {
     if (!equation.trim()) return '$' + equation + '$';
-    const placeholder = `%%KATEX_INLINE_${placeholderCount++}%%`;
+    const placeholder = `%%KATEX_INLINE_${randPrefix}_${placeholderCount++}%%`;
     try {
       const rendered = katex.renderToString(equation.trim(), {
         displayMode: false,
@@ -106,7 +107,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
 
   // 3. Restore protected code blocks
   protectedCodeBlocks.forEach((codeBlock, idx) => {
-    const token = `%%LUMI_CODE_PROT_${idx}%%`;
+    const token = `%%LUMI_CODE_PROT_${randPrefix}_${idx}%%`;
     processed = processed.replace(token, () => codeBlock);
   });
 

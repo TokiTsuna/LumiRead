@@ -1,30 +1,7 @@
 import { BookMetadata, SearchMatch, EpubChapter } from '../types/reader';
+import { decodeHtmlEntities, getEpubPlainText } from '../utils/htmlUtils';
 
-export function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, '\u00A0')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      const code = parseInt(hex, 16);
-      try {
-        return !isNaN(code) ? String.fromCodePoint(code) : _;
-      } catch {
-        return _;
-      }
-    })
-    .replace(/&#([0-9]+);/g, (_, dec) => {
-      const code = parseInt(dec, 10);
-      try {
-        return !isNaN(code) ? String.fromCodePoint(code) : _;
-      } catch {
-        return _;
-      }
-    });
-}
+export { decodeHtmlEntities };
 
 export function searchDocument(
   book: BookMetadata,
@@ -32,17 +9,18 @@ export function searchDocument(
   chapters: EpubChapter[] | undefined,
   query: string
 ): SearchMatch[] {
-  if (!query.trim()) return [];
+  const cleanQuery = query.trim().replace(/\s+/g, ' ');
+  if (!cleanQuery) return [];
   const results: SearchMatch[] = [];
-  const lower = query.toLowerCase();
+  const lower = cleanQuery.toLowerCase();
 
   if (book.format === 'markdown' && plainText) {
-    const text = decodeHtmlEntities(plainText);
+    const text = decodeHtmlEntities(plainText).replace(/\s+/g, ' ');
     let pos = 0;
     let matchIdx = 0;
     while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
       const start = Math.max(0, pos - 40);
-      const end = Math.min(text.length, pos + query.length + 40);
+      const end = Math.min(text.length, pos + cleanQuery.length + 40);
       const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
       const idx = matchIdx++;
       results.push({
@@ -51,20 +29,18 @@ export function searchDocument(
         matchIndex: idx,
         rawText: query,
       });
-      pos += query.length;
+      pos += cleanQuery.length;
       if (results.length >= 60) break;
     }
   } else if (book.format === 'epub' && chapters) {
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
-      // Fast text stripping and HTML entity decoding
-      const rawText = ch.htmlContent.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/gi, ' ').replace(/\s+/g, ' ');
-      const text = decodeHtmlEntities(rawText);
+      const text = getEpubPlainText(ch.htmlContent);
       let pos = 0;
       let chMatchIdx = 0;
       while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
         const start = Math.max(0, pos - 40);
-        const end = Math.min(text.length, pos + query.length + 40);
+        const end = Math.min(text.length, pos + cleanQuery.length + 40);
         const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
         const idx = chMatchIdx++;
         results.push({
@@ -75,7 +51,7 @@ export function searchDocument(
           matchIndex: idx,
           rawText: query,
         });
-        pos += query.length;
+        pos += cleanQuery.length;
         if (results.length >= 60) break;
       }
       if (results.length >= 60) break;

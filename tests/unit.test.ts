@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { resolvePath, getDir, normalizeEpubHref, matchEpubHref } from '../src/services/epubParser.ts';
+import { decodeHtmlEntities, decodeSingleEntity, buildEntityMap, getEpubPlainText, escapeHtml, sanitizeFilename } from '../src/utils/htmlUtils.ts';
+import { searchDocument } from '../src/services/search.ts';
+import { BookMetadata, EpubChapter } from '../src/types/reader.ts';
+
+test('1. EPUB 路径匹配与规范化 (matchEpubHref & resolvePath)', () => {
+  // Exact matches
+  assert.equal(matchEpubHref('OEBPS/Text/chapter1.xhtml', 'OEBPS/Text/chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('/OEBPS/chapter1.xhtml', 'OEBPS/chapter1.xhtml'), true);
+
+  // Subpath matches with boundary '/'
+  assert.equal(matchEpubHref('OEBPS/Text/chapter1.xhtml', 'chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('chapter1.xhtml', 'OEBPS/Text/chapter1.xhtml'), true);
+
+  // Hash fragment stripping
+  assert.equal(matchEpubHref('OEBPS/chapter1.xhtml#section-2', 'OEBPS/chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('OEBPS/chapter1.xhtml', 'chapter1.xhtml#p1'), true);
+
+  // Negative tests: boundary protection against prefix/substring false positives
+  assert.equal(matchEpubHref('OEBPS/chapter11.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('OEBPS/mychapter1.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('OEBPS/1.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('chapter1.xhtml', 'chapter11.xhtml'), false);
+
+  // resolvePath & getDir
+  assert.equal(resolvePath('OEBPS/Text', '../Images/cover.jpg'), 'OEBPS/Images/cover.jpg');
+  assert.equal(resolvePath('OEBPS/Text', './chapter2.xhtml'), 'OEBPS/Text/chapter2.xhtml');
+  assert.equal(resolvePath('OEBPS', 'chapter1.xhtml'), 'OEBPS/chapter1.xhtml');
+  assert.equal(getDir('OEBPS/Text/ch01.xhtml'), 'OEBPS/Text');
+  assert.equal(getDir('chapter1.xhtml'), '');
+});
+
+test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMap)', () => {
+  // Standard & Typography named entities
+  assert.equal(decodeHtmlEntities('Hello &amp; World'), 'Hello & World');
+  assert.equal(decodeHtmlEntities('It&rsquo;s &ldquo;Quote&rdquo; &mdash; Dash &hellip;'), 'It’s “Quote” — Dash …');
+  assert.equal(decodeHtmlEntities('&lt;div&gt;&nbsp;&copy; 2026&lt;/div&gt;'), '<div>\u00A0© 2026</div>');
+
+  // Decimal & Hex entities
+  assert.equal(decodeHtmlEntities('&#65;&#66;&#67;'), 'ABC');
+  assert.equal(decodeHtmlEntities('&#x41;&#x42;&#x43;'), 'ABC');
+  assert.equal(decodeHtmlEntities('&#x1F600;'), '😀');
+
+  // buildEntityMap accuracy for character offset reconstruction
+  const raw = 'A&amp;B&rsquo;C';
+  const { decoded, map } = buildEntityMap(raw);
+  assert.equal(decoded, 'A&B’C');
+  assert.equal(map.length, 5);
+  // 'A' at index 0
+  assert.deepEqual(map[0], { start: 0, end: 1 });
+  // '&' from '&amp;' (span 1 to 6)
+  assert.deepEqual(map[1], { start: 1, end: 6 });
+  // 'B' at index 6
+  assert.deepEqual(map[2], { start: 6, end: 7 });
+  // '’' from '&rsquo;' (span 7 to 14)
+  assert.deepEqual(map[3], { start: 7, end: 14 });
+  // 'C' at index 14
+  assert.deepEqual(map[4], { start: 14, end: 15 });
+});
+
+test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', () => {
+  const chapterHtml = `
+    <div>
+      <style>.hidden { display: none; }</style>
+      <h1>Chapter 1: &ldquo;Beginnings&rdquo;</h1>
+      <p>This is standard text with &amp; symbols.</p>
+      <script>console.log("secret");</script>
+      <pre><code>const a = 1;</code></pre>
+      <svg><path d="M0 0" /></svg>
+      <p>End paragraph &mdash; enjoy!</p>
+    </div>
+  `;
+
+  const plain = getEpubPlainText(chapterHtml);
+  assert.equal(plain.includes('console.log'), false);
+  assert.equal(plain.includes('.hidden'), false);
+  assert.equal(plain.includes('const a = 1'), false);
+  assert.equal(plain.includes('Chapter 1: “Beginnings”'), true);
+  assert.equal(plain.includes('This is standard text with & symbols.'), true);
+  assert.equal(plain.includes('End paragraph — enjoy!'), true);
+
+  // escapeHtml
+  assert.equal(escapeHtml('<script>alert("xss") & \'foo\'</script>'), '&lt;script&gt;alert(&quot;xss&quot;) &amp; &#39;foo&#39;&lt;/script&gt;');
+});
+
+test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', () => {
+  const dummyBook: BookMetadata = {
+    id: 'book-1',
+    title: 'Test Book',
+    format: 'epub',
+    fileSize: 1000,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const chapters: EpubChapter[] = [
+    {
+      id: 'ch-1',
+      title: 'Chapter One',
+      href: 'OEBPS/ch1.xhtml',
+      htmlContent: '<p>The author&rsquo;s magnificent story of bravery &amp; adventure.</p>',
+      order: 0,
+    },
+    {
+      id: 'ch-2',
+      title: 'Chapter Two',
+      href: 'OEBPS/ch2.xhtml',
+      htmlContent: '<p>Nothing interesting here, move along.</p>',
+      order: 1,
+    }
+  ];
+
+  // Search for "author’s" (decoded form of author&rsquo;s)
+  const results1 = searchDocument(dummyBook, undefined, chapters, 'author’s');
+  assert.equal(results1.length, 1);
+  assert.equal(results1[0].chapterIndex, 0);
+  assert.equal(results1[0].snippet.includes('author’s'), true);
+
+  // Search for "bravery & adventure"
+  const results2 = searchDocument(dummyBook, undefined, chapters, 'bravery & adventure');
+  assert.equal(results2.length, 1);
+  assert.equal(results2[0].chapterIndex, 0);
+
+  // Markdown search
+  const mdBook: BookMetadata = { ...dummyBook, format: 'markdown' };
+  const mdPlain = 'Special Markdown guide featuring &rsquo;quotes&rsquo; and code samples.';
+  const results3 = searchDocument(mdBook, mdPlain, undefined, '’quotes’');
+  assert.equal(results3.length, 1);
+});
+
+test('5. 文件名净化与 Windows 安全字符 (sanitizeFilename)', () => {
+  assert.equal(sanitizeFilename('《孙子兵法》:精读版/珍藏*|?'), '《孙子兵法》_精读版_珍藏_');
+  assert.equal(sanitizeFilename('my<doc>name:v1?.md'), 'my_doc_name_v1_.md');
+  assert.equal(sanitizeFilename(''), '未命名文档');
+  assert.equal(sanitizeFilename('   '), '未命名文档');
+});
+
+test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () => {
+  // 3 chapters with lengths 1000, 3000, 6000 (total: 10000)
+  const chapterLengths = [1000, 3000, 6000];
+  const totalBookLength = 10000;
+
+  // Chapter 0, scrollRatio 0.5 -> (0 + 0.5 * 1000) / 10000 = 5%
+  const calcProgress = (chIdx: number, ratio: number) => {
+    const accumulated = chapterLengths.slice(0, chIdx).reduce((sum, l) => sum + l, 0);
+    const chChars = chapterLengths[chIdx] || 1;
+    return ((accumulated + ratio * chChars) / totalBookLength) * 100;
+  };
+
+  assert.equal(calcProgress(0, 0), 0);
+  assert.equal(calcProgress(0, 0.5), 5);
+  assert.equal(calcProgress(1, 0), 10);
+  assert.equal(calcProgress(1, 0.5), 25);
+  assert.equal(calcProgress(2, 0), 40);
+  assert.equal(calcProgress(2, 1.0), 100);
+});

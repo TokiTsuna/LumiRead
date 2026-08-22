@@ -2,6 +2,7 @@ import React, { createContext, useState, useEffect, useCallback, ReactNode } fro
 import { ttsService, TtsState } from '../services/tts';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
+import { getEpubPlainText } from '../utils/htmlUtils';
 
 export interface TTSContextType {
   ttsState: TtsState;
@@ -43,12 +44,25 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return unsubscribe;
   }, []);
 
-  // Sync settings with TTS engine
+  // Stop TTS playback immediately when switching books
+  useEffect(() => {
+    ttsService.stop();
+  }, [currentBook?.id]);
+
+  // Sync rate with TTS engine
   useEffect(() => {
     ttsService.setRate(settings.ttsRate);
+  }, [settings.ttsRate]);
+
+  // Sync pitch with TTS engine
+  useEffect(() => {
     ttsService.setPitch(settings.ttsPitch);
+  }, [settings.ttsPitch]);
+
+  // Sync voice with TTS engine
+  useEffect(() => {
     ttsService.setVoiceByName(settings.ttsVoice || '');
-  }, [settings.ttsRate, settings.ttsPitch, settings.ttsVoice]);
+  }, [settings.ttsVoice]);
 
   // Load available voices and re-apply desired voice setting
   useEffect(() => {
@@ -89,7 +103,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       } else if (currentBook?.format === 'epub' && epubParseResult) {
         const ch = epubParseResult.chapters[currentChapterIndex];
         if (ch) {
-          textToRead = ch.htmlContent.replace(/<[^>]*>/g, ' ');
+          textToRead = getEpubPlainText(ch.htmlContent);
         }
       }
       if (textToRead) {

@@ -1,4 +1,5 @@
 import { BookMetadata, Highlight } from '../types/reader';
+import { sanitizeFilename } from './htmlUtils';
 
 export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highlight[]): void {
   if (!book || highlights.length === 0) return;
@@ -11,9 +12,17 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
 
   highlights.forEach((h, idx) => {
     mdText += `### 摘录 ${idx + 1} [${h.color.toUpperCase()}]\n\n`;
-    mdText += `> ${h.text}\n\n`;
+    const quotedText = (h.text || '')
+      .split(/\r?\n/)
+      .map(line => `> ${line}`)
+      .join('\n');
+    mdText += `${quotedText}\n\n`;
     if (h.note) {
-      mdText += `✍️ **批注**：${h.note}\n\n`;
+      const formattedNote = h.note
+        .split(/\r?\n/)
+        .map(line => `  ${line}`)
+        .join('\n');
+      mdText += `✍️ **批注**：\n${formattedNote}\n\n`;
     }
     mdText += `*标记时间：${new Date(h.createdAt).toLocaleString()}*\n\n---\n\n`;
   });
@@ -22,7 +31,8 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${book.title}_读书笔记.md`;
+  const safeTitle = sanitizeFilename(book.title);
+  a.download = `${safeTitle}_读书笔记.md`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

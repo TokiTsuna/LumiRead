@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
 import { MermaidModal } from './MermaidModal';
+import { decodeHtmlEntities, buildEntityMap, escapeHtml } from '../utils/htmlUtils';
 
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
@@ -19,74 +21,7 @@ interface MarkdownViewerProps {
   initialScrollPosition?: string;
 }
 
-/**
- * Decode common HTML entities for accurate text matching against rendered content
- */
-function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, '\u00A0');
-}
-
-function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
-  let decoded = '';
-  const map: { start: number; end: number }[] = [];
-  const entityRegex = /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/gi;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = entityRegex.exec(raw)) !== null) {
-    for (let i = lastIndex; i < match.index; i++) {
-      map.push({ start: i, end: i + 1 });
-      decoded += raw[i];
-    }
-
-    const ent = match[0].toLowerCase();
-    let decodedChar = '';
-    if (ent === '&amp;') decodedChar = '&';
-    else if (ent === '&lt;') decodedChar = '<';
-    else if (ent === '&gt;') decodedChar = '>';
-    else if (ent === '&quot;') decodedChar = '"';
-    else if (ent === '&#39;' || ent === '&apos;') decodedChar = "'";
-    else if (ent === '&nbsp;') decodedChar = '\u00A0';
-    else if (ent.startsWith('&#x')) {
-      const code = parseInt(ent.slice(3, -1), 16);
-      try {
-        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
-      } catch {
-        decodedChar = match[0];
-      }
-    } else if (ent.startsWith('&#')) {
-      const code = parseInt(ent.slice(2, -1), 10);
-      try {
-        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
-      } catch {
-        decodedChar = match[0];
-      }
-    } else {
-      decodedChar = match[0];
-    }
-
-    for (let j = 0; j < decodedChar.length; j++) {
-      map.push({ start: match.index, end: match.index + match[0].length });
-      decoded += decodedChar[j];
-    }
-
-    lastIndex = match.index + match[0].length;
-  }
-
-  for (let i = lastIndex; i < raw.length; i++) {
-    map.push({ start: i, end: i + 1 });
-    decoded += raw[i];
-  }
-
-  return { decoded, map };
-}
+const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
 interface MarkRange {
   start: number;
@@ -206,7 +141,7 @@ function injectHighlightsSafely(
     for (const h of validHighlights) {
       const decodedHlText = decodeHtmlEntities(h.text);
       if (!decodedHlText) continue;
-      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
       const regex = new RegExp(escaped, 'gi');
       let m: RegExpExecArray | null;
 
@@ -219,11 +154,12 @@ function injectHighlightsSafely(
         const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
 
         if (shouldInject) {
-          const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+          const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
+          const safeNote = escapeHtml(h.note || '高亮标记');
           addMarkToSegments(
             matchDocStart,
             matchDocEnd,
-            `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
             '</mark>',
             1
           );
@@ -238,7 +174,7 @@ function injectHighlightsSafely(
   if (cleanSearchQuery.length >= 1) {
     const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
     if (decodedSearch) {
-      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
       const searchRegex = new RegExp(escapedQuery, 'gi');
       let m: RegExpExecArray | null;
 
@@ -297,19 +233,13 @@ function injectHighlightsSafely(
     resultHtml = resultHtml.replace(token, () => block);
   });
 
-  return resultHtml;
-}
-
-/**
- * Escape HTML special characters to prevent XSS in inserted innerHTML templates
- */
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return DOMPurify.sanitize(resultHtml, {
+    ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation', 'mark'],
+    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'data-search-index', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan', 'title'],
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
+    ALLOW_DATA_ATTR: true,
+  });
 }
 
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
@@ -353,6 +283,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     // Check if Mermaid rendering is disabled in settings
     if (!settings.enableMermaid) {
       for (const container of Array.from(containers)) {
+        if (container.getAttribute('data-mermaid-rendered') === 'disabled') continue;
         const rawEncoded = container.getAttribute('data-mermaid-code');
         if (!rawEncoded) continue;
         const bodyEl = container.querySelector<HTMLElement>('.lumi-mermaid-body');
@@ -475,7 +406,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         if (code) {
           try {
             await navigator.clipboard.writeText(code);
-            const originalHtml = copyCodeBtn.innerHTML;
+            if (!copyCodeBtn.dataset.originalHtml) {
+              copyCodeBtn.dataset.originalHtml = copyCodeBtn.innerHTML;
+            }
+            const originalHtml = copyCodeBtn.dataset.originalHtml;
             copyCodeBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
             setTimeout(() => {
               copyCodeBtn.innerHTML = originalHtml;
@@ -494,7 +428,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         if (code) {
           try {
             await navigator.clipboard.writeText(code);
-            const originalHtml = mermaidCopyBtn.innerHTML;
+            if (!mermaidCopyBtn.dataset.originalHtml) {
+              mermaidCopyBtn.dataset.originalHtml = mermaidCopyBtn.innerHTML;
+            }
+            const originalHtml = mermaidCopyBtn.dataset.originalHtml;
             mermaidCopyBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
             setTimeout(() => {
               mermaidCopyBtn.innerHTML = originalHtml;

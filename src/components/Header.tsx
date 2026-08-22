@@ -10,9 +10,6 @@ import {
   HelpCircle,
   BookmarkPlus,
   SlidersHorizontal,
-  Minus,
-  Square,
-  X,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { useUI } from '../hooks/useUI';
@@ -176,35 +173,86 @@ export const Header: React.FC = () => {
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
 
-        {/* Native Electron Window Controls (Minimize, Maximize, Close) */}
-        {isElectron && (
-          <div className="flex items-center gap-1 pl-2 ml-1 border-l border-current/20">
-            <button
-              onClick={() => window.electronAPI?.minimizeWindow()}
-              title="最小化"
-              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10 transition-colors text-current cursor-pointer"
-              aria-label="Minimize Window"
+        {/* MacOS Style Window Controls (Close, Minimize, Maximize) */}
+        <div
+          className="flex items-center gap-2 pl-3 ml-1.5 border-l border-current/20 group/traffic"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          {/* 1. Close Button (Red) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (window.electronAPI?.closeWindow) {
+                window.electronAPI.closeWindow();
+              } else {
+                window.close();
+              }
+            }}
+            title="关闭 (Close)"
+            className="w-3 h-3 rounded-full bg-[#ff5f56] hover:bg-[#e0443e] active:bg-[#bf3b36] border border-[#e0443e]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
+            aria-label="Close Window"
+          >
+            <svg
+              className="w-1.5 h-1.5 text-[#4c0002] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3.5"
+              strokeLinecap="round"
             >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => window.electronAPI?.maximizeWindow()}
-              title={isMaximized ? '向下还原' : '最大化'}
-              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10 transition-colors text-current cursor-pointer"
-              aria-label="Maximize Window"
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+
+          {/* 2. Minimize Button (Yellow) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (window.electronAPI?.minimizeWindow) {
+                window.electronAPI.minimizeWindow();
+              }
+            }}
+            title="最小化 (Minimize)"
+            className="w-3 h-3 rounded-full bg-[#ffbd2e] hover:bg-[#dea123] active:bg-[#bf8618] border border-[#dea123]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
+            aria-label="Minimize Window"
+          >
+            <svg
+              className="w-1.5 h-1.5 text-[#5c3c00] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="4"
+              strokeLinecap="round"
             >
-              <Square className="w-3 h-3" />
-            </button>
-            <button
-              onClick={() => window.electronAPI?.closeWindow()}
-              title="关闭"
-              className="p-1.5 border border-current/20 hover:border-red-500 hover:bg-red-500 hover:text-white transition-colors text-current cursor-pointer"
-              aria-label="Close Window"
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+
+          {/* 3. Maximize / Fullscreen Button (Green) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (window.electronAPI?.maximizeWindow) {
+                window.electronAPI.maximizeWindow();
+              } else {
+                toggleFullscreen();
+              }
+            }}
+            title={isMaximized ? '还原窗口' : '最大化 (Maximize)'}
+            className="w-3 h-3 rounded-full bg-[#27c93f] hover:bg-[#1aab29] active:bg-[#138a1f] border border-[#1aab29]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
+            aria-label="Maximize Window"
+          >
+            <svg
+              className="w-1.5 h-1.5 text-[#004d0d] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
+              viewBox="0 0 24 24"
+              fill="currentColor"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+              <polygon points="12,4 20,4 20,12" />
+              <polygon points="12,20 4,20 4,12" />
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
   );

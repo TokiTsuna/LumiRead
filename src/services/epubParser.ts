@@ -34,6 +34,27 @@ export function getDir(path: string): string {
   return parts.join('/');
 }
 
+// Normalize EPUB href for robust comparison (strips hash and leading slashes)
+export function normalizeEpubHref(href: string): string {
+  if (!href) return '';
+  const clean = href.split('#')[0].replace(/\\/g, '/');
+  return clean.startsWith('/') ? clean.slice(1) : clean;
+}
+
+// Strictly compare two EPUB hrefs with path boundary protection (avoids ch1 matching ch11)
+export function matchEpubHref(
+  hrefA: string | null | undefined,
+  hrefB: string | null | undefined
+): boolean {
+  if (!hrefA || !hrefB) return false;
+  const normA = normalizeEpubHref(hrefA);
+  const normB = normalizeEpubHref(hrefB);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  if (normA.endsWith('/' + normB) || normB.endsWith('/' + normA)) return true;
+  return false;
+}
+
 export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {

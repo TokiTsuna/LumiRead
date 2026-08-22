@@ -91,6 +91,8 @@ export interface Bookmark {
   title: string;
   chapterTitle?: string;
   location: string; // scroll position percentage or chapter href
+  chapterIndex?: number;
+  chapterLocalPercent?: number;
   createdAt: number;
 }
 

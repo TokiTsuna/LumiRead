@@ -1,10 +1,11 @@
-import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
 import { searchDocument } from '../services/search';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
+import { matchEpubHref } from '../services/epubParser';
 
 export interface AnnotationsContextType {
   highlights: Highlight[];
@@ -40,14 +41,17 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Sync annotations on currentBook change with race condition protection
+  const currentBookRef = useRef(currentBook);
+  useEffect(() => {
+    currentBookRef.current = currentBook;
+  }, [currentBook]);
+
+  // Sync annotations on currentBook change with race condition protection and immediate reset
   useEffect(() => {
     setSearchQuery('');
-    if (!currentBook) {
-      setHighlights([]);
-      setBookmarks([]);
-      return;
-    }
+    setHighlights([]);
+    setBookmarks([]);
+    if (!currentBook) return;
 
     let cancelled = false;
     const bookId = currentBook.id;
@@ -64,6 +68,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       .catch((err) => {
         if (cancelled) return;
         console.error('Failed to load annotations:', err);
+        setHighlights([]);
+        setBookmarks([]);
       });
 
     return () => {
@@ -75,10 +81,11 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => {
       const targetSelection = selectionOverride || textSelection;
       if (!targetSelection || !currentBook) return;
+      const bookId = currentBook.id;
 
       const newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        bookId: currentBook.id,
+        bookId,
         text: targetSelection.text,
         color,
         note,
@@ -90,7 +97,11 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       };
 
       await StorageService.saveHighlight(newHighlight);
-      const updated = await StorageService.getHighlights(currentBook.id);
+      if (currentBookRef.current?.id !== bookId) return;
+
+      const updated = await StorageService.getHighlights(bookId);
+      if (currentBookRef.current?.id !== bookId) return;
+
       setHighlights(updated);
       setTextSelection(null);
     },
@@ -100,8 +111,14 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const handleDeleteHighlight = useCallback(
     async (id: string) => {
       if (!currentBook) return;
+      const bookId = currentBook.id;
+
       await StorageService.deleteHighlight(id);
-      const updated = await StorageService.getHighlights(currentBook.id);
+      if (currentBookRef.current?.id !== bookId) return;
+
+      const updated = await StorageService.getHighlights(bookId);
+      if (currentBookRef.current?.id !== bookId) return;
+
       setHighlights(updated);
     },
     [currentBook]
@@ -132,7 +149,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       // 3. Fallback to chapterHref for EPUB
       if (hl.chapterHref && epubParseResult) {
         const idx = epubParseResult.chapters.findIndex(
-          (c) => c.href === hl.chapterHref || c.href.endsWith(hl.chapterHref!)
+          (c) => matchEpubHref(c.href, hl.chapterHref)
         );
         if (idx !== -1) {
           setCurrentChapterIndex(idx);
@@ -153,6 +170,16 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
   const handleAddBookmark = useCallback(async () => {
     if (!currentBook) return;
+    const bookId = currentBook.id;
+
+    let chapterLocalPercent = 0;
+    if (currentBook.format === 'epub') {
+      const container = document.getElementById('reader-scroll-container');
+      if (container) {
+        const maxScroll = container.scrollHeight - container.clientHeight;
+        chapterLocalPercent = maxScroll > 0 ? (container.scrollTop / maxScroll) * 100 : 0;
+      }
+    }
 
     const chapterTitle =
       currentBook.format === 'epub' && epubParseResult
@@ -163,23 +190,35 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
     const newBookmark: Bookmark = {
       id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      bookId: currentBook.id,
+      bookId,
       title,
       chapterTitle,
       location: String(readingProgress),
+      chapterIndex: currentBook.format === 'epub' ? currentChapterIndex : undefined,
+      chapterLocalPercent: currentBook.format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
       createdAt: Date.now(),
     };
 
     await StorageService.saveBookmark(newBookmark);
-    const updated = await StorageService.getBookmarks(currentBook.id);
+    if (currentBookRef.current?.id !== bookId) return;
+
+    const updated = await StorageService.getBookmarks(bookId);
+    if (currentBookRef.current?.id !== bookId) return;
+
     setBookmarks(updated);
   }, [currentBook, epubParseResult, currentChapterIndex, readingProgress]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
       if (!currentBook) return;
+      const bookId = currentBook.id;
+
       await StorageService.deleteBookmark(id);
-      const updated = await StorageService.getBookmarks(currentBook.id);
+      if (currentBookRef.current?.id !== bookId) return;
+
+      const updated = await StorageService.getBookmarks(bookId);
+      if (currentBookRef.current?.id !== bookId) return;
+
       setBookmarks(updated);
     },
     [currentBook]
@@ -188,37 +227,45 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
       const percent = parseFloat(bm.location);
-      if (isNaN(percent)) return;
-
-      setReadingProgress(percent);
+      if (!isNaN(percent)) {
+        setReadingProgress(percent);
+      }
 
       if (currentBook?.format === 'epub' && epubParseResult && epubParseResult.chapters.length > 0) {
         const chaptersCount = epubParseResult.chapters.length;
-        let targetChapter = bm.chapterTitle
-          ? epubParseResult.chapters.findIndex((c) => c.title === bm.chapterTitle)
-          : -1;
+        let targetChapter = -1;
+        let localRatio = 0;
 
-        if (targetChapter === -1) {
+        // Priority 1: Use direct chapterIndex and chapterLocalPercent if available
+        if (bm.chapterIndex !== undefined && bm.chapterIndex >= 0 && bm.chapterIndex < chaptersCount) {
+          targetChapter = bm.chapterIndex;
+          localRatio = (bm.chapterLocalPercent ?? 0) / 100;
+        } else if (bm.chapterTitle) {
+          // Priority 2: Match by chapter title
+          targetChapter = epubParseResult.chapters.findIndex((c) => c.title === bm.chapterTitle);
+          localRatio = 0;
+        }
+
+        // Priority 3: Fallback using equal chapter position
+        if (targetChapter === -1 && !isNaN(percent)) {
           targetChapter = Math.min(chaptersCount - 1, Math.floor((percent / 100) * chaptersCount));
+          const rawRatio = (percent / 100) * chaptersCount - targetChapter;
+          localRatio = Math.max(0, Math.min(1, rawRatio));
         }
 
-        if (targetChapter !== -1 && targetChapter !== currentChapterIndex) {
-          setCurrentChapterIndex(targetChapter);
-        }
-
-        // Convert total book percent back to chapter-local scroll ratio:
-        // localRatio = (totalPercent / 100) * chaptersCount - targetChapter
-        const rawRatio = (percent / 100) * chaptersCount - targetChapter;
-        const localRatio = Math.max(0, Math.min(1, rawRatio));
-
-        setTimeout(() => {
-          const container = document.getElementById('reader-scroll-container');
-          if (container) {
-            const { scrollHeight, clientHeight } = container;
-            container.scrollTop = (scrollHeight - clientHeight) * localRatio;
+        if (targetChapter !== -1) {
+          if (targetChapter !== currentChapterIndex) {
+            setCurrentChapterIndex(targetChapter);
           }
-        }, 200);
-      } else {
+          setTimeout(() => {
+            const container = document.getElementById('reader-scroll-container');
+            if (container) {
+              const { scrollHeight, clientHeight } = container;
+              container.scrollTop = (scrollHeight - clientHeight) * localRatio;
+            }
+          }, 200);
+        }
+      } else if (!isNaN(percent)) {
         setTimeout(() => {
           const container = document.getElementById('reader-scroll-container');
           if (container) {

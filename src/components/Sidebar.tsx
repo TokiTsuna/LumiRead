@@ -10,6 +10,7 @@ import { TocItem, SidebarTab, SearchMatch } from '../types/reader';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
+import { matchEpubHref } from '../services/epubParser';
 
 export const Sidebar: React.FC = () => {
   const {
@@ -110,17 +111,9 @@ export const Sidebar: React.FC = () => {
     return highlights.filter((h) => h.color === highlightColorFilter);
   }, [highlights, highlightColorFilter]);
 
-  // Normalize and compare TOC href / active IDs, ignoring hash fragments
+  // Normalize and compare TOC href / active IDs with path boundary safety
   const matchTocHref = (active: string | null, targetHref: string | undefined): boolean => {
-    if (!active || !targetHref) return false;
-    const cleanActive = active.split('#')[0];
-    const cleanTarget = targetHref.split('#')[0];
-    return (
-      active === targetHref ||
-      cleanActive === cleanTarget ||
-      cleanActive.endsWith(cleanTarget) ||
-      cleanTarget.endsWith(cleanActive)
-    );
+    return matchEpubHref(active, targetHref);
   };
 
   const checkIsDirectActive = (item: TocItem): boolean => {

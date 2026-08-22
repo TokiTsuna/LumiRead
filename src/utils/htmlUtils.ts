@@ -1,0 +1,181 @@
+/**
+ * HTML utility functions for entity decoding, plain text extraction,
+ * safe highlight offset mapping, and text escaping.
+ */
+
+// In-memory cache for resolved entity strings
+const entityCache = new Map<string, string>([
+  ['&amp;', '&'],
+  ['&lt;', '<'],
+  ['&gt;', '>'],
+  ['&quot;', '"'],
+  ['&apos;', "'"],
+  ['&#39;', "'"],
+  ['&nbsp;', '\u00A0'],
+  ['&rsquo;', '’'],
+  ['&lsquo;', '‘'],
+  ['&rdquo;', '”'],
+  ['&ldquo;', '“'],
+  ['&mdash;', '—'],
+  ['&ndash;', '–'],
+  ['&hellip;', '…'],
+  ['&copy;', '©'],
+  ['&reg;', '®'],
+  ['&trade;', '™'],
+  ['&bull;', '•'],
+  ['&middot;', '·'],
+  ['&laquo;', '«'],
+  ['&raquo;', '»'],
+  ['&deg;', '°'],
+  ['&times;', '×'],
+  ['&divide;', '÷'],
+  ['&plusmn;', '±'],
+  ['&cent;', '¢'],
+  ['&pound;', '£'],
+  ['&yen;', '¥'],
+  ['&euro;', '€'],
+]);
+
+let domParserInstance: DOMParser | null = null;
+
+/**
+ * Decode a single entity (e.g. &amp;, &#123;, &#x1F600;) to its unicode character
+ */
+export function decodeSingleEntity(entity: string): string {
+  const lower = entity.toLowerCase();
+  if (entityCache.has(lower)) {
+    return entityCache.get(lower)!;
+  }
+
+  // Hex entity: &#x...;
+  if (lower.startsWith('&#x')) {
+    const hex = lower.slice(3, -1);
+    const code = parseInt(hex, 16);
+    if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
+      try {
+        const char = String.fromCodePoint(code);
+        entityCache.set(lower, char);
+        return char;
+      } catch {
+        return entity;
+      }
+    }
+    return entity;
+  }
+
+  // Decimal entity: &#...;
+  if (lower.startsWith('&#')) {
+    const dec = lower.slice(2, -1);
+    const code = parseInt(dec, 10);
+    if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
+      try {
+        const char = String.fromCodePoint(code);
+        entityCache.set(lower, char);
+        return char;
+      } catch {
+        return entity;
+      }
+    }
+    return entity;
+  }
+
+  // Named entity using DOMParser
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      if (!domParserInstance) {
+        domParserInstance = new DOMParser();
+      }
+      const doc = domParserInstance.parseFromString(entity, 'text/html');
+      const decoded = doc.body.textContent || entity;
+      entityCache.set(lower, decoded);
+      return decoded;
+    } catch {
+      return entity;
+    }
+  }
+
+  return entity;
+}
+
+/**
+ * Full HTML entity decoder for arbitrary text
+ */
+export function decodeHtmlEntities(text: string): string {
+  if (!text || !text.includes('&')) return text;
+  return text.replace(/&(?:[a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/g, match => {
+    return decodeSingleEntity(match);
+  });
+}
+
+/**
+ * Build character-by-character mapping from decoded text back to raw entity-encoded HTML offsets.
+ * Used by highlighter to inject <mark> tags into raw HTML without corrupting entity spans.
+ */
+export function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
+  let decoded = '';
+  const map: { start: number; end: number }[] = [];
+  const entityRegex = /&(?:[a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = entityRegex.exec(raw)) !== null) {
+    for (let i = lastIndex; i < match.index; i++) {
+      map.push({ start: i, end: i + 1 });
+      decoded += raw[i];
+    }
+
+    const decodedChar = decodeSingleEntity(match[0]);
+
+    for (let j = 0; j < decodedChar.length; j++) {
+      map.push({ start: match.index, end: match.index + match[0].length });
+      decoded += decodedChar[j];
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  for (let i = lastIndex; i < raw.length; i++) {
+    map.push({ start: i, end: i + 1 });
+    decoded += raw[i];
+  }
+
+  return { decoded, map };
+}
+
+/**
+ * Strip script/style/pre/code/svg tags and decode entities to obtain pure readable plain text
+ */
+export function getEpubPlainText(html: string): string {
+  if (!html) return '';
+  const withoutProtected = html.replace(
+    /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
+    ' '
+  );
+  const withoutTags = withoutProtected.replace(/<[^>]+>/g, ' ');
+  return decodeHtmlEntities(withoutTags).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Escape HTML special characters to prevent XSS in inserted innerHTML templates
+ */
+export function escapeHtml(str: string): string {
+  if (!str) return '';
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Sanitize filename to prevent illegal Windows/POSIX filename characters
+ */
+export function sanitizeFilename(filename: string): string {
+  if (!filename) return '未命名文档';
+  const clean = filename
+    .replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g, '_')
+    .replace(/_+/g, '_')
+    .trim();
+  return clean || '未命名文档';
+}

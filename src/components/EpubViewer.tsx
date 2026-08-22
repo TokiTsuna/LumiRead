@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useCallback, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getFontFamilyClass } from '../utils/typography';
-import { resolvePath, getDir } from '../services/epubParser';
+import { resolvePath, getDir, matchEpubHref } from '../services/epubParser';
+import { decodeHtmlEntities, buildEntityMap, escapeHtml } from '../utils/htmlUtils';
 
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
@@ -19,76 +21,11 @@ interface EpubViewerProps {
   highlights?: Highlight[];
   activeSearchQuery?: string;
   initialLocation?: string;
+  pendingAnchor?: string | null;
+  onPendingAnchorChange?: (anchor: string | null) => void;
 }
 
-/**
- * Decode common HTML entities for accurate text matching against rendered content
- */
-function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, '\u00A0');
-}
-
-function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
-  let decoded = '';
-  const map: { start: number; end: number }[] = [];
-  const entityRegex = /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/gi;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = entityRegex.exec(raw)) !== null) {
-    for (let i = lastIndex; i < match.index; i++) {
-      map.push({ start: i, end: i + 1 });
-      decoded += raw[i];
-    }
-
-    const ent = match[0].toLowerCase();
-    let decodedChar = '';
-    if (ent === '&amp;') decodedChar = '&';
-    else if (ent === '&lt;') decodedChar = '<';
-    else if (ent === '&gt;') decodedChar = '>';
-    else if (ent === '&quot;') decodedChar = '"';
-    else if (ent === '&#39;' || ent === '&apos;') decodedChar = "'";
-    else if (ent === '&nbsp;') decodedChar = '\u00A0';
-    else if (ent.startsWith('&#x')) {
-      const code = parseInt(ent.slice(3, -1), 16);
-      try {
-        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
-      } catch {
-        decodedChar = match[0];
-      }
-    } else if (ent.startsWith('&#')) {
-      const code = parseInt(ent.slice(2, -1), 10);
-      try {
-        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
-      } catch {
-        decodedChar = match[0];
-      }
-    } else {
-      decodedChar = match[0];
-    }
-
-    for (let j = 0; j < decodedChar.length; j++) {
-      map.push({ start: match.index, end: match.index + match[0].length });
-      decoded += decodedChar[j];
-    }
-
-    lastIndex = match.index + match[0].length;
-  }
-
-  for (let i = lastIndex; i < raw.length; i++) {
-    map.push({ start: i, end: i + 1 });
-    decoded += raw[i];
-  }
-
-  return { decoded, map };
-}
+const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
 interface MarkRange {
   start: number;
@@ -208,7 +145,7 @@ function injectEpubHighlightsSafely(
     for (const h of validHighlights) {
       const decodedHlText = decodeHtmlEntities(h.text);
       if (!decodedHlText) continue;
-      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
       const regex = new RegExp(escaped, 'gi');
       let m: RegExpExecArray | null;
 
@@ -221,11 +158,12 @@ function injectEpubHighlightsSafely(
         const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
 
         if (shouldInject) {
-          const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+          const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
+          const safeNote = escapeHtml(h.note || '高亮标记');
           addMarkToSegments(
             matchDocStart,
             matchDocEnd,
-            `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
             '</mark>',
             1
           );
@@ -240,7 +178,7 @@ function injectEpubHighlightsSafely(
   if (cleanSearchQuery.length >= 1) {
     const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
     if (decodedSearch) {
-      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
       const searchRegex = new RegExp(escapedQuery, 'gi');
       let m: RegExpExecArray | null;
 
@@ -299,7 +237,24 @@ function injectEpubHighlightsSafely(
     resultHtml = resultHtml.replace(token, () => block);
   });
 
-  return resultHtml;
+  return DOMPurify.sanitize(resultHtml, {
+    ADD_TAGS: ['mark', 'svg', 'image', 'path', 'g'],
+    ADD_ATTR: [
+      'class',
+      'data-highlight-id',
+      'data-search-index',
+      'title',
+      'src',
+      'href',
+      'xlink:href',
+      'id',
+      'style',
+      'viewBox',
+      'width',
+      'height',
+      'xmlns',
+    ],
+  });
 }
 
 export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
@@ -310,6 +265,8 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     setActiveTocId,
     setReadingProgress,
     persistProgress,
+    pendingAnchor: contextPendingAnchor,
+    setPendingAnchor: contextSetPendingAnchor,
   } = useReader();
   const ui = useUI();
   const annotations = useAnnotations();
@@ -324,6 +281,8 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
   const initialLocation = props.initialLocation;
+  const pendingAnchor = props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
+  const setPendingAnchor = props.onPendingAnchorChange || contextSetPendingAnchor;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
@@ -336,7 +295,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     if (!currentChapter) return '';
 
     const chapterHighlights = highlights.filter(
-      h => !h.chapterHref || h.chapterHref === currentChapter.href || currentChapter.href.endsWith(h.chapterHref)
+      h => !h.chapterHref || matchEpubHref(currentChapter.href, h.chapterHref)
     );
 
     return injectEpubHighlightsSafely(currentChapter.htmlContent, chapterHighlights, activeSearchQuery);
@@ -349,6 +308,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     }
   }, [currentChapter, onActiveTocChange]);
 
+  // Calculate cumulative character lengths for weighted EPUB reading progress
+  const chapterLengths = useMemo(() => {
+    return chapters.map(c => Math.max(1, (c.htmlContent || '').length));
+  }, [chapters]);
+
+  const totalBookLength = useMemo(() => {
+    return chapterLengths.reduce((sum, len) => sum + len, 0);
+  }, [chapterLengths]);
+
   // Handle scroll progress within current chapter and across the whole book
   const handleScroll = useCallback(() => {
     if (!containerRef.current || chapters.length === 0) return;
@@ -358,11 +326,75 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     const maxScroll = scrollHeight - clientHeight;
     const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
 
-    const totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
+    let totalProgress = 0;
+    if (totalBookLength > 0) {
+      const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+      const currentChapterChars = chapterLengths[currentChapterIndex] || 1;
+      totalProgress = ((accumulatedChars + chapterScrollRatio * currentChapterChars) / totalBookLength) * 100;
+    } else {
+      totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
+    }
+
     const clampedProgress = Math.min(100, Math.max(0, totalProgress));
     onScrollProgress(clampedProgress);
     persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
-  }, [currentChapterIndex, chapters.length, onScrollProgress, persistProgress]);
+  }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress]);
+
+  // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry
+  const scrollToHashAfterRender = useCallback((hash: string, maxAttempts = 15) => {
+    let attempts = 0;
+    let rafId: number | null = null;
+    let timerId: any = null;
+
+    const tryScroll = () => {
+      if (!contentRef.current || !containerRef.current) return;
+      try {
+        let targetEl: HTMLElement | null = document.getElementById(hash);
+        if (!targetEl && contentRef.current) {
+          try {
+            targetEl =
+              contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
+              contentRef.current.querySelector(`[id="${CSS.escape(hash)}"]`) ||
+              contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
+          } catch {
+            // Fallback ignore
+          }
+        }
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (setPendingAnchor) setPendingAnchor(null);
+          return;
+        }
+      } catch (err) {
+        console.warn('EPUB anchor jump failed:', err);
+      }
+
+      attempts++;
+      if (attempts < maxAttempts) {
+        timerId = setTimeout(() => {
+          rafId = requestAnimationFrame(tryScroll);
+        }, 50);
+      } else {
+        if (setPendingAnchor) setPendingAnchor(null);
+      }
+    };
+
+    rafId = requestAnimationFrame(tryScroll);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [setPendingAnchor]);
+
+  // Trigger smooth scrolling to pending anchor after render
+  useEffect(() => {
+    if (pendingAnchor) {
+      const cancel = scrollToHashAfterRender(pendingAnchor);
+      return () => {
+        if (cancel) cancel();
+      };
+    }
+  }, [pendingAnchor, processedHtml, scrollToHashAfterRender]);
 
   // Restore initial scroll position if specified
   useEffect(() => {
@@ -385,14 +417,24 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     if (prevChapterIndexRef.current !== currentChapterIndex) {
       prevChapterIndexRef.current = currentChapterIndex;
       if (containerRef.current && isInitialScrollApplied.current) {
-        containerRef.current.scrollTop = 0;
+        if (!pendingAnchor) {
+          containerRef.current.scrollTop = 0;
+        }
         if (chapters.length > 0) {
-          const totalProgress = (currentChapterIndex / chapters.length) * 100;
-          persistProgress(totalProgress, '0', currentChapterIndex);
+          let totalProgress = 0;
+          if (totalBookLength > 0) {
+            const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+            totalProgress = (accumulatedChars / totalBookLength) * 100;
+          } else {
+            totalProgress = (currentChapterIndex / chapters.length) * 100;
+          }
+          const clampedProgress = Math.min(100, Math.max(0, totalProgress));
+          onScrollProgress(clampedProgress);
+          persistProgress(clampedProgress, '0', currentChapterIndex);
         }
       }
     }
-  }, [currentChapterIndex, chapters.length, persistProgress]);
+  }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress, pendingAnchor]);
 
   // Intercept internal links in EPUB content and navigate safely
   useEffect(() => {
@@ -425,45 +467,27 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
         // Resolve relative paths (../, ./, etc.) against the current chapter directory
         const resolvedPath = resolvePath(getDir(currentChapter.href), path);
         const targetChapterIdx = chapters.findIndex(
-          c => c.href === resolvedPath || c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+          c => matchEpubHref(c.href, resolvedPath) || matchEpubHref(c.href, path) || c.id === path
         );
         if (targetChapterIdx !== -1) {
-          onChapterChange(targetChapterIdx);
-        }
-      }
-
-      if (hash) {
-        setTimeout(() => {
-          try {
-            // 1. Try getElementById first (safest and immune to selector syntax restrictions)
-            let targetEl: HTMLElement | null = document.getElementById(hash);
-
-            // 2. If not found, use CSS.escape to prevent DOMException with numbers or special chars
-            if (!targetEl && contentRef.current) {
-              try {
-                targetEl =
-                  contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
-                  contentRef.current.querySelector(`[id="${CSS.escape(hash)}"]`) ||
-                  contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
-              } catch {
-                // Fallback ignore
-              }
+          if (targetChapterIdx !== currentChapterIndex) {
+            onChapterChange(targetChapterIdx);
+            if (hash && setPendingAnchor) {
+              setPendingAnchor(hash);
             }
-
-            if (targetEl && containerRef.current) {
-              targetEl.scrollIntoView({ behavior: 'smooth' });
-            }
-          } catch (err) {
-            console.warn('EPUB anchor jump failed:', err);
+          } else if (hash) {
+            scrollToHashAfterRender(hash);
           }
-        }, 150);
+        }
+      } else if (hash) {
+        scrollToHashAfterRender(hash);
       }
     };
 
     const el = contentRef.current;
     el.addEventListener('click', handleLinkClick);
     return () => el.removeEventListener('click', handleLinkClick);
-  }, [chapters, currentChapter, onChapterChange]);
+  }, [chapters, currentChapter, currentChapterIndex, onChapterChange, setPendingAnchor, scrollToHashAfterRender]);
 
   // Listen to Text Selection for Highlights with strict container boundary check
   useEffect(() => {

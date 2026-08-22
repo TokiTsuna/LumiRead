@@ -198,6 +198,7 @@ class TtsService {
   }
 
   public setRate(rate: number) {
+    if (this.rate === rate) return;
     this.rate = rate;
     if (this.state.isPlaying && !this.state.isPaused) {
       if (this.rateDebounceTimer) clearTimeout(this.rateDebounceTimer);
@@ -275,6 +276,7 @@ class TtsService {
           this.speakSentence(this.currentSentenceIndex + 1);
         } else {
           this.stop();
+          this.updateState({ progress: 100 });
         }
       }
     };
