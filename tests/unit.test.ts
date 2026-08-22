@@ -319,6 +319,19 @@ test('13. EPUB DOMPurify URI 白名单协议防回归 (XSS javascript: 拦截与
   assert.equal(sanitizedSvgBlob.includes('blob:http://x/y'), true);
 });
 
+test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cache)', async () => {
+  const { renderMermaidSvgSafe, getCachedMermaidSvg, clearMermaidCache } = await import('../src/services/mermaidService.ts');
+
+  clearMermaidCache();
+  assert.equal(getCachedMermaidSvg('graph TD; A-->B;', 'light'), null);
+
+  // Empty code test
+  const emptyRes = await renderMermaidSvgSafe('', 'dark');
+  assert.equal(emptyRes.success, false);
+  assert.equal(emptyRes.error, 'Empty Mermaid code');
+});
+
+
 
 
 

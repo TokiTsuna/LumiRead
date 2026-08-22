@@ -19,10 +19,39 @@ function setCachedSvg(key: string, svg: string) {
 // Concurrency-Safe Sequential Mutex Promise Queue
 let renderQueue: Promise<any> = Promise.resolve();
 
-function scheduleRender<T>(task: () => Promise<T>): Promise<T> {
-  const result = renderQueue.then(task, task);
-  renderQueue = result.catch(() => {});
-  return result;
+interface ScheduledTask<T> {
+  callerResult: Promise<T>;
+  renderSettled: Promise<any>;
+}
+
+function scheduleRender<T>(task: () => ScheduledTask<T>): Promise<T> {
+  let callerPromiseResolve!: (value: T | PromiseLike<T>) => void;
+  let callerPromiseReject!: (reason?: any) => void;
+  const returnedPromise = new Promise<T>((resolve, reject) => {
+    callerPromiseResolve = resolve;
+    callerPromiseReject = reject;
+  });
+
+  renderQueue = renderQueue.then(async () => {
+    try {
+      const { callerResult, renderSettled } = task();
+      callerResult.then(callerPromiseResolve, callerPromiseReject);
+      // Wait for underlying render execution and cleanup to fully settle before advancing the queue
+      await renderSettled;
+    } catch (err) {
+      callerPromiseReject(err);
+    }
+  }, async () => {
+    try {
+      const { callerResult, renderSettled } = task();
+      callerResult.then(callerPromiseResolve, callerPromiseReject);
+      await renderSettled;
+    } catch (err) {
+      callerPromiseReject(err);
+    }
+  });
+
+  return returnedPromise;
 }
 
 // Global initialization of Mermaid instance
@@ -75,6 +104,7 @@ export interface MermaidRenderResult {
 
 /**
  * Concurrency-safe, mutex-queued Mermaid SVG renderer with memory cache & timeout protection
+ * Guarantees strictly at most 1 active render is running globally even when callers time out.
  */
 export async function renderMermaidSvgSafe(rawCode: string, theme: string): Promise<MermaidRenderResult> {
   initMermaidOnce();
@@ -93,19 +123,39 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
     return { success: true, svg: cachedSvg, code: cleanCode };
   }
 
-  // 2. Schedule in Mutex Queue to prevent global document.body collision
-  return scheduleRender(async () => {
+  // 2. Schedule in Mutex Queue with decoupled caller timeout vs queue advance
+  return scheduleRender(() => {
     // Re-check cache in case another queued task just rendered the same diagram
     const doubleCheck = svgCache.get(cacheKey);
     if (doubleCheck) {
-      return { success: true, svg: doubleCheck, code: cleanCode };
+      const immediateResult = Promise.resolve<MermaidRenderResult>({
+        success: true,
+        svg: doubleCheck,
+        code: cleanCode,
+      });
+      return {
+        callerResult: immediateResult,
+        renderSettled: Promise.resolve(),
+      };
     }
 
     const chartId = `lumi_diag_${Date.now()}_${diagramCounter++}_${Math.random().toString(36).slice(2, 6)}`;
     const themePragma = `%%{init: {"theme": "${isDark ? 'dark' : 'neutral'}", "themeVariables": { "darkMode": ${isDark} }}}%%\n`;
     const finalCode = themePragma + cleanCode;
 
-    const renderPromise = (async () => {
+    const cleanupDom = () => {
+      if (typeof document !== 'undefined') {
+        const stray = document.querySelectorAll(`div[id^="d${chartId}"], div[id^="${chartId}"]`);
+        stray.forEach(el => {
+          if (el.parentElement === document.body) {
+            el.remove();
+          }
+        });
+      }
+    };
+
+    // The actual background render execution
+    const underlyingRenderPromise = (async (): Promise<string> => {
       try {
         const { svg } = await mermaid.render(chartId, finalCode);
         return svg;
@@ -126,37 +176,43 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
       timeoutId = setTimeout(() => reject(new Error('Mermaid render timeout (4s)')), 4000);
     });
 
-    try {
-      const rawSvg = await Promise.race([renderPromise, timeoutPromise]);
-      // Sanitize SVG to strip any residual XSS vectors
-      const svg = DOMPurify.sanitize(rawSvg, {
-        USE_PROFILES: { svg: true, svgFilters: true },
-        ADD_TAGS: ['foreignObject', 'style'],
-        ADD_ATTR: ['class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
-          'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-          'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
-          'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns'],
-      });
-      // Cache successful SVG
-      setCachedSvg(cacheKey, svg);
-      return { success: true, svg, code: cleanCode };
-    } catch (err: any) {
-      const errorMsg = err?.message || '图表语法解析异常';
-      return { success: false, error: errorMsg, code: cleanCode };
-    } finally {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
-      // Clean up any temporary or error elements inserted by Mermaid into document.body
-      if (typeof document !== 'undefined') {
-        const stray = document.querySelectorAll(`div[id^="d${chartId}"], div[id^="${chartId}"]`);
-        stray.forEach(el => {
-          if (el.parentElement === document.body) {
-            el.remove();
-          }
+    // Caller result: race between underlying render and 4s timeout
+    const callerResult = Promise.race([underlyingRenderPromise, timeoutPromise])
+      .then(rawSvg => {
+        // Sanitize SVG to strip any residual XSS vectors
+        const svg = DOMPurify.sanitize(rawSvg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ['foreignObject', 'style'],
+          ADD_ATTR: [
+            'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
+            'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+            'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
+            'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
+          ],
         });
-      }
-    }
+        // Cache successful SVG
+        setCachedSvg(cacheKey, svg);
+        return { success: true, svg, code: cleanCode } as MermaidRenderResult;
+      })
+      .catch((err: any) => {
+        const errorMsg = err?.message || '图表语法解析异常';
+        return { success: false, error: errorMsg, code: cleanCode } as MermaidRenderResult;
+      })
+      .finally(() => {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+      });
+
+    // Queue advance condition: wait until underlyingRenderPromise is settled (allSettled) + DOM cleanup
+    const renderSettled = Promise.allSettled([underlyingRenderPromise]).then(() => {
+      cleanupDom();
+    });
+
+    return {
+      callerResult,
+      renderSettled,
+    };
   });
 }
 
