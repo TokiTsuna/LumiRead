@@ -587,6 +587,7 @@ test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DO
   const { JSDOM } = await import('jsdom');
   const dom = new JSDOM('');
   const parser = new dom.window.DOMParser();
+  const { pickTocNav } = await import('../src/services/epubParser.ts');
 
   const navHtml = `
     <nav epub:type="landmarks">
@@ -603,16 +604,7 @@ test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DO
   `;
 
   const navDoc = parser.parseFromString(navHtml, 'text/html');
-  const allNavs = Array.from(navDoc.querySelectorAll('nav'));
-  const tocNav =
-    allNavs.find(nav => {
-      const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
-      const type = (nav.getAttribute('type') || '').toLowerCase();
-      const id = (nav.getAttribute('id') || '').toLowerCase();
-      return epubType.includes('toc') || type.includes('toc') || id === 'toc';
-    }) ||
-    allNavs[0] ||
-    null;
+  const tocNav = pickTocNav(navDoc);
 
   assert.notEqual(tocNav, null);
   assert.equal(tocNav?.getAttribute('epub:type'), 'toc');
@@ -621,16 +613,7 @@ test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DO
   // Fallback to single nav without attributes
   const singleNavHtml = `<nav><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>`;
   const singleNavDoc = parser.parseFromString(singleNavHtml, 'text/html');
-  const singleNavs = Array.from(singleNavDoc.querySelectorAll('nav'));
-  const fallbackTocNav =
-    singleNavs.find(nav => {
-      const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
-      const type = (nav.getAttribute('type') || '').toLowerCase();
-      const id = (nav.getAttribute('id') || '').toLowerCase();
-      return epubType.includes('toc') || type.includes('toc') || id === 'toc';
-    }) ||
-    singleNavs[0] ||
-    null;
+  const fallbackTocNav = pickTocNav(singleNavDoc);
 
   assert.notEqual(fallbackTocNav, null);
   assert.equal(fallbackTocNav?.querySelectorAll('li').length, 1);
@@ -677,61 +660,71 @@ const ref = "[^3]";
 });
 
 test('24. 笔记导出 DOM 挂载与立即移除 (exportHighlightsToMarkdown DOM body lifecycle)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).Blob = dom.window.Blob || Blob;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => 'blob:http://localhost/mock-blob',
-    revokeObjectURL: () => {},
-  };
+  const origDoc = (globalThis as any).document;
+  const origBlob = (globalThis as any).Blob;
+  const origURL = (globalThis as any).URL;
 
-  const { exportHighlightsToMarkdown } = await import('../src/utils/exporter.ts');
-
-  let appendCalled = false;
-  let removeCalled = false;
-  let clickCalled = false;
-
-  const origAppendChild = dom.window.document.body.appendChild.bind(dom.window.document.body);
-  const origRemoveChild = dom.window.document.body.removeChild.bind(dom.window.document.body);
-
-  dom.window.document.body.appendChild = ((node: any) => {
-    appendCalled = true;
-    node.click = () => {
-      clickCalled = true;
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).Blob = dom.window.Blob || Blob;
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => 'blob:http://localhost/mock-blob',
+      revokeObjectURL: () => {},
     };
-    return origAppendChild(node);
-  }) as any;
 
-  dom.window.document.body.removeChild = ((node: any) => {
-    removeCalled = true;
-    return origRemoveChild(node);
-  }) as any;
+    const { exportHighlightsToMarkdown } = await import('../src/utils/exporter.ts');
 
-  const book = {
-    id: 'test-exp-1',
-    title: 'Export Test Book',
-    format: 'epub' as const,
-    fileSize: 1000,
-    addedAt: Date.now(),
-    lastReadAt: Date.now(),
-    readingProgress: 0,
-  };
+    let appendCalled = false;
+    let removeCalled = false;
+    let clickCalled = false;
 
-  const highlights = [{
-    id: 'hl-exp-1',
-    text: 'Exported quote text',
-    color: 'yellow' as const,
-    createdAt: Date.now(),
-  }];
+    const origAppendChild = dom.window.document.body.appendChild.bind(dom.window.document.body);
+    const origRemoveChild = dom.window.document.body.removeChild.bind(dom.window.document.body);
 
-  exportHighlightsToMarkdown(book, highlights);
+    dom.window.document.body.appendChild = ((node: any) => {
+      appendCalled = true;
+      node.click = () => {
+        clickCalled = true;
+      };
+      return origAppendChild(node);
+    }) as any;
 
-  assert.equal(appendCalled, true, 'document.body.appendChild should be called');
-  assert.equal(clickCalled, true, 'a.click() should be called');
-  assert.equal(removeCalled, true, 'document.body.removeChild should be called');
-  assert.equal(dom.window.document.body.children.length, 0, 'body should have no remaining children');
+    dom.window.document.body.removeChild = ((node: any) => {
+      removeCalled = true;
+      return origRemoveChild(node);
+    }) as any;
+
+    const book = {
+      id: 'test-exp-1',
+      title: 'Export Test Book',
+      format: 'epub' as const,
+      fileSize: 1000,
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+    };
+
+    const highlights = [{
+      id: 'hl-exp-1',
+      text: 'Exported quote text',
+      color: 'yellow' as const,
+      createdAt: Date.now(),
+    }];
+
+    exportHighlightsToMarkdown(book, highlights);
+
+    assert.equal(appendCalled, true, 'document.body.appendChild should be called');
+    assert.equal(clickCalled, true, 'a.click() should be called');
+    assert.equal(removeCalled, true, 'document.body.removeChild should be called');
+    assert.equal(dom.window.document.body.children.length, 0, 'body should have no remaining children');
+  } finally {
+    (globalThis as any).document = origDoc;
+    (globalThis as any).Blob = origBlob;
+    (globalThis as any).URL = origURL;
+  }
 });
 
 test('25. 高亮与搜索流边界安全检查 (injectHighlightsSafely bounds check)', async () => {
@@ -748,6 +741,110 @@ test('25. 高亮与搜索流边界安全检查 (injectHighlightsSafely bounds ch
 
   assert.equal(result.includes('hl-yellow'), true);
   assert.equal(result.includes('data-search-index="0"'), true);
+});
+
+test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEpub integration)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: () => {},
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub, cleanupEpubBlobUrls } = await import('../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    // 1. Container XML
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    // 2. OPF Package
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Integration Test Book</dc:title>
+          <dc:creator>Test Author</dc:creator>
+        </metadata>
+        <manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // 3. EPUB 3 NAV document with <nav epub:type="toc">
+    zip.file(
+      'OEBPS/nav.xhtml',
+      `<!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+        <head><title>Navigation</title></head>
+        <body>
+          <nav epub:type="landmarks">
+            <h2>Landmarks</h2>
+            <ol><li><a href="ch1.xhtml">Start</a></li></ol>
+          </nav>
+          <nav epub:type="toc" id="toc">
+            <h2>Table of Contents</h2>
+            <ol>
+              <li><a href="ch1.xhtml">第一章：测试章节</a></li>
+            </ol>
+          </nav>
+        </body>
+      </html>`
+    );
+
+    // 4. Chapter 1
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<!DOCTYPE html>
+      <html>
+        <head><title>第一章：测试章节</title></head>
+        <body>
+          <h1>第一章：测试章节</h1>
+          <p>这是真实 EPUB 解析集成测试正文内容。</p>
+        </body>
+      </html>`
+    );
+
+    const epubBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    const result = await parseEpub(epubBuffer);
+
+    assert.equal(result.metadata.title, 'Integration Test Book');
+    assert.equal(result.metadata.author, 'Test Author');
+    assert.equal(result.toc.length, 1);
+    assert.equal(result.toc[0].title, '第一章：测试章节');
+    assert.equal(result.chapters.length, 1);
+    assert.equal(result.chapters[0].title, '第一章：测试章节');
+    assert.equal(result.chapters[0].htmlContent.includes('真实 EPUB 解析集成测试'), true);
+
+    // Cleanup URLs
+    cleanupEpubBlobUrls(result.blobUrls);
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
 });
 
 

@@ -2,7 +2,7 @@ import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
 import { PROTECT_PATTERNS, SANITIZE_EXTRAS } from './protectTokens';
-import { EPUB_ALLOWED_URI_REGEXP } from '../services/epubParser';
+import { EPUB_ALLOWED_URI_REGEXP } from './sanitizeConfig';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 

@@ -34,17 +34,24 @@ export function makeProtectEnd(kind: ProtectKind): string {
 }
 
 /**
+ * Raw regex source string matching all protected verbatim/code/math blocks.
+ * Single Source of Truth for PROTECT_PATTERNS and PLAIN_TEXT_STRIP_REGEX.
+ */
+export const PROTECT_SOURCE =
+  '<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\\s\\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\\s\\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\\/span>|<div class="lumi-mermaid-container[\\s\\S]*?<\\/div>\\s*<\\/div>\\s*<\\/div>|<div class="code-block-wrapper[\\s\\S]*?<\\/div>|<pre[\\s\\S]*?<\\/pre>|<svg[\\s\\S]*?<\\/svg>|<style[\\s\\S]*?<\\/style>|<script[\\s\\S]*?<\\/script>';
+
+export const PROTECT_PATTERNS_SOURCE = PROTECT_SOURCE;
+
+/**
  * Universal regular expression matching all protected verbatim/code/math blocks.
  * Unified between markdownParser plainText extraction and documentStream protection.
  */
-export const PROTECT_PATTERNS =
-  /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\s\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\/span>|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi;
+export const PROTECT_PATTERNS = new RegExp('(' + PROTECT_SOURCE + ')', 'gi');
 
 /**
  * PlainText strip pattern (matches PROTECT_PATTERNS or any HTML tag).
  */
-export const PLAIN_TEXT_STRIP_REGEX =
-  /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\s\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\/span>|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>)/gi;
+export const PLAIN_TEXT_STRIP_REGEX = new RegExp('(' + PROTECT_SOURCE + '|<[^>]+>)', 'gi');
 
 /**
  * Extra tags and attributes to whitelist in DOMPurify for protected tokens.

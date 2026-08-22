@@ -73,9 +73,26 @@ export function matchEpubHref(
   return false;
 }
 
-// URI whitelist: standard protocols + blob: protocol support without disabling URI validation
-export const EPUB_ALLOWED_URI_REGEXP =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+import { EPUB_ALLOWED_URI_REGEXP } from '../utils/sanitizeConfig';
+
+export { EPUB_ALLOWED_URI_REGEXP };
+
+/**
+ * Safely extracts the Table of Contents <nav> element from an EPUB 3 navigation document.
+ */
+export function pickTocNav(navDoc: Document): Element | null {
+  const allNavs = Array.from(navDoc.querySelectorAll('nav'));
+  return (
+    allNavs.find(nav => {
+      const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
+      const type = (nav.getAttribute('type') || '').toLowerCase();
+      const id = (nav.getAttribute('id') || '').toLowerCase();
+      return epubType.includes('toc') || type.includes('toc') || id === 'toc';
+    }) ||
+    allNavs[0] ||
+    null
+  );
+}
 
 export const EPUB_DOMPURIFY_CONFIG = {
   ADD_TAGS: [
@@ -106,7 +123,9 @@ export function sanitizeEpubHtml(html: string): string {
   return sanitizeSafe(html, EPUB_DOMPURIFY_CONFIG);
 }
 
-export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResult> {
+export async function parseEpub(
+  fileOrBlob: File | Blob | ArrayBuffer | Uint8Array
+): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {
     const zip = await JSZip.loadAsync(fileOrBlob);
@@ -120,7 +139,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
 
   const parser = new DOMParser();
   const containerDoc = parser.parseFromString(containerXmlStr, 'application/xml');
-  const rootfileEl = containerDoc.querySelector('rootfile');
+  const rootfileEl = containerDoc.querySelector('rootfile') || containerDoc.getElementsByTagName('rootfile')[0];
   const rawOpfPath = rootfileEl?.getAttribute('full-path');
   const opfPath = rawOpfPath ? safeDecodeURI(rawOpfPath) : null;
 
@@ -134,13 +153,29 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   const opfDoc = parser.parseFromString(opfXmlStr, 'application/xml');
 
   // 2. Parse Metadata
-  const title = opfDoc.querySelector('metadata > title, metadata > dc\\:title')?.textContent?.trim() || '未命名书籍';
-  const author = opfDoc.querySelector('metadata > creator, metadata > dc\\:creator')?.textContent?.trim() || '未知作者';
-  const description = opfDoc.querySelector('metadata > description, metadata > dc\\:description')?.textContent?.trim() || '';
+  const title =
+    opfDoc.querySelector('metadata > title, metadata > dc\\:title')?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('dc:title')[0]?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('title')[0]?.textContent?.trim() ||
+    '未命名书籍';
+  const author =
+    opfDoc.querySelector('metadata > creator, metadata > dc\\:creator')?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('dc:creator')[0]?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('creator')[0]?.textContent?.trim() ||
+    '未知作者';
+  const description =
+    opfDoc.querySelector('metadata > description, metadata > dc\\:description')?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('dc:description')[0]?.textContent?.trim() ||
+    opfDoc.getElementsByTagName('description')[0]?.textContent?.trim() ||
+    '';
 
   // 3. Parse Manifest items
   const manifestItems = new Map<string, { id: string; href: string; mediaType: string; properties?: string }>();
-  const manifestEls = opfDoc.querySelectorAll('manifest > item');
+  const manifestEls = Array.from(
+    opfDoc.querySelectorAll('manifest > item').length > 0
+      ? opfDoc.querySelectorAll('manifest > item')
+      : opfDoc.getElementsByTagName('item')
+  );
   let coverId: string | null = null;
   let navHref: string | null = null;
   let ncxHref: string | null = null;
@@ -214,16 +249,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     const navXml = await navFile?.async('text');
     if (navXml) {
       const navDoc = parser.parseFromString(navXml, 'text/html');
-      const allNavs = Array.from(navDoc.querySelectorAll('nav'));
-      const tocNav =
-        allNavs.find(nav => {
-          const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
-          const type = (nav.getAttribute('type') || '').toLowerCase();
-          const id = (nav.getAttribute('id') || '').toLowerCase();
-          return epubType.includes('toc') || type.includes('toc') || id === 'toc';
-        }) ||
-        allNavs[0] ||
-        null;
+      const tocNav = pickTocNav(navDoc);
 
       if (tocNav) {
         const parseNavList = (olEl: Element, level = 1): TocItem[] => {
@@ -298,7 +324,11 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   }
 
   // 6. Parse Spine to extract chapters in order
-  const spineEls = opfDoc.querySelectorAll('spine > itemref');
+  const spineEls = Array.from(
+    opfDoc.querySelectorAll('spine > itemref').length > 0
+      ? opfDoc.querySelectorAll('spine > itemref')
+      : opfDoc.getElementsByTagName('itemref')
+  );
   const chapters: EpubChapter[] = [];
   let order = 0;
 
@@ -364,13 +394,20 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     }));
   }
 
+  const fileSize =
+    typeof (fileOrBlob as any)?.size === 'number'
+      ? (fileOrBlob as any).size
+      : typeof (fileOrBlob as any)?.byteLength === 'number'
+      ? (fileOrBlob as any).byteLength
+      : 0;
+
   const metadata: BookMetadata = {
     id: `epub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     title,
     author,
     description,
     format: 'epub',
-    fileSize: fileOrBlob.size,
+    fileSize,
     coverUrl: coverBlobUrl,
     addedAt: Date.now(),
     lastReadAt: Date.now(),

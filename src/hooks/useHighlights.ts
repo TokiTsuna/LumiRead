@@ -1,0 +1,162 @@
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
+import { StorageService } from '../services/storage';
+import { exportHighlightsToMarkdown } from '../utils/exporter';
+import { EpubParseResult, matchEpubHref } from '../services/epubParser';
+import { withBookGuard } from '../utils/withBookGuard';
+import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
+
+export interface UseHighlightsOptions {
+  currentBook: BookMetadata | null;
+  epubParseResult: EpubParseResult | null;
+  currentChapterIndex: number;
+  setCurrentChapterIndex: (index: number) => void;
+  textSelection: TextSelectionData | null;
+  setTextSelection: (sel: TextSelectionData | null) => void;
+}
+
+export function useHighlights({
+  currentBook,
+  epubParseResult,
+  currentChapterIndex,
+  setCurrentChapterIndex,
+  textSelection,
+  setTextSelection,
+}: UseHighlightsOptions) {
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+
+  const currentBookRef = useRef(currentBook);
+  useEffect(() => {
+    currentBookRef.current = currentBook;
+  }, [currentBook]);
+
+  // Sync highlights on currentBook change with race condition protection
+  useEffect(() => {
+    setHighlights([]);
+    if (!currentBook) return;
+
+    const bookId = currentBook.id;
+    let isCancelled = false;
+
+    StorageService.getHighlights(bookId)
+      .then((loaded) => {
+        if (!isCancelled && currentBookRef.current?.id === bookId) {
+          setHighlights(loaded);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load highlights:', err);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentBook?.id]);
+
+  const handleAddHighlight = useCallback(
+    async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => {
+      if (!currentBook) return;
+      const effectiveSelection = selectionOverride !== undefined ? selectionOverride : textSelection;
+      if (!effectiveSelection) return;
+
+      const bookId = currentBook.id;
+      const textToHighlight = effectiveSelection.text.trim();
+      if (!textToHighlight) return;
+
+      const currentChapterHref =
+        currentBook.format === 'epub' && epubParseResult
+          ? epubParseResult.chapters[currentChapterIndex]?.href
+          : undefined;
+
+      const newHighlight: Highlight = {
+        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        bookId,
+        text: textToHighlight,
+        color,
+        note: note ? note.trim() : undefined,
+        targetId: effectiveSelection.targetId,
+        chapterHref: effectiveSelection.chapterHref || currentChapterHref,
+        occurrenceIndex: effectiveSelection.occurrenceIndex,
+        range: effectiveSelection.range,
+        createdAt: Date.now(),
+      };
+
+      await withBookGuard(
+        bookId,
+        () => currentBookRef.current?.id,
+        () => StorageService.saveHighlight(newHighlight),
+        StorageService.getHighlights,
+        setHighlights
+      );
+
+      setTextSelection(null);
+    },
+    [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection]
+  );
+
+  const handleDeleteHighlight = useCallback(
+    async (id: string) => {
+      if (!currentBook) return;
+      const bookId = currentBook.id;
+
+      await withBookGuard(
+        bookId,
+        () => currentBookRef.current?.id,
+        () => StorageService.deleteHighlight(id),
+        StorageService.getHighlights,
+        setHighlights
+      );
+    },
+    [currentBook]
+  );
+
+  const handleSelectHighlight = useCallback(
+    (hl: Highlight) => {
+      // 1. Search for mark[data-highlight-id="..."] first
+      const markEl = queryHighlightElement(hl.id);
+      if (markEl) {
+        markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      // 2. Fallback to targetId
+      if (hl.targetId) {
+        const el = typeof document !== 'undefined' ? document.getElementById(hl.targetId) : null;
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+
+      // 3. Fallback to chapterHref for EPUB
+      const chapterHref = hl.chapterHref;
+      if (chapterHref && epubParseResult) {
+        const idx = epubParseResult.chapters.findIndex((c: EpubChapter) => matchEpubHref(c.href, chapterHref));
+        if (idx !== -1) {
+          if (idx !== currentChapterIndex) {
+            setCurrentChapterIndex(idx);
+          }
+          pollAndScrollToElement(() => queryHighlightElement(hl.id), {
+            maxRetries: 5,
+            intervalMs: 200,
+          });
+        }
+      }
+    },
+    [epubParseResult, setCurrentChapterIndex, currentChapterIndex]
+  );
+
+  const handleExportHighlights = useCallback(() => {
+    if (!currentBook || highlights.length === 0) return;
+    exportHighlightsToMarkdown(currentBook, highlights);
+  }, [currentBook, highlights]);
+
+  return {
+    highlights,
+    setHighlights,
+    handleAddHighlight,
+    handleDeleteHighlight,
+    handleSelectHighlight,
+    handleExportHighlights,
+  };
+}

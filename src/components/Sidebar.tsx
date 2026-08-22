@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   ChevronRight,
   ChevronDown,
@@ -51,33 +51,39 @@ const SidebarComponent: React.FC = () => {
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Focus and select search input when switching to search tab, opening sidebar, or pressing search hotkey
+  const focusSearchInput = useCallback(() => {
+    const timer = setTimeout(() => {
+      if (searchInputRef.current) {
+        searchInputRef.current.focus();
+        searchInputRef.current.select();
+      }
+    }, 50);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Focus and select search input when switching to search tab or opening sidebar
   useEffect(() => {
     if (isSidebarOpen && sidebarTab === 'search') {
-      const timer = setTimeout(() => {
-        if (searchInputRef.current) {
-          searchInputRef.current.focus();
-          searchInputRef.current.select();
-        }
-      }, 50);
-      return () => clearTimeout(timer);
+      return focusSearchInput();
     }
-  }, [isSidebarOpen, sidebarTab]);
+  }, [isSidebarOpen, sidebarTab, focusSearchInput]);
 
   useEffect(() => {
     const handleSearchHotkey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
-        setTimeout(() => {
-          if (searchInputRef.current) {
-            searchInputRef.current.focus();
-            searchInputRef.current.select();
-          }
-        }, 50);
+        e.preventDefault();
+        if (!isSidebarOpen) {
+          setIsSidebarOpen(true);
+        }
+        if (sidebarTab !== 'search') {
+          setSidebarTab('search');
+        }
+        focusSearchInput();
       }
     };
     window.addEventListener('keydown', handleSearchHotkey);
     return () => window.removeEventListener('keydown', handleSearchHotkey);
-  }, []);
+  }, [isSidebarOpen, sidebarTab, setIsSidebarOpen, setSidebarTab, focusSearchInput]);
 
   // Clear search results and reset TOC collapsed state on book switch
   useEffect(() => {

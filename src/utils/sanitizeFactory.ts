@@ -55,13 +55,16 @@ export function sanitizeSafe(
   if (!dirty) return '';
   try {
     const purifier = createPurifier();
-    const safeConfig = config
-      ? {
-          ...config,
-          ...(Array.isArray(config.ADD_TAGS) ? { ADD_TAGS: [...config.ADD_TAGS] } : {}),
-          ...(Array.isArray(config.ADD_ATTR) ? { ADD_ATTR: [...config.ADD_ATTR] } : {}),
+    let safeConfig: Config | undefined;
+    if (config) {
+      safeConfig = { ...config };
+      for (const key of Object.keys(config) as (keyof Config)[]) {
+        const val = config[key];
+        if (Array.isArray(val)) {
+          (safeConfig as any)[key] = [...val];
         }
-      : undefined;
+      }
+    }
     return purifier.sanitize(dirty, safeConfig) as string;
   } catch (err) {
     console.error('DOMPurify sanitization error (fail-closed):', err);
