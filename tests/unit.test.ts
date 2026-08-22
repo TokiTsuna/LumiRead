@@ -351,29 +351,24 @@ $$
   assert.equal(parsed.plainText.includes('后文总结'), true);
 });
 
-test('16. 生产环境 injectHighlightsSafely 跨块幽灵匹配隔离与高亮注入准确性 (L7 / 提示词 C)', async () => {
+test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高亮注入与跨块隔离行为断言 (L7 / 提示词 C)', async () => {
   const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
-  const { injectHighlightsSafely: mdInject } = await import('../src/components/MarkdownViewer.tsx');
   const { injectEpubHighlightsSafely } = await import('../src/components/EpubViewer.tsx');
-
-  // Ensure exported functions from all entry points work identically
-  assert.equal(typeof injectHighlightsSafely, 'function');
-  assert.equal(typeof mdInject, 'function');
-  assert.equal(typeof injectEpubHighlightsSafely, 'function');
 
   const rawHtml = '<p>Hello</p><p>World</p><!--LUMI_CODE_START--><pre><code>let x = 1;</code></pre><!--LUMI_CODE_END-->';
 
-  // 1. Search 'oW' bridging across paragraphs should produce NO highlight mark
+  // 1. Search 'oW' bridging across paragraphs should produce NO highlight mark (no ghost match)
   const ghostSearchResult = injectHighlightsSafely(rawHtml, [], 'oW');
   assert.equal(ghostSearchResult.includes('search-highlight'), false);
   assert.equal(ghostSearchResult.includes('let x = 1;'), true);
 
-  // 2. Search 'World' should highlight accurately
+  // 2. Search 'World' should highlight accurately with proper data attributes
   const validSearchResult = injectHighlightsSafely(rawHtml, [], 'World');
   assert.equal(validSearchResult.includes('search-highlight'), true);
+  assert.equal(validSearchResult.includes('data-search-index="0"'), true);
   assert.equal(validSearchResult.includes('World</mark>'), true);
 
-  // 3. User Highlight injection
+  // 3. User Highlight injection with custom attributes
   const highlights = [{
     id: 'hl-1',
     text: 'Hello',
@@ -385,6 +380,19 @@ test('16. 生产环境 injectHighlightsSafely 跨块幽灵匹配隔离与高亮�
   assert.equal(highlightedHtml.includes('data-highlight-id="hl-1"'), true);
   assert.equal(highlightedHtml.includes('hl-green'), true);
   assert.equal(highlightedHtml.includes('Hello</mark>'), true);
+
+  // 4. EPUB wrapper behavior assertion (preserving EPUB tags & SVG while injecting marks)
+  const epubHtml = '<p>EPUB Chapter Content</p><svg><image xlink:href="blob:http://x/y" /></svg>';
+  const epubInjected = injectEpubHighlightsSafely(epubHtml, [{
+    id: 'epub-hl-1',
+    text: 'Chapter',
+    color: 'yellow' as const,
+    createdAt: Date.now(),
+  }], 'Content');
+
+  assert.equal(epubInjected.includes('data-highlight-id="epub-hl-1"'), true);
+  assert.equal(epubInjected.includes('data-search-index="0"'), true);
+  assert.equal(epubInjected.includes('xlink:href="blob:http://x/y"'), true);
 });
 
 test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release / 提示词 E)', async () => {
@@ -495,11 +503,3 @@ $$
   assert.equal(injectedHtml.includes('katex-inline-wrapper'), true);
   assert.equal(injectedHtml.includes('katex-display-wrapper'), true);
 });
-
-
-
-
-
-
-
-

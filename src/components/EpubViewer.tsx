@@ -12,8 +12,6 @@ export const injectEpubHighlightsSafely = (
   expectedMatchCount?: number
 ) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub', expectedMatchCount);
 
-export { injectHighlightsSafely };
-
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
 import { useAnnotations } from '../hooks/useAnnotations';

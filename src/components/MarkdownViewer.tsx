@@ -6,8 +6,6 @@ import { MermaidModal } from './MermaidModal';
 import { escapeHtml } from '../utils/htmlUtils';
 import { injectHighlightsSafely } from '../utils/documentStream';
 
-export { injectHighlightsSafely };
-
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
 import { useAnnotations } from '../hooks/useAnnotations';

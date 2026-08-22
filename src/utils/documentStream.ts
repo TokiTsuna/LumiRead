@@ -63,6 +63,9 @@ const MARKDOWN_SANITIZE_CONFIG = {
   ALLOW_DATA_ATTR: true,
 };
 
+export const EPUB_ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+
 const EPUB_SANITIZE_CONFIG = {
   ADD_TAGS: ['mark', 'svg', 'image', 'path', 'g'],
   ADD_ATTR: [
@@ -80,6 +83,7 @@ const EPUB_SANITIZE_CONFIG = {
     'height',
     'xmlns',
   ],
+  ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
 };
 
 /**
