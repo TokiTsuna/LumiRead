@@ -78,7 +78,26 @@ export const EPUB_ALLOWED_URI_REGEXP =
   /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 export const EPUB_DOMPURIFY_CONFIG = {
-  ADD_TAGS: ['svg', 'image', 'path', 'g'],
+  ADD_TAGS: [
+    'svg',
+    'image',
+    'path',
+    'g',
+    'rect',
+    'circle',
+    'ellipse',
+    'line',
+    'polyline',
+    'polygon',
+    'text',
+    'tspan',
+    'defs',
+    'use',
+    'clipPath',
+    'linearGradient',
+    'radialGradient',
+    'stop',
+  ],
   ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
   ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
 };
@@ -195,15 +214,16 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     const navXml = await navFile?.async('text');
     if (navXml) {
       const navDoc = parser.parseFromString(navXml, 'text/html');
-      let tocNav: Element | null = null;
-      try {
-        tocNav = navDoc.querySelector('nav[*|type="toc"], nav#toc, nav');
-      } catch {
-        tocNav = navDoc.querySelector('nav#toc, nav');
-      }
-      if (!tocNav) {
-        tocNav = navDoc.querySelector('nav');
-      }
+      const allNavs = Array.from(navDoc.querySelectorAll('nav'));
+      const tocNav =
+        allNavs.find(nav => {
+          const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
+          const type = (nav.getAttribute('type') || '').toLowerCase();
+          const id = (nav.getAttribute('id') || '').toLowerCase();
+          return epubType.includes('toc') || type.includes('toc') || id === 'toc';
+        }) ||
+        allNavs[0] ||
+        null;
 
       if (tocNav) {
         const parseNavList = (olEl: Element, level = 1): TocItem[] => {

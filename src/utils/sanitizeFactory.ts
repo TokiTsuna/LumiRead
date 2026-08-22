@@ -55,7 +55,14 @@ export function sanitizeSafe(
   if (!dirty) return '';
   try {
     const purifier = createPurifier();
-    return purifier.sanitize(dirty, config) as string;
+    const safeConfig = config
+      ? {
+          ...config,
+          ...(Array.isArray(config.ADD_TAGS) ? { ADD_TAGS: [...config.ADD_TAGS] } : {}),
+          ...(Array.isArray(config.ADD_ATTR) ? { ADD_ATTR: [...config.ADD_ATTR] } : {}),
+        }
+      : undefined;
+    return purifier.sanitize(dirty, safeConfig) as string;
   } catch (err) {
     console.error('DOMPurify sanitization error (fail-closed):', err);
     return '';

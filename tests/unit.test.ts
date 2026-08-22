@@ -247,6 +247,12 @@ test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', as
   const res4 = splitTextIntoSentences(longText);
   assert.ok(res4.length > 1);
   assert.ok(res4.every(s => s.length <= 200));
+
+  // Case 5: Multiline long text splitting (with \n across lines)
+  const multilineLongText = '第一行未结束长文本内容，'.repeat(12) + '\n' + '第二行继续超长文本内容，'.repeat(12);
+  const res5 = splitTextIntoSentences(multilineLongText);
+  assert.ok(res5.length > 1);
+  assert.ok(res5.every(s => s.length <= 200));
 });
 
 test('9. EPUB 路径与百分号 URL 解码安全性 (safeDecodeURI & resolvePath)', () => {
@@ -537,3 +543,211 @@ test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch 
   assert.deepEqual(foundIndices, [0, 1]);
   assert.equal(injected.includes('data-search-index="2"'), false);
 });
+
+test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gradients 等)', async () => {
+  const { sanitizeEpubHtml, EPUB_DOMPURIFY_CONFIG } = await import('../src/services/epubParser.ts');
+
+  // Verify all required SVG tags are present in ADD_TAGS
+  const expectedSvgTags = [
+    'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+    'text', 'tspan', 'defs', 'use', 'clipPath', 'linearGradient', 'radialGradient', 'stop'
+  ];
+
+  for (const tag of expectedSvgTags) {
+    assert.equal(EPUB_DOMPURIFY_CONFIG.ADD_TAGS.includes(tag), true, `Tag ${tag} should be in ADD_TAGS`);
+  }
+
+  // Verify that an SVG containing these elements is preserved by sanitizeEpubHtml
+  const complexSvgHtml = `
+    <div>
+      <svg viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="grad1"><stop offset="0%" stop-color="red" /></linearGradient>
+          <radialGradient id="grad2"><stop offset="100%" stop-color="blue" /></radialGradient>
+          <clipPath id="clip1"><rect width="50" height="50" /></clipPath>
+        </defs>
+        <circle cx="50" cy="50" r="40" />
+        <ellipse cx="20" cy="20" rx="10" ry="5" />
+        <line x1="0" y1="0" x2="100" y2="100" />
+        <polyline points="0,0 10,10 20,0" />
+        <polygon points="10,10 20,20 30,10" />
+        <use href="#grad1" />
+        <text x="10" y="20"><tspan>Hello SVG</tspan></text>
+      </svg>
+    </div>
+  `;
+
+  const sanitized = sanitizeEpubHtml(complexSvgHtml);
+  for (const tag of expectedSvgTags) {
+    assert.equal(sanitized.toLowerCase().includes(`<${tag.toLowerCase()}`), true, `Sanitized output should retain <${tag}>`);
+  }
+});
+
+test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DOMException)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const parser = new dom.window.DOMParser();
+
+  const navHtml = `
+    <nav epub:type="landmarks">
+      <h2>Landmarks</h2>
+      <ol><li><a href="cover.xhtml">Cover</a></li></ol>
+    </nav>
+    <nav epub:type="toc" id="toc">
+      <h2>Table of Contents</h2>
+      <ol>
+        <li><a href="ch1.xhtml">Chapter 1</a></li>
+        <li><a href="ch2.xhtml">Chapter 2</a></li>
+      </ol>
+    </nav>
+  `;
+
+  const navDoc = parser.parseFromString(navHtml, 'text/html');
+  const allNavs = Array.from(navDoc.querySelectorAll('nav'));
+  const tocNav =
+    allNavs.find(nav => {
+      const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
+      const type = (nav.getAttribute('type') || '').toLowerCase();
+      const id = (nav.getAttribute('id') || '').toLowerCase();
+      return epubType.includes('toc') || type.includes('toc') || id === 'toc';
+    }) ||
+    allNavs[0] ||
+    null;
+
+  assert.notEqual(tocNav, null);
+  assert.equal(tocNav?.getAttribute('epub:type'), 'toc');
+  assert.equal(tocNav?.getAttribute('id'), 'toc');
+
+  // Fallback to single nav without attributes
+  const singleNavHtml = `<nav><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>`;
+  const singleNavDoc = parser.parseFromString(singleNavHtml, 'text/html');
+  const singleNavs = Array.from(singleNavDoc.querySelectorAll('nav'));
+  const fallbackTocNav =
+    singleNavs.find(nav => {
+      const epubType = (nav.getAttribute('epub:type') || '').toLowerCase();
+      const type = (nav.getAttribute('type') || '').toLowerCase();
+      const id = (nav.getAttribute('id') || '').toLowerCase();
+      return epubType.includes('toc') || type.includes('toc') || id === 'toc';
+    }) ||
+    singleNavs[0] ||
+    null;
+
+  assert.notEqual(fallbackTocNav, null);
+  assert.equal(fallbackTocNav?.querySelectorAll('li').length, 1);
+});
+
+test('23. Markdown 脚注解析代码块与行内代码保护 (processFootnotes code block protection)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const docWithCodeFootnotes = `
+# 代码块测试
+
+这是一个正常脚注引用[^1]。
+
+\`\`\`python
+# 这里是代码块，内部语法不应被解析为脚注
+def test():
+    regex = r"[\^1]: something"
+    val = arr[^2]
+\`\`\`
+
+~~~javascript
+// 波浪线代码块
+const ref = "[^3]";
+~~~
+
+行内代码包含 \`[^4]\` 或 \`[^4]: fake def\` 也必须保护。
+
+[^1]: 正确的外部正文脚注定义。
+`;
+
+  const parsed = parseMarkdown(docWithCodeFootnotes);
+
+  // 1. Footnote 1 should be parsed
+  assert.equal(parsed.html.includes('data-footnote-ref="1"'), true);
+  assert.equal(parsed.html.includes('正确的外部正文脚注定义'), true);
+
+  // 2. Code blocks must retain their raw text and NOT produce fake footnote references
+  assert.equal(parsed.html.includes('data-footnote-ref="2"'), false);
+  assert.equal(parsed.html.includes('data-footnote-ref="3"'), false);
+  assert.equal(parsed.html.includes('data-footnote-ref="4"'), false);
+  assert.equal(parsed.html.includes('arr[^'), true);
+  assert.equal(parsed.html.includes('[^3]'), true);
+  assert.equal(parsed.html.includes('[^4]'), true);
+});
+
+test('24. 笔记导出 DOM 挂载与立即移除 (exportHighlightsToMarkdown DOM body lifecycle)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).Blob = dom.window.Blob || Blob;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => 'blob:http://localhost/mock-blob',
+    revokeObjectURL: () => {},
+  };
+
+  const { exportHighlightsToMarkdown } = await import('../src/utils/exporter.ts');
+
+  let appendCalled = false;
+  let removeCalled = false;
+  let clickCalled = false;
+
+  const origAppendChild = dom.window.document.body.appendChild.bind(dom.window.document.body);
+  const origRemoveChild = dom.window.document.body.removeChild.bind(dom.window.document.body);
+
+  dom.window.document.body.appendChild = ((node: any) => {
+    appendCalled = true;
+    node.click = () => {
+      clickCalled = true;
+    };
+    return origAppendChild(node);
+  }) as any;
+
+  dom.window.document.body.removeChild = ((node: any) => {
+    removeCalled = true;
+    return origRemoveChild(node);
+  }) as any;
+
+  const book = {
+    id: 'test-exp-1',
+    title: 'Export Test Book',
+    format: 'epub' as const,
+    fileSize: 1000,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const highlights = [{
+    id: 'hl-exp-1',
+    text: 'Exported quote text',
+    color: 'yellow' as const,
+    createdAt: Date.now(),
+  }];
+
+  exportHighlightsToMarkdown(book, highlights);
+
+  assert.equal(appendCalled, true, 'document.body.appendChild should be called');
+  assert.equal(clickCalled, true, 'a.click() should be called');
+  assert.equal(removeCalled, true, 'document.body.removeChild should be called');
+  assert.equal(dom.window.document.body.children.length, 0, 'body should have no remaining children');
+});
+
+test('25. 高亮与搜索流边界安全检查 (injectHighlightsSafely bounds check)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  // Test empty HTML
+  assert.equal(injectHighlightsSafely('', []), '');
+
+  // Test HTML with multiple tags and search query at boundaries
+  const html = '<p>Start <strong>Middle</strong> End</p>';
+  const result = injectHighlightsSafely(html, [
+    { id: 'hl-1', text: 'Middle', color: 'yellow', createdAt: Date.now() }
+  ], 'Start');
+
+  assert.equal(result.includes('hl-yellow'), true);
+  assert.equal(result.includes('data-search-index="0"'), true);
+});
+
+

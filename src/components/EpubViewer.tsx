@@ -190,18 +190,28 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     }
   }, [pendingAnchor, processedHtml, scrollToHashAfterRender]);
 
-  // Restore initial scroll position if specified
+  // Restore initial scroll position if specified, or mark as applied if not specified
   useEffect(() => {
-    if (initialLocation && !isInitialScrollApplied.current && containerRef.current) {
+    if (isInitialScrollApplied.current) return;
+
+    if (!initialLocation) {
+      isInitialScrollApplied.current = true;
+      return;
+    }
+
+    if (containerRef.current) {
       const percent = parseFloat(initialLocation);
       if (!isNaN(percent)) {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           if (containerRef.current) {
             const { scrollHeight, clientHeight } = containerRef.current;
             containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
             isInitialScrollApplied.current = true;
           }
         }, 120);
+        return () => clearTimeout(timer);
+      } else {
+        isInitialScrollApplied.current = true;
       }
     }
   }, [initialLocation, currentChapterIndex]);

@@ -164,7 +164,7 @@ export function injectHighlightsSafely(
       const localStart = overlapDocStart - segInfo.docStart;
       const localEnd = overlapDocEnd - segInfo.docStart;
 
-      if (localStart < segInfo.map.length && localEnd - 1 < segInfo.map.length) {
+      if (localStart < localEnd && localStart >= 0 && localEnd <= segInfo.map.length) {
         const rawStart = segInfo.map[localStart].start;
         const rawEnd = segInfo.map[localEnd - 1].end;
         if (rawStart < rawEnd) {

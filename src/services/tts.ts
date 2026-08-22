@@ -64,7 +64,7 @@ export function splitTextIntoSentences(fullText: string): string[] {
     if (sentence.length <= MAX_LEN) {
       result.push(sentence);
     } else {
-      const subParts = sentence.match(new RegExp(`.{1,${MAX_LEN}}(?:[，,、；;：:]|$)|.{1,${MAX_LEN}}`, 'g'));
+      const subParts = sentence.match(new RegExp(`[\\s\\S]{1,${MAX_LEN}}(?:[，,、；;：:]|$)|[\\s\\S]{1,${MAX_LEN}}`, 'g'));
       if (subParts) {
         for (const p of subParts) {
           const tp = p.trim();

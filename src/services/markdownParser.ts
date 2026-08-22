@@ -265,18 +265,28 @@ function processWikiLinks(markdown: string): string {
  * 5. Footnotes Parser ([^1] and [^1]: Footnote text)
  */
 function processFootnotes(markdown: string): string {
+  // Protect fenced code (``` or ~~~) and inline code (`...`) from footnote matching
+  const codeBlocks: string[] = [];
+  let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+    codeBlocks.push(match);
+    return `%%LUMI_FN_CODE_${codeBlocks.length - 1}%%`;
+  });
+
   const footnoteDefs = new Map<string, string>();
   let noteIndex = 1;
   const noteIndexMap = new Map<string, number>();
 
   // Extract footnote definitions: [^1]: definition text
-  let cleaned = markdown.replace(/(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g, (_, id, text) => {
+  let cleaned = temp.replace(/(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g, (_, id, text) => {
     footnoteDefs.set(id, text.trim());
     return '';
   });
 
   if (footnoteDefs.size === 0) {
-    return markdown;
+    codeBlocks.forEach((code, idx) => {
+      cleaned = cleaned.replace(`%%LUMI_FN_CODE_${idx}%%`, () => code);
+    });
+    return cleaned;
   }
 
   // Replace inline footnote references: [^1]
@@ -298,6 +308,11 @@ function processFootnotes(markdown: string): string {
     .join('');
 
   cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
+
+  // Restore protected code blocks
+  codeBlocks.forEach((code, idx) => {
+    cleaned = cleaned.replace(`%%LUMI_FN_CODE_${idx}%%`, () => code);
+  });
 
   return cleaned;
 }

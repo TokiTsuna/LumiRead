@@ -51,11 +51,33 @@ const SidebarComponent: React.FC = () => {
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  // Focus and select search input when switching to search tab, opening sidebar, or pressing search hotkey
   useEffect(() => {
-    if (sidebarTab === 'search') {
-      setTimeout(() => searchInputRef.current?.focus(), 100);
+    if (isSidebarOpen && sidebarTab === 'search') {
+      const timer = setTimeout(() => {
+        if (searchInputRef.current) {
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        }
+      }, 50);
+      return () => clearTimeout(timer);
     }
-  }, [sidebarTab]);
+  }, [isSidebarOpen, sidebarTab]);
+
+  useEffect(() => {
+    const handleSearchHotkey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        setTimeout(() => {
+          if (searchInputRef.current) {
+            searchInputRef.current.focus();
+            searchInputRef.current.select();
+          }
+        }, 50);
+      }
+    };
+    window.addEventListener('keydown', handleSearchHotkey);
+    return () => window.removeEventListener('keydown', handleSearchHotkey);
+  }, []);
 
   // Clear search results and reset TOC collapsed state on book switch
   useEffect(() => {

@@ -30,10 +30,13 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
+  a.style.display = 'none';
   a.href = url;
   const safeTitle = sanitizeFilename(book.title);
   a.download = `${safeTitle}_读书笔记.md`;
+  document.body.appendChild(a);
   a.click();
+  document.body.removeChild(a);
   setTimeout(() => {
     try {
       URL.revokeObjectURL(url);
