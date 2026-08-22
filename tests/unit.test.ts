@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { resolvePath, getDir, normalizeEpubHref, matchEpubHref } from '../src/services/epubParser.ts';
@@ -338,7 +338,7 @@ test('15. Markdown plainText 剥离排除 KATEX 保护块以保证搜索与 DOM 
 # 标题
 前文说明。
 $$
-\\int_0^1 f(x) dx = C
+\int_0^1 f(x) dx = C
 $$
 后文总结与公式 $E=mc^2$ 解析。
   `;
@@ -443,7 +443,7 @@ test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护
   assert.equal(sanitizeSafe(''), '');
 });
 
-test('19. 端到端搜索编号一致性与公式区排除 (Math Exclusion & Search Match Index Parity / 要求 3)', async () => {
+test('19. 端到端搜索编号一致性与公式区排除去掩蔽验证 (Math Exclusion & Parity Unmasking / 要求 ①)', async () => {
   const { parseMarkdown } = await import('../src/services/markdownParser.ts');
   const { searchDocument } = await import('../src/services/search.ts');
   const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
@@ -456,7 +456,7 @@ test('19. 端到端搜索编号一致性与公式区排除 (Math Exclusion & Sea
 第一段：爱因斯坦提出了质能方程 $E=mc^2$ ，其中代表 energy 能量。
 
 $$
-\\text{energy} = m \\cdot c^2
+\text{energy} = m \cdot c^2
 $$
 
 第二段：在宏观物理中，机械能 energy 守恒是一个基本定律。
@@ -479,8 +479,11 @@ $$
   assert.equal(searchResults[1].matchIndex, 1);
   assert.equal(searchResults[2].matchIndex, 2);
 
-  // 2. Inject search highlights into cleanHtml (which has gone through DOMPurify)
-  const injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown', searchResults.length);
+  // 2. Inject search highlights WITHOUT expectedMatchCount (natural flow, unmasked)
+  const warnMock = mock.method(console, 'warn', () => {});
+  const injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown');
+  assert.equal(warnMock.mock.callCount(), 0);
+  warnMock.mock.restore();
 
   // 3. Count occurrences of data-search-index marks in injectedHtml
   const matchRegex = /data-search-index="(\d+)"/g;
@@ -502,4 +505,35 @@ $$
   // 5. Verify that formula regions themselves are preserved intact
   assert.equal(injectedHtml.includes('katex-inline-wrapper'), true);
   assert.equal(injectedHtml.includes('katex-display-wrapper'), true);
+});
+
+test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch Guard & Truncation / 要求 ①)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const warnMock = mock.method(console, 'warn', () => {});
+
+  const html = '<p>Apple Banana Apple Cherry Apple</p>';
+  // There are 3 'Apple' in the document, but we pass expectedMatchCount = 2 (mismatch!)
+  const injected = injectHighlightsSafely(html, [], 'Apple', 'markdown', 2);
+
+  // 1. console.warn must be triggered
+  assert.equal(warnMock.mock.callCount(), 1);
+  const warnMsg = warnMock.mock.calls[0].arguments[0];
+  assert.equal(
+    warnMsg.includes('[LumiRead search] Injected mark count (3) does not match searchDocument result count (2)'),
+    true
+  );
+  warnMock.mock.restore();
+
+  // 2. Marks must be truncated to min(3, 2) = 2
+  const matchRegex = /data-search-index="(\d+)"/g;
+  const foundIndices: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = matchRegex.exec(injected)) !== null) {
+    foundIndices.push(parseInt(m[1], 10));
+  }
+
+  assert.equal(foundIndices.length, 2);
+  assert.deepEqual(foundIndices, [0, 1]);
+  assert.equal(injected.includes('data-search-index="2"'), false);
 });

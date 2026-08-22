@@ -6,7 +6,7 @@ import {
   Download,
   X,
 } from 'lucide-react';
-import { TocItem, SidebarTab, SearchMatch } from '../types/reader';
+import { TocItem, SidebarTab } from '../types/reader';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
@@ -42,10 +42,11 @@ const SidebarComponent: React.FC = () => {
     handleSelectSearchResult,
     searchQuery,
     setSearchQuery,
+    searchResults,
+    setSearchResults,
   } = useAnnotations();
 
   const [tocFilter, setTocFilter] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);

@@ -27,6 +27,7 @@ interface EpubViewerProps {
   onTextSelected?: (selection: TextSelectionData) => void;
   highlights?: Highlight[];
   activeSearchQuery?: string;
+  expectedMatchCount?: number;
   initialLocation?: string;
   pendingAnchor?: string | null;
   onPendingAnchorChange?: (anchor: string | null) => void;
@@ -55,6 +56,18 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const onTextSelected = props.onTextSelected || ui.setTextSelection;
   const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
+
+  const chapterMatchesCount = useMemo(() => {
+    if (!activeSearchQuery || annotations.searchQuery !== activeSearchQuery || annotations.searchResults.length === 0) {
+      return undefined;
+    }
+    return annotations.searchResults.filter(m => m.chapterIndex === currentChapterIndex).length;
+  }, [activeSearchQuery, annotations.searchQuery, annotations.searchResults, currentChapterIndex]);
+
+  const expectedMatchCount = props.expectedMatchCount !== undefined
+    ? props.expectedMatchCount
+    : chapterMatchesCount;
+
   const initialLocation = props.initialLocation;
   const pendingAnchor = props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
   const setPendingAnchor = props.onPendingAnchorChange || contextSetPendingAnchor;
@@ -73,8 +86,8 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       h => !h.chapterHref || matchEpubHref(currentChapter.href, h.chapterHref)
     );
 
-    return injectEpubHighlightsSafely(currentChapter.htmlContent, chapterHighlights, activeSearchQuery);
-  }, [currentChapter, highlights, activeSearchQuery]);
+    return injectEpubHighlightsSafely(currentChapter.htmlContent, chapterHighlights, activeSearchQuery, expectedMatchCount);
+  }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount]);
 
   // Notify active TOC item when chapter changes
   useEffect(() => {
@@ -119,7 +132,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const scrollToHashAfterRender = useCallback((hash: string, maxAttempts = 15) => {
     let attempts = 0;
     let rafId: number | null = null;
-    let timerId: any = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
 
     const tryScroll = () => {
       if (!contentRef.current || !containerRef.current) return;

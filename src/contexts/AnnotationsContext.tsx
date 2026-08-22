@@ -13,6 +13,8 @@ export interface AnnotationsContextType {
   bookmarks: Bookmark[];
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+  searchResults: SearchMatch[];
+  setSearchResults: React.Dispatch<React.SetStateAction<SearchMatch[]>>;
   handleAddHighlight: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<void>;
   handleDeleteHighlight: (id: string) => Promise<void>;
   handleSelectHighlight: (hl: Highlight) => void;
@@ -27,7 +29,7 @@ export interface AnnotationsContextType {
 export const AnnotationsContext = createContext<AnnotationsContextType | undefined>(undefined);
 
 function computeProgress(
-  format: string,
+  format: 'epub' | 'markdown',
   container: HTMLElement | null,
   epubChaptersLength: number,
   currentChapterIndex: number
@@ -58,6 +60,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
 
   const currentBookRef = useRef(currentBook);
   useEffect(() => {
@@ -67,6 +70,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   // Sync annotations on currentBook change with race condition protection and immediate reset
   useEffect(() => {
     setSearchQuery('');
+    setSearchResults([]);
     setHighlights([]);
     setBookmarks([]);
     if (!currentBook) return;
@@ -106,6 +110,11 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       const textToHighlight = effectiveSelection.text.trim();
       if (!textToHighlight) return;
 
+      const currentChapterHref =
+        currentBook.format === 'epub' && epubParseResult
+          ? epubParseResult.chapters[currentChapterIndex]?.href
+          : undefined;
+
       const newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         bookId,
@@ -113,7 +122,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         color,
         note: note ? note.trim() : undefined,
         targetId: effectiveSelection.targetId,
-        chapterHref: effectiveSelection.chapterHref || (currentBook.format === 'epub' && epubParseResult ? epubParseResult.chapters[currentChapterIndex]?.href : undefined),
+        chapterHref: effectiveSelection.chapterHref || currentChapterHref,
         occurrenceIndex: effectiveSelection.occurrenceIndex,
         range: effectiveSelection.range,
         createdAt: Date.now(),
@@ -165,13 +174,15 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         const el = document.getElementById(hl.targetId);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
         }
       }
 
       // 3. Fallback to chapterHref for EPUB
-      if (hl.chapterHref && epubParseResult) {
+      const chapterHref = hl.chapterHref;
+      if (chapterHref && epubParseResult) {
         const idx = epubParseResult.chapters.findIndex(
-          (c) => matchEpubHref(c.href, hl.chapterHref!)
+          (c) => matchEpubHref(c.href, chapterHref)
         );
         if (idx !== -1 && idx !== currentChapterIndex) {
           setCurrentChapterIndex(idx);
@@ -196,8 +207,9 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
     const container = document.getElementById('reader-scroll-container');
     const chaptersCount = epubParseResult?.chapters.length || 0;
+    const format = currentBook.format === 'epub' ? 'epub' : 'markdown';
     const { currentProgress, chapterLocalPercent } = computeProgress(
-      currentBook.format,
+      format,
       container,
       chaptersCount,
       currentChapterIndex
@@ -249,23 +261,30 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
       const percent = parseFloat(bm.location);
-      if (!isNaN(percent)) {
-        setReadingProgress(percent);
-      }
-
-      if (currentBook?.format === 'epub' && epubParseResult && epubParseResult.chapters.length > 0) {
-        const chaptersCount = epubParseResult.chapters.length;
+      if (currentBook?.format === 'epub' && epubParseResult) {
         let targetChapter = -1;
         let localRatio = 0;
+        const chaptersCount = epubParseResult.chapters.length;
 
-        // Priority 1: Use direct chapterIndex and chapterLocalPercent if available
-        if (bm.chapterIndex !== undefined && bm.chapterIndex >= 0 && bm.chapterIndex < chaptersCount) {
+        // Priority 1: Exact chapterIndex + chapterLocalPercent
+        if (
+          bm.chapterIndex !== undefined &&
+          bm.chapterIndex >= 0 &&
+          bm.chapterIndex < chaptersCount
+        ) {
           targetChapter = bm.chapterIndex;
-          localRatio = (bm.chapterLocalPercent ?? 0) / 100;
-        } else if (bm.chapterTitle) {
-          // Priority 2: Match by chapter title
-          targetChapter = epubParseResult.chapters.findIndex((c) => c.title === bm.chapterTitle);
-          localRatio = 0;
+          localRatio = bm.chapterLocalPercent !== undefined ? bm.chapterLocalPercent / 100 : 0;
+        }
+
+        // Priority 2: Fallback matching chapterTitle
+        if (targetChapter === -1 && bm.chapterTitle) {
+          const idx = epubParseResult.chapters.findIndex(
+            (c) => c.title.trim() === bm.chapterTitle?.trim()
+          );
+          if (idx !== -1) {
+            targetChapter = idx;
+            localRatio = bm.chapterLocalPercent !== undefined ? bm.chapterLocalPercent / 100 : 0;
+          }
         }
 
         // Priority 3: Fallback using equal chapter position
@@ -288,13 +307,17 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
           }, 200);
         }
       } else if (!isNaN(percent)) {
-        setTimeout(() => {
-          const container = document.getElementById('reader-scroll-container');
-          if (container) {
-            const { scrollHeight, clientHeight } = container;
-            container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
-          }
-        }, 50);
+        if (setReadingProgress) {
+          setReadingProgress(percent);
+        } else {
+          setTimeout(() => {
+            const container = document.getElementById('reader-scroll-container');
+            if (container) {
+              const { scrollHeight, clientHeight } = container;
+              container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+            }
+          }, 50);
+        }
       }
     },
     [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress]
@@ -302,13 +325,18 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
-      if (!currentBook) return [];
-      return searchDocument(
+      if (!currentBook || !query.trim()) {
+        setSearchResults([]);
+        return [];
+      }
+      const results = searchDocument(
         currentBook,
         mdParseResult?.plainText,
         epubParseResult?.chapters,
         query
       );
+      setSearchResults(results);
+      return results;
     },
     [currentBook, mdParseResult?.plainText, epubParseResult?.chapters]
   );
@@ -341,6 +369,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       bookmarks,
       searchQuery,
       setSearchQuery,
+      searchResults,
+      setSearchResults,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,
@@ -356,6 +386,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       bookmarks,
       searchQuery,
       setSearchQuery,
+      searchResults,
+      setSearchResults,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,

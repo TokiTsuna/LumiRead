@@ -1,6 +1,8 @@
 import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
+import { PROTECT_PATTERNS, SANITIZE_EXTRAS } from './protectTokens';
+import { EPUB_ALLOWED_URI_REGEXP } from '../services/epubParser';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
@@ -40,31 +42,22 @@ function appendSegment(
   return { nextDoc, docStart, docEnd };
 }
 
-const MARKDOWN_PROTECT_REGEX =
-  /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\s\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\/span>|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi;
-
 const EPUB_PROTECT_REGEX =
   /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
 
 const MARKDOWN_SANITIZE_CONFIG = {
-  ADD_TAGS: [
-    'svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    'math', 'annotation', 'mark', 'details', 'summary', 'sup', 'input', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'
-  ],
+  ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
   ADD_ATTR: [
-    'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'data-search-index',
-    'data-lumi-protect', 'data-lumi-protect-start', 'data-lumi-protect-end',
+    'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line',
     'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
     'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
-    'data-footnote-ref', 'data-footnote-backref'
+    'data-footnote-ref', 'data-footnote-backref',
+    ...SANITIZE_EXTRAS.ADD_ATTR,
   ],
   FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
   FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
   ALLOW_DATA_ATTR: true,
 };
-
-export const EPUB_ALLOWED_URI_REGEXP =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 const EPUB_SANITIZE_CONFIG = {
   ADD_TAGS: ['mark', 'svg', 'image', 'path', 'g'],
@@ -106,8 +99,17 @@ export function injectHighlightsSafely(
     return html;
   }
 
+  // Check for unbalanced protection tokens
+  const startMatches = html.match(/data-lumi-protect-start=/g);
+  const endMatches = html.match(/data-lumi-protect-end=/g);
+  if ((startMatches?.length || 0) !== (endMatches?.length || 0)) {
+    console.warn(
+      `[LumiRead protect] Unbalanced protection tokens detected: start=${startMatches?.length || 0}, end=${endMatches?.length || 0}`
+    );
+  }
+
   // 1. Protect special verbatim blocks
-  const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : MARKDOWN_PROTECT_REGEX;
+  const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
   const protectedBlocks: string[] = [];
   const protectedHtml = html.replace(protectRegex, match => {
     const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;

@@ -19,6 +19,7 @@ interface MarkdownViewerProps {
   onTextSelected?: (selection: TextSelectionData) => void;
   highlights?: Highlight[];
   activeSearchQuery?: string;
+  expectedMatchCount?: number;
   initialScrollPosition?: string;
 }
 
@@ -130,6 +131,11 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const onTextSelected = props.onTextSelected || ui.setTextSelection;
   const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
+  const expectedMatchCount = props.expectedMatchCount !== undefined
+    ? props.expectedMatchCount
+    : (activeSearchQuery && annotations.searchQuery === activeSearchQuery && annotations.searchResults.length > 0
+        ? annotations.searchResults.length
+        : undefined);
   const initialScrollPosition = props.initialScrollPosition;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -159,8 +165,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
   // Process highlights safely
   const processedHtml = useMemo(() => {
-    return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery);
-  }, [htmlContent, highlights, activeSearchQuery]);
+    return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery, 'markdown', expectedMatchCount);
+  }, [htmlContent, highlights, activeSearchQuery, expectedMatchCount]);
 
   /**
    * Native DOM Hydration Pipeline for Mermaid Diagrams
