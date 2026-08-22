@@ -16,6 +16,7 @@ export interface IElectronAPI {
   onWindowStateChange: (callback: (isMaximized: boolean) => void) => () => void;
   onOpenFile: (callback: (payload: ElectronFilePayload) => void) => () => void;
   openNativeFileDialog: () => Promise<ElectronFilePayload | null>;
+  openExternal: (url: string) => Promise<void>;
 }
 
 declare global {

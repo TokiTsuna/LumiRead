@@ -35,11 +35,12 @@ export function getDir(path: string): string {
 }
 
 export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResult> {
-  const zip = await JSZip.loadAsync(fileOrBlob);
   const blobUrls: string[] = [];
+  try {
+    const zip = await JSZip.loadAsync(fileOrBlob);
 
-  // 1. Read META-INF/container.xml to find OPF path
-  const containerXmlStr = await zip.file('META-INF/container.xml')?.async('text');
+    // 1. Read META-INF/container.xml to find OPF path
+    const containerXmlStr = await zip.file('META-INF/container.xml')?.async('text');
   if (!containerXmlStr) {
     throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
   }
@@ -290,13 +291,17 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     currentChapterIndex: 0,
   };
 
-  return {
-    metadata,
-    chapters,
-    toc,
-    coverBlobUrl,
-    blobUrls,
-  };
+    return {
+      metadata,
+      chapters,
+      toc,
+      coverBlobUrl,
+      blobUrls,
+    };
+  } catch (err) {
+    cleanupEpubBlobUrls(blobUrls);
+    throw err;
+  }
 }
 
 /**

@@ -88,6 +88,17 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       persistTimerRef.current = setTimeout(async () => {
         try {
           await StorageService.updateProgress(bookId, roundedProgress, currentLocation, chapterIndex);
+          setCurrentBook((prev) =>
+            prev && prev.id === bookId
+              ? {
+                  ...prev,
+                  readingProgress: roundedProgress,
+                  lastReadAt: Date.now(),
+                  ...(currentLocation !== undefined ? { currentLocation } : {}),
+                  ...(chapterIndex !== undefined ? { currentChapterIndex: chapterIndex } : {}),
+                }
+              : prev
+          );
           setBooks((prev) =>
             prev.map((b) =>
               b.id === bookId
@@ -119,6 +130,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setMdParseResult(result);
       setEpubParseResult(null);
       setToc(result.toc);
+      setActiveTocId(null);
+      setCurrentChapterIndex(0);
       setCurrentBook(metadata);
       setReadingProgress(metadata.readingProgress || 0);
     } finally {
@@ -137,8 +150,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setEpubParseResult(result);
       setMdParseResult(null);
       setToc(result.toc);
+      setActiveTocId(null);
       setCurrentBook(metadata);
-      const initialChapter = metadata.currentChapterIndex || 0;
+      const rawChapter = metadata.currentChapterIndex || 0;
+      const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
       setCurrentChapterIndex(initialChapter);
       setReadingProgress(metadata.readingProgress || 0);
     } catch (err) {
@@ -249,16 +264,23 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleOpenSampleMd = useCallback(async () => {
     const bookId = 'sample-lumi-markdown-guide';
-    const metadata: BookMetadata = {
-      id: bookId,
-      title: 'LumiRead 阅读指南与功能演示',
-      author: 'LumiRead Team',
-      format: 'markdown',
-      fileSize: SAMPLE_MARKDOWN.length,
-      addedAt: Date.now(),
-      lastReadAt: Date.now(),
-      readingProgress: 0,
-    };
+    const existing = await StorageService.getBook(bookId);
+
+    const metadata: BookMetadata = existing
+      ? {
+          ...existing,
+          lastReadAt: Date.now(),
+        }
+      : {
+          id: bookId,
+          title: 'LumiRead 阅读指南与功能演示',
+          author: 'LumiRead Team',
+          format: 'markdown',
+          fileSize: SAMPLE_MARKDOWN.length,
+          addedAt: Date.now(),
+          lastReadAt: Date.now(),
+          readingProgress: 0,
+        };
 
     loadMarkdownContent(SAMPLE_MARKDOWN, metadata);
     await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
@@ -268,19 +290,26 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleOpenSampleEpub = useCallback(async () => {
     const bookId = 'sample-suntzu-art-of-war';
+    const existing = await StorageService.getBook(bookId);
     const epubBlob = await createSampleEpubBlob();
-    const metadata: BookMetadata = {
-      id: bookId,
-      title: '《孙子兵法精读》经典珍藏版',
-      author: '孙武',
-      format: 'epub',
-      fileSize: epubBlob.size,
-      addedAt: Date.now(),
-      lastReadAt: Date.now(),
-      readingProgress: 0,
-      totalChapters: 5,
-      currentChapterIndex: 0,
-    };
+
+    const metadata: BookMetadata = existing
+      ? {
+          ...existing,
+          lastReadAt: Date.now(),
+        }
+      : {
+          id: bookId,
+          title: '《孙子兵法精读》经典珍藏版',
+          author: '孙武',
+          format: 'epub',
+          fileSize: epubBlob.size,
+          addedAt: Date.now(),
+          lastReadAt: Date.now(),
+          readingProgress: 0,
+          totalChapters: 5,
+          currentChapterIndex: 0,
+        };
 
     await loadEpubBlob(epubBlob, metadata);
     await StorageService.saveBook({ ...metadata, epubBlob });
@@ -322,6 +351,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setMdParseResult(null);
         setEpubParseResult(null);
         setToc([]);
+        setActiveTocId(null);
+        setCurrentChapterIndex(0);
         setReadingProgress(0);
       }
       const updatedBooks = await StorageService.getAllBooks();

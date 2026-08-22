@@ -106,12 +106,43 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
   const handleSelectHighlight = useCallback(
     (hl: Highlight) => {
+      // 1. Search for mark[data-highlight-id="..."] first
+      const markEl =
+        (typeof CSS !== 'undefined' && CSS.escape
+          ? document.querySelector(`mark[data-highlight-id="${CSS.escape(hl.id)}"]`)
+          : null) || document.querySelector(`mark[data-highlight-id="${hl.id}"]`);
+
+      if (markEl) {
+        markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      // 2. Fallback to targetId
       if (hl.targetId) {
         const el = document.getElementById(hl.targetId);
-        if (el) el.scrollIntoView({ behavior: 'smooth' });
-      } else if (hl.chapterHref && epubParseResult) {
-        const idx = epubParseResult.chapters.findIndex((c) => c.href === hl.chapterHref);
-        if (idx !== -1) setCurrentChapterIndex(idx);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+
+      // 3. Fallback to chapterHref for EPUB
+      if (hl.chapterHref && epubParseResult) {
+        const idx = epubParseResult.chapters.findIndex(
+          (c) => c.href === hl.chapterHref || c.href.endsWith(hl.chapterHref!)
+        );
+        if (idx !== -1) {
+          setCurrentChapterIndex(idx);
+          setTimeout(() => {
+            const el =
+              (typeof CSS !== 'undefined' && CSS.escape
+                ? document.querySelector(`mark[data-highlight-id="${CSS.escape(hl.id)}"]`)
+                : null) || document.querySelector(`mark[data-highlight-id="${hl.id}"]`);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          }, 200);
+        }
       }
     },
     [epubParseResult, setCurrentChapterIndex]

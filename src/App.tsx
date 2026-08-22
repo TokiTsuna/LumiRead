@@ -41,7 +41,6 @@ const ReaderLayout: React.FC = () => {
             <EpubViewer
               key={currentBook.id}
               initialLocation={currentBook.currentLocation}
-              currentChapterIndex={currentBook.currentChapterIndex}
             />
           ) : mdParseResult ? (
             <MarkdownViewer

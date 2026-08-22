@@ -236,15 +236,27 @@ function injectHighlightsSafely(
   return resultHtml;
 }
 
+/**
+ * Escape HTML special characters to prevent XSS in inserted innerHTML templates
+ */
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
-  const reader = useReader();
+  const { mdParseResult, setActiveTocId, setReadingProgress, persistProgress } = useReader();
   const ui = useUI();
   const annotations = useAnnotations();
 
-  const htmlContent = props.htmlContent !== undefined ? props.htmlContent : (reader.mdParseResult?.html || '');
+  const htmlContent = props.htmlContent !== undefined ? props.htmlContent : (mdParseResult?.html || '');
   const settings = props.settings || ui.settings;
-  const onActiveHeadingChange = props.onActiveHeadingChange || reader.setActiveTocId;
-  const onScrollProgress = props.onScrollProgress || reader.setReadingProgress;
+  const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
+  const onScrollProgress = props.onScrollProgress || setReadingProgress;
   const onTextSelected = props.onTextSelected || ui.setTextSelection;
   const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
@@ -292,7 +304,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         bodyEl.innerHTML = `
           <div class="w-full p-3 bg-black/20 border border-current/10 font-mono text-xs rounded-md text-left opacity-80">
             <div class="text-[10px] opacity-60 mb-1">// Mermaid 图表已禁用（可在设置中开启）</div>
-            <pre class="overflow-x-auto text-[11px] p-2 bg-black/30 rounded border border-current/5 text-neutral-300 font-mono">${rawCode}</pre>
+            <pre class="overflow-x-auto text-[11px] p-2 bg-black/30 rounded border border-current/5 text-neutral-300 font-mono">${escapeHtml(rawCode)}</pre>
           </div>
         `;
         container.setAttribute('data-mermaid-rendered', 'disabled');
@@ -345,7 +357,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
             bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
             container.setAttribute('data-mermaid-rendered', settings.theme);
           } else {
-            // 3. Graceful Error Fallback
+            // 3. Graceful Error Fallback with XSS escaping
             const errorMsg = result.error || '图表语法解析异常';
             bodyEl.innerHTML = `
               <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
@@ -353,10 +365,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
                   <span>图表渲染异常</span>
                 </div>
-                <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${errorMsg}</p>
+                <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${escapeHtml(errorMsg)}</p>
                 <details class="w-full text-left text-xs opacity-75 mt-2">
                   <summary class="cursor-pointer font-mono text-[10px] text-neutral-400 hover:text-neutral-200 uppercase select-none">// 查看图表源码</summary>
-                  <pre class="mt-2 p-3 bg-black/40 border border-current/10 font-mono text-[10px] overflow-x-auto leading-relaxed text-neutral-300">${result.code}</pre>
+                  <pre class="mt-2 p-3 bg-black/40 border border-current/10 font-mono text-[10px] overflow-x-auto leading-relaxed text-neutral-300">${escapeHtml(result.code)}</pre>
                 </details>
               </div>
             `;
@@ -527,7 +539,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     const maxScroll = scrollHeight - clientHeight;
     const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
     onScrollProgress(progress);
-    reader.persistProgress(progress, progress.toFixed(2));
+    persistProgress(progress, progress.toFixed(2));
 
     // 2. ScrollSpy for Active Heading
     const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
@@ -549,7 +561,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     if (currentHeadingId) {
       onActiveHeadingChange(currentHeadingId);
     }
-  }, [onActiveHeadingChange, onScrollProgress, reader]);
+  }, [onActiveHeadingChange, onScrollProgress, persistProgress]);
 
   // Restore initial scroll position
   useEffect(() => {

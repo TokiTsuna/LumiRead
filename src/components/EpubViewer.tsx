@@ -239,16 +239,23 @@ function injectEpubHighlightsSafely(
 }
 
 export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
-  const reader = useReader();
+  const {
+    epubParseResult,
+    currentChapterIndex: readerChapterIndex,
+    setCurrentChapterIndex,
+    setActiveTocId,
+    setReadingProgress,
+    persistProgress,
+  } = useReader();
   const ui = useUI();
   const annotations = useAnnotations();
 
-  const chapters = props.chapters || reader.epubParseResult?.chapters || [];
-  const currentChapterIndex = props.currentChapterIndex !== undefined ? props.currentChapterIndex : reader.currentChapterIndex;
-  const onChapterChange = props.onChapterChange || reader.setCurrentChapterIndex;
+  const chapters = props.chapters || epubParseResult?.chapters || [];
+  const currentChapterIndex = props.currentChapterIndex !== undefined ? props.currentChapterIndex : readerChapterIndex;
+  const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || ui.settings;
-  const onScrollProgress = props.onScrollProgress || reader.setReadingProgress;
-  const onActiveTocChange = props.onActiveTocChange || reader.setActiveTocId;
+  const onScrollProgress = props.onScrollProgress || setReadingProgress;
+  const onActiveTocChange = props.onActiveTocChange || setActiveTocId;
   const onTextSelected = props.onTextSelected || ui.setTextSelection;
   const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
@@ -256,6 +263,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
+  const prevChapterIndexRef = useRef(currentChapterIndex);
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
 
@@ -289,8 +297,8 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     const totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
     const clampedProgress = Math.min(100, Math.max(0, totalProgress));
     onScrollProgress(clampedProgress);
-    reader.persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
-  }, [currentChapterIndex, chapters.length, onScrollProgress, reader]);
+    persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
+  }, [currentChapterIndex, chapters.length, onScrollProgress, persistProgress]);
 
   // Restore initial scroll position if specified
   useEffect(() => {
@@ -310,14 +318,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
 
   // Scroll to top and persist chapter position when chapter changes (after initial restore)
   useEffect(() => {
-    if (containerRef.current && isInitialScrollApplied.current) {
-      containerRef.current.scrollTop = 0;
-      if (chapters.length > 0) {
-        const totalProgress = (currentChapterIndex / chapters.length) * 100;
-        reader.persistProgress(totalProgress, '0', currentChapterIndex);
+    if (prevChapterIndexRef.current !== currentChapterIndex) {
+      prevChapterIndexRef.current = currentChapterIndex;
+      if (containerRef.current && isInitialScrollApplied.current) {
+        containerRef.current.scrollTop = 0;
+        if (chapters.length > 0) {
+          const totalProgress = (currentChapterIndex / chapters.length) * 100;
+          persistProgress(totalProgress, '0', currentChapterIndex);
+        }
       }
     }
-  }, [currentChapterIndex, chapters.length, reader]);
+  }, [currentChapterIndex, chapters.length, persistProgress]);
 
   // Intercept internal links in EPUB content and navigate safely
   useEffect(() => {
