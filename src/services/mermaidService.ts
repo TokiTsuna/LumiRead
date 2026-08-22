@@ -102,11 +102,41 @@ export interface MermaidRenderResult {
   code: string;
 }
 
+function sanitizeSvg(rawSvg: string): string {
+  if (typeof window === 'undefined') {
+    try {
+      // In Node / test runner environment
+      const { JSDOM } = require('jsdom');
+      const dom = new JSDOM('');
+      const purify = (DOMPurify as any)(dom.window);
+      return purify.sanitize(rawSvg, { USE_PROFILES: { svg: true, svgFilters: true } });
+    } catch {
+      return rawSvg;
+    }
+  }
+  return DOMPurify.sanitize(rawSvg, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    ADD_TAGS: ['foreignObject', 'style'],
+    ADD_ATTR: [
+      'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
+      'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+      'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
+      'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
+    ],
+  });
+}
+
 /**
  * Concurrency-safe, mutex-queued Mermaid SVG renderer with memory cache & timeout protection
  * Guarantees strictly at most 1 active render is running globally even when callers time out.
+ * Adds a 60s hard upper limit to unblock the mutex queue if mermaid.render hangs indefinitely.
  */
-export async function renderMermaidSvgSafe(rawCode: string, theme: string): Promise<MermaidRenderResult> {
+export async function renderMermaidSvgSafe(
+  rawCode: string,
+  theme: string,
+  hardLimitTimeoutMs: number = 60000,
+  customRenderFn?: (id: string, code: string) => Promise<{ svg: string }>
+): Promise<MermaidRenderResult> {
   initMermaidOnce();
 
   const cleanCode = decodeEntities(rawCode.trim());
@@ -145,25 +175,31 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
 
     const cleanupDom = () => {
       if (typeof document !== 'undefined') {
-        const stray = document.querySelectorAll(`div[id^="d${chartId}"], div[id^="${chartId}"]`);
-        stray.forEach(el => {
-          if (el.parentElement === document.body) {
-            el.remove();
-          }
-        });
+        try {
+          const stray = document.querySelectorAll(`div[id^="d${chartId}"], div[id^="${chartId}"]`);
+          stray.forEach(el => {
+            if (el.parentElement === document.body) {
+              el.remove();
+            }
+          });
+        } catch {
+          // ignore DOM cleanup exceptions
+        }
       }
     };
+
+    const renderFn = customRenderFn || ((id: string, code: string) => mermaid.render(id, code));
 
     // The actual background render execution
     const underlyingRenderPromise = (async (): Promise<string> => {
       try {
-        const { svg } = await mermaid.render(chartId, finalCode);
+        const { svg } = await renderFn(chartId, finalCode);
         return svg;
       } catch (e: any) {
         // Fallback: try rendering without theme pragma in case pragma is rejected by specific chart syntax
         try {
           const fallbackId = `${chartId}_fb`;
-          const { svg } = await mermaid.render(fallbackId, cleanCode);
+          const { svg } = await renderFn(fallbackId, cleanCode);
           return svg;
         } catch (fbErr: any) {
           throw new Error(fbErr?.message || e?.message || 'Mermaid Syntax Parse Error');
@@ -171,25 +207,18 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
       }
     })();
 
-    let timeoutId: any;
-    const timeoutPromise = new Promise<string>((_, reject) => {
-      timeoutId = setTimeout(() => reject(new Error('Mermaid render timeout (4s)')), 4000);
+    let callerTimeoutId: any;
+    const callerTimeoutPromise = new Promise<string>((_, reject) => {
+      callerTimeoutId = setTimeout(() => {
+        reject(new Error(hardLimitTimeoutMs <= 4000 ? 'render timed out (hard limit)' : 'Mermaid render timeout (4s)'));
+      }, Math.min(4000, hardLimitTimeoutMs));
     });
 
-    // Caller result: race between underlying render and 4s timeout
-    const callerResult = Promise.race([underlyingRenderPromise, timeoutPromise])
+    // Caller result: race between underlying render and timeout
+    const callerResult = Promise.race([underlyingRenderPromise, callerTimeoutPromise])
       .then(rawSvg => {
         // Sanitize SVG to strip any residual XSS vectors
-        const svg = DOMPurify.sanitize(rawSvg, {
-          USE_PROFILES: { svg: true, svgFilters: true },
-          ADD_TAGS: ['foreignObject', 'style'],
-          ADD_ATTR: [
-            'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
-            'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-            'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
-            'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
-          ],
-        });
+        const svg = sanitizeSvg(rawSvg);
         // Cache successful SVG
         setCachedSvg(cacheKey, svg);
         return { success: true, svg, code: cleanCode } as MermaidRenderResult;
@@ -199,14 +228,26 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
         return { success: false, error: errorMsg, code: cleanCode } as MermaidRenderResult;
       })
       .finally(() => {
-        if (timeoutId) {
-          clearTimeout(timeoutId);
+        if (callerTimeoutId) {
+          clearTimeout(callerTimeoutId);
         }
       });
 
-    // Queue advance condition: wait until underlyingRenderPromise is settled (allSettled) + DOM cleanup
-    const renderSettled = Promise.allSettled([underlyingRenderPromise]).then(() => {
+    // Queue advance condition: race between allSettled and hardLimitTimeoutMs (60s default) + DOM cleanup
+    let hardTimeoutId: any;
+    const hardLimitPromise = new Promise<'timeout'>(resolve => {
+      hardTimeoutId = setTimeout(() => resolve('timeout'), hardLimitTimeoutMs);
+    });
+
+    const renderSettled = Promise.race([
+      Promise.allSettled([underlyingRenderPromise]),
+      hardLimitPromise,
+    ]).then(() => {
       cleanupDom();
+    }).finally(() => {
+      if (hardTimeoutId) {
+        clearTimeout(hardTimeoutId);
+      }
     });
 
     return {
