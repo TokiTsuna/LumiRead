@@ -10,11 +10,23 @@ export interface EpubParseResult {
   blobUrls: string[]; // Keep track to revoke on unload
 }
 
+// Utility: Safely decode URI components with fallback
+export function safeDecodeURI(uri: string): string {
+  if (!uri) return '';
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
+  }
+}
+
 // Utility: Normalize path relative to base directory
 export function resolvePath(baseDir: string, relativePath: string): string {
-  if (relativePath.startsWith('/')) return relativePath.slice(1);
-  const stack = baseDir ? baseDir.split('/').filter(Boolean) : [];
-  const parts = relativePath.split('/');
+  const cleanRel = safeDecodeURI(relativePath);
+  const cleanBase = safeDecodeURI(baseDir);
+  if (cleanRel.startsWith('/')) return cleanRel.slice(1);
+  const stack = cleanBase ? cleanBase.split('/').filter(Boolean) : [];
+  const parts = cleanRel.split('/');
 
   for (const part of parts) {
     if (part === '.' || part === '') continue;
@@ -27,9 +39,15 @@ export function resolvePath(baseDir: string, relativePath: string): string {
   return stack.join('/');
 }
 
+// Helper: Get file from JSZip with encoded and decoded fallback
+function getZipFile(zip: JSZip, filePath: string) {
+  const decoded = safeDecodeURI(filePath);
+  return zip.file(filePath) || zip.file(decoded) || (decoded !== filePath ? zip.file(encodeURI(decoded)) : null);
+}
+
 // Get directory name of a file path
 export function getDir(path: string): string {
-  const parts = path.split('/');
+  const parts = safeDecodeURI(path).split('/');
   parts.pop();
   return parts.join('/');
 }
@@ -37,7 +55,7 @@ export function getDir(path: string): string {
 // Normalize EPUB href for robust comparison (strips hash and leading slashes)
 export function normalizeEpubHref(href: string): string {
   if (!href) return '';
-  const clean = href.split('#')[0].replace(/\\/g, '/');
+  const clean = safeDecodeURI(href.split('#')[0]).replace(/\\/g, '/');
   return clean.startsWith('/') ? clean.slice(1) : clean;
 }
 
@@ -61,7 +79,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     const zip = await JSZip.loadAsync(fileOrBlob);
 
     // 1. Read META-INF/container.xml to find OPF path
-    const containerXmlStr = await zip.file('META-INF/container.xml')?.async('text');
+    const containerFile = getZipFile(zip, 'META-INF/container.xml');
+    const containerXmlStr = await containerFile?.async('text');
   if (!containerXmlStr) {
     throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
   }
@@ -69,14 +88,16 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   const parser = new DOMParser();
   const containerDoc = parser.parseFromString(containerXmlStr, 'application/xml');
   const rootfileEl = containerDoc.querySelector('rootfile');
-  const opfPath = rootfileEl?.getAttribute('full-path');
+  const rawOpfPath = rootfileEl?.getAttribute('full-path');
+  const opfPath = rawOpfPath ? safeDecodeURI(rawOpfPath) : null;
 
-  if (!opfPath || !zip.file(opfPath)) {
+  const opfFile = opfPath ? getZipFile(zip, opfPath) : null;
+  if (!opfPath || !opfFile) {
     throw new Error('无效的 EPUB 文件：未找到 OPF 描述文件');
   }
 
   const opfDir = getDir(opfPath);
-  const opfXmlStr = await zip.file(opfPath)!.async('text');
+  const opfXmlStr = await opfFile.async('text');
   const opfDoc = parser.parseFromString(opfXmlStr, 'application/xml');
 
   // 2. Parse Metadata
@@ -93,7 +114,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
 
   manifestEls.forEach(el => {
     const id = el.getAttribute('id') || '';
-    const href = el.getAttribute('href') || '';
+    const rawHref = el.getAttribute('href') || '';
+    const href = safeDecodeURI(rawHref);
     const mediaType = el.getAttribute('media-type') || '';
     const properties = el.getAttribute('properties') || '';
 
@@ -123,7 +145,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   if (coverId && manifestItems.has(coverId)) {
     const item = manifestItems.get(coverId)!;
     const fullCoverPath = resolvePath(opfDir, item.href);
-    const coverZipFile = zip.file(fullCoverPath);
+    const coverZipFile = getZipFile(zip, fullCoverPath);
     if (coverZipFile) {
       const coverBlob = await coverZipFile.async('blob');
       coverBlobUrl = URL.createObjectURL(coverBlob);
@@ -136,13 +158,15 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   for (const [, item] of manifestItems.entries()) {
     if (item.mediaType.startsWith('image/')) {
       const fullPath = resolvePath(opfDir, item.href);
-      const imgFile = zip.file(fullPath);
+      const imgFile = getZipFile(zip, fullPath);
       if (imgFile) {
         const blob = await imgFile.async('blob');
         const url = URL.createObjectURL(blob);
         blobUrls.push(url);
         imageMap.set(fullPath, url);
         imageMap.set(item.href, url);
+        imageMap.set(safeDecodeURI(fullPath), url);
+        imageMap.set(safeDecodeURI(item.href), url);
       }
     }
   }
@@ -153,7 +177,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   // Try EPUB 3 NAV
   if (navHref) {
     const fullNavPath = resolvePath(opfDir, navHref);
-    const navXml = await zip.file(fullNavPath)?.async('text');
+    const navFile = getZipFile(zip, fullNavPath);
+    const navXml = await navFile?.async('text');
     if (navXml) {
       const navDoc = parser.parseFromString(navXml, 'text/html');
       let tocNav: Element | null = null;
@@ -204,7 +229,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
   // Fallback to EPUB 2 NCX
   if (toc.length === 0 && ncxHref) {
     const fullNcxPath = resolvePath(opfDir, ncxHref);
-    const ncxXml = await zip.file(fullNcxPath)?.async('text');
+    const ncxFile = getZipFile(zip, fullNcxPath);
+    const ncxXml = await ncxFile?.async('text');
     if (ncxXml) {
       const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
       const navMap = ncxDoc.querySelector('navMap');
@@ -249,7 +275,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     const manifestItem = manifestItems.get(idref)!;
     const fullChapterPath = resolvePath(opfDir, manifestItem.href);
     const chapterDir = getDir(fullChapterPath);
-    const chapterFile = zip.file(fullChapterPath);
+    const chapterFile = getZipFile(zip, fullChapterPath);
 
     if (!chapterFile) continue;
 
@@ -263,10 +289,11 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     // Replace relative image URLs with generated Blob URLs
     const imgElements = chapterDoc.querySelectorAll('img, image');
     imgElements.forEach(img => {
-      const src = img.getAttribute('src') || img.getAttribute('href') || img.getAttribute('xlink:href') || '';
+      const rawSrc = img.getAttribute('src') || img.getAttribute('href') || img.getAttribute('xlink:href') || '';
+      const src = safeDecodeURI(rawSrc);
       if (src && !src.startsWith('data:') && !src.startsWith('http')) {
         const resolved = resolvePath(chapterDir, src);
-        const blobUrl = imageMap.get(resolved) || imageMap.get(src);
+        const blobUrl = imageMap.get(resolved) || imageMap.get(src) || imageMap.get(rawSrc);
         if (blobUrl) {
           if (img.tagName.toLowerCase() === 'image') {
             img.setAttribute('href', blobUrl);
@@ -281,10 +308,11 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     // Clean inline stylesheets or keep scoped body
     const bodyContent = chapterDoc.body ? chapterDoc.body.innerHTML : rawHtml;
 
-    // Sanitize chapter body HTML
+    // Sanitize chapter body HTML - include ADD_URI_SAFE_ATTR so blob: URLs are not stripped by DOMPurify
     const sanitizedHtml = DOMPurify.sanitize(bodyContent, {
       ADD_TAGS: ['svg', 'image', 'path', 'g'],
       ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
+      ADD_URI_SAFE_ATTR: ['src', 'href', 'xlink:href'],
     });
 
     chapters.push({

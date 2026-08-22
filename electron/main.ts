@@ -84,8 +84,26 @@ if (!gotTheLock) {
   });
 }
 
-// Check initial argv for file to open
-pendingFileToOpen = extractFilePathFromArgv(process.argv);
+// Handle macOS open-file event
+app.on('open-file', async (event, filePath) => {
+  event.preventDefault();
+  const ext = path.extname(filePath).toLowerCase();
+  if (!['.md', '.markdown', '.epub', '.txt'].includes(ext)) {
+    return;
+  }
+  if (app.isReady() && mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    try {
+      const payload = await readFilePayload(filePath);
+      mainWindow.webContents.send('app:openFile', payload);
+    } catch (err) {
+      console.error('Failed to open file via open-file event:', err);
+    }
+  } else {
+    pendingFileToOpen = filePath;
+  }
+});
 
 function createWindow() {
   const iconPath = path.join(__dirname, '../build/icon.ico');
@@ -103,7 +121,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -196,9 +214,16 @@ ipcMain.handle('window:isMaximized', (event) => {
 });
 
 ipcMain.handle('shell:openExternal', async (_, url: string) => {
-  // Only allow http/https URLs for security
-  if (typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://'))) {
-    await shell.openExternal(url);
+  // Only allow http/https URLs for security via strict URL parsing
+  if (typeof url === 'string') {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        await shell.openExternal(url);
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
   }
 });
 

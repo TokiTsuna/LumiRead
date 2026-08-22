@@ -10,26 +10,73 @@ type TtsListener = (state: TtsState) => void;
 
 /**
  * Smart Sentence Segmentation for Chinese and English text
+ * Uses Intl.Segmenter with decimal/version protection and length capping
  */
-function splitTextIntoSentences(fullText: string): string[] {
+export function splitTextIntoSentences(fullText: string): string[] {
   if (!fullText) return [];
   // Normalize whitespace while preserving line structure
   const normalized = fullText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) return [];
 
-  // Comprehensive sentence regex:
-  // 1. Chinese/CJK: matches sentences ending with 。！？；… and optional trailing quotes ”’"』」）)
-  // 2. English/Western: matches sentences ending with [.!?]+ followed by whitespace or EOF, avoiding isolated decimal dots
-  // 3. Newlines: paragraphs and line breaks
-  const sentenceRegex = /[^。！？；\n.!?]+(?:[。！？；…]+[”’"』」）)]?|(?:\.|\!|\?)+(?:\s+|$)|(?:\n+|$))/g;
-  const matches = normalized.match(sentenceRegex);
+  let rawSentences: string[] = [];
 
-  if (!matches || matches.length === 0) {
-    return [normalized];
+  // 1. Primary approach: Use Intl.Segmenter if available
+  if (typeof Intl !== 'undefined' && typeof (Intl as any).Segmenter === 'function') {
+    try {
+      const segmenter = new (Intl as any).Segmenter(['zh', 'en'], { granularity: 'sentence' });
+      const segments = segmenter.segment(normalized);
+      for (const seg of segments) {
+        const text = seg.segment.trim();
+        if (text) {
+          rawSentences.push(text);
+        }
+      }
+    } catch {
+      rawSentences = [];
+    }
   }
 
-  return matches
-    .map(s => s.trim())
-    .filter(s => s.length > 0);
+  // 2. Fallback regex segmentation if Intl.Segmenter produced nothing
+  if (rawSentences.length === 0) {
+    const lines = normalized.split(/\n+/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      // Protected sentence regex: treats numbers with decimals/versions (e.g. 3.14, v2.5, 1.2) as atomic chunks
+      const sentenceRegex = /(?:[0-9]+\.[0-9]+|v[0-9]+(?:\.[0-9]+)*|[^。！？；\n!?]+)(?:[。！？；…]+[”’"』」）)]?|(?:[\.!]+(?:\s+|$))|$)/g;
+      const matches = trimmed.match(sentenceRegex);
+      if (matches && matches.length > 0) {
+        for (const m of matches) {
+          const s = m.trim();
+          if (s) rawSentences.push(s);
+        }
+      } else {
+        rawSentences.push(trimmed);
+      }
+    }
+  }
+
+  // 3. Secondary splitting for overly long sentences (max 200 characters)
+  const MAX_LEN = 200;
+  const result: string[] = [];
+
+  for (const sentence of rawSentences) {
+    if (sentence.length <= MAX_LEN) {
+      result.push(sentence);
+    } else {
+      const subParts = sentence.match(new RegExp(`.{1,${MAX_LEN}}(?:[，,、；;：:]|$)|.{1,${MAX_LEN}}`, 'g'));
+      if (subParts) {
+        for (const p of subParts) {
+          const tp = p.trim();
+          if (tp) result.push(tp);
+        }
+      } else {
+        result.push(sentence);
+      }
+    }
+  }
+
+  return result.length > 0 ? result : [normalized];
 }
 
 class TtsService {
@@ -40,6 +87,7 @@ class TtsService {
   private rate: number = 1;
   private pitch: number = 1;
   private voice: SpeechSynthesisVoice | null = null;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   private state: TtsState = {
     isPlaying: false,
@@ -58,8 +106,12 @@ class TtsService {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.synth = window.speechSynthesis;
 
-      // Listen to asynchronous voice loading in Chromium / WebKit / Electron
-      if (this.synth.onvoiceschanged !== undefined) {
+      // Listen to asynchronous voice loading with addEventListener to prevent overwriting
+      if (this.synth.addEventListener) {
+        this.synth.addEventListener('voiceschanged', () => {
+          this.getVoices();
+        });
+      } else if (this.synth.onvoiceschanged !== undefined) {
         this.synth.onvoiceschanged = () => {
           this.getVoices();
         };
@@ -157,6 +209,7 @@ class TtsService {
     });
 
     const utterance = new SpeechSynthesisUtterance(sampleText);
+    this.activeUtterance = utterance;
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
     if (this.voice) {
@@ -169,6 +222,7 @@ class TtsService {
 
     utterance.onend = () => {
       if (this.currentRequestId !== reqId) return;
+      this.activeUtterance = null;
       this.isSampleMode = false;
       this.stopKeepAlive();
       this.updateState({
@@ -182,6 +236,7 @@ class TtsService {
 
     utterance.onerror = (e) => {
       if (this.currentRequestId !== reqId) return;
+      this.activeUtterance = null;
       if (e.error === 'canceled' || e.error === 'interrupted') return;
       this.isSampleMode = false;
       this.stopKeepAlive();
@@ -258,6 +313,7 @@ class TtsService {
     this.startKeepAlive();
 
     const utterance = new SpeechSynthesisUtterance(text);
+    this.activeUtterance = utterance;
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
     if (this.voice) {
@@ -271,7 +327,12 @@ class TtsService {
 
     utterance.onend = () => {
       if (this.currentRequestId !== requestId) return;
-      if (this.state.isPlaying && !this.state.isPaused) {
+      this.activeUtterance = null;
+      if (this.state.isPaused) {
+        // Paused right around utterance completion: do not advance or drop, resume() will handle it
+        return;
+      }
+      if (this.state.isPlaying) {
         if (this.currentSentenceIndex + 1 < this.sentences.length) {
           this.speakSentence(this.currentSentenceIndex + 1);
         } else {
@@ -283,6 +344,7 @@ class TtsService {
 
     utterance.onerror = (e) => {
       if (this.currentRequestId !== requestId) return;
+      this.activeUtterance = null;
       // Speech cancellation creates 'interrupted' or 'canceled' errors; do not stop on intentional cancel
       if (e.error === 'interrupted' || e.error === 'canceled') return;
       this.stop();
@@ -301,6 +363,13 @@ class TtsService {
 
   public resume() {
     if (this.synth && this.state.isPlaying && this.state.isPaused) {
+      // If synth speaking & pending are both empty (e.g. paused on sentence boundary edge), replay sentence
+      if (!this.synth.speaking && !this.synth.pending) {
+        this.updateState({ isPaused: false });
+        this.startKeepAlive();
+        this.speakSentence(this.currentSentenceIndex);
+        return;
+      }
       this.synth.resume();
       this.startKeepAlive();
       this.updateState({ isPaused: false });
@@ -329,9 +398,18 @@ class TtsService {
     }
   }
 
+  public getActiveUtterance(): SpeechSynthesisUtterance | null {
+    return this.activeUtterance;
+  }
+
   public stop() {
     this.currentRequestId++;
     this.isSampleMode = false;
+    if (this.activeUtterance) {
+      this.activeUtterance.onend = null;
+      this.activeUtterance.onerror = null;
+      this.activeUtterance = null;
+    }
     this.stopKeepAlive();
     if (this.synth) {
       this.synth.cancel();

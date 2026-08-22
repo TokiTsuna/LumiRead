@@ -63,6 +63,9 @@ function getDB() {
           db.createObjectStore('settings');
         }
       },
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
@@ -139,14 +142,17 @@ export const StorageService = {
 
   async updateProgress(bookId: string, progress: number, currentLocation?: string, chapterIndex?: number): Promise<void> {
     const db = await getDB();
-    const book = await db.get('books', bookId);
+    const tx = db.transaction('books', 'readwrite');
+    const store = tx.objectStore('books');
+    const book = await store.get(bookId);
     if (book) {
       book.readingProgress = Math.max(0, Math.min(100, Math.round(progress)));
       book.lastReadAt = Date.now();
       if (currentLocation !== undefined) book.currentLocation = currentLocation;
       if (chapterIndex !== undefined) book.currentChapterIndex = chapterIndex;
-      await db.put('books', book);
+      await store.put(book);
     }
+    await tx.done;
   },
 
   // Highlights

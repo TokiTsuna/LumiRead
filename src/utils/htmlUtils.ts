@@ -168,14 +168,29 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const WINDOWS_RESERVED_NAMES = new Set([
+  'CON', 'PRN', 'AUX', 'NUL',
+  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+]);
+
 /**
- * Sanitize filename to prevent illegal Windows/POSIX filename characters
+ * Sanitize filename to prevent illegal Windows/POSIX filename characters and reserved names
  */
 export function sanitizeFilename(filename: string): string {
   if (!filename) return '未命名文档';
-  const clean = filename
+  let clean = filename
     .replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g, '_')
     .replace(/_+/g, '_')
-    .trim();
+    .trim()
+    .replace(/[. ]+$/, ''); // Strip trailing dots and spaces for Windows compatibility
+
+  if (!clean) return '未命名文档';
+
+  const baseUpper = clean.split('.')[0].toUpperCase();
+  if (WINDOWS_RESERVED_NAMES.has(baseUpper)) {
+    clean = `_${clean}`;
+  }
+
   return clean || '未命名文档';
 }

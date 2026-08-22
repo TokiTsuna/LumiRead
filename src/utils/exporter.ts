@@ -34,5 +34,11 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   const safeTitle = sanitizeFilename(book.title);
   a.download = `${safeTitle}_读书笔记.md`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore
+    }
+  }, 20000);
 }

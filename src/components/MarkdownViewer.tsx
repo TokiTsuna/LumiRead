@@ -61,7 +61,7 @@ function injectHighlightsSafely(
   // 1. Protect special verbatim blocks that should not be touched at all
   const protectedBlocks: string[] = [];
   let protectedHtml = html.replace(
-    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi,
+    /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container"[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper"[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi,
     match => {
       const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
       protectedBlocks.push(match);
@@ -156,10 +156,11 @@ function injectHighlightsSafely(
         if (shouldInject) {
           const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
           const safeNote = escapeHtml(h.note || '高亮标记');
+          const safeId = escapeHtml(h.id);
           addMarkToSegments(
             matchDocStart,
             matchDocEnd,
-            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${safeId}" title="${safeNote}">`,
             '</mark>',
             1
           );
@@ -364,11 +365,16 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
   // Floating Toast State for WikiLinks or feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<any>(null);
 
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(prev => (prev === msg ? null : prev));
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
     }, 2500);
   }, []);
 
@@ -859,8 +865,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
-      // Container boundary check: must be inside contentRef.current
-      if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
+      // Container boundary check: must be entirely inside contentRef.current
+      if (
+        !contentRef.current ||
+        !selection.anchorNode ||
+        !selection.focusNode ||
+        !contentRef.current.contains(selection.anchorNode) ||
+        !contentRef.current.contains(selection.focusNode)
+      ) {
         return;
       }
 

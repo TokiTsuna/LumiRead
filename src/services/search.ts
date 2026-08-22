@@ -16,9 +16,10 @@ export function searchDocument(
 
   if (book.format === 'markdown' && plainText) {
     const text = decodeHtmlEntities(plainText).replace(/\s+/g, ' ');
+    const lowerText = text.toLowerCase();
     let pos = 0;
     let matchIdx = 0;
-    while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
+    while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
       const start = Math.max(0, pos - 40);
       const end = Math.min(text.length, pos + cleanQuery.length + 40);
       const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
@@ -29,16 +30,17 @@ export function searchDocument(
         matchIndex: idx,
         rawText: query,
       });
-      pos += cleanQuery.length;
+      pos += Math.max(1, cleanQuery.length);
       if (results.length >= 60) break;
     }
   } else if (book.format === 'epub' && chapters) {
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
       const text = getEpubPlainText(ch.htmlContent);
+      const lowerText = text.toLowerCase();
       let pos = 0;
       let chMatchIdx = 0;
-      while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
+      while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
         const start = Math.max(0, pos - 40);
         const end = Math.min(text.length, pos + cleanQuery.length + 40);
         const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
@@ -51,7 +53,7 @@ export function searchDocument(
           matchIndex: idx,
           rawText: query,
         });
-        pos += cleanQuery.length;
+        pos += Math.max(1, cleanQuery.length);
         if (results.length >= 60) break;
       }
       if (results.length >= 60) break;

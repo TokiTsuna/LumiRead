@@ -227,3 +227,78 @@ rating: 5
   assert.equal(result.html.includes('data-heading-level="1"'), true);
 });
 
+test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', async () => {
+  const { splitTextIntoSentences } = await import('../src/services/tts.ts');
+
+  // Case 1: Decimal number protection
+  const res1 = splitTextIntoSentences('商品价格是3.14元，请确认后支付。');
+  assert.equal(res1.some(s => s.includes('3.14元') && s.includes('商品价格是')), true);
+
+  // Case 2: Version number protection
+  const res2 = splitTextIntoSentences('请参考 v2.5 说明文档获取最新特性。');
+  assert.equal(res2.some(s => s.includes('v2.5')), true);
+
+  // Case 3: Chapter numbering protection
+  const res3 = splitTextIntoSentences('请翻到第1.2节阅读。');
+  assert.equal(res3.some(s => s.includes('第1.2节')), true);
+
+  // Case 4: Long text splitting
+  const longText = '这是一个非常长的段落，'.repeat(25) + '结束。';
+  const res4 = splitTextIntoSentences(longText);
+  assert.ok(res4.length > 1);
+  assert.ok(res4.every(s => s.length <= 200));
+});
+
+test('9. EPUB 路径与百分号 URL 解码安全性 (safeDecodeURI & resolvePath)', () => {
+  assert.equal(resolvePath('OEBPS/Text', '第%20一章.xhtml'), 'OEBPS/Text/第 一章.xhtml');
+  assert.equal(resolvePath('OEBPS/Text', 'chapter%201.xhtml'), 'OEBPS/Text/chapter 1.xhtml');
+  assert.equal(normalizeEpubHref('OEBPS/Text/chapter%201.xhtml#section-1'), 'OEBPS/Text/chapter 1.xhtml');
+});
+
+test('10. Windows 保留文件名与末尾空格/点净化 (sanitizeFilename Windows Reserved Names)', () => {
+  assert.equal(sanitizeFilename('CON.txt'), '_CON.txt');
+  assert.equal(sanitizeFilename('prn.md'), '_prn.md');
+  assert.equal(sanitizeFilename('aux'), '_aux');
+  assert.equal(sanitizeFilename('NUL.doc'), '_NUL.doc');
+  assert.equal(sanitizeFilename('com1.epub'), '_com1.epub');
+  assert.equal(sanitizeFilename('lpt9'), '_lpt9');
+  assert.equal(sanitizeFilename('normal_file.txt...'), 'normal_file.txt');
+  assert.equal(sanitizeFilename('spaced_name.md   '), 'spaced_name.md');
+});
+
+test('11. Markdown 行内公式非跨段落与 Mermaid 扩展 (Inline Math & Mermaid Containers)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  // Inline math should render on single line
+  const mathDoc = '这里是 $E=mc^2$ 公式。\n\n这里是普通文本 $100 每件。\n\n下个段落 $200 每件。';
+  const parsed = parseMarkdown(mathDoc);
+  assert.equal(parsed.html.includes('katex-inline-wrapper'), true);
+
+  // Mermaid diagram with options
+  const mermaidDoc = '```mermaid init={"theme":"dark"}\ngraph TD;\nA-->B;\n```';
+  const parsedMermaid = parseMarkdown(mermaidDoc);
+  assert.equal(parsedMermaid.html.includes('lumi-mermaid-container'), true);
+  // plainText must not contain Mermaid diagram placeholder text
+  assert.equal(parsedMermaid.plainText.includes('MERMAID DIAGRAM'), false);
+  assert.equal(parsedMermaid.plainText.includes('RENDERING DIAGRAM'), false);
+});
+
+test('12. 全文搜索 (searchDocument) 大小写与连续匹配稳定性', () => {
+  const mdBook: BookMetadata = {
+    id: 'md-1',
+    title: 'Search Performance Test',
+    format: 'markdown',
+    fileSize: 500,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const mdContent = 'Hello WORLD, this is a world test with multiple WORLD occurrences in World context.';
+  const results = searchDocument(mdBook, mdContent, undefined, 'world');
+  assert.equal(results.length, 4);
+  assert.equal(results[0].snippet.toLowerCase().includes('world'), true);
+});
+
+
+

@@ -4,8 +4,17 @@ import DOMPurify from 'dompurify';
 let isInitialized = false;
 let diagramCounter = 0;
 
-// In-Memory SVG Cache keyed by `${theme}:${codeHash}`
+// In-Memory SVG Cache keyed by `${theme}:${codeHash}` with capacity limit
+const MAX_CACHE_SIZE = 120;
 const svgCache = new Map<string, string>();
+
+function setCachedSvg(key: string, svg: string) {
+  if (svgCache.size >= MAX_CACHE_SIZE) {
+    const oldestKey = svgCache.keys().next().value;
+    if (oldestKey) svgCache.delete(oldestKey);
+  }
+  svgCache.set(key, svg);
+}
 
 // Concurrency-Safe Sequential Mutex Promise Queue
 let renderQueue: Promise<any> = Promise.resolve();
@@ -129,7 +138,7 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
           'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns'],
       });
       // Cache successful SVG
-      svgCache.set(cacheKey, svg);
+      setCachedSvg(cacheKey, svg);
       return { success: true, svg, code: cleanCode };
     } catch (err: any) {
       const errorMsg = err?.message || '图表语法解析异常';

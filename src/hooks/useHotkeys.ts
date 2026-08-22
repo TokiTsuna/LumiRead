@@ -18,22 +18,7 @@ export function useHotkeys() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore shortcuts when typing in input, textarea or contenteditable (except Escape)
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        if (e.key === 'Escape') {
-          target.blur();
-          // Do not return; fall through to execute Escape modal/selection close
-        } else {
-          return;
-        }
-      }
-
-      // Full document search hotkey: Ctrl+F / Cmd+F
+      // 1. Full document search hotkey: Ctrl+F / Cmd+F should always respond regardless of focused element
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault();
         setIsSidebarOpen(true);
@@ -41,36 +26,66 @@ export function useHotkeys() {
         return;
       }
 
+      // 2. Ignore plain character shortcuts when typing in inputs/controls (except Escape)
+      const target = e.target as HTMLElement;
+      const isInputControl =
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable;
+
+      if (isInputControl) {
+        if (e.key === 'Escape') {
+          target.blur();
+          // Fall through to execute modal/selection close
+        } else {
+          return;
+        }
+      }
+
+      // Ignore navigation keys if modifier keys (Ctrl/Alt/Meta) are pressed (e.g. system shortcuts or text selection)
+      const hasModifiers = e.ctrlKey || e.metaKey || e.altKey;
+
       switch (e.key) {
         case 'j':
         case 'J':
         case 'ArrowDown': {
-          e.preventDefault();
-          const container = document.getElementById('reader-scroll-container');
-          if (container) {
-            container.scrollBy({ top: 120, behavior: 'smooth' });
+          if (hasModifiers && e.key !== 'ArrowDown') break;
+          if (!hasModifiers) {
+            e.preventDefault();
+            const container = document.getElementById('reader-scroll-container');
+            if (container) {
+              container.scrollBy({ top: 120, behavior: 'smooth' });
+            }
           }
           break;
         }
         case 'k':
         case 'K':
         case 'ArrowUp': {
-          e.preventDefault();
-          const container = document.getElementById('reader-scroll-container');
-          if (container) {
-            container.scrollBy({ top: -120, behavior: 'smooth' });
+          if (hasModifiers && e.key !== 'ArrowUp') break;
+          if (!hasModifiers) {
+            e.preventDefault();
+            const container = document.getElementById('reader-scroll-container');
+            if (container) {
+              container.scrollBy({ top: -120, behavior: 'smooth' });
+            }
           }
           break;
         }
         case 'm':
         case 'M':
-          e.preventDefault();
-          setIsSidebarOpen((prev) => !prev);
+          if (!hasModifiers) {
+            e.preventDefault();
+            setIsSidebarOpen((prev) => !prev);
+          }
           break;
         case 't':
         case 'T':
-          e.preventDefault();
-          cycleTheme();
+          if (!hasModifiers) {
+            e.preventDefault();
+            cycleTheme();
+          }
           break;
         case 'Escape':
           e.preventDefault();

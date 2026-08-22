@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
@@ -53,16 +53,53 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const activeBlobUrlsRef = useRef<string[]>([]);
   const loadSeqRef = useRef<number>(0);
-  const persistTimersMapRef = useRef<Map<string, any>>(new Map());
+  
+  // Pending progress throttle state
+  const pendingProgressRef = useRef<{
+    bookId: string;
+    progress: number;
+    currentLocation?: string;
+    chapterIndex?: number;
+    lastSaveTime: number;
+  } | null>(null);
+  const persistTimerRef = useRef<any>(null);
 
-  // Cleanup Blob URLs and pending timers on unmount
-  useEffect(() => {
-    return () => {
-      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
-      persistTimersMapRef.current.forEach((timer) => clearTimeout(timer));
-      persistTimersMapRef.current.clear();
-    };
+  const flushPendingProgress = useCallback(async () => {
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    const pending = pendingProgressRef.current;
+    if (!pending) return;
+    pendingProgressRef.current = null;
+
+    try {
+      await StorageService.updateProgress(
+        pending.bookId,
+        pending.progress,
+        pending.currentLocation,
+        pending.chapterIndex
+      );
+    } catch (err) {
+      console.error('Failed to flush reading progress:', err);
+    }
   }, []);
+
+  // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload
+  useEffect(() => {
+    const handleUnload = () => {
+      flushPendingProgress();
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      flushPendingProgress();
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    };
+  }, [flushPendingProgress]);
 
   // Initialize books from IndexedDB
   useEffect(() => {
@@ -82,36 +119,55 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (!currentBook) return;
       const bookId = currentBook.id;
       const roundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
+      const now = Date.now();
 
-      const existingTimer = persistTimersMapRef.current.get(bookId);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-      }
+      const prevPending = pendingProgressRef.current;
+      const lastSaveTime = prevPending?.bookId === bookId ? prevPending.lastSaveTime : 0;
 
-      const timer = setTimeout(async () => {
-        persistTimersMapRef.current.delete(bookId);
+      pendingProgressRef.current = {
+        bookId,
+        progress: roundedProgress,
+        currentLocation,
+        chapterIndex,
+        lastSaveTime: lastSaveTime || now,
+      };
+
+      const doSave = async () => {
+        if (persistTimerRef.current) {
+          clearTimeout(persistTimerRef.current);
+          persistTimerRef.current = null;
+        }
+        const pending = pendingProgressRef.current;
+        if (!pending) return;
+        pendingProgressRef.current = null;
+
         try {
-          await StorageService.updateProgress(bookId, roundedProgress, currentLocation, chapterIndex);
+          await StorageService.updateProgress(
+            pending.bookId,
+            pending.progress,
+            pending.currentLocation,
+            pending.chapterIndex
+          );
           setCurrentBook((prev) =>
-            prev && prev.id === bookId
+            prev && prev.id === pending.bookId
               ? {
                   ...prev,
-                  readingProgress: roundedProgress,
+                  readingProgress: pending.progress,
                   lastReadAt: Date.now(),
-                  ...(currentLocation !== undefined ? { currentLocation } : {}),
-                  ...(chapterIndex !== undefined ? { currentChapterIndex: chapterIndex } : {}),
+                  ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
+                  ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
                 }
               : prev
           );
           setBooks((prev) =>
             prev.map((b) =>
-              b.id === bookId
+              b.id === pending.bookId
                 ? {
                     ...b,
-                    readingProgress: roundedProgress,
+                    readingProgress: pending.progress,
                     lastReadAt: Date.now(),
-                    ...(currentLocation !== undefined ? { currentLocation } : {}),
-                    ...(chapterIndex !== undefined ? { currentChapterIndex: chapterIndex } : {}),
+                    ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
+                    ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
                   }
                 : b
             )
@@ -119,9 +175,17 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         } catch (err) {
           console.error('Failed to persist reading progress:', err);
         }
-      }, 400);
+      };
 
-      persistTimersMapRef.current.set(bookId, timer);
+      // Throttling: if continuous scrolling lasts >= 1500ms, force flush
+      if (now - (lastSaveTime || now) >= 1500) {
+        doSave();
+      } else {
+        if (persistTimerRef.current) {
+          clearTimeout(persistTimerRef.current);
+        }
+        persistTimerRef.current = setTimeout(doSave, 400);
+      }
     },
     [currentBook]
   );
@@ -210,8 +274,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const openFilePayload = useCallback(
     async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
-      const seq = ++loadSeqRef.current;
-      setPendingAnchor(null);
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -220,6 +282,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
         return;
       }
+
+      const seq = ++loadSeqRef.current;
+      setPendingAnchor(null);
 
       const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const metadata: BookMetadata = {
@@ -267,8 +332,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleFileLoaded = useCallback(
     async (file: File) => {
-      const seq = ++loadSeqRef.current;
-      setPendingAnchor(null);
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub';
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -277,6 +340,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
         return;
       }
+
+      const seq = ++loadSeqRef.current;
+      setPendingAnchor(null);
 
       const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const metadata: BookMetadata = {
@@ -477,38 +543,69 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, [currentBook?.format, epubParseResult, currentChapterIndex]);
 
+  const contextValue = useMemo<ReaderContextType>(
+    () => ({
+      books,
+      currentBook,
+      mdParseResult,
+      epubParseResult,
+      currentChapterIndex,
+      toc,
+      activeTocId,
+      readingProgress,
+      pendingAnchor,
+      setPendingAnchor,
+      isLoading,
+      hiddenFileInputRef,
+      loadMarkdownContent,
+      loadEpubBlob,
+      openFilePayload,
+      handleFileLoaded,
+      handleOpenFilePicker,
+      handleOpenSampleMd,
+      handleOpenSampleEpub,
+      handleSelectBook,
+      handleDeleteBook,
+      setCurrentChapterIndex,
+      setActiveTocId,
+      setReadingProgress,
+      persistProgress,
+      scrollToSection,
+      selectTocItem,
+    }),
+    [
+      books,
+      currentBook,
+      mdParseResult,
+      epubParseResult,
+      currentChapterIndex,
+      toc,
+      activeTocId,
+      readingProgress,
+      pendingAnchor,
+      setPendingAnchor,
+      isLoading,
+      hiddenFileInputRef,
+      loadMarkdownContent,
+      loadEpubBlob,
+      openFilePayload,
+      handleFileLoaded,
+      handleOpenFilePicker,
+      handleOpenSampleMd,
+      handleOpenSampleEpub,
+      handleSelectBook,
+      handleDeleteBook,
+      setCurrentChapterIndex,
+      setActiveTocId,
+      setReadingProgress,
+      persistProgress,
+      scrollToSection,
+      selectTocItem,
+    ]
+  );
+
   return (
-    <ReaderContext.Provider
-      value={{
-        books,
-        currentBook,
-        mdParseResult,
-        epubParseResult,
-        currentChapterIndex,
-        toc,
-        activeTocId,
-        readingProgress,
-        pendingAnchor,
-        setPendingAnchor,
-        isLoading,
-        hiddenFileInputRef,
-        loadMarkdownContent,
-        loadEpubBlob,
-        openFilePayload,
-        handleFileLoaded,
-        handleOpenFilePicker,
-        handleOpenSampleMd,
-        handleOpenSampleEpub,
-        handleSelectBook,
-        handleDeleteBook,
-        setCurrentChapterIndex,
-        setActiveTocId,
-        setReadingProgress,
-        persistProgress,
-        scrollToSection,
-        selectTocItem,
-      }}
-    >
+    <ReaderContext.Provider value={contextValue}>
       {children}
     </ReaderContext.Provider>
   );

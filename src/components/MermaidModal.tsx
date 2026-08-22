@@ -49,13 +49,23 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  // Non-passive wheel event handler for smooth zooming without scrolling parent document
+  useEffect(() => {
+    if (!isOpen) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-    setScale(prev => Math.min(Math.max(prev * zoomFactor, 0.3), 5));
-  };
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
+      setScale(prev => Math.min(Math.max(prev * zoomFactor, 0.3), 5));
+    };
+
+    container.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleNativeWheel);
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -169,7 +179,6 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
         {/* Viewport Canvas */}
         <div
           ref={containerRef}
-          onWheel={handleWheel}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           className={`flex-1 overflow-hidden bg-neutral-950 flex items-center justify-center p-6 relative ${

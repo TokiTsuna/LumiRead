@@ -138,7 +138,33 @@
         "dmg",
         "zip"
       ],
-      "darkModeSupport": true
+      "darkModeSupport": true,
+      "fileAssociations": [
+        {
+          "ext": "md",
+          "name": "Markdown Document",
+          "description": "Markdown Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "markdown",
+          "name": "Markdown Document",
+          "description": "Markdown Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "epub",
+          "name": "EPUB E-Book",
+          "description": "EPUB Electronic Publication",
+          "role": "Viewer"
+        },
+        {
+          "ext": "txt",
+          "name": "Plain Text Document",
+          "description": "Plain Text Document",
+          "role": "Viewer"
+        }
+      ]
     },
     "dmg": {
       "title": "LumiRead 安装向导",

@@ -35,6 +35,20 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     setIsCopied(false);
   }, [selection]);
 
+  // Close selection toolbar on scroll or resize to prevent floating mismatch
+  useEffect(() => {
+    if (!selection) return;
+    const handleScrollOrResize = () => {
+      onClose();
+    };
+    window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      window.removeEventListener('scroll', handleScrollOrResize, { capture: true });
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [selection, onClose]);
+
   if (!selection) return null;
 
   const { rect, text } = selection;

@@ -160,10 +160,11 @@ function injectEpubHighlightsSafely(
         if (shouldInject) {
           const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
           const safeNote = escapeHtml(h.note || '高亮标记');
+          const safeId = escapeHtml(h.id);
           addMarkToSegments(
             matchDocStart,
             matchDocEnd,
-            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${safeId}" title="${safeNote}">`,
             '</mark>',
             1
           );
@@ -349,8 +350,8 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     const tryScroll = () => {
       if (!contentRef.current || !containerRef.current) return;
       try {
-        let targetEl: HTMLElement | null = document.getElementById(hash);
-        if (!targetEl && contentRef.current) {
+        let targetEl: HTMLElement | null = null;
+        if (contentRef.current) {
           try {
             targetEl =
               contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
@@ -358,6 +359,12 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
               contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
           } catch {
             // Fallback ignore
+          }
+        }
+        if (!targetEl) {
+          const globalEl = document.getElementById(hash);
+          if (globalEl && contentRef.current.contains(globalEl)) {
+            targetEl = globalEl;
           }
         }
         if (targetEl) {
@@ -500,8 +507,14 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
-      // Container boundary check: must be inside contentRef.current
-      if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
+      // Container boundary check: must be entirely inside contentRef.current
+      if (
+        !contentRef.current ||
+        !selection.anchorNode ||
+        !selection.focusNode ||
+        !contentRef.current.contains(selection.anchorNode) ||
+        !contentRef.current.contains(selection.focusNode)
+      ) {
         return;
       }
 

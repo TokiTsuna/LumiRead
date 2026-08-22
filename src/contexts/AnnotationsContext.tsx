@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { useReader } from '../hooks/useReader';
@@ -45,6 +45,11 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   useEffect(() => {
     currentBookRef.current = currentBook;
   }, [currentBook]);
+
+  const readingProgressRef = useRef(readingProgress);
+  useEffect(() => {
+    readingProgressRef.current = readingProgress;
+  }, [readingProgress]);
 
   // Sync annotations on currentBook change with race condition protection and immediate reset
   useEffect(() => {
@@ -171,6 +176,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const handleAddBookmark = useCallback(async () => {
     if (!currentBook) return;
     const bookId = currentBook.id;
+    const currentProgress = readingProgressRef.current;
 
     let chapterLocalPercent = 0;
     if (currentBook.format === 'epub') {
@@ -186,14 +192,14 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         ? epubParseResult.chapters[currentChapterIndex]?.title
         : undefined;
 
-    const title = chapterTitle || `书签 - ${Math.round(readingProgress)}%`;
+    const title = chapterTitle || `书签 - ${Math.round(currentProgress)}%`;
 
     const newBookmark: Bookmark = {
       id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       bookId,
       title,
       chapterTitle,
-      location: String(readingProgress),
+      location: String(currentProgress),
       chapterIndex: currentBook.format === 'epub' ? currentChapterIndex : undefined,
       chapterLocalPercent: currentBook.format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
       createdAt: Date.now(),
@@ -206,7 +212,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     if (currentBookRef.current?.id !== bookId) return;
 
     setBookmarks(updated);
-  }, [currentBook, epubParseResult, currentChapterIndex, readingProgress]);
+  }, [currentBook, epubParseResult, currentChapterIndex]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
@@ -313,24 +319,41 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     exportHighlightsToMarkdown(currentBook, highlights);
   }, [currentBook, highlights]);
 
+  const contextValue = useMemo<AnnotationsContextType>(
+    () => ({
+      highlights,
+      bookmarks,
+      searchQuery,
+      setSearchQuery,
+      handleAddHighlight,
+      handleDeleteHighlight,
+      handleSelectHighlight,
+      handleAddBookmark,
+      handleDeleteBookmark,
+      handleSelectBookmark,
+      handleSearch,
+      handleSelectSearchResult,
+      handleExportHighlights,
+    }),
+    [
+      highlights,
+      bookmarks,
+      searchQuery,
+      setSearchQuery,
+      handleAddHighlight,
+      handleDeleteHighlight,
+      handleSelectHighlight,
+      handleAddBookmark,
+      handleDeleteBookmark,
+      handleSelectBookmark,
+      handleSearch,
+      handleSelectSearchResult,
+      handleExportHighlights,
+    ]
+  );
+
   return (
-    <AnnotationsContext.Provider
-      value={{
-        highlights,
-        bookmarks,
-        searchQuery,
-        setSearchQuery,
-        handleAddHighlight,
-        handleDeleteHighlight,
-        handleSelectHighlight,
-        handleAddBookmark,
-        handleDeleteBookmark,
-        handleSelectBookmark,
-        handleSearch,
-        handleSelectSearchResult,
-        handleExportHighlights,
-      }}
-    >
+    <AnnotationsContext.Provider value={contextValue}>
       {children}
     </AnnotationsContext.Provider>
   );

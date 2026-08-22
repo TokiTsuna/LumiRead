@@ -32,3 +32,5 @@ test*.mjs
 .superpowers
 .worktrees
 worktrees
+opencode.json
+

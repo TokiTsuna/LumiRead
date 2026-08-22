@@ -16,10 +16,17 @@ export function sanitizeHtml(html: string, options: any): string {
         return purify.sanitize(html, options);
       }
     } catch {
-      return html;
+      // Non-browser / Node test runner environment fallback
+      if (typeof window === 'undefined') {
+        return html;
+      }
+      return '';
     }
   }
-  return html;
+  if (typeof window === 'undefined') {
+    return html;
+  }
+  return '';
 }
 
 export interface MarkdownParseResult {
@@ -174,8 +181,8 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
     return placeholder;
   });
 
-  // 2. Inline math: $...$
-  processed = processed.replace(/(?<!\\)\$((?!\$)[\s\S]+?)(?<!\\)\$/g, (_, equation) => {
+  // 2. Inline math: $...$ (strictly single line, no cross-paragraph matching)
+  processed = processed.replace(/(?<!\\)\$((?!\$)[^\n$]+?)(?<!\\)\$/g, (_, equation) => {
     if (!equation.trim()) return '$' + equation + '$';
     const placeholder = `%%KATEX_INLINE_${randPrefix}_${placeholderCount++}%%`;
     try {
@@ -611,10 +618,11 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       emptyLangClass: 'hljs',
       langPrefix: 'hljs language-',
       highlight(code, lang) {
-        if (lang === 'mermaid') {
+        const baseLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
+        if (baseLang === 'mermaid') {
           return code;
         }
-        const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+        const language = hljs.getLanguage(baseLang) ? baseLang : 'plaintext';
         const highlighted = hljs.highlight(code, { language }).value;
         return highlighted;
       },
@@ -661,8 +669,9 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       code(token) {
         const text = 'text' in token ? token.text : '';
         const lang = 'lang' in token ? token.lang : '';
+        const baseLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
 
-        if (lang === 'mermaid') {
+        if (baseLang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
           return `
@@ -693,7 +702,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           `;
         }
 
-        const validLang = lang && hljs.getLanguage(lang) ? lang : '';
+        const validLang = baseLang && hljs.getLanguage(baseLang) ? baseLang : '';
         const highlighted = validLang
           ? hljs.highlight(text, { language: validLang }).value
           : hljs.highlightAuto(text).value;
@@ -762,9 +771,9 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     ALLOW_DATA_ATTR: true,
   });
 
-  // Extract plain text from cleanHtml (stripping tags, protected blocks and decoding entities)
+  // Extract plain text from cleanHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
   const plainText = cleanHtml
-    .replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<div class="code-block-wrapper[\s\S]*?<\/div>|<[^>]+>/gi, ' ')
+    .replace(/<!--LUMI_MERMAID_START-->[\s\S]*?<!--LUMI_MERMAID_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<div class="code-block-wrapper[\s\S]*?<\/div>|<[^>]+>/gi, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

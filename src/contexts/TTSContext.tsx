@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { ttsService, TtsState } from '../services/tts';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
@@ -160,25 +160,43 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     [updateSettings]
   );
 
+  const contextValue = useMemo<TTSContextType>(
+    () => ({
+      ttsState,
+      voices,
+      startReading,
+      speakSample,
+      toggleTts,
+      togglePlayPause,
+      pause,
+      resume,
+      stop,
+      nextSentence,
+      prevSentence,
+      setRate,
+      setPitch,
+      setVoiceByName,
+    }),
+    [
+      ttsState,
+      voices,
+      startReading,
+      speakSample,
+      toggleTts,
+      togglePlayPause,
+      pause,
+      resume,
+      stop,
+      nextSentence,
+      prevSentence,
+      setRate,
+      setPitch,
+      setVoiceByName,
+    ]
+  );
+
   return (
-    <TTSContext.Provider
-      value={{
-        ttsState,
-        voices,
-        startReading,
-        speakSample,
-        toggleTts,
-        togglePlayPause,
-        pause,
-        resume,
-        stop,
-        nextSentence,
-        prevSentence,
-        setRate,
-        setPitch,
-        setVoiceByName,
-      }}
-    >
+    <TTSContext.Provider value={contextValue}>
       {children}
     </TTSContext.Provider>
   );

@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 
@@ -97,7 +97,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  // Apply theme class and dark mode class to root html/body
+  // Apply theme class and dark mode class to root html/body safely
   useEffect(() => {
     const themeClasses: Record<ThemeMode, string> = {
       paper: 'theme-paper',
@@ -110,38 +110,63 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const isDarkMode = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
+      document.body.classList.add('dark');
     } else {
       document.documentElement.classList.remove('dark');
+      document.body.classList.remove('dark');
     }
 
-    document.body.className = `antialiased transition-colors duration-150 ${themeClasses[settings.theme]} ${isDarkMode ? 'dark' : ''}`;
+    const allThemes = ['theme-paper', 'theme-sepia', 'theme-dark', 'theme-forest', 'theme-amber'];
+    allThemes.forEach(t => document.body.classList.remove(t));
+    document.body.classList.add(themeClasses[settings.theme], 'antialiased', 'transition-colors', 'duration-150');
   }, [settings.theme]);
 
+  const contextValue = useMemo<UIContextType>(
+    () => ({
+      settings,
+      updateSettings,
+      resetSettings,
+      cycleTheme,
+      sidebarTab,
+      setSidebarTab,
+      isSidebarOpen,
+      setIsSidebarOpen,
+      setSidebarOpen: setIsSidebarOpen,
+      isSettingsOpen,
+      setIsSettingsOpen,
+      setSettingsOpen: setIsSettingsOpen,
+      isHelpOpen,
+      setIsHelpOpen,
+      setHelpOpen: setIsHelpOpen,
+      isFullscreen,
+      setIsFullscreen,
+      toggleFullscreen,
+      textSelection,
+      setTextSelection,
+    }),
+    [
+      settings,
+      updateSettings,
+      resetSettings,
+      cycleTheme,
+      sidebarTab,
+      setSidebarTab,
+      isSidebarOpen,
+      setIsSidebarOpen,
+      isSettingsOpen,
+      setIsSettingsOpen,
+      isHelpOpen,
+      setIsHelpOpen,
+      isFullscreen,
+      setIsFullscreen,
+      toggleFullscreen,
+      textSelection,
+      setTextSelection,
+    ]
+  );
+
   return (
-    <UIContext.Provider
-      value={{
-        settings,
-        updateSettings,
-        resetSettings,
-        cycleTheme,
-        sidebarTab,
-        setSidebarTab,
-        isSidebarOpen,
-        setIsSidebarOpen,
-        setSidebarOpen: setIsSidebarOpen,
-        isSettingsOpen,
-        setIsSettingsOpen,
-        setSettingsOpen: setIsSettingsOpen,
-        isHelpOpen,
-        setIsHelpOpen,
-        setHelpOpen: setIsHelpOpen,
-        isFullscreen,
-        setIsFullscreen,
-        toggleFullscreen,
-        textSelection,
-        setTextSelection,
-      }}
-    >
+    <UIContext.Provider value={contextValue}>
       {children}
     </UIContext.Provider>
   );
