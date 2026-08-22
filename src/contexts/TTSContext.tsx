@@ -1,0 +1,172 @@
+import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { ttsService, TtsState } from '../services/tts';
+import { useUI } from '../hooks/useUI';
+import { useReader } from '../hooks/useReader';
+
+export interface TTSContextType {
+  ttsState: TtsState;
+  voices: SpeechSynthesisVoice[];
+  startReading: (fullText: string, startIndex?: number) => void;
+  speakSample: (sampleText?: string) => void;
+  toggleTts: () => void;
+  togglePlayPause: () => void;
+  pause: () => void;
+  resume: () => void;
+  stop: () => void;
+  nextSentence: () => void;
+  prevSentence: () => void;
+  setRate: (rate: number) => void;
+  setPitch: (pitch: number) => void;
+  setVoiceByName: (voiceName: string) => void;
+}
+
+export const TTSContext = createContext<TTSContextType | undefined>(undefined);
+
+export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { settings, updateSettings } = useUI();
+  const { currentBook, mdParseResult, epubParseResult, currentChapterIndex } = useReader();
+
+  const [ttsState, setTtsState] = useState<TtsState>({
+    isPlaying: false,
+    isPaused: false,
+    currentText: '',
+    progress: 0,
+    currentSentence: '',
+  });
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+
+  // Subscribe to TTS service state updates
+  useEffect(() => {
+    const unsubscribe = ttsService.subscribe((state) => {
+      setTtsState(state);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Sync settings with TTS engine
+  useEffect(() => {
+    ttsService.setRate(settings.ttsRate);
+    ttsService.setPitch(settings.ttsPitch);
+    if (settings.ttsVoice) {
+      ttsService.setVoiceByName(settings.ttsVoice);
+    }
+  }, [settings.ttsRate, settings.ttsPitch, settings.ttsVoice]);
+
+  // Load available voices
+  useEffect(() => {
+    const loadVoices = () => {
+      const v = ttsService.getVoices();
+      if (v.length > 0) {
+        setVoices(v);
+      }
+    };
+    loadVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
+    };
+  }, []);
+
+  const startReading = useCallback((fullText: string, startIndex?: number) => {
+    if (!fullText.trim()) return;
+    ttsService.startReading(fullText, startIndex);
+  }, []);
+
+  const speakSample = useCallback((sampleText?: string) => {
+    ttsService.speakSample(sampleText);
+  }, []);
+
+  const toggleTts = useCallback(() => {
+    if (ttsState.isPlaying) {
+      ttsService.stop();
+    } else {
+      let textToRead = '';
+      if (currentBook?.format === 'markdown' && mdParseResult) {
+        textToRead = mdParseResult.plainText;
+      } else if (currentBook?.format === 'epub' && epubParseResult) {
+        const ch = epubParseResult.chapters[currentChapterIndex];
+        if (ch) {
+          textToRead = ch.htmlContent.replace(/<[^>]*>/g, ' ');
+        }
+      }
+      if (textToRead) {
+        ttsService.startReading(textToRead);
+      }
+    }
+  }, [ttsState.isPlaying, currentBook, mdParseResult, epubParseResult, currentChapterIndex]);
+
+  const togglePlayPause = useCallback(() => {
+    ttsService.togglePlayPause();
+  }, []);
+
+  const pause = useCallback(() => {
+    ttsService.pause();
+  }, []);
+
+  const resume = useCallback(() => {
+    ttsService.resume();
+  }, []);
+
+  const stop = useCallback(() => {
+    ttsService.stop();
+  }, []);
+
+  const nextSentence = useCallback(() => {
+    ttsService.nextSentence();
+  }, []);
+
+  const prevSentence = useCallback(() => {
+    ttsService.prevSentence();
+  }, []);
+
+  const setRate = useCallback(
+    (rate: number) => {
+      updateSettings({ ttsRate: rate });
+      ttsService.setRate(rate);
+    },
+    [updateSettings]
+  );
+
+  const setPitch = useCallback(
+    (pitch: number) => {
+      updateSettings({ ttsPitch: pitch });
+      ttsService.setPitch(pitch);
+    },
+    [updateSettings]
+  );
+
+  const setVoiceByName = useCallback(
+    (voiceName: string) => {
+      updateSettings({ ttsVoice: voiceName });
+      ttsService.setVoiceByName(voiceName);
+    },
+    [updateSettings]
+  );
+
+  return (
+    <TTSContext.Provider
+      value={{
+        ttsState,
+        voices,
+        startReading,
+        speakSample,
+        toggleTts,
+        togglePlayPause,
+        pause,
+        resume,
+        stop,
+        nextSentence,
+        prevSentence,
+        setRate,
+        setPitch,
+        setVoiceByName,
+      }}
+    >
+      {children}
+    </TTSContext.Provider>
+  );
+};
