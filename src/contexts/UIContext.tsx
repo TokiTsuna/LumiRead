@@ -97,7 +97,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  // Apply theme class to root body
+  // Apply theme class and dark mode class to root html/body
   useEffect(() => {
     const themeClasses: Record<ThemeMode, string> = {
       paper: 'theme-paper',
@@ -107,7 +107,14 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       amber: 'theme-amber',
     };
 
-    document.body.className = `antialiased transition-colors duration-150 ${themeClasses[settings.theme]}`;
+    const isDarkMode = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
+    if (isDarkMode) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+
+    document.body.className = `antialiased transition-colors duration-150 ${themeClasses[settings.theme]} ${isDarkMode ? 'dark' : ''}`;
   }, [settings.theme]);
 
   return (

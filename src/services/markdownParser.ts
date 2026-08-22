@@ -308,8 +308,35 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     ALLOW_DATA_ATTR: true,
   });
 
+  // Extract plain text from cleanHtml (stripping tags, protected blocks and decoding entities)
+  const plainText = cleanHtml
+    .replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<div class="code-block-wrapper[\s\S]*?<\/div>|<[^>]+>/gi, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = parseInt(hex, 16);
+      try {
+        return !isNaN(code) ? String.fromCodePoint(code) : _;
+      } catch {
+        return _;
+      }
+    })
+    .replace(/&#([0-9]+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      try {
+        return !isNaN(code) ? String.fromCodePoint(code) : _;
+      } catch {
+        return _;
+      }
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+
   // Calculate statistics
-  const plainText = markdownText.replace(/[#*`~_>[\]()\-+]/g, ' ').replace(/\s+/g, ' ').trim();
   const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;
   const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || []).length;
   const wordCount = cjkCount + englishWords;

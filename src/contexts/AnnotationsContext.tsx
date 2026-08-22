@@ -42,6 +42,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
   // Sync annotations on currentBook change with race condition protection
   useEffect(() => {
+    setSearchQuery('');
     if (!currentBook) {
       setHighlights([]);
       setBookmarks([]);

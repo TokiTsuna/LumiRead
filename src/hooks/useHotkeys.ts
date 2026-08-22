@@ -82,8 +82,15 @@ export function useHotkeys() {
           e.preventDefault();
           toggleFullscreen();
           break;
-        case ' ':
-          if (ttsState.isPlaying) {
+        case ' ': {
+          const isInteractive =
+            target.tagName === 'BUTTON' ||
+            target.tagName === 'A' ||
+            target.tagName === 'SELECT' ||
+            target.getAttribute('role') === 'button' ||
+            target.getAttribute('role') === 'tab';
+
+          if (!isInteractive && ttsState.isPlaying) {
             e.preventDefault();
             if (ttsState.isPaused) {
               resume();
@@ -92,6 +99,7 @@ export function useHotkeys() {
             }
           }
           break;
+        }
         default:
           break;
       }

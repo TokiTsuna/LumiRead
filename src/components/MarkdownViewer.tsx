@@ -36,7 +36,6 @@ function decodeHtmlEntities(text: string): string {
 function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
   let decoded = '';
   const map: { start: number; end: number }[] = [];
-  
   const entityRegex = /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -57,10 +56,18 @@ function buildEntityMap(raw: string): { decoded: string; map: { start: number; e
     else if (ent === '&nbsp;') decodedChar = '\u00A0';
     else if (ent.startsWith('&#x')) {
       const code = parseInt(ent.slice(3, -1), 16);
-      decodedChar = !isNaN(code) ? String.fromCharCode(code) : match[0];
-    } else if (ent.startsWith('&#' )) {
+      try {
+        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
+      } catch {
+        decodedChar = match[0];
+      }
+    } else if (ent.startsWith('&#')) {
       const code = parseInt(ent.slice(2, -1), 10);
-      decodedChar = !isNaN(code) ? String.fromCharCode(code) : match[0];
+      try {
+        decodedChar = !isNaN(code) ? String.fromCodePoint(code) : match[0];
+      } catch {
+        decodedChar = match[0];
+      }
     } else {
       decodedChar = match[0];
     }
@@ -81,9 +88,26 @@ function buildEntityMap(raw: string): { decoded: string; map: { start: number; e
   return { decoded, map };
 }
 
+interface MarkRange {
+  start: number;
+  end: number;
+  tagOpen: string;
+  tagClose: string;
+  priority: number;
+}
+
+interface TextSegInfo {
+  segIndex: number;
+  raw: string;
+  decoded: string;
+  map: { start: number; end: number }[];
+  docStart: number;
+  docEnd: number;
+}
+
 /**
- * Segment-based safe HTML highlight and search marker injection algorithm
- * Splits HTML into tags and text segments to strictly prevent tag/attribute corruption
+ * Global document stream highlight & search marker injection algorithm
+ * Supports single-node and cross-tag (<strong>, <em>, etc.) highlights safely
  */
 function injectHighlightsSafely(
   html: string,
@@ -112,129 +136,162 @@ function injectHighlightsSafely(
 
   // 2. Split HTML by tags: /(<[^>]+>)/g
   const segments = protectedHtml.split(/(<[^>]+>)/g);
+  const textSegInfos: TextSegInfo[] = [];
+  let fullDecodedDoc = '';
 
-  const validHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
-  const cleanSearchQuery = (activeSearchQuery || '').trim();
-
-  // Global search highlight counter for data-search-index
-  let searchIndex = 0;
-  // Global highlight occurrence counter to ensure exact range matches
-  const highlightOccurrenceTracker = new Map<string, number>();
-
-  // 3. Process each pure text segment with entity mapping
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (!seg || seg.startsWith('<')) {
       continue;
     }
-
     const { decoded, map } = buildEntityMap(seg);
-    if (!decoded || map.length === 0) {
-      continue;
-    }
+    const docStart = fullDecodedDoc.length;
+    fullDecodedDoc += decoded;
+    const docEnd = fullDecodedDoc.length;
+    textSegInfos.push({
+      segIndex: i,
+      raw: seg,
+      decoded,
+      map,
+      docStart,
+      docEnd,
+    });
+  }
 
-    interface MarkRange {
-      start: number;
-      end: number;
-      tagOpen: string;
-      tagClose: string;
-      priority: number;
-    }
-    const marks: MarkRange[] = [];
+  if (textSegInfos.length === 0) {
+    return html;
+  }
 
-    // Match user highlights with exact occurrence matching
-    if (validHighlights.length > 0) {
-      for (const h of validHighlights) {
-        const decodedHlText = decodeHtmlEntities(h.text);
-        if (!decodedHlText) continue;
-        const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const regex = new RegExp(escaped, 'gi');
-        let m: RegExpExecArray | null;
-        while ((m = regex.exec(decoded)) !== null) {
-          const matchStart = m.index;
-          const matchEnd = matchStart + m[0].length;
-          const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
-          highlightOccurrenceTracker.set(h.id, currentOccur + 1);
+  const validHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
+  const cleanSearchQuery = (activeSearchQuery || '').trim();
 
-          const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
+  const segMarksMap = new Map<number, MarkRange[]>();
+  const addMarkToSegments = (
+    matchDocStart: number,
+    matchDocEnd: number,
+    tagOpen: string,
+    tagClose: string,
+    priority: number
+  ) => {
+    for (const segInfo of textSegInfos) {
+      if (segInfo.docEnd <= matchDocStart || segInfo.docStart >= matchDocEnd) {
+        continue;
+      }
+      const overlapDocStart = Math.max(matchDocStart, segInfo.docStart);
+      const overlapDocEnd = Math.min(matchDocEnd, segInfo.docEnd);
+      const localStart = overlapDocStart - segInfo.docStart;
+      const localEnd = overlapDocEnd - segInfo.docStart;
 
-          if (shouldInject && matchStart < map.length && matchEnd - 1 < map.length) {
-            const origStart = map[matchStart].start;
-            const origEnd = map[matchEnd - 1].end;
-            const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
-            marks.push({
-              start: origStart,
-              end: origEnd,
-              tagOpen: `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
-              tagClose: '</mark>',
-              priority: 1,
-            });
-          }
-          if (m[0].length === 0) break;
+      if (localStart < segInfo.map.length && localEnd - 1 < segInfo.map.length) {
+        const origStart = segInfo.map[localStart].start;
+        const origEnd = segInfo.map[localEnd - 1].end;
+
+        if (!segMarksMap.has(segInfo.segIndex)) {
+          segMarksMap.set(segInfo.segIndex, []);
         }
+        segMarksMap.get(segInfo.segIndex)!.push({
+          start: origStart,
+          end: origEnd,
+          tagOpen,
+          tagClose,
+          priority,
+        });
       }
     }
+  };
 
-    // Match search query
-    if (cleanSearchQuery.length >= 1) {
-      const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
-      if (decodedSearch) {
-        const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const searchRegex = new RegExp(escapedQuery, 'gi');
-        let m: RegExpExecArray | null;
-        while ((m = searchRegex.exec(decoded)) !== null) {
-          const matchStart = m.index;
-          const matchEnd = matchStart + m[0].length;
-          if (matchStart < map.length && matchEnd - 1 < map.length) {
-            const origStart = map[matchStart].start;
-            const origEnd = map[matchEnd - 1].end;
-            const idx = searchIndex++;
-            marks.push({
-              start: origStart,
-              end: origEnd,
-              tagOpen: `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${idx}">`,
-              tagClose: '</mark>',
-              priority: 2,
-            });
-          }
-          if (m[0].length === 0) break;
+  // 3. Match User Saved Highlights across entire document stream
+  const highlightOccurrenceTracker = new Map<string, number>();
+  if (validHighlights.length > 0) {
+    for (const h of validHighlights) {
+      const decodedHlText = decodeHtmlEntities(h.text);
+      if (!decodedHlText) continue;
+      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'gi');
+      let m: RegExpExecArray | null;
+
+      while ((m = regex.exec(fullDecodedDoc)) !== null) {
+        const matchDocStart = m.index;
+        const matchDocEnd = matchDocStart + m[0].length;
+        const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
+        highlightOccurrenceTracker.set(h.id, currentOccur + 1);
+
+        const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
+
+        if (shouldInject) {
+          const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+          addMarkToSegments(
+            matchDocStart,
+            matchDocEnd,
+            `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+            '</mark>',
+            1
+          );
         }
+        if (m[0].length === 0) break;
       }
     }
+  }
 
-    if (marks.length === 0) {
-      continue;
+  // 4. Match Search Query
+  let searchIndex = 0;
+  if (cleanSearchQuery.length >= 1) {
+    const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
+    if (decodedSearch) {
+      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedQuery, 'gi');
+      let m: RegExpExecArray | null;
+
+      while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
+        const matchDocStart = m.index;
+        const matchDocEnd = matchDocStart + m[0].length;
+        const idx = searchIndex++;
+
+        addMarkToSegments(
+          matchDocStart,
+          matchDocEnd,
+          `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${idx}">`,
+          '</mark>',
+          2
+        );
+
+        if (m[0].length === 0) break;
+      }
     }
+  }
+
+  // 5. Reconstruct segments with marks
+  for (const segInfo of textSegInfos) {
+    const marks = segMarksMap.get(segInfo.segIndex);
+    if (!marks || marks.length === 0) continue;
 
     // Sort marks: earlier start first; if tie, higher priority or longer range
     marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
 
-    // Filter non-overlapping marks
     const nonOverlapping: MarkRange[] = [];
     let lastEnd = 0;
     for (const mark of marks) {
-      if (mark.start >= lastEnd && mark.end <= seg.length) {
+      if (mark.start >= lastEnd && mark.end <= segInfo.raw.length) {
         nonOverlapping.push(mark);
         lastEnd = mark.end;
       }
     }
 
-    // Reconstruct segment
     let rebuilt = '';
     let cursor = 0;
     for (const mark of nonOverlapping) {
-      rebuilt += seg.slice(cursor, mark.start);
-      rebuilt += mark.tagOpen + seg.slice(mark.start, mark.end) + mark.tagClose;
+      rebuilt += segInfo.raw.slice(cursor, mark.start);
+      rebuilt += mark.tagOpen + segInfo.raw.slice(mark.start, mark.end) + mark.tagClose;
       cursor = mark.end;
     }
-    rebuilt += seg.slice(cursor);
+    rebuilt += segInfo.raw.slice(cursor);
 
-    segments[i] = rebuilt;
+    segments[segInfo.segIndex] = rebuilt;
   }
 
   let resultHtml = segments.join('');
 
-  // 4. Restore protected blocks
+  // 6. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
     const token = `<!--__LUMI_PROT_${idx}__-->`;
     resultHtml = resultHtml.replace(token, () => block);

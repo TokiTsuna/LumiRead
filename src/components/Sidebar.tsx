@@ -55,9 +55,12 @@ export const Sidebar: React.FC = () => {
     }
   }, [sidebarTab]);
 
-  // Clear search results on book switch
+  // Clear search results and reset TOC collapsed state on book switch
   useEffect(() => {
     setSearchResults([]);
+    setCollapsedItems({});
+    setTocFilter('');
+    setHighlightColorFilter('all');
   }, [currentBook?.id]);
 
   // Clear search results when search query is cleared

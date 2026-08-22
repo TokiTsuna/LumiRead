@@ -137,9 +137,15 @@ class TtsService {
     return this.voice;
   }
 
+  private isSampleMode: boolean = false;
+
   public speakSample(sampleText: string = '欢迎使用 LumiRead，这是一段语音朗读试听效果。') {
     if (!this.synth) return;
     this.stop();
+
+    this.isSampleMode = true;
+    this.sentences = [sampleText];
+    this.currentSentenceIndex = 0;
 
     const reqId = ++this.currentRequestId;
     this.updateState({
@@ -163,6 +169,7 @@ class TtsService {
 
     utterance.onend = () => {
       if (this.currentRequestId !== reqId) return;
+      this.isSampleMode = false;
       this.stopKeepAlive();
       this.updateState({
         isPlaying: false,
@@ -176,6 +183,7 @@ class TtsService {
     utterance.onerror = (e) => {
       if (this.currentRequestId !== reqId) return;
       if (e.error === 'canceled' || e.error === 'interrupted') return;
+      this.isSampleMode = false;
       this.stopKeepAlive();
       this.updateState({
         isPlaying: false,
@@ -194,7 +202,12 @@ class TtsService {
     if (this.state.isPlaying && !this.state.isPaused) {
       if (this.rateDebounceTimer) clearTimeout(this.rateDebounceTimer);
       this.rateDebounceTimer = setTimeout(() => {
-        this.speakSentence(this.currentSentenceIndex);
+        if (this.isSampleMode) {
+          const sample = this.sentences[0] || '欢迎使用 LumiRead，这是一段语音朗读试听效果。';
+          this.speakSample(sample);
+        } else {
+          this.speakSentence(this.currentSentenceIndex);
+        }
       }, 150);
     }
   }
@@ -206,6 +219,7 @@ class TtsService {
   public startReading(fullText: string, startIndex: number = 0) {
     if (!this.synth) return;
     this.stop();
+    this.isSampleMode = false;
 
     this.sentences = splitTextIntoSentences(fullText);
 
@@ -300,12 +314,14 @@ class TtsService {
   }
 
   public nextSentence() {
+    if (this.isSampleMode) return;
     if (this.state.isPlaying && this.currentSentenceIndex + 1 < this.sentences.length) {
       this.speakSentence(this.currentSentenceIndex + 1);
     }
   }
 
   public prevSentence() {
+    if (this.isSampleMode) return;
     if (this.state.isPlaying && this.currentSentenceIndex - 1 >= 0) {
       this.speakSentence(this.currentSentenceIndex - 1);
     }
@@ -313,6 +329,7 @@ class TtsService {
 
   public stop() {
     this.currentRequestId++;
+    this.isSampleMode = false;
     this.stopKeepAlive();
     if (this.synth) {
       this.synth.cancel();

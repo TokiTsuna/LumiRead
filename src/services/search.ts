@@ -6,9 +6,24 @@ export function decodeHtmlEntities(text: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, '\u00A0');
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, '\u00A0')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = parseInt(hex, 16);
+      try {
+        return !isNaN(code) ? String.fromCodePoint(code) : _;
+      } catch {
+        return _;
+      }
+    })
+    .replace(/&#([0-9]+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      try {
+        return !isNaN(code) ? String.fromCodePoint(code) : _;
+      } catch {
+        return _;
+      }
+    });
 }
 
 export function searchDocument(
