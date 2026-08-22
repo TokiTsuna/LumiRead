@@ -27,3 +27,8 @@ test*.mjs
 *.njsproj
 *.sln
 *.sw?
+
+# Superpowers and Worktrees
+.superpowers
+.worktrees
+worktrees
