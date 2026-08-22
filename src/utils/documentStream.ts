@@ -2,9 +2,9 @@ import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
 
-export const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
+const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
-export interface MarkRange {
+interface MarkRange {
   start: number;
   end: number;
   tagOpen: string;
@@ -12,7 +12,7 @@ export interface MarkRange {
   priority: number;
 }
 
-export interface TextSegInfo {
+interface TextSegInfo {
   segIndex: number;
   raw: string;
   decoded: string;
@@ -26,7 +26,7 @@ export interface TextSegInfo {
  * Invariant: The '\n' delimiter falls strictly between segments (in the inter-segment gap)
  * and is not included within any segment's [docStart, docEnd) range, preserving entityMap accuracy.
  */
-export function appendSegment(
+function appendSegment(
   doc: string,
   decoded: string
 ): { nextDoc: string; docStart: number; docEnd: number } {

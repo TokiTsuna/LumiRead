@@ -26,6 +26,24 @@ export interface AnnotationsContextType {
 
 export const AnnotationsContext = createContext<AnnotationsContextType | undefined>(undefined);
 
+function computeProgress(
+  format: string,
+  container: HTMLElement | null,
+  epubChaptersLength: number,
+  currentChapterIndex: number
+): { currentProgress: number; chapterLocalPercent: number } {
+  const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
+  const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
+
+  if (format === 'epub' && epubChaptersLength > 0) {
+    const chapterLocalPercent = containerPercent;
+    const currentProgress = ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;
+    return { currentProgress, chapterLocalPercent };
+  }
+
+  return { currentProgress: containerPercent, chapterLocalPercent: 0 };
+}
+
 export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const {
     currentBook,
@@ -53,46 +71,51 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     setBookmarks([]);
     if (!currentBook) return;
 
-    let cancelled = false;
     const bookId = currentBook.id;
+    let isCancelled = false;
 
-    Promise.all([
-      StorageService.getHighlights(bookId),
-      StorageService.getBookmarks(bookId),
-    ])
-      .then(([hls, bms]) => {
-        if (cancelled) return;
-        setHighlights(hls);
-        setBookmarks(bms);
-      })
-      .catch((err) => {
-        if (cancelled) return;
+    const loadAnnotations = async () => {
+      try {
+        const [loadedHighlights, loadedBookmarks] = await Promise.all([
+          StorageService.getHighlights(bookId),
+          StorageService.getBookmarks(bookId),
+        ]);
+        if (!isCancelled && currentBookRef.current?.id === bookId) {
+          setHighlights(loadedHighlights);
+          setBookmarks(loadedBookmarks);
+        }
+      } catch (err) {
         console.error('Failed to load annotations:', err);
-        setHighlights([]);
-        setBookmarks([]);
-      });
+      }
+    };
+
+    loadAnnotations();
 
     return () => {
-      cancelled = true;
+      isCancelled = true;
     };
   }, [currentBook?.id]);
 
   const handleAddHighlight = useCallback(
     async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => {
-      const targetSelection = selectionOverride || textSelection;
-      if (!targetSelection || !currentBook) return;
+      if (!currentBook) return;
+      const effectiveSelection = selectionOverride !== undefined ? selectionOverride : textSelection;
+      if (!effectiveSelection) return;
+
       const bookId = currentBook.id;
+      const textToHighlight = effectiveSelection.text.trim();
+      if (!textToHighlight) return;
 
       const newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         bookId,
-        text: targetSelection.text,
+        text: textToHighlight,
         color,
-        note,
-        targetId: targetSelection.targetId,
-        chapterHref: targetSelection.chapterHref,
-        occurrenceIndex: targetSelection.occurrenceIndex,
-        range: targetSelection.range,
+        note: note ? note.trim() : undefined,
+        targetId: effectiveSelection.targetId,
+        chapterHref: effectiveSelection.chapterHref || (currentBook.format === 'epub' && epubParseResult ? epubParseResult.chapters[currentChapterIndex]?.href : undefined),
+        occurrenceIndex: effectiveSelection.occurrenceIndex,
+        range: effectiveSelection.range,
         createdAt: Date.now(),
       };
 
@@ -105,7 +128,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       setHighlights(updated);
       setTextSelection(null);
     },
-    [textSelection, currentBook, setTextSelection]
+    [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection]
   );
 
   const handleDeleteHighlight = useCallback(
@@ -142,16 +165,15 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         const el = document.getElementById(hl.targetId);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          return;
         }
       }
 
       // 3. Fallback to chapterHref for EPUB
       if (hl.chapterHref && epubParseResult) {
         const idx = epubParseResult.chapters.findIndex(
-          (c) => matchEpubHref(c.href, hl.chapterHref)
+          (c) => matchEpubHref(c.href, hl.chapterHref!)
         );
-        if (idx !== -1) {
+        if (idx !== -1 && idx !== currentChapterIndex) {
           setCurrentChapterIndex(idx);
           setTimeout(() => {
             const el =
@@ -165,26 +187,21 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         }
       }
     },
-    [epubParseResult, setCurrentChapterIndex]
+    [epubParseResult, setCurrentChapterIndex, currentChapterIndex]
   );
 
   const handleAddBookmark = useCallback(async () => {
     if (!currentBook) return;
     const bookId = currentBook.id;
 
-    let currentProgress = 0;
-    let chapterLocalPercent = 0;
     const container = document.getElementById('reader-scroll-container');
-    if (container) {
-      const maxScroll = container.scrollHeight - container.clientHeight;
-      if (currentBook.format === 'epub' && epubParseResult && epubParseResult.chapters.length > 0) {
-        chapterLocalPercent = maxScroll > 0 ? (container.scrollTop / maxScroll) * 100 : 0;
-        const total = epubParseResult.chapters.length;
-        currentProgress = ((currentChapterIndex + chapterLocalPercent / 100) / total) * 100;
-      } else {
-        currentProgress = maxScroll > 0 ? (container.scrollTop / maxScroll) * 100 : 0;
-      }
-    }
+    const chaptersCount = epubParseResult?.chapters.length || 0;
+    const { currentProgress, chapterLocalPercent } = computeProgress(
+      currentBook.format,
+      container,
+      chaptersCount,
+      currentChapterIndex
+    );
 
     const chapterTitle =
       currentBook.format === 'epub' && epubParseResult

@@ -137,7 +137,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
   // Floating Toast State for WikiLinks or feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastTimerRef = useRef<any>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) {

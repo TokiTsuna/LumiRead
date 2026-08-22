@@ -59,7 +59,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     chapterIndex?: number;
     lastSaveTime: number;
   } | null>(null);
-  const persistTimerRef = useRef<any>(null);
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flushPendingProgress = useCallback(async () => {
     if (persistTimerRef.current) {
