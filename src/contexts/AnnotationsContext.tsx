@@ -83,6 +83,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         note,
         targetId: targetSelection.targetId,
         chapterHref: targetSelection.chapterHref,
+        occurrenceIndex: targetSelection.occurrenceIndex,
+        range: targetSelection.range,
         createdAt: Date.now(),
       };
 

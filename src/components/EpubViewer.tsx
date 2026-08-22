@@ -120,6 +120,8 @@ function injectEpubHighlightsSafely(
 
   // Global search highlight counter for data-search-index
   let searchIndex = 0;
+  // Global highlight occurrence counter to ensure exact range matches
+  const highlightOccurrenceTracker = new Map<string, number>();
 
   // 3. Process each pure text segment with entity mapping
   for (let i = 0; i < segments.length; i++) {
@@ -142,7 +144,7 @@ function injectEpubHighlightsSafely(
     }
     const marks: MarkRange[] = [];
 
-    // Match user saved highlights
+    // Match user saved highlights with exact occurrence matching
     if (validHighlights.length > 0) {
       for (const h of validHighlights) {
         const decodedHlText = decodeHtmlEntities(h.text);
@@ -153,7 +155,12 @@ function injectEpubHighlightsSafely(
         while ((m = regex.exec(decoded)) !== null) {
           const matchStart = m.index;
           const matchEnd = matchStart + m[0].length;
-          if (matchStart < map.length && matchEnd - 1 < map.length) {
+          const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
+          highlightOccurrenceTracker.set(h.id, currentOccur + 1);
+
+          const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
+
+          if (shouldInject && matchStart < map.length && matchEnd - 1 < map.length) {
             const origStart = map[matchStart].start;
             const origEnd = map[matchEnd - 1].end;
             const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
@@ -424,10 +431,39 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       const rect = range.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
 
+      // Compute exact occurrence index and character range offsets within current chapter
+      let occurrenceIndex = 0;
+      let startOffset = 0;
+      let endOffset = 0;
+      try {
+        const preRange = document.createRange();
+        preRange.selectNodeContents(contentRef.current);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        const preText = preRange.toString();
+        startOffset = preText.length;
+        endOffset = startOffset + selectedText.length;
+
+        let count = 0;
+        let pos = 0;
+        while ((pos = preText.indexOf(selectedText, pos)) !== -1) {
+          count++;
+          pos += selectedText.length;
+        }
+        occurrenceIndex = count;
+      } catch (err) {
+        console.warn('Failed to calculate EPUB selection occurrence index:', err);
+      }
+
       onTextSelected({
         text: selectedText,
         rect,
         chapterHref: currentChapter?.href,
+        occurrenceIndex,
+        range: {
+          startOffset,
+          endOffset,
+          occurrenceIndex,
+        },
       });
     };
 

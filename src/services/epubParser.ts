@@ -135,7 +135,16 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     const navXml = await zip.file(fullNavPath)?.async('text');
     if (navXml) {
       const navDoc = parser.parseFromString(navXml, 'text/html');
-      const tocNav = navDoc.querySelector('nav[*|type="toc"], nav#toc, nav');
+      let tocNav: Element | null = null;
+      try {
+        tocNav = navDoc.querySelector('nav[*|type="toc"], nav#toc, nav');
+      } catch {
+        tocNav = navDoc.querySelector('nav#toc, nav');
+      }
+      if (!tocNav) {
+        tocNav = navDoc.querySelector('nav');
+      }
+
       if (tocNav) {
         const parseNavList = (olEl: Element, level = 1): TocItem[] => {
           const items: TocItem[] = [];

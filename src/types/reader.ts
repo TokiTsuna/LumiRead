@@ -65,6 +65,13 @@ export interface EpubChapter {
   order: number;
 }
 
+export interface HighlightRange {
+  startOffset?: number;
+  endOffset?: number;
+  occurrenceIndex?: number;
+  containerId?: string;
+}
+
 export interface Highlight {
   id: string;
   bookId: string;
@@ -73,6 +80,8 @@ export interface Highlight {
   note?: string;
   chapterHref?: string;
   targetId?: string;
+  occurrenceIndex?: number;
+  range?: HighlightRange;
   createdAt: number;
 }
 
@@ -90,6 +99,8 @@ export interface TextSelectionData {
   rect: DOMRect;
   targetId?: string;
   chapterHref?: string;
+  occurrenceIndex?: number;
+  range?: HighlightRange;
 }
 
 export interface ReaderSettings {

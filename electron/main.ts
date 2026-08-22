@@ -100,7 +100,7 @@ function createWindow() {
     backgroundColor: '#09090b',
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: false,

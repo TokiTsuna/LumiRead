@@ -8,6 +8,18 @@ export interface ElectronFilePayload {
   isBinary: boolean;
 }
 
+let openFileHandler: ((payload: ElectronFilePayload) => void) | null = null;
+let pendingOpenFile: ElectronFilePayload | null = null;
+
+// Top-level listener so initial app:openFile is never dropped before React mounts
+ipcRenderer.on('app:openFile', (_event, payload: ElectronFilePayload) => {
+  if (openFileHandler) {
+    openFileHandler(payload);
+  } else {
+    pendingOpenFile = payload;
+  }
+});
+
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
   platform: process.platform,
@@ -37,10 +49,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   onOpenFile: (callback: (payload: ElectronFilePayload) => void) => {
-    const handler = (_: any, payload: ElectronFilePayload) => callback(payload);
-    ipcRenderer.on('app:openFile', handler);
+    openFileHandler = callback;
+    if (pendingOpenFile) {
+      callback(pendingOpenFile);
+      pendingOpenFile = null;
+    }
     return () => {
-      ipcRenderer.removeListener('app:openFile', handler);
+      if (openFileHandler === callback) {
+        openFileHandler = null;
+      }
     };
   },
 

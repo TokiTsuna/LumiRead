@@ -71,7 +71,11 @@ function getDB() {
 export const StorageService = {
   async saveBook(book: BookData): Promise<void> {
     const db = await getDB();
-    await db.put('books', book);
+    // Do not persist transient blob: URLs across application restarts
+    const { coverUrl, ...toSave } = book;
+    const cleanBook: BookData =
+      coverUrl && !coverUrl.startsWith('blob:') ? { ...toSave, coverUrl } : toSave;
+    await db.put('books', cleanBook);
   },
 
   async getBook(id: string): Promise<BookData | undefined> {
@@ -82,8 +86,13 @@ export const StorageService = {
   async getAllBooks(): Promise<BookMetadata[]> {
     const db = await getDB();
     const books = await db.getAllFromIndex('books', 'by-lastRead');
-    // Return newest read first, without large raw contents for shelf display
-    return books.reverse().map(({ rawContent, epubBlob, ...meta }) => meta);
+    // Return newest read first, without large raw contents or expired blob URLs for shelf display
+    return books.reverse().map(({ rawContent, epubBlob, coverUrl, ...meta }) => {
+      if (coverUrl && !coverUrl.startsWith('blob:')) {
+        return { ...meta, coverUrl };
+      }
+      return meta;
+    });
   },
 
   async deleteBook(id: string): Promise<void> {
