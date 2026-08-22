@@ -487,9 +487,13 @@ $$
 
   // 2. Inject search highlights WITHOUT expectedMatchCount (natural flow, unmasked)
   const warnMock = mock.method(console, 'warn', () => {});
-  const injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown');
-  assert.equal(warnMock.mock.callCount(), 0);
-  warnMock.mock.restore();
+  let injectedHtml: string;
+  try {
+    injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown');
+    assert.equal(warnMock.mock.callCount(), 0);
+  } finally {
+    warnMock.mock.restore();
+  }
 
   // 3. Count occurrences of data-search-index marks in injectedHtml
   const matchRegex = /data-search-index="(\d+)"/g;
@@ -517,31 +521,33 @@ test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch 
   const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
 
   const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    const html = '<p>Apple Banana Apple Cherry Apple</p>';
+    // There are 3 'Apple' in the document, but we pass expectedMatchCount = 2 (mismatch!)
+    const injected = injectHighlightsSafely(html, [], 'Apple', 'markdown', 2);
 
-  const html = '<p>Apple Banana Apple Cherry Apple</p>';
-  // There are 3 'Apple' in the document, but we pass expectedMatchCount = 2 (mismatch!)
-  const injected = injectHighlightsSafely(html, [], 'Apple', 'markdown', 2);
+    // 1. console.warn must be triggered
+    assert.equal(warnMock.mock.callCount(), 1);
+    const warnMsg = warnMock.mock.calls[0].arguments[0];
+    assert.equal(
+      warnMsg.includes('[LumiRead search] Injected mark count (3) does not match searchDocument result count (2)'),
+      true
+    );
 
-  // 1. console.warn must be triggered
-  assert.equal(warnMock.mock.callCount(), 1);
-  const warnMsg = warnMock.mock.calls[0].arguments[0];
-  assert.equal(
-    warnMsg.includes('[LumiRead search] Injected mark count (3) does not match searchDocument result count (2)'),
-    true
-  );
-  warnMock.mock.restore();
+    // 2. Marks must be truncated to min(3, 2) = 2
+    const matchRegex = /data-search-index="(\d+)"/g;
+    const foundIndices: number[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = matchRegex.exec(injected)) !== null) {
+      foundIndices.push(parseInt(m[1], 10));
+    }
 
-  // 2. Marks must be truncated to min(3, 2) = 2
-  const matchRegex = /data-search-index="(\d+)"/g;
-  const foundIndices: number[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = matchRegex.exec(injected)) !== null) {
-    foundIndices.push(parseInt(m[1], 10));
+    assert.equal(foundIndices.length, 2);
+    assert.deepEqual(foundIndices, [0, 1]);
+    assert.equal(injected.includes('data-search-index="2"'), false);
+  } finally {
+    warnMock.mock.restore();
   }
-
-  assert.equal(foundIndices.length, 2);
-  assert.deepEqual(foundIndices, [0, 1]);
-  assert.equal(injected.includes('data-search-index="2"'), false);
 });
 
 test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gradients 等)', async () => {
@@ -869,7 +875,7 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
   }
 });
 
-test('27. createBookGuard 竞态守卫 (mutate 完成前切书不回写旧书数据)', async () => {
+test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不回写旧书数据)', async () => {
   const { createBookGuard } = await import('../src/utils/withBookGuard.ts');
 
   let currentBookId: string | undefined = 'book-a';
@@ -881,31 +887,53 @@ test('27. createBookGuard 竞态守卫 (mutate 完成前切书不回写旧书数
     setState: (data) => state.push(data),
   });
 
-  // Race: mutate is still in flight when the user switches to book-b
+  // 1. 窗口一：mutate 待决期间发生切书动作 (switch happens mid-mutation)
   const runPromise = guard.run(async () => {
     currentBookId = 'book-b'; // switch happens mid-mutation
   });
 
   await runPromise;
-  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during mutate');
+  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during mutate (window 1)');
 
-  // Also guard the refetch window: switch after mutate, before refetch resolves
+  // 2. 窗口二：mutate 正常完成且 bookId 未变（通过窗口一），但在 refetch 待决期间发生切书
   let resolveRefetch: (v: string) => void = () => {};
+  let refetchCalled = false;
+  currentBookId = 'book-b';
+
   const guard2 = createBookGuard({
     getBookId: () => currentBookId,
-    refetch: () => new Promise<string>((res) => { resolveRefetch = res; }),
+    refetch: (bookId: string) => {
+      refetchCalled = true;
+      return new Promise<string>((res) => {
+        resolveRefetch = res;
+      });
+    },
     setState: (data) => state.push(data),
   });
-  const run2 = guard2.run(async () => {});
-  currentBookId = 'book-c'; // switch during refetch await
-  resolveRefetch('stale-data');
-  await run2;
-  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during refetch');
 
-  // Happy path: no switch → state is written
+  // a. mutateFn 正常完成，bookId 在 mutate 期间保持 'book-b'
+  const run2 = guard2.run(async () => {});
+
+  // c. 确认 refetch 已被调用但尚未 resolve（待决期间）
+  while (!refetchCalled) {
+    await Promise.resolve();
+  }
+  assert.equal(refetchCalled, true, 'refetch must have been invoked after mutate passed window 1');
+
+  // 在 refetch 待决期间切换书籍
+  currentBookId = 'book-c';
+
+  // d. resolve refetch（返回旧书 book-b 的数据）
+  resolveRefetch('stale-data-book-b');
+  await run2;
+
+  // e. 断言：因 post-refetch 守卫（bookId !== 当前 id）未写入 state，窗口二分支真实生效
+  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during refetch (window 2)');
+
+  // f. 反向对照/正常路径断言：bookId 始终未变时，refetch 结果正常写入
   currentBookId = 'book-d';
   await guard.run(async () => {});
-  assert.deepEqual(state, ['refetched:book-d']);
+  assert.deepEqual(state, ['refetched:book-d'], 'setState MUST run when bookId remains unchanged');
 });
 
 test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => {
@@ -925,16 +953,19 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
   // b. Target never appears → resolves null after exactly `attempts` tries
   const debugMock = mock.method(console, 'debug', () => {});
   const warnMock = mock.method(console, 'warn', () => {});
-  let attemptsB = 0;
-  const handleB = pollUntil(() => {
-    attemptsB++;
-    return null;
-  }, { attempts: 4, intervalMs: 5 });
-  assert.equal(await handleB.promise, null);
-  assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
-  assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
-  debugMock.mock.restore();
-  warnMock.mock.restore();
+  try {
+    let attemptsB = 0;
+    const handleB = pollUntil(() => {
+      attemptsB++;
+      return null;
+    }, { attempts: 4, intervalMs: 5 });
+    assert.equal(await handleB.promise, null);
+    assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
+    assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
+  } finally {
+    debugMock.mock.restore();
+    warnMock.mock.restore();
+  }
 
   // c. Cancel mid-poll → queryFn stops being called
   let attemptsC = 0;
@@ -949,4 +980,3 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
   assert.equal(attemptsC, attemptsAtCancel, 'no further polling after cancel');
   assert.ok(attemptsC < 10);
 });
-

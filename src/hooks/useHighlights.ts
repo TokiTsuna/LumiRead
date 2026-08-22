@@ -1,10 +1,11 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
 import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
+import { usePollCleanup } from './usePollCleanup';
 
 export interface UseHighlightsOptions {
   currentBook: BookMetadata | null;
@@ -30,19 +31,17 @@ export function useHighlights({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
-  // Cancel handle for the latest in-flight retry-scroll poll
-  const scrollCancelRef = useRef<(() => void) | null>(null);
-  const cancelPendingScroll = () => {
-    scrollCancelRef.current?.();
-    scrollCancelRef.current = null;
-  };
-  useEffect(() => cancelPendingScroll, []);
+  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
 
-  const highlightGuard = createBookGuard({
-    getBookId: () => currentBookRef.current?.id,
-    refetch: (id: string) => StorageService.getHighlights(id),
-    setState: setHighlights,
-  });
+  const highlightGuard = useMemo(
+    () =>
+      createBookGuard({
+        getBookId: () => currentBookRef.current?.id,
+        refetch: (id: string) => StorageService.getHighlights(id),
+        setState: setHighlights,
+      }),
+    []
+  );
 
   // Sync highlights on currentBook change with race condition protection
   useEffect(() => {
@@ -138,15 +137,16 @@ export function useHighlights({
           if (idx !== currentChapterIndex) {
             setCurrentChapterIndex(idx);
           }
-          cancelPendingScroll();
-          scrollCancelRef.current = pollAndScrollToElement(() => queryHighlightElement(hl.id), {
-            maxRetries: 5,
-            intervalMs: 200,
-          });
+          setScrollCancel(
+            pollAndScrollToElement(() => queryHighlightElement(hl.id), {
+              maxRetries: 5,
+              intervalMs: 200,
+            })
+          );
         }
       }
     },
-    [epubParseResult, setCurrentChapterIndex, currentChapterIndex]
+    [epubParseResult, setCurrentChapterIndex, currentChapterIndex, setScrollCancel]
   );
 
   const handleExportHighlights = useCallback(() => {

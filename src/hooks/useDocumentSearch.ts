@@ -1,7 +1,8 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
 import { searchDocument } from '../services/search';
 import { pollAndScrollToElement, querySearchHighlightElement } from '../utils/readerNavigation';
+import { usePollCleanup } from './usePollCleanup';
 
 export interface UseDocumentSearchOptions {
   currentBook: BookMetadata | null;
@@ -21,12 +22,7 @@ export function useDocumentSearch({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
 
-  // Cancel handle for the latest in-flight retry-scroll poll
-  const scrollCancelRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => {
-    scrollCancelRef.current?.();
-    scrollCancelRef.current = null;
-  }, []);
+  const { setHandle: setScrollCancel } = usePollCleanup();
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
@@ -53,13 +49,14 @@ export function useDocumentSearch({
           setCurrentChapterIndex(match.chapterIndex);
         }
       }
-      scrollCancelRef.current?.();
-      scrollCancelRef.current = pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
-        maxRetries: 5,
-        intervalMs: 150,
-      });
+      setScrollCancel(
+        pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
+          maxRetries: 5,
+          intervalMs: 150,
+        })
+      );
     },
-    [epubChapters, currentChapterIndex, setCurrentChapterIndex]
+    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel]
   );
 
   return {

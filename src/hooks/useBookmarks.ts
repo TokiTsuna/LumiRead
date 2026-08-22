@@ -1,9 +1,10 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
 import { computeProgress, pollAndScrollContainer } from '../utils/readerNavigation';
+import { usePollCleanup } from './usePollCleanup';
 
 export interface UseBookmarksOptions {
   currentBook: BookMetadata | null;
@@ -27,19 +28,17 @@ export function useBookmarks({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
-  // Cancel handle for the latest in-flight retry-scroll poll
-  const scrollCancelRef = useRef<(() => void) | null>(null);
-  const cancelPendingScroll = () => {
-    scrollCancelRef.current?.();
-    scrollCancelRef.current = null;
-  };
-  useEffect(() => cancelPendingScroll, []);
+  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
 
-  const bookmarkGuard = createBookGuard({
-    getBookId: () => currentBookRef.current?.id,
-    refetch: (id: string) => StorageService.getBookmarks(id),
-    setState: setBookmarks,
-  });
+  const bookmarkGuard = useMemo(
+    () =>
+      createBookGuard({
+        getBookId: () => currentBookRef.current?.id,
+        refetch: (id: string) => StorageService.getBookmarks(id),
+        setState: setBookmarks,
+      }),
+    []
+  );
 
   // Sync bookmarks on currentBook change with race condition protection
   useEffect(() => {
@@ -149,25 +148,27 @@ export function useBookmarks({
           if (targetChapter !== currentChapterIndex) {
             setCurrentChapterIndex(targetChapter);
           }
-          cancelPendingScroll();
-          scrollCancelRef.current = pollAndScrollContainer('reader-scroll-container', localRatio, {
-            maxRetries: 5,
-            intervalMs: 200,
-          });
+          setScrollCancel(
+            pollAndScrollContainer('reader-scroll-container', localRatio, {
+              maxRetries: 5,
+              intervalMs: 200,
+            })
+          );
         }
       } else if (!isNaN(percent)) {
         if (setReadingProgress) {
           setReadingProgress(percent);
         } else {
-          cancelPendingScroll();
-          scrollCancelRef.current = pollAndScrollContainer('reader-scroll-container', percent / 100, {
-            maxRetries: 5,
-            intervalMs: 50,
-          });
+          setScrollCancel(
+            pollAndScrollContainer('reader-scroll-container', percent / 100, {
+              maxRetries: 5,
+              intervalMs: 50,
+            })
+          );
         }
       }
     },
-    [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress]
+    [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress, setScrollCancel]
   );
 
   return {
