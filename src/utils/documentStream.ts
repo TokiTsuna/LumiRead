@@ -54,7 +54,8 @@ export function buildMatchCorpus(
   if (!html) return '';
 
   const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
-  const protectedHtml = html.replace(protectRegex, ' ');
+  let protCounter = 0;
+  const protectedHtml = html.replace(protectRegex, () => `<!--__LUMI_PROT_${protCounter++}__-->`);
 
   const segments = protectedHtml.split(/(<[^>]+>)/g);
   let corpus = '';

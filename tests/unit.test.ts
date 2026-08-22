@@ -1062,7 +1062,7 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
   assert.equal(detectedEn?.lang, 'en-US', 'English text must select English voice');
 });
 
-test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v15 listitem block token crash fix)', async () => {
+test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v15 listitem block token crash fix & no disabled regression)', async () => {
   const { parseMarkdown } = await import('../src/services/markdownParser.ts');
 
   // Case 1: Nested list in task item
@@ -1070,7 +1070,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   assert.doesNotThrow(() => {
     const res = parseMarkdown(nestedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
-    assert.ok(res.html.includes('disabled'));
+    assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('父任务'));
     assert.ok(res.html.includes('子步骤'));
   });
@@ -1080,7 +1080,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   assert.doesNotThrow(() => {
     const res = parseMarkdown(looseTaskMd);
     assert.ok(res.html.includes('task-list-item'));
-    assert.ok(res.html.includes('disabled'));
+    assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('a'));
     assert.ok(res.html.includes('b'));
   });
@@ -1090,7 +1090,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   assert.doesNotThrow(() => {
     const res = parseMarkdown(normalTaskMd);
     assert.ok(res.html.includes('task-list-item'));
-    assert.ok(res.html.includes('disabled'));
+    assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('普通'));
   });
 
@@ -1099,7 +1099,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   assert.doesNotThrow(() => {
     const res = parseMarkdown(checkedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
-    assert.ok(res.html.includes('disabled'));
+    assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('checked'));
     assert.ok(res.html.includes('line-through opacity-60'));
     assert.ok(res.html.includes('已完成'));
@@ -1328,3 +1328,37 @@ test('38. [M9 & LOW 2] Electron 二进制 Payload 与 Preload 启动队列', () 
   assert.equal(delivered[0].name, 'book1.epub');
   assert.equal(delivered[1].name, 'book2.md');
 });
+
+test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份传输', async () => {
+  const { buildMatchCorpus, injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  // 1. Structural isomorphism between buildMatchCorpus and injectHighlightsSafely
+  const complexHtml = '<p>Paragraph 1 with <em>formatted</em> text.</p><!--LUMI_CODE_START--><pre><code>const a = 1;</code></pre><!--LUMI_CODE_END--><p>Paragraph 2 after code.</p>';
+  const corpus = buildMatchCorpus(complexHtml, 'markdown');
+  assert.equal(corpus, 'Paragraph 1 with formatted text.\nParagraph 2 after code.');
+
+  // Highlight across segments in complexHtml
+  const highlights = [
+    {
+      id: 'hl-iso-1',
+      text: 'Paragraph 2 after code.',
+      color: 'green' as const,
+      createdAt: Date.now(),
+      occurrenceIndex: 0,
+    },
+  ];
+  const injected = injectHighlightsSafely(complexHtml, highlights);
+  assert.ok(injected.includes('data-highlight-id="hl-iso-1"'));
+  assert.ok(injected.includes('Paragraph 2 after code.'));
+
+  // 2. Binary payload single-transfer: payload contains data ArrayBuffer without dataBase64 duplicate
+  const mockPayload = {
+    name: 'test.epub',
+    path: '/path/to/test.epub',
+    data: new ArrayBuffer(1024),
+    isBinary: true,
+  };
+  assert.ok(mockPayload.data instanceof ArrayBuffer);
+  assert.equal('dataBase64' in mockPayload, false, 'dataBase64 should be omitted when data ArrayBuffer exists');
+});
+

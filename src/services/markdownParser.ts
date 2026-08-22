@@ -661,7 +661,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           const checked = !!item.checked;
           return `
             <li class="task-list-item flex items-start gap-2.5 my-1.5 list-none -ml-4">
-              <input type="checkbox" disabled ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-current/30 accent-red-600 focus:ring-red-500 cursor-pointer" />
+              <input type="checkbox" ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-current/30 accent-red-600 focus:ring-red-500 cursor-pointer" />
               <div class="task-content flex-1 text-xs ${checked ? 'line-through opacity-60' : ''}">
                 ${inner}
               </div>

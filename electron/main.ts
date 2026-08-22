@@ -49,7 +49,6 @@ async function readFilePayload(filePath: string) {
       name,
       path: filePath,
       data: arrayBuffer,
-      dataBase64: buffer.toString('base64'),
       isBinary: true,
     };
   } else {

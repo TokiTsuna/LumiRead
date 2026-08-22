@@ -2,7 +2,9 @@ export interface ElectronFilePayload {
   name: string;
   path: string;
   content?: string;
+  /** Primary zero-copy binary buffer for Electron IPC */
   data?: ArrayBuffer;
+  /** Optional fallback base64 string (web fallback) */
   dataBase64?: string;
   isBinary: boolean;
 }
