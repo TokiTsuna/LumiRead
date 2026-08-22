@@ -1,20 +1,32 @@
 /**
- * withBookGuard.ts - Shared async mutation and re-fetch wrapper with bookId race guard.
+ * withBookGuard.ts - Curried async mutation + re-fetch wrapper with bookId race guard.
  *
  * Ensures that state mutation and refetch only commit if the active bookId has not changed.
  */
-export async function withBookGuard<T>(
-  bookId: string,
-  getCurrentBookId: () => string | undefined,
-  mutateFn: () => Promise<void>,
-  fetchFn: (bookId: string) => Promise<T>,
-  setStateFn: (data: T) => void
-): Promise<void> {
-  await mutateFn();
-  if (getCurrentBookId() !== bookId) return;
 
-  const updated = await fetchFn(bookId);
-  if (getCurrentBookId() !== bookId) return;
+export interface BookGuardConfig<T> {
+  getBookId: () => string | undefined;
+  refetch: (bookId: string) => Promise<T>;
+  setState: (data: T) => void;
+}
 
-  setStateFn(updated);
+export interface BookGuard {
+  run: (mutateFn: () => Promise<void>) => Promise<void>;
+}
+
+export function createBookGuard<T>(config: BookGuardConfig<T>): BookGuard {
+  return {
+    async run(mutateFn: () => Promise<void>): Promise<void> {
+      const bookId = config.getBookId();
+      if (!bookId) return;
+
+      await mutateFn();
+      if (config.getBookId() !== bookId) return;
+
+      const updated = await config.refetch(bookId);
+      if (config.getBookId() !== bookId) return;
+
+      config.setState(updated);
+    },
+  };
 }

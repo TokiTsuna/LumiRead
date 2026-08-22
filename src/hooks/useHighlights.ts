@@ -3,7 +3,7 @@ import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../type
 import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
-import { withBookGuard } from '../utils/withBookGuard';
+import { createBookGuard } from '../utils/withBookGuard';
 import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
 
 export interface UseHighlightsOptions {
@@ -30,8 +30,23 @@ export function useHighlights({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
+  // Cancel handle for the latest in-flight retry-scroll poll
+  const scrollCancelRef = useRef<(() => void) | null>(null);
+  const cancelPendingScroll = () => {
+    scrollCancelRef.current?.();
+    scrollCancelRef.current = null;
+  };
+  useEffect(() => cancelPendingScroll, []);
+
+  const highlightGuard = createBookGuard({
+    getBookId: () => currentBookRef.current?.id,
+    refetch: (id: string) => StorageService.getHighlights(id),
+    setState: setHighlights,
+  });
+
   // Sync highlights on currentBook change with race condition protection
   useEffect(() => {
+    cancelPendingScroll();
     setHighlights([]);
     if (!currentBook) return;
 
@@ -81,13 +96,7 @@ export function useHighlights({
         createdAt: Date.now(),
       };
 
-      await withBookGuard(
-        bookId,
-        () => currentBookRef.current?.id,
-        () => StorageService.saveHighlight(newHighlight),
-        StorageService.getHighlights,
-        setHighlights
-      );
+      await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
 
       setTextSelection(null);
     },
@@ -97,15 +106,8 @@ export function useHighlights({
   const handleDeleteHighlight = useCallback(
     async (id: string) => {
       if (!currentBook) return;
-      const bookId = currentBook.id;
 
-      await withBookGuard(
-        bookId,
-        () => currentBookRef.current?.id,
-        () => StorageService.deleteHighlight(id),
-        StorageService.getHighlights,
-        setHighlights
-      );
+      await highlightGuard.run(() => StorageService.deleteHighlight(id));
     },
     [currentBook]
   );
@@ -136,7 +138,8 @@ export function useHighlights({
           if (idx !== currentChapterIndex) {
             setCurrentChapterIndex(idx);
           }
-          pollAndScrollToElement(() => queryHighlightElement(hl.id), {
+          cancelPendingScroll();
+          scrollCancelRef.current = pollAndScrollToElement(() => queryHighlightElement(hl.id), {
             maxRetries: 5,
             intervalMs: 200,
           });

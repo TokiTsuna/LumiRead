@@ -2,8 +2,8 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
-import { withBookGuard } from '../utils/withBookGuard';
-import { pollAndScrollContainer } from '../utils/readerNavigation';
+import { createBookGuard } from '../utils/withBookGuard';
+import { computeProgress, pollAndScrollContainer } from '../utils/readerNavigation';
 
 export interface UseBookmarksOptions {
   currentBook: BookMetadata | null;
@@ -11,24 +11,6 @@ export interface UseBookmarksOptions {
   currentChapterIndex: number;
   setCurrentChapterIndex: (index: number) => void;
   setReadingProgress?: ((progress: number) => void) | null;
-}
-
-export function computeProgress(
-  format: 'epub' | 'markdown',
-  container: HTMLElement | null,
-  epubChaptersLength: number,
-  currentChapterIndex: number
-): { currentProgress: number; chapterLocalPercent: number } {
-  const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
-  const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
-
-  if (format === 'epub' && epubChaptersLength > 0) {
-    const chapterLocalPercent = containerPercent;
-    const currentProgress = ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;
-    return { currentProgress, chapterLocalPercent };
-  }
-
-  return { currentProgress: containerPercent, chapterLocalPercent: 0 };
 }
 
 export function useBookmarks({
@@ -45,8 +27,23 @@ export function useBookmarks({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
+  // Cancel handle for the latest in-flight retry-scroll poll
+  const scrollCancelRef = useRef<(() => void) | null>(null);
+  const cancelPendingScroll = () => {
+    scrollCancelRef.current?.();
+    scrollCancelRef.current = null;
+  };
+  useEffect(() => cancelPendingScroll, []);
+
+  const bookmarkGuard = createBookGuard({
+    getBookId: () => currentBookRef.current?.id,
+    refetch: (id: string) => StorageService.getBookmarks(id),
+    setState: setBookmarks,
+  });
+
   // Sync bookmarks on currentBook change with race condition protection
   useEffect(() => {
+    cancelPendingScroll();
     setBookmarks([]);
     if (!currentBook) return;
 
@@ -100,27 +97,14 @@ export function useBookmarks({
       createdAt: Date.now(),
     };
 
-    await withBookGuard(
-      bookId,
-      () => currentBookRef.current?.id,
-      () => StorageService.saveBookmark(newBookmark),
-      StorageService.getBookmarks,
-      setBookmarks
-    );
+    await bookmarkGuard.run(() => StorageService.saveBookmark(newBookmark));
   }, [currentBook, epubParseResult, currentChapterIndex]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
       if (!currentBook) return;
-      const bookId = currentBook.id;
 
-      await withBookGuard(
-        bookId,
-        () => currentBookRef.current?.id,
-        () => StorageService.deleteBookmark(id),
-        StorageService.getBookmarks,
-        setBookmarks
-      );
+      await bookmarkGuard.run(() => StorageService.deleteBookmark(id));
     },
     [currentBook]
   );
@@ -165,7 +149,8 @@ export function useBookmarks({
           if (targetChapter !== currentChapterIndex) {
             setCurrentChapterIndex(targetChapter);
           }
-          pollAndScrollContainer('reader-scroll-container', localRatio, {
+          cancelPendingScroll();
+          scrollCancelRef.current = pollAndScrollContainer('reader-scroll-container', localRatio, {
             maxRetries: 5,
             intervalMs: 200,
           });
@@ -174,7 +159,8 @@ export function useBookmarks({
         if (setReadingProgress) {
           setReadingProgress(percent);
         } else {
-          pollAndScrollContainer('reader-scroll-container', percent / 100, {
+          cancelPendingScroll();
+          scrollCancelRef.current = pollAndScrollContainer('reader-scroll-container', percent / 100, {
             maxRetries: 5,
             intervalMs: 50,
           });

@@ -1,5 +1,5 @@
 /**
- * readerNavigation.ts - Navigation and retry-scroll pure utility functions.
+ * readerNavigation.ts - Navigation, progress math, and retry-scroll utilities.
  *
  * Replaces fixed one-shot setTimeout with bounded polling retries to handle
  * heavy chapter rendering latency without silent jump failures.
@@ -9,6 +9,68 @@ export interface ScrollRetryOptions {
   maxRetries?: number;
   intervalMs?: number;
   scrollOptions?: ScrollIntoViewOptions;
+}
+
+export interface PollUntilOptions {
+  attempts?: number;
+  intervalMs?: number;
+}
+
+export interface PollHandle<T> {
+  promise: Promise<T | null>;
+  cancel: () => void;
+}
+
+function reportPollExhaustion(attempts: number, intervalMs: number): void {
+  const msg = `[LumiRead poll] target not found after ${attempts} attempts (${intervalMs}ms interval)`;
+  console.debug(msg);
+  if (import.meta.env.DEV) {
+    console.warn(msg);
+  }
+}
+
+/**
+ * Bounded polling primitive: resolves with the first non-null queryFn result,
+ * or null when attempts are exhausted. Timer management and cancellation built in.
+ */
+export function pollUntil<T>(
+  queryFn: () => T | null | undefined,
+  opts: PollUntilOptions = {}
+): PollHandle<T> {
+  const { attempts = 5, intervalMs = 200 } = opts;
+
+  let cancelled = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+
+  const promise = new Promise<T | null>((resolve) => {
+    let tried = 0;
+
+    const attempt = () => {
+      if (cancelled) return;
+      const found = queryFn();
+      tried++;
+      if (found != null) {
+        resolve(found);
+        return;
+      }
+      if (tried >= attempts) {
+        reportPollExhaustion(tried, intervalMs);
+        resolve(null);
+        return;
+      }
+      timerId = setTimeout(attempt, intervalMs);
+    };
+
+    timerId = setTimeout(attempt, intervalMs);
+  });
+
+  return {
+    promise,
+    cancel: () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    },
+  };
 }
 
 /**
@@ -35,42 +97,26 @@ export function querySearchHighlightElement(searchIndex: number): Element | null
 }
 
 /**
- * Polls for an element using queryFn with bounded retries, then scrolls it into view.
+ * Polls for an element with bounded retries, then scrolls it into view.
+ * Returns a cancel handle; cancellation stops polling without scrolling.
  */
 export function pollAndScrollToElement(
   queryFn: () => Element | null,
   options: ScrollRetryOptions = {}
 ): () => void {
-  const {
-    maxRetries = 5,
-    intervalMs = 200,
-    scrollOptions = { behavior: 'smooth', block: 'center' },
-  } = options;
+  const { maxRetries = 5, intervalMs = 200, scrollOptions = { behavior: 'smooth', block: 'center' } } =
+    options;
 
-  let attempts = 0;
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-
-  const tryFind = () => {
-    const el = queryFn();
-    if (el) {
-      el.scrollIntoView(scrollOptions);
-      return;
-    }
-    attempts++;
-    if (attempts < maxRetries) {
-      timerId = setTimeout(tryFind, intervalMs);
-    }
-  };
-
-  timerId = setTimeout(tryFind, intervalMs);
-
-  return () => {
-    if (timerId) clearTimeout(timerId);
-  };
+  const handle = pollUntil(queryFn, { attempts: maxRetries, intervalMs });
+  void handle.promise.then((el) => {
+    if (el) el.scrollIntoView(scrollOptions);
+  });
+  return handle.cancel;
 }
 
 /**
  * Polls for a scroll container and applies a scroll ratio with bounded retries.
+ * Returns a cancel handle; cancellation stops polling without scrolling.
  */
 export function pollAndScrollContainer(
   containerId: string,
@@ -78,25 +124,41 @@ export function pollAndScrollContainer(
   options: { maxRetries?: number; intervalMs?: number } = {}
 ): () => void {
   const { maxRetries = 5, intervalMs = 200 } = options;
-  let attempts = 0;
-  let timerId: ReturnType<typeof setTimeout> | null = null;
 
-  const tryScroll = () => {
-    const container = typeof document !== 'undefined' ? document.getElementById(containerId) : null;
-    if (container && container.scrollHeight > 0) {
+  const queryContainer = () => {
+    if (typeof document === 'undefined') return null;
+    const container = document.getElementById(containerId);
+    return container && container.scrollHeight > 0 ? container : null;
+  };
+
+  const handle = pollUntil(queryContainer, { attempts: maxRetries, intervalMs });
+  void handle.promise.then((container) => {
+    if (container) {
       const { scrollHeight, clientHeight } = container;
       container.scrollTop = (scrollHeight - clientHeight) * ratio;
-      return;
     }
-    attempts++;
-    if (attempts < maxRetries) {
-      timerId = setTimeout(tryScroll, intervalMs);
-    }
-  };
+  });
+  return handle.cancel;
+}
 
-  timerId = setTimeout(tryScroll, intervalMs);
+/**
+ * Pure DOM math: derive overall reading progress and chapter-local percent.
+ */
+export function computeProgress(
+  format: 'epub' | 'markdown',
+  container: HTMLElement | null,
+  epubChaptersLength: number,
+  currentChapterIndex: number
+): { currentProgress: number; chapterLocalPercent: number } {
+  const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
+  const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
 
-  return () => {
-    if (timerId) clearTimeout(timerId);
-  };
+  if (format === 'epub' && epubChaptersLength > 0) {
+    const chapterLocalPercent = containerPercent;
+    const currentProgress =
+      ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;
+    return { currentProgress, chapterLocalPercent };
+  }
+
+  return { currentProgress: containerPercent, chapterLocalPercent: 0 };
 }

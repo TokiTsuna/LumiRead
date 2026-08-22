@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
+import { EPUB_ALLOWED_URI_REGEXP } from '../utils/sanitizeConfig';
 
 export interface EpubParseResult {
   metadata: BookMetadata;
@@ -72,10 +73,6 @@ export function matchEpubHref(
   if (normA.endsWith('/' + normB) || normB.endsWith('/' + normA)) return true;
   return false;
 }
-
-import { EPUB_ALLOWED_URI_REGEXP } from '../utils/sanitizeConfig';
-
-export { EPUB_ALLOWED_URI_REGEXP };
 
 /**
  * Safely extracts the Table of Contents <nav> element from an EPUB 3 navigation document.
@@ -395,10 +392,10 @@ export async function parseEpub(
   }
 
   const fileSize =
-    typeof (fileOrBlob as any)?.size === 'number'
-      ? (fileOrBlob as any).size
-      : typeof (fileOrBlob as any)?.byteLength === 'number'
-      ? (fileOrBlob as any).byteLength
+    'size' in fileOrBlob
+      ? fileOrBlob.size
+      : 'byteLength' in fileOrBlob
+      ? fileOrBlob.byteLength
       : 0;
 
   const metadata: BookMetadata = {
