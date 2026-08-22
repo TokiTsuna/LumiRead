@@ -3,7 +3,7 @@ import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/re
 import { StorageService } from '../services/storage';
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
-import { useProgress } from '../hooks/useProgress';
+import { useProgressSetter } from '../hooks/useProgress';
 import { searchDocument } from '../services/search';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { matchEpubHref } from '../services/epubParser';
@@ -34,7 +34,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     currentChapterIndex,
     setCurrentChapterIndex,
   } = useReader();
-  const { readingProgress, setReadingProgress } = useProgress();
+  const setReadingProgress = useProgressSetter();
   const { textSelection, setTextSelection } = useUI();
 
   const [highlights, setHighlights] = useState<Highlight[]>([]);
@@ -45,11 +45,6 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   useEffect(() => {
     currentBookRef.current = currentBook;
   }, [currentBook]);
-
-  const readingProgressRef = useRef(readingProgress);
-  useEffect(() => {
-    readingProgressRef.current = readingProgress;
-  }, [readingProgress]);
 
   // Sync annotations on currentBook change with race condition protection and immediate reset
   useEffect(() => {
@@ -176,14 +171,18 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const handleAddBookmark = useCallback(async () => {
     if (!currentBook) return;
     const bookId = currentBook.id;
-    const currentProgress = readingProgressRef.current;
 
+    let currentProgress = 0;
     let chapterLocalPercent = 0;
-    if (currentBook.format === 'epub') {
-      const container = document.getElementById('reader-scroll-container');
-      if (container) {
-        const maxScroll = container.scrollHeight - container.clientHeight;
+    const container = document.getElementById('reader-scroll-container');
+    if (container) {
+      const maxScroll = container.scrollHeight - container.clientHeight;
+      if (currentBook.format === 'epub' && epubParseResult && epubParseResult.chapters.length > 0) {
         chapterLocalPercent = maxScroll > 0 ? (container.scrollTop / maxScroll) * 100 : 0;
+        const total = epubParseResult.chapters.length;
+        currentProgress = ((currentChapterIndex + chapterLocalPercent / 100) / total) * 100;
+      } else {
+        currentProgress = maxScroll > 0 ? (container.scrollTop / maxScroll) * 100 : 0;
       }
     }
 

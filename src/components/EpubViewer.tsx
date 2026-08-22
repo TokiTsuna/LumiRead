@@ -1,15 +1,22 @@
 import React, { useEffect, useRef, useCallback, useMemo } from 'react';
-import DOMPurify from 'dompurify';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getFontFamilyClass } from '../utils/typography';
 import { resolvePath, getDir, matchEpubHref } from '../services/epubParser';
-import { decodeHtmlEntities, buildEntityMap, escapeHtml } from '../utils/htmlUtils';
+import { injectHighlightsSafely } from '../utils/documentStream';
+
+export const injectEpubHighlightsSafely = (
+  html: string,
+  chapterHighlights: Highlight[],
+  activeSearchQuery?: string
+) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub');
+
+export { injectHighlightsSafely };
 
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
 import { useAnnotations } from '../hooks/useAnnotations';
-import { useProgress } from '../hooks/useProgress';
+import { useProgressSetter } from '../hooks/useProgress';
 
 interface EpubViewerProps {
   chapters?: EpubChapter[];
@@ -26,242 +33,6 @@ interface EpubViewerProps {
   onPendingAnchorChange?: (anchor: string | null) => void;
 }
 
-const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
-
-interface MarkRange {
-  start: number;
-  end: number;
-  tagOpen: string;
-  tagClose: string;
-  priority: number;
-}
-
-interface TextSegInfo {
-  segIndex: number;
-  raw: string;
-  decoded: string;
-  map: { start: number; end: number }[];
-  docStart: number;
-  docEnd: number;
-}
-
-/**
- * Segment-based safe HTML highlight and search marker injection algorithm
- * Splits HTML into tags and text segments to strictly prevent tag/attribute corruption
- */
-function injectEpubHighlightsSafely(
-  html: string,
-  chapterHighlights: Highlight[],
-  activeSearchQuery?: string
-): string {
-  if (!html) return '';
-
-  const hasHighlights = chapterHighlights && chapterHighlights.length > 0;
-  const hasSearch = activeSearchQuery && activeSearchQuery.trim().length >= 1;
-
-  if (!hasHighlights && !hasSearch) {
-    return html;
-  }
-
-  // 1. Protect SVG, style, script, code and pre blocks
-  const protectedBlocks: string[] = [];
-  let protectedHtml = html.replace(
-    /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi,
-    match => {
-      const token = `<!--__LUMI_EPUB_PROT_${protectedBlocks.length}__-->`;
-      protectedBlocks.push(match);
-      return token;
-    }
-  );
-
-  // 2. Split HTML by tags: /(<[^>]+>)/g
-  const segments = protectedHtml.split(/(<[^>]+>)/g);
-  const textSegInfos: TextSegInfo[] = [];
-  let fullDecodedDoc = '';
-
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    if (!seg || seg.startsWith('<')) {
-      continue;
-    }
-    const { decoded, map } = buildEntityMap(seg);
-    if (fullDecodedDoc.length > 0) {
-      fullDecodedDoc += '\n';
-    }
-    const docStart = fullDecodedDoc.length;
-    fullDecodedDoc += decoded;
-    const docEnd = fullDecodedDoc.length;
-    textSegInfos.push({
-      segIndex: i,
-      raw: seg,
-      decoded,
-      map,
-      docStart,
-      docEnd,
-    });
-  }
-
-  if (textSegInfos.length === 0) {
-    return html;
-  }
-
-  const validHighlights = (chapterHighlights || []).filter(h => h.text && h.text.trim().length >= 1);
-  const cleanSearchQuery = (activeSearchQuery || '').trim();
-
-  const segMarksMap = new Map<number, MarkRange[]>();
-  const addMarkToSegments = (
-    matchDocStart: number,
-    matchDocEnd: number,
-    tagOpen: string,
-    tagClose: string,
-    priority: number
-  ) => {
-    for (const segInfo of textSegInfos) {
-      if (segInfo.docEnd <= matchDocStart || segInfo.docStart >= matchDocEnd) {
-        continue;
-      }
-      const overlapDocStart = Math.max(matchDocStart, segInfo.docStart);
-      const overlapDocEnd = Math.min(matchDocEnd, segInfo.docEnd);
-      const localStart = overlapDocStart - segInfo.docStart;
-      const localEnd = overlapDocEnd - segInfo.docStart;
-
-      if (localStart < segInfo.map.length && localEnd - 1 < segInfo.map.length) {
-        const origStart = segInfo.map[localStart].start;
-        const origEnd = segInfo.map[localEnd - 1].end;
-
-        if (!segMarksMap.has(segInfo.segIndex)) {
-          segMarksMap.set(segInfo.segIndex, []);
-        }
-        segMarksMap.get(segInfo.segIndex)!.push({
-          start: origStart,
-          end: origEnd,
-          tagOpen,
-          tagClose,
-          priority,
-        });
-      }
-    }
-  };
-
-  // 3. Match user saved highlights across entire chapter stream
-  const highlightOccurrenceTracker = new Map<string, number>();
-  if (validHighlights.length > 0) {
-    for (const h of validHighlights) {
-      const decodedHlText = decodeHtmlEntities(h.text);
-      if (!decodedHlText) continue;
-      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      const regex = new RegExp(escaped, 'gi');
-      let m: RegExpExecArray | null;
-
-      while ((m = regex.exec(fullDecodedDoc)) !== null) {
-        const matchDocStart = m.index;
-        const matchDocEnd = matchDocStart + m[0].length;
-        const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
-        highlightOccurrenceTracker.set(h.id, currentOccur + 1);
-
-        const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
-
-        if (shouldInject) {
-          const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
-          const safeNote = escapeHtml(h.note || '高亮标记');
-          const safeId = escapeHtml(h.id);
-          addMarkToSegments(
-            matchDocStart,
-            matchDocEnd,
-            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${safeId}" title="${safeNote}">`,
-            '</mark>',
-            1
-          );
-        }
-        if (m[0].length === 0) break;
-      }
-    }
-  }
-
-  // 4. Match search keyword highlight with data-search-index
-  let searchIndex = 0;
-  if (cleanSearchQuery.length >= 1) {
-    const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
-    if (decodedSearch) {
-      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      const searchRegex = new RegExp(escapedQuery, 'gi');
-      let m: RegExpExecArray | null;
-
-      while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
-        const matchDocStart = m.index;
-        const matchDocEnd = matchDocStart + m[0].length;
-        const idx = searchIndex++;
-
-        addMarkToSegments(
-          matchDocStart,
-          matchDocEnd,
-          `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse" data-search-index="${idx}">`,
-          '</mark>',
-          2
-        );
-
-        if (m[0].length === 0) break;
-      }
-    }
-  }
-
-  // 5. Reconstruct segments with marks
-  for (const segInfo of textSegInfos) {
-    const marks = segMarksMap.get(segInfo.segIndex);
-    if (!marks || marks.length === 0) continue;
-
-    // Sort marks: earlier start first; if tie, higher priority or longer range
-    marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
-
-    const nonOverlapping: MarkRange[] = [];
-    let lastEnd = 0;
-    for (const mark of marks) {
-      if (mark.start >= lastEnd && mark.end <= segInfo.raw.length) {
-        nonOverlapping.push(mark);
-        lastEnd = mark.end;
-      }
-    }
-
-    let rebuilt = '';
-    let cursor = 0;
-    for (const mark of nonOverlapping) {
-      rebuilt += segInfo.raw.slice(cursor, mark.start);
-      rebuilt += mark.tagOpen + segInfo.raw.slice(mark.start, mark.end) + mark.tagClose;
-      cursor = mark.end;
-    }
-    rebuilt += segInfo.raw.slice(cursor);
-
-    segments[segInfo.segIndex] = rebuilt;
-  }
-
-  let resultHtml = segments.join('');
-
-  // 6. Restore protected blocks
-  protectedBlocks.forEach((block, idx) => {
-    const token = `<!--__LUMI_EPUB_PROT_${idx}__-->`;
-    resultHtml = resultHtml.replace(token, () => block);
-  });
-
-  return DOMPurify.sanitize(resultHtml, {
-    ADD_TAGS: ['mark', 'svg', 'image', 'path', 'g'],
-    ADD_ATTR: [
-      'class',
-      'data-highlight-id',
-      'data-search-index',
-      'title',
-      'src',
-      'href',
-      'xlink:href',
-      'id',
-      'style',
-      'viewBox',
-      'width',
-      'height',
-      'xmlns',
-    ],
-  });
-}
-
 export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const {
     epubParseResult,
@@ -272,7 +43,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     pendingAnchor: contextPendingAnchor,
     setPendingAnchor: contextSetPendingAnchor,
   } = useReader();
-  const { setReadingProgress } = useProgress();
+  const setReadingProgress = useProgressSetter();
   const ui = useUI();
   const annotations = useAnnotations();
 

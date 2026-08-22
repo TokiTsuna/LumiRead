@@ -2,31 +2,11 @@ import { Marked } from 'marked';
 import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 import katex from 'katex';
-import DOMPurify from 'dompurify';
 import { TocItem } from '../types/reader';
+import { sanitizeSafe } from '../utils/sanitizeFactory';
 
-export function sanitizeHtml(html: string, options: any): string {
-  if (typeof (DOMPurify as any)?.sanitize === 'function') {
-    return (DOMPurify as any).sanitize(html, options);
-  }
-  if (typeof DOMPurify === 'function') {
-    try {
-      const purify = (DOMPurify as any)(typeof window !== 'undefined' ? window : globalThis);
-      if (typeof purify?.sanitize === 'function') {
-        return purify.sanitize(html, options);
-      }
-    } catch {
-      // Non-browser / Node test runner environment fallback
-      if (typeof window === 'undefined') {
-        return html;
-      }
-      return '';
-    }
-  }
-  if (typeof window === 'undefined') {
-    return html;
-  }
-  return '';
+export function sanitizeHtml(html: string, options?: any): string {
+  return sanitizeSafe(html, options);
 }
 
 export interface MarkdownParseResult {
@@ -771,9 +751,9 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     ALLOW_DATA_ATTR: true,
   });
 
-  // Extract plain text from cleanHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
-  const plainText = cleanHtml
-    .replace(/(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<[^>]+>)/gi, ' ')
+  // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
+  const plainText = rawHtml
+    .replace(/(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<[^>]+>)/gi, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

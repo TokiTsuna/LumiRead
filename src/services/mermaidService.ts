@@ -1,5 +1,5 @@
 import mermaid from 'mermaid';
-import DOMPurify from 'dompurify';
+import { sanitizeSafe } from '../utils/sanitizeFactory';
 
 let isInitialized = false;
 let diagramCounter = 0;
@@ -32,24 +32,18 @@ function scheduleRender<T>(task: () => ScheduledTask<T>): Promise<T> {
     callerPromiseReject = reject;
   });
 
-  renderQueue = renderQueue.then(async () => {
+  const runner = async () => {
     try {
       const { callerResult, renderSettled } = task();
       callerResult.then(callerPromiseResolve, callerPromiseReject);
-      // Wait for underlying render execution and cleanup to fully settle before advancing the queue
+      // Wait for underlying render execution or hard limit to settle before advancing the queue
       await renderSettled;
     } catch (err) {
       callerPromiseReject(err);
     }
-  }, async () => {
-    try {
-      const { callerResult, renderSettled } = task();
-      callerResult.then(callerPromiseResolve, callerPromiseReject);
-      await renderSettled;
-    } catch (err) {
-      callerPromiseReject(err);
-    }
-  });
+  };
+
+  renderQueue = renderQueue.then(runner, runner);
 
   return returnedPromise;
 }
@@ -102,28 +96,19 @@ export interface MermaidRenderResult {
   code: string;
 }
 
+export const MERMAID_DOMPURIFY_CONFIG = {
+  USE_PROFILES: { svg: true, svgFilters: true },
+  ADD_TAGS: ['foreignObject', 'style'],
+  ADD_ATTR: [
+    'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
+    'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+    'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
+    'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
+  ],
+};
+
 function sanitizeSvg(rawSvg: string): string {
-  if (typeof window === 'undefined') {
-    try {
-      // In Node / test runner environment
-      const { JSDOM } = require('jsdom');
-      const dom = new JSDOM('');
-      const purify = (DOMPurify as any)(dom.window);
-      return purify.sanitize(rawSvg, { USE_PROFILES: { svg: true, svgFilters: true } });
-    } catch {
-      return rawSvg;
-    }
-  }
-  return DOMPurify.sanitize(rawSvg, {
-    USE_PROFILES: { svg: true, svgFilters: true },
-    ADD_TAGS: ['foreignObject', 'style'],
-    ADD_ATTR: [
-      'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
-      'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-      'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
-      'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
-    ],
-  });
+  return sanitizeSafe(rawSvg, MERMAID_DOMPURIFY_CONFIG);
 }
 
 /**
@@ -210,7 +195,7 @@ export async function renderMermaidSvgSafe(
     let callerTimeoutId: any;
     const callerTimeoutPromise = new Promise<string>((_, reject) => {
       callerTimeoutId = setTimeout(() => {
-        reject(new Error(hardLimitTimeoutMs <= 4000 ? 'render timed out (hard limit)' : 'Mermaid render timeout (4s)'));
+        reject(new Error('render timed out'));
       }, Math.min(4000, hardLimitTimeoutMs));
     });
 

@@ -351,26 +351,43 @@ $$
   assert.equal(parsed.plainText.includes('后文总结'), true);
 });
 
-test('16. 段间换行符隔离防止跨块幽灵匹配 (L7)', async () => {
-  // Simulate two consecutive paragraph tags in buildEntityMap + separator
-  const seg1 = 'Hello';
-  const seg2 = 'World';
-  
-  let fullDecodedDoc = '';
-  const segs = [seg1, seg2];
-  for (const s of segs) {
-    if (fullDecodedDoc.length > 0) fullDecodedDoc += '\n';
-    fullDecodedDoc += s;
-  }
+test('16. 生产环境 injectHighlightsSafely 跨块幽灵匹配隔离与高亮注入准确性 (L7 / 提示词 C)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+  const { injectHighlightsSafely: mdInject } = await import('../src/components/MarkdownViewer.tsx');
+  const { injectEpubHighlightsSafely } = await import('../src/components/EpubViewer.tsx');
 
-  assert.equal(fullDecodedDoc, 'Hello\nWorld');
-  // Ghost query 'oW' bridging across paragraphs should not match
-  assert.equal(fullDecodedDoc.includes('oW'), false);
-  assert.equal(fullDecodedDoc.includes('Hello'), true);
-  assert.equal(fullDecodedDoc.includes('World'), true);
+  // Ensure exported functions from all entry points work identically
+  assert.equal(typeof injectHighlightsSafely, 'function');
+  assert.equal(typeof mdInject, 'function');
+  assert.equal(typeof injectEpubHighlightsSafely, 'function');
+
+  const rawHtml = '<p>Hello</p><p>World</p><!--LUMI_CODE_START--><pre><code>let x = 1;</code></pre><!--LUMI_CODE_END-->';
+
+  // 1. Search 'oW' bridging across paragraphs should produce NO highlight mark
+  const ghostSearchResult = injectHighlightsSafely(rawHtml, [], 'oW');
+  assert.equal(ghostSearchResult.includes('search-highlight'), false);
+  assert.equal(ghostSearchResult.includes('let x = 1;'), true);
+
+  // 2. Search 'World' should highlight accurately
+  const validSearchResult = injectHighlightsSafely(rawHtml, [], 'World');
+  assert.equal(validSearchResult.includes('search-highlight'), true);
+  assert.equal(validSearchResult.includes('World</mark>'), true);
+
+  // 3. User Highlight injection
+  const highlights = [{
+    id: 'hl-1',
+    text: 'Hello',
+    color: 'green' as const,
+    note: 'Greeting note',
+    createdAt: Date.now(),
+  }];
+  const highlightedHtml = injectHighlightsSafely(rawHtml, highlights);
+  assert.equal(highlightedHtml.includes('data-highlight-id="hl-1"'), true);
+  assert.equal(highlightedHtml.includes('hl-green'), true);
+  assert.equal(highlightedHtml.includes('Hello</mark>'), true);
 });
 
-test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release)', async () => {
+test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release / 提示词 E)', async () => {
   const { renderMermaidSvgSafe, clearMermaidCache } = await import('../src/services/mermaidService.ts');
 
   clearMermaidCache();
@@ -390,15 +407,34 @@ test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Time
   // Both promises should resolve
   const [res1, res2] = await Promise.all([hangingPromise, normalPromise]);
 
-  // Task 1 should fail on hard limit timeout
+  // Task 1 should fail on timeout with unified error message
   assert.equal(res1.success, false);
-  assert.equal(res1.error, 'render timed out (hard limit)');
+  assert.equal(res1.error, 'render timed out');
 
   // Task 2 should unblock and succeed
   assert.equal(task2Executed, true);
   assert.equal(res2.success, true);
   assert.equal(res2.svg?.includes('diagram2'), true);
 });
+
+test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护 (提示词 A)', async () => {
+  const { createPurifier, sanitizeSafe } = await import('../src/utils/sanitizeFactory.ts');
+
+  // 1. Factory produces a valid DOMPurify instance
+  const purifier = createPurifier();
+  assert.equal(typeof purifier.sanitize, 'function');
+
+  // 2. Strips javascript: XSS payload
+  const dirty = '<a href="javascript:alert(1)">Click Me</a><script>evil()</script>';
+  const clean = sanitizeSafe(dirty);
+  assert.equal(clean.includes('javascript:'), false);
+  assert.equal(clean.includes('<script>'), false);
+  assert.equal(clean.includes('Click Me'), true);
+
+  // 3. Handles empty input
+  assert.equal(sanitizeSafe(''), '');
+});
+
 
 
 

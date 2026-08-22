@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
-import DOMPurify from 'dompurify';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
+import { sanitizeSafe } from '../utils/sanitizeFactory';
 
 export interface EpubParseResult {
   metadata: BookMetadata;
@@ -84,31 +84,7 @@ export const EPUB_DOMPURIFY_CONFIG = {
 };
 
 export function sanitizeEpubHtml(html: string): string {
-  if (typeof (DOMPurify as any)?.sanitize === 'function') {
-    return (DOMPurify as any).sanitize(html, EPUB_DOMPURIFY_CONFIG);
-  }
-  if (typeof DOMPurify === 'function') {
-    try {
-      let win = typeof window !== 'undefined' ? window : (globalThis as any).window;
-      if (!win) {
-        try {
-          const { JSDOM } = require('jsdom');
-          win = new JSDOM('').window;
-        } catch {
-          // ignore
-        }
-      }
-      if (win) {
-        const purify = (DOMPurify as any)(win);
-        if (typeof purify?.sanitize === 'function') {
-          return purify.sanitize(html, EPUB_DOMPURIFY_CONFIG);
-        }
-      }
-    } catch {
-      // Fallback
-    }
-  }
-  return '';
+  return sanitizeSafe(html, EPUB_DOMPURIFY_CONFIG);
 }
 
 export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResult> {

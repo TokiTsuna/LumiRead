@@ -1,12 +1,10 @@
-import React, { createContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useReader } from '../hooks/useReader';
 
-export interface ProgressContextType {
-  readingProgress: number;
-  setReadingProgress: (progress: number | ((prev: number) => number)) => void;
-}
+export type SetProgressFn = (progress: number | ((prev: number) => number)) => void;
 
-export const ProgressContext = createContext<ProgressContextType | undefined>(undefined);
+export const ProgressStateContext = createContext<number | undefined>(undefined);
+export const ProgressSetContext = createContext<SetProgressFn | undefined>(undefined);
 
 export const ProgressProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { currentBook } = useReader();
@@ -21,13 +19,11 @@ export const ProgressProvider: React.FC<{ children: ReactNode }> = ({ children }
     setReadingProgressState(progress);
   }, []);
 
-  const value = useMemo(
-    () => ({
-      readingProgress,
-      setReadingProgress,
-    }),
-    [readingProgress, setReadingProgress]
+  return (
+    <ProgressSetContext.Provider value={setReadingProgress}>
+      <ProgressStateContext.Provider value={readingProgress}>
+        {children}
+      </ProgressStateContext.Provider>
+    </ProgressSetContext.Provider>
   );
-
-  return <ProgressContext.Provider value={value}>{children}</ProgressContext.Provider>;
 };
