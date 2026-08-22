@@ -753,10 +753,13 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
     const dom = new JSDOM('');
     (globalThis as any).DOMParser = dom.window.DOMParser;
     (globalThis as any).document = dom.window.document;
+    const revokedUrls: string[] = [];
     (globalThis as any).URL = {
       ...(globalThis as any).URL,
       createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-      revokeObjectURL: () => {},
+      revokeObjectURL: (url: string) => {
+        revokedUrls.push(url);
+      },
     };
 
     const JSZip = (await import('jszip')).default;
@@ -785,12 +788,25 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
         </metadata>
         <manifest>
           <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>
           <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
         </manifest>
         <spine>
           <itemref idref="ch1"/>
         </spine>
       </package>`
+    );
+
+    // 2b. Cover image (1x1 transparent PNG)
+    zip.file(
+      'OEBPS/cover.png',
+      Uint8Array.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      ])
     );
 
     // 3. EPUB 3 NAV document with <nav epub:type="toc">
@@ -838,8 +854,14 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
     assert.equal(result.chapters[0].title, '第一章：测试章节');
     assert.equal(result.chapters[0].htmlContent.includes('真实 EPUB 解析集成测试'), true);
 
-    // Cleanup URLs
+    // Resource release: every blob URL handed out by the parser must be revoked
+    assert.ok(result.blobUrls.length > 0, 'parser should have produced at least one blob URL');
     cleanupEpubBlobUrls(result.blobUrls);
+    assert.deepEqual(
+      revokedUrls,
+      result.blobUrls,
+      'revokeObjectURL must be called exactly once per blob URL'
+    );
   } finally {
     (globalThis as any).DOMParser = origDOMParser;
     (globalThis as any).document = origDoc;
@@ -847,4 +869,84 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
   }
 });
 
+test('27. createBookGuard 竞态守卫 (mutate 完成前切书不回写旧书数据)', async () => {
+  const { createBookGuard } = await import('../src/utils/withBookGuard.ts');
+
+  let currentBookId: string | undefined = 'book-a';
+  const state: unknown[] = [];
+
+  const guard = createBookGuard({
+    getBookId: () => currentBookId,
+    refetch: async (bookId: string) => `refetched:${bookId}`,
+    setState: (data) => state.push(data),
+  });
+
+  // Race: mutate is still in flight when the user switches to book-b
+  const runPromise = guard.run(async () => {
+    currentBookId = 'book-b'; // switch happens mid-mutation
+  });
+
+  await runPromise;
+  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during mutate');
+
+  // Also guard the refetch window: switch after mutate, before refetch resolves
+  let resolveRefetch: (v: string) => void = () => {};
+  const guard2 = createBookGuard({
+    getBookId: () => currentBookId,
+    refetch: () => new Promise<string>((res) => { resolveRefetch = res; }),
+    setState: (data) => state.push(data),
+  });
+  const run2 = guard2.run(async () => {});
+  currentBookId = 'book-c'; // switch during refetch await
+  resolveRefetch('stale-data');
+  await run2;
+  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during refetch');
+
+  // Happy path: no switch → state is written
+  currentBookId = 'book-d';
+  await guard.run(async () => {});
+  assert.deepEqual(state, ['refetched:book-d']);
+});
+
+test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => {
+  const { pollUntil } = await import('../src/utils/readerNavigation.ts');
+
+  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+  // a. Target appears within 3 attempts → resolves with value, correct attempt count
+  let attemptsA = 0;
+  const handleA = pollUntil(() => {
+    attemptsA++;
+    return attemptsA >= 3 ? 'found' : null;
+  }, { attempts: 5, intervalMs: 5 });
+  assert.equal(await handleA.promise, 'found');
+  assert.equal(attemptsA, 3);
+
+  // b. Target never appears → resolves null after exactly `attempts` tries
+  const debugMock = mock.method(console, 'debug', () => {});
+  const warnMock = mock.method(console, 'warn', () => {});
+  let attemptsB = 0;
+  const handleB = pollUntil(() => {
+    attemptsB++;
+    return null;
+  }, { attempts: 4, intervalMs: 5 });
+  assert.equal(await handleB.promise, null);
+  assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
+  assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
+  debugMock.mock.restore();
+  warnMock.mock.restore();
+
+  // c. Cancel mid-poll → queryFn stops being called
+  let attemptsC = 0;
+  const handleC = pollUntil(() => {
+    attemptsC++;
+    return null;
+  }, { attempts: 10, intervalMs: 5 });
+  await sleep(12); // a couple of attempts fire
+  handleC.cancel();
+  const attemptsAtCancel = attemptsC;
+  await sleep(25);
+  assert.equal(attemptsC, attemptsAtCancel, 'no further polling after cancel');
+  assert.ok(attemptsC < 10);
+});
 
