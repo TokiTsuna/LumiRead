@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildBinaryPayload, buildTextPayload } from './filePayload';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,25 +41,13 @@ function extractFilePathFromArgv(argv: string[]): string | null {
 async function readFilePayload(filePath: string) {
   const ext = path.extname(filePath).toLowerCase();
   const isBinary = ext === '.epub';
-  const name = path.basename(filePath);
 
   if (isBinary) {
     const buffer = await fs.promises.readFile(filePath);
-    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-    return {
-      name,
-      path: filePath,
-      data: arrayBuffer,
-      isBinary: true,
-    };
+    return buildBinaryPayload(filePath, buffer);
   } else {
     const content = await fs.promises.readFile(filePath, 'utf-8');
-    return {
-      name,
-      path: filePath,
-      content,
-      isBinary: false,
-    };
+    return buildTextPayload(filePath, content);
   }
 }
 
