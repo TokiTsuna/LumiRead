@@ -1,5 +1,5 @@
 import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { Highlight, Bookmark, SearchMatch } from '../types/reader';
+import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
@@ -11,7 +11,7 @@ export interface AnnotationsContextType {
   bookmarks: Bookmark[];
   searchQuery: string;
   setSearchQuery: (query: string) => void;
-  handleAddHighlight: (color: Highlight['color'], note?: string) => Promise<void>;
+  handleAddHighlight: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<void>;
   handleDeleteHighlight: (id: string) => Promise<void>;
   handleSelectHighlight: (hl: Highlight) => void;
   handleAddBookmark: () => Promise<void>;
@@ -52,17 +52,18 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   }, [currentBook?.id]);
 
   const handleAddHighlight = useCallback(
-    async (color: Highlight['color'], note?: string) => {
-      if (!textSelection || !currentBook) return;
+    async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => {
+      const targetSelection = selectionOverride || textSelection;
+      if (!targetSelection || !currentBook) return;
 
       const newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         bookId: currentBook.id,
-        text: textSelection.text,
+        text: targetSelection.text,
         color,
         note,
-        targetId: textSelection.targetId,
-        chapterHref: textSelection.chapterHref,
+        targetId: targetSelection.targetId,
+        chapterHref: targetSelection.chapterHref,
         createdAt: Date.now(),
       };
 

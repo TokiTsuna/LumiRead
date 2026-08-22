@@ -8,7 +8,7 @@ import { useTTS } from '../hooks/useTTS';
 interface TextSelectionMenuProps {
   selection?: TextSelectionData | null;
   onClose?: () => void;
-  onAddHighlight?: (color: Highlight['color'], note?: string) => void;
+  onAddHighlight?: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => void;
   onSpeakText?: (text: string) => void;
 }
 
@@ -54,12 +54,12 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   ];
 
   const handleColorClick = (color: Highlight['color']) => {
-    onAddHighlight(color);
+    onAddHighlight(color, undefined, selection);
     onClose();
   };
 
   const handleSaveNote = () => {
-    onAddHighlight(selectedColor, noteText.trim());
+    onAddHighlight(selectedColor, noteText.trim(), selection);
     onClose();
   };
 
@@ -80,6 +80,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     <div
       className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
+      onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">

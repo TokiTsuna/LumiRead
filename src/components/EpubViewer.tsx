@@ -270,15 +270,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
 
   // Listen to Text Selection for Highlights with strict container boundary check
   useEffect(() => {
-    const handleMouseUp = () => {
+    const handleMouseUp = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('.selection-toolbar') || target.closest('button')) {
+        return;
+      }
+
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
       // Container boundary check: must be inside contentRef.current
       if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
-        return;
-      }
-      if (selection.focusNode && !contentRef.current.contains(selection.focusNode)) {
         return;
       }
 
@@ -329,7 +331,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
         {/* Chapter Content Body */}
         <article
           ref={contentRef}
-          className={`reader-content epub-content mx-auto ${getFontFamilyClass(settings.fontFamily)} ${
+          className={`reader-content epub-content select-text mx-auto ${getFontFamilyClass(settings.fontFamily)} ${
             isPaginated ? 'columns-1 md:columns-2 gap-8 md:gap-12' : ''
           }`}
           style={{

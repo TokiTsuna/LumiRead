@@ -30,7 +30,7 @@ const ReaderLayout: React.FC = () => {
   const { isSettingsOpen } = useUI();
 
   return (
-    <div className="flex h-screen w-screen flex-col select-none overflow-hidden font-sans">
+    <div className="flex h-screen w-screen flex-col overflow-hidden font-sans">
       <Header />
 
       <div className="flex flex-1 overflow-hidden relative">
@@ -38,9 +38,9 @@ const ReaderLayout: React.FC = () => {
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
           {currentBook?.format === 'epub' && epubParseResult ? (
-            <EpubViewer />
+            <EpubViewer key={currentBook.id} />
           ) : mdParseResult ? (
-            <MarkdownViewer />
+            <MarkdownViewer key={currentBook?.id} />
           ) : (
             <DropZone />
           )}

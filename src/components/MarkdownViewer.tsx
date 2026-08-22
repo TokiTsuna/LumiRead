@@ -412,15 +412,17 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
   // Listen to Text Selection for Highlights with strict container boundary checking
   useEffect(() => {
-    const handleMouseUp = () => {
+    const handleMouseUp = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('.selection-toolbar') || target.closest('button')) {
+        return;
+      }
+
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) return;
 
       // Container boundary check: must be inside contentRef.current
       if (!contentRef.current || !selection.anchorNode || !contentRef.current.contains(selection.anchorNode)) {
-        return;
-      }
-      if (selection.focusNode && !contentRef.current.contains(selection.focusNode)) {
         return;
       }
 
@@ -461,7 +463,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     >
       <article
         ref={contentRef}
-        className={`reader-content mx-auto ${getFontFamilyClass(settings.fontFamily)}`}
+        className={`reader-content select-text mx-auto ${getFontFamilyClass(settings.fontFamily)}`}
         style={{
           maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
           fontSize: `${settings.fontSize}px`,
