@@ -4,15 +4,19 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getFontFamilyClass } from '../utils/typography';
 import { resolvePath, getDir } from '../services/epubParser';
 
+import { useReader } from '../hooks/useReader';
+import { useUI } from '../hooks/useUI';
+import { useAnnotations } from '../hooks/useAnnotations';
+
 interface EpubViewerProps {
-  chapters: EpubChapter[];
-  currentChapterIndex: number;
-  onChapterChange: (index: number) => void;
-  settings: ReaderSettings;
-  onScrollProgress: (progress: number) => void;
-  onActiveTocChange: (href: string) => void;
-  onTextSelected: (selection: TextSelectionData) => void;
-  highlights: Highlight[];
+  chapters?: EpubChapter[];
+  currentChapterIndex?: number;
+  onChapterChange?: (index: number) => void;
+  settings?: ReaderSettings;
+  onScrollProgress?: (progress: number) => void;
+  onActiveTocChange?: (href: string) => void;
+  onTextSelected?: (selection: TextSelectionData) => void;
+  highlights?: Highlight[];
   activeSearchQuery?: string;
   initialLocation?: string;
 }
@@ -118,18 +122,21 @@ function injectEpubHighlightsSafely(
   return resultHtml;
 }
 
-export const EpubViewer: React.FC<EpubViewerProps> = ({
-  chapters,
-  currentChapterIndex,
-  onChapterChange,
-  settings,
-  onScrollProgress,
-  onActiveTocChange,
-  onTextSelected,
-  highlights,
-  activeSearchQuery,
-  initialLocation,
-}) => {
+export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
+  const reader = useReader();
+  const ui = useUI();
+  const annotations = useAnnotations();
+
+  const chapters = props.chapters || reader.epubParseResult?.chapters || [];
+  const currentChapterIndex = props.currentChapterIndex !== undefined ? props.currentChapterIndex : reader.currentChapterIndex;
+  const onChapterChange = props.onChapterChange || reader.setCurrentChapterIndex;
+  const settings = props.settings || ui.settings;
+  const onScrollProgress = props.onScrollProgress || reader.setReadingProgress;
+  const onActiveTocChange = props.onActiveTocChange || reader.setActiveTocId;
+  const onTextSelected = props.onTextSelected || ui.setTextSelection;
+  const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
+  const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
+  const initialLocation = props.initialLocation;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);

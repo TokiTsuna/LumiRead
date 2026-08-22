@@ -6,59 +6,43 @@ import {
   Download,
   X,
 } from 'lucide-react';
-import { TocItem, BookMetadata, Highlight, Bookmark, SearchMatch } from '../types/reader';
+import { TocItem, SidebarTab, SearchMatch } from '../types/reader';
+import { useUI } from '../hooks/useUI';
+import { useReader } from '../hooks/useReader';
+import { useAnnotations } from '../hooks/useAnnotations';
 
-export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
+export const Sidebar: React.FC = () => {
+  const {
+    isSidebarOpen,
+    setIsSidebarOpen,
+    sidebarTab,
+    setSidebarTab,
+  } = useUI();
 
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  activeTab: SidebarTab;
-  onTabChange: (tab: SidebarTab) => void;
-  toc: TocItem[];
-  activeTocId: string | null;
-  onSelectTocItem: (item: TocItem) => void;
-  books: BookMetadata[];
-  currentBook: BookMetadata | null;
-  onSelectBook: (bookId: string) => void;
-  onDeleteBook: (bookId: string) => void;
-  highlights: Highlight[];
-  onSelectHighlight: (highlight: Highlight) => void;
-  onDeleteHighlight: (id: string) => void;
-  onExportHighlights: () => void;
-  bookmarks: Bookmark[];
-  onSelectBookmark: (bookmark: Bookmark) => void;
-  onDeleteBookmark: (id: string) => void;
-  onSearch: (query: string) => SearchMatch[];
-  onSelectSearchResult: (match: SearchMatch) => void;
-  searchQuery: string;
-  onSearchQueryChange: (q: string) => void;
-}
+  const {
+    toc,
+    activeTocId,
+    selectTocItem,
+    books,
+    currentBook,
+    handleSelectBook,
+    handleDeleteBook,
+  } = useReader();
 
-export const Sidebar: React.FC<SidebarProps> = ({
-  isOpen,
-  onClose,
-  activeTab,
-  onTabChange,
-  toc,
-  activeTocId,
-  onSelectTocItem,
-  books,
-  currentBook,
-  onSelectBook,
-  onDeleteBook,
-  highlights,
-  onSelectHighlight,
-  onDeleteHighlight,
-  onExportHighlights,
-  bookmarks,
-  onSelectBookmark,
-  onDeleteBookmark,
-  onSearch,
-  onSelectSearchResult,
-  searchQuery,
-  onSearchQueryChange,
-}) => {
+  const {
+    highlights,
+    handleSelectHighlight,
+    handleDeleteHighlight,
+    handleExportHighlights,
+    bookmarks,
+    handleSelectBookmark,
+    handleDeleteBookmark,
+    handleSearch,
+    handleSelectSearchResult,
+    searchQuery,
+    setSearchQuery,
+  } = useAnnotations();
+
   const [tocFilter, setTocFilter] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
@@ -66,20 +50,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (activeTab === 'search') {
+    if (sidebarTab === 'search') {
       setTimeout(() => searchInputRef.current?.focus(), 100);
     }
-  }, [activeTab]);
+  }, [sidebarTab]);
 
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setCollapsedItems(prev => ({ ...prev, [id]: !prev[id] }));
+    setCollapsedItems((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-    const results = onSearch(searchQuery);
+    const results = handleSearch(searchQuery);
     setSearchResults(results);
   };
 
@@ -108,7 +92,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const filteredHighlights = useMemo(() => {
     if (highlightColorFilter === 'all') return highlights;
-    return highlights.filter(h => h.color === highlightColorFilter);
+    return highlights.filter((h) => h.color === highlightColorFilter);
   }, [highlights, highlightColorFilter]);
 
   // Check if an item or any of its descendants is currently active
@@ -117,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return true;
     }
     if (item.children) {
-      return item.children.some(child => isItemOrChildActive(child));
+      return item.children.some((child) => isItemOrChildActive(child));
     }
     return false;
   };
@@ -155,7 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <li key={item.id} className="relative">
               <div
-                onClick={() => onSelectTocItem(item)}
+                onClick={() => selectTocItem(item)}
                 className={`group flex items-center justify-between py-1.5 px-2 rounded-xs cursor-pointer transition-all duration-150 ${
                   level === 1
                     ? isDirectActive
@@ -177,7 +161,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {hasChildren ? (
                     <button
                       type="button"
-                      onClick={e => toggleCollapse(item.id, e)}
+                      onClick={(e) => toggleCollapse(item.id, e)}
                       className="p-0.5 hover:bg-current/20 rounded transition-colors shrink-0"
                       title={isCollapsed ? '展开子节' : '折叠子节'}
                     >
@@ -234,7 +218,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
-  if (!isOpen) return null;
+  if (!isSidebarOpen) return null;
 
   return (
     <aside
@@ -247,7 +231,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>目录导航</span>
         </div>
         <button
-          onClick={onClose}
+          onClick={() => setIsSidebarOpen(false)}
           className="p-1 hover:bg-current hover:text-theme-paper-bg md:hidden cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -262,12 +246,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           { id: 'search', label: '搜索' },
           { id: 'highlights', label: '笔记' },
           { id: 'bookmarks', label: '书签' },
-        ].map(tab => (
+        ].map((tab) => (
           <button
             key={tab.id}
-            onClick={() => onTabChange(tab.id as SidebarTab)}
+            onClick={() => setSidebarTab(tab.id as SidebarTab)}
             className={`py-2 text-center border-r last:border-r-0 border-current/15 transition-all cursor-pointer font-medium ${
-              activeTab === tab.id
+              sidebarTab === tab.id
                 ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
                 : 'text-current/60 hover:text-current hover:bg-current/5'
             }`}
@@ -280,14 +264,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Tab Contents */}
       <div className="flex-1 overflow-y-auto p-3">
         {/* 1. TOC Tab */}
-        {activeTab === 'toc' && (
+        {sidebarTab === 'toc' && (
           <div className="space-y-3">
             <div className="relative">
               <input
                 type="text"
                 placeholder="筛选章节..."
                 value={tocFilter}
-                onChange={e => setTocFilter(e.target.value)}
+                onChange={(e) => setTocFilter(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40"
               />
               {tocFilter && (
@@ -311,14 +295,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {/* 2. Library Tab */}
-        {activeTab === 'library' && (
+        {sidebarTab === 'library' && (
           <div className="space-y-2">
             {books.length > 0 ? (
               <div className="space-y-2">
-                {books.map(b => (
+                {books.map((b) => (
                   <div
                     key={b.id}
-                    onClick={() => onSelectBook(b.id)}
+                    onClick={() => handleSelectBook(b.id)}
                     className={`p-2.5 border transition-all cursor-pointer group flex items-start justify-between gap-2 ${
                       currentBook?.id === b.id
                         ? 'border-swiss-red bg-current/5'
@@ -344,14 +328,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                     <button
                       type="button"
-                      onClick={e => {
+                      onClick={(e) => {
                         e.stopPropagation();
                         if (confirm(`从书架删除《${b.title}》？`)) {
-                          onDeleteBook(b.id);
+                          handleDeleteBook(b.id);
                         }
                       }}
-                      className="p-1 opacity-0 group-hover:opacity-100 hover:text-swiss-red transition-all cursor-pointer"
-                      title="删除"
+                      className="p-1 opacity-0 group-hover:opacity-100 hover:text-red-500 transition-opacity"
+                      title="删除此书"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -359,98 +343,89 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="py-8 text-center text-xs opacity-40">
-                书架暂无书籍
+              <div className="py-12 text-center text-xs opacity-40">
+                书架空空如也，拖入文件即可阅读
               </div>
             )}
           </div>
         )}
 
         {/* 3. Search Tab */}
-        {activeTab === 'search' && (
+        {sidebarTab === 'search' && (
           <div className="space-y-3">
-            <form onSubmit={handleSearchSubmit} className="space-y-2">
+            <form onSubmit={handleSearchSubmit} className="relative">
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="搜索全文关键字..."
+                placeholder="搜索文档全文内容..."
                 value={searchQuery}
-                onChange={e => onSearchQueryChange(e.target.value)}
-                className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-12"
               />
               <button
                 type="submit"
-                className="w-full py-1.5 border border-current/30 hover:bg-current hover:text-theme-paper-bg transition-colors text-xs font-bold cursor-pointer"
+                className="absolute right-1 top-1/2 -translate-y-1/2 px-2 py-0.5 border border-current/20 hover:bg-current/10 text-[10px] font-mono cursor-pointer"
               >
-                搜索
+                查找
               </button>
             </form>
 
             {searchResults.length > 0 ? (
               <div className="space-y-2">
-                <div className="text-[10px] font-mono opacity-50">
-                  找到 {searchResults.length} 条结果
+                <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
+                  找到 {searchResults.length} 条匹配结果
                 </div>
-                {searchResults.map((m, idx) => (
+                {searchResults.map((match) => (
                   <div
-                    key={m.id || idx}
-                    onClick={() => onSelectSearchResult(m)}
-                    className="p-2 border border-current/15 hover:border-current/60 transition-all text-xs cursor-pointer"
+                    key={match.id}
+                    onClick={() => handleSelectSearchResult(match)}
+                    className="p-2 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all cursor-pointer text-xs"
                   >
-                    {m.chapterTitle && (
-                      <div className="text-[10px] font-bold opacity-60 mb-0.5 truncate">
-                        {m.chapterTitle}
+                    {match.chapterTitle && (
+                      <div className="font-mono text-[10px] opacity-50 mb-1 truncate">
+                        {match.chapterTitle}
                       </div>
                     )}
-                    <p className="line-clamp-2 text-[11px] opacity-80 leading-relaxed">
-                      {m.snippet}
+                    <p className="line-clamp-2 leading-relaxed opacity-90">
+                      {match.snippet}
                     </p>
                   </div>
                 ))}
               </div>
+            ) : searchQuery ? (
+              <div className="py-12 text-center text-xs opacity-40">
+                未找到匹配内容
+              </div>
             ) : (
-              <div className="py-8 text-center text-xs opacity-40">
-                {searchQuery ? '未找到相关结果' : '输入关键字搜索'}
+              <div className="py-12 text-center text-xs opacity-40">
+                输入关键词并回车开始搜索
               </div>
             )}
           </div>
         )}
 
         {/* 4. Highlights Tab */}
-        {activeTab === 'highlights' && (
+        {sidebarTab === 'highlights' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-1 pb-1 border-b border-current/15">
-              <div className="flex items-center gap-1">
-                {['all', 'yellow', 'green', 'blue', 'pink', 'purple'].map(color => (
-                  <button
-                    key={color}
-                    onClick={() => setHighlightColorFilter(color)}
-                    className={`w-3.5 h-3.5 border transition-transform ${
-                      highlightColorFilter === color ? 'ring-2 ring-current scale-110' : 'opacity-50'
-                    } ${
-                      color === 'all'
-                        ? 'bg-inherit text-[8px] flex items-center justify-center font-bold'
-                        : color === 'yellow'
-                        ? 'bg-yellow-400'
-                        : color === 'green'
-                        ? 'bg-emerald-400'
-                        : color === 'blue'
-                        ? 'bg-blue-400'
-                        : color === 'pink'
-                        ? 'bg-pink-400'
-                        : 'bg-purple-400'
-                    }`}
-                  >
-                    {color === 'all' ? '*' : ''}
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/15">
+              <select
+                value={highlightColorFilter}
+                onChange={(e) => setHighlightColorFilter(e.target.value)}
+                className="bg-inherit border border-current/20 px-2 py-1 text-xs outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-zinc-800 text-white">全部颜色</option>
+                <option value="yellow" className="bg-zinc-800 text-yellow-400">荧光黄</option>
+                <option value="green" className="bg-zinc-800 text-green-400">清新绿</option>
+                <option value="blue" className="bg-zinc-800 text-blue-400">湖水蓝</option>
+                <option value="pink" className="bg-zinc-800 text-pink-400">淡粉红</option>
+                <option value="purple" className="bg-zinc-800 text-purple-400">罗兰紫</option>
+              </select>
 
               {highlights.length > 0 && (
                 <button
-                  onClick={onExportHighlights}
-                  title="导出为 Markdown"
-                  className="flex items-center gap-1 px-2 py-0.5 border border-current/20 hover:bg-current hover:text-theme-paper-bg text-[10px] font-medium transition-colors cursor-pointer"
+                  onClick={handleExportHighlights}
+                  title="导出笔记为 Markdown"
+                  className="flex items-center gap-1 px-2 py-1 border border-current/20 hover:bg-current/10 text-xs cursor-pointer font-mono"
                 >
                   <Download className="w-3 h-3" />
                   <span>导出</span>
@@ -459,78 +434,97 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {filteredHighlights.length > 0 ? (
-              <div className="space-y-2">
-                {filteredHighlights.map(h => (
+              <div className="space-y-2.5">
+                {filteredHighlights.map((hl) => (
                   <div
-                    key={h.id}
-                    onClick={() => onSelectHighlight(h)}
-                    className="p-2.5 border border-current/15 hover:border-current/60 transition-all text-xs cursor-pointer group"
+                    key={hl.id}
+                    onClick={() => handleSelectHighlight(hl)}
+                    className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all cursor-pointer group text-xs relative"
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[9px] uppercase font-mono font-bold opacity-60">
-                        [{h.color}]
+                    <div className="flex items-center justify-between mb-1.5 font-mono text-[10px]">
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            hl.color === 'yellow'
+                              ? 'bg-yellow-400'
+                              : hl.color === 'green'
+                              ? 'bg-green-400'
+                              : hl.color === 'blue'
+                              ? 'bg-blue-400'
+                              : hl.color === 'pink'
+                              ? 'bg-pink-400'
+                              : 'bg-purple-400'
+                          }`}
+                        />
+                        <span className="opacity-50">
+                          {new Date(hl.createdAt).toLocaleDateString()}
+                        </span>
                       </span>
                       <button
-                        type="button"
-                        onClick={e => {
+                        onClick={(e) => {
                           e.stopPropagation();
-                          onDeleteHighlight(h.id);
+                          handleDeleteHighlight(hl.id);
                         }}
-                        className="opacity-0 group-hover:opacity-100 hover:text-swiss-red p-0.5"
+                        className="opacity-0 group-hover:opacity-100 hover:text-red-500 transition-opacity"
+                        title="删除高亮"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
-                    <blockquote className="border-l-2 border-current/40 pl-2 text-[11px] opacity-90 line-clamp-3 mb-1.5 font-serif">
-                      "{h.text}"
-                    </blockquote>
-                    {h.note && (
-                      <div className="p-1.5 border border-current/10 bg-current/5 text-[11px] font-sans">
-                        ✍️ {h.note}
+                    <p className="line-clamp-3 leading-relaxed opacity-90 pl-1 border-l-2 border-current/30">
+                      {hl.text}
+                    </p>
+                    {hl.note && (
+                      <div className="mt-2 pt-1.5 border-t border-current/10 font-mono text-[11px] opacity-75">
+                        ✍️ {hl.note}
                       </div>
                     )}
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="py-8 text-center text-xs opacity-40">
-                暂无划词高亮
+              <div className="py-12 text-center text-xs opacity-40">
+                {highlights.length === 0 ? '划词文本即可快速添加荧光高亮与笔记' : '无该颜色高亮'}
               </div>
             )}
           </div>
         )}
 
         {/* 5. Bookmarks Tab */}
-        {activeTab === 'bookmarks' && (
+        {sidebarTab === 'bookmarks' && (
           <div className="space-y-2">
             {bookmarks.length > 0 ? (
-              bookmarks.map(bm => (
-                <div
-                  key={bm.id}
-                  onClick={() => onSelectBookmark(bm)}
-                  className="p-2 border border-current/15 hover:border-current/60 transition-all text-xs cursor-pointer flex items-center justify-between group"
-                >
-                  <div className="min-w-0 flex-1">
-                    <h5 className="font-medium truncate mb-0.5">{bm.title}</h5>
-                    <div className="text-[9px] font-mono opacity-40">
-                      {new Date(bm.createdAt).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={e => {
-                      e.stopPropagation();
-                      onDeleteBookmark(bm.id);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 hover:text-swiss-red p-1"
+              <div className="space-y-2">
+                {bookmarks.map((bm) => (
+                  <div
+                    key={bm.id}
+                    onClick={() => handleSelectBookmark(bm)}
+                    className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all cursor-pointer group flex items-start justify-between gap-2 text-xs"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono text-[10px] opacity-50 mb-0.5">
+                        {new Date(bm.createdAt).toLocaleDateString()} · 进度 {Math.round(parseFloat(bm.location) || 0)}%
+                      </div>
+                      <h4 className="font-bold truncate tracking-tight" title={bm.title}>
+                        {bm.title}
+                      </h4>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteBookmark(bm.id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 hover:text-red-500 transition-opacity p-0.5"
+                      title="删除书签"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             ) : (
-              <div className="py-8 text-center text-xs opacity-40">
-                暂无书签
+              <div className="py-12 text-center text-xs opacity-40">
+                点击顶部书签图标即可保存阅读书签
               </div>
             )}
           </div>

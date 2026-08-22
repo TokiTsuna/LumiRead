@@ -30,6 +30,7 @@ export interface ReaderContextType {
   setActiveTocId: (id: string | null) => void;
   setReadingProgress: (progress: number | ((prev: number) => number)) => void;
   scrollToSection: (id: string) => void;
+  selectTocItem: (item: TocItem) => void;
 }
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
@@ -279,6 +280,36 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
+  const selectTocItem = useCallback((item: TocItem) => {
+    setActiveTocId(item.id);
+
+    // Markdown jump
+    if (currentBook?.format === 'markdown' && item.targetId) {
+      const el = document.getElementById(item.targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    // EPUB jump
+    if (currentBook?.format === 'epub' && epubParseResult && item.href) {
+      const [path, hash] = item.href.split('#');
+      const chapterIdx = epubParseResult.chapters.findIndex(
+        (c) => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+      );
+
+      if (chapterIdx !== -1) {
+        setCurrentChapterIndex(chapterIdx);
+        if (hash) {
+          setTimeout(() => {
+            const anchorEl = document.getElementById(hash);
+            if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth' });
+          }, 150);
+        }
+      }
+    }
+  }, [currentBook?.format, epubParseResult]);
+
   return (
     <ReaderContext.Provider
       value={{
@@ -305,6 +336,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setActiveTocId,
         setReadingProgress,
         scrollToSection,
+        selectTocItem,
       }}
     >
       {children}

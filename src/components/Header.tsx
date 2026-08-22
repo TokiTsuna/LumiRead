@@ -14,57 +14,40 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { BookMetadata, ReaderSettings, THEME_CONFIGS } from '../types/reader';
+import { THEME_CONFIGS } from '../types/reader';
+import { useUI } from '../hooks/useUI';
+import { useReader } from '../hooks/useReader';
+import { useAnnotations } from '../hooks/useAnnotations';
+import { useTTS } from '../hooks/useTTS';
 
-interface HeaderProps {
-  currentBook: BookMetadata | null;
-  settings: ReaderSettings;
-  onUpdateSettings: (settings: Partial<ReaderSettings>) => void;
-  isSidebarOpen: boolean;
-  onToggleSidebar: () => void;
-  onOpenSettingsModal: () => void;
-  onOpenFilePicker: () => void;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => void;
-  onAddBookmark: () => void;
-  onToggleTts: () => void;
-  isTtsActive: boolean;
-  onOpenHelp: () => void;
-}
+export const Header: React.FC = () => {
+  const {
+    settings,
+    cycleTheme,
+    isSidebarOpen,
+    setIsSidebarOpen,
+    setIsSettingsOpen,
+    setIsHelpOpen,
+    isFullscreen,
+    toggleFullscreen,
+  } = useUI();
 
-export const Header: React.FC<HeaderProps> = ({
-  currentBook,
-  settings,
-  onUpdateSettings,
-  isSidebarOpen,
-  onToggleSidebar,
-  onOpenSettingsModal,
-  onOpenFilePicker,
-  isFullscreen,
-  onToggleFullscreen,
-  onAddBookmark,
-  onToggleTts,
-  isTtsActive,
-  onOpenHelp,
-}) => {
+  const { currentBook, handleOpenFilePicker } = useReader();
+  const { handleAddBookmark } = useAnnotations();
+  const { ttsState, toggleTts } = useTTS();
+
   const [isMaximized, setIsMaximized] = useState(false);
   const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
 
   useEffect(() => {
     if (isElectron && window.electronAPI?.onWindowStateChange) {
-      const unsub = window.electronAPI.onWindowStateChange(max => setIsMaximized(max));
+      const unsub = window.electronAPI.onWindowStateChange((max) => setIsMaximized(max));
       window.electronAPI.isWindowMaximized().then(setIsMaximized).catch(() => {});
       return () => unsub();
     }
   }, [isElectron]);
 
-  const cycleTheme = () => {
-    const idx = THEME_CONFIGS.findIndex(t => t.id === settings.theme);
-    const nextIdx = (idx + 1) % THEME_CONFIGS.length;
-    onUpdateSettings({ theme: THEME_CONFIGS[nextIdx].id });
-  };
-
-  const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
+  const currentTheme = THEME_CONFIGS.find((t) => t.id === settings.theme);
 
   return (
     <header
@@ -74,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Left section: Logo & File Action */}
       <div className="flex items-center gap-3" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <button
-          onClick={onToggleSidebar}
+          onClick={() => setIsSidebarOpen((prev) => !prev)}
           title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center justify-center cursor-pointer text-current"
           aria-label="Toggle sidebar"
@@ -91,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="h-4 w-px bg-current/20 hidden sm:block" />
 
         <button
-          onClick={onOpenFilePicker}
+          onClick={handleOpenFilePicker}
           title="打开本地文档"
           className="flex items-center gap-1.5 px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
         >
@@ -125,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
         {currentBook && (
           <>
             <button
-              onClick={onAddBookmark}
+              onClick={handleAddBookmark}
               title="添加书签"
               className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
               aria-label="Add Bookmark"
@@ -134,10 +117,10 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             <button
-              onClick={onToggleTts}
-              title={isTtsActive ? '关闭语音朗读' : '语音朗读 (TTS)'}
+              onClick={toggleTts}
+              title={ttsState.isPlaying ? '关闭语音朗读' : '语音朗读 (TTS)'}
               className={`p-1.5 border transition-colors cursor-pointer ${
-                isTtsActive
+                ttsState.isPlaying
                   ? 'border-swiss-red bg-swiss-red text-white'
                   : 'border-current/20 hover:border-current/60 text-current'
               }`}
@@ -165,7 +148,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Settings button */}
         <button
-          onClick={onOpenSettingsModal}
+          onClick={() => setIsSettingsOpen(true)}
           title="排版与阅读设置"
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
           aria-label="Reader Settings"
@@ -175,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Fullscreen toggle */}
         <button
-          onClick={onToggleFullscreen}
+          onClick={toggleFullscreen}
           title={isFullscreen ? '退出全屏 (Esc)' : '全屏阅读 (F11)'}
           className="hidden sm:flex p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
           aria-label="Toggle Fullscreen"
@@ -185,7 +168,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Help button */}
         <button
-          onClick={onOpenHelp}
+          onClick={() => setIsHelpOpen(true)}
           title="快捷键与帮助"
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
           aria-label="Help"

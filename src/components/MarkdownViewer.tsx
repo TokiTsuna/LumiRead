@@ -4,13 +4,17 @@ import { getFontFamilyClass } from '../utils/typography';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
 import { MermaidModal } from './MermaidModal';
 
+import { useReader } from '../hooks/useReader';
+import { useUI } from '../hooks/useUI';
+import { useAnnotations } from '../hooks/useAnnotations';
+
 interface MarkdownViewerProps {
-  htmlContent: string;
-  settings: ReaderSettings;
-  onActiveHeadingChange: (headingId: string) => void;
-  onScrollProgress: (progress: number) => void;
-  onTextSelected: (selection: TextSelectionData) => void;
-  highlights: Highlight[];
+  htmlContent?: string;
+  settings?: ReaderSettings;
+  onActiveHeadingChange?: (headingId: string) => void;
+  onScrollProgress?: (progress: number) => void;
+  onTextSelected?: (selection: TextSelectionData) => void;
+  highlights?: Highlight[];
   activeSearchQuery?: string;
   initialScrollPosition?: string;
 }
@@ -118,16 +122,19 @@ function injectHighlightsSafely(
   return resultHtml;
 }
 
-export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
-  htmlContent,
-  settings,
-  onActiveHeadingChange,
-  onScrollProgress,
-  onTextSelected,
-  highlights,
-  activeSearchQuery,
-  initialScrollPosition,
-}) => {
+export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
+  const reader = useReader();
+  const ui = useUI();
+  const annotations = useAnnotations();
+
+  const htmlContent = props.htmlContent !== undefined ? props.htmlContent : (reader.mdParseResult?.html || '');
+  const settings = props.settings || ui.settings;
+  const onActiveHeadingChange = props.onActiveHeadingChange || reader.setActiveTocId;
+  const onScrollProgress = props.onScrollProgress || reader.setReadingProgress;
+  const onTextSelected = props.onTextSelected || ui.setTextSelection;
+  const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
+  const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
+  const initialScrollPosition = props.initialScrollPosition;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);

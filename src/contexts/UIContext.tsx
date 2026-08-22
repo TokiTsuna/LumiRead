@@ -88,6 +88,19 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
+  // Apply theme class to root body
+  useEffect(() => {
+    const themeClasses: Record<ThemeMode, string> = {
+      paper: 'theme-paper',
+      sepia: 'theme-sepia',
+      dark: 'theme-dark',
+      forest: 'theme-forest',
+      amber: 'theme-amber',
+    };
+
+    document.body.className = `antialiased transition-colors duration-150 ${themeClasses[settings.theme]}`;
+  }, [settings.theme]);
+
   return (
     <UIContext.Provider
       value={{

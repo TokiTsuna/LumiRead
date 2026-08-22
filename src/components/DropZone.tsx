@@ -2,21 +2,24 @@ import React, { useState, useRef } from 'react';
 import { UploadCloud, ArrowRight } from 'lucide-react';
 import { BookMetadata } from '../types/reader';
 
+import { useReader } from '../hooks/useReader';
+
 interface DropZoneProps {
-  onFileLoaded: (file: File) => void;
-  onOpenSampleMd: () => void;
-  onOpenSampleEpub: () => void;
-  recentBooks: BookMetadata[];
-  onSelectBook: (id: string) => void;
+  onFileLoaded?: (file: File) => void;
+  onOpenSampleMd?: () => void;
+  onOpenSampleEpub?: () => void;
+  recentBooks?: BookMetadata[];
+  onSelectBook?: (id: string) => void;
 }
 
-export const DropZone: React.FC<DropZoneProps> = ({
-  onFileLoaded,
-  onOpenSampleMd,
-  onOpenSampleEpub,
-  recentBooks,
-  onSelectBook,
-}) => {
+export const DropZone: React.FC<DropZoneProps> = (props) => {
+  const reader = useReader();
+  const onFileLoaded = props.onFileLoaded || reader.handleFileLoaded;
+  const onOpenSampleMd = props.onOpenSampleMd || reader.handleOpenSampleMd;
+  const onOpenSampleEpub = props.onOpenSampleEpub || reader.handleOpenSampleEpub;
+  const recentBooks = props.recentBooks || reader.books;
+  const onSelectBook = props.onSelectBook || reader.handleSelectBook;
+
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 

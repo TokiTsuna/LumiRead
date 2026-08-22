@@ -24,12 +24,14 @@ import {
 import { getFontFamilyClass } from '../utils/typography';
 import { ttsService } from '../services/tts';
 
+import { useUI } from '../hooks/useUI';
+
 interface SettingsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  settings: ReaderSettings;
-  onUpdateSettings: (settings: Partial<ReaderSettings>) => void;
-  onResetSettings: () => void;
+  isOpen?: boolean;
+  onClose?: () => void;
+  settings?: ReaderSettings;
+  onUpdateSettings?: (settings: Partial<ReaderSettings>) => void;
+  onResetSettings?: () => void;
 }
 
 type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts';
@@ -41,13 +43,14 @@ interface PresetConfig {
   values: Partial<ReaderSettings>;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({
-  isOpen,
-  onClose,
-  settings,
-  onUpdateSettings,
-  onResetSettings,
-}) => {
+export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
+  const ui = useUI();
+  const isOpen = props.isOpen !== undefined ? props.isOpen : ui.isSettingsOpen;
+  const onClose = props.onClose || (() => ui.setIsSettingsOpen(false));
+  const settings = props.settings || ui.settings;
+  const onUpdateSettings = props.onUpdateSettings || ui.updateSettings;
+  const onResetSettings = props.onResetSettings || ui.resetSettings;
+
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isPlayingSample, setIsPlayingSample] = useState(false);

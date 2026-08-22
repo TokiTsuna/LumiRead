@@ -1,20 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
+import { useUI } from '../hooks/useUI';
+import { useAnnotations } from '../hooks/useAnnotations';
+import { useTTS } from '../hooks/useTTS';
 
 interface TextSelectionMenuProps {
-  selection: TextSelectionData | null;
-  onClose: () => void;
-  onAddHighlight: (color: Highlight['color'], note?: string) => void;
-  onSpeakText: (text: string) => void;
+  selection?: TextSelectionData | null;
+  onClose?: () => void;
+  onAddHighlight?: (color: Highlight['color'], note?: string) => void;
+  onSpeakText?: (text: string) => void;
 }
 
-export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
-  selection,
-  onClose,
-  onAddHighlight,
-  onSpeakText,
-}) => {
+export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
+  const ui = useUI();
+  const annotations = useAnnotations();
+  const tts = useTTS();
+
+  const selection = props.selection !== undefined ? props.selection : ui.textSelection;
+  const onClose = props.onClose || (() => ui.setTextSelection(null));
+  const onAddHighlight = props.onAddHighlight || annotations.handleAddHighlight;
+  const onSpeakText = props.onSpeakText || tts.startReading;
+
   const [isNoteInputOpen, setIsNoteInputOpen] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
@@ -73,12 +80,12 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
     <div
       className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
-      onClick={e => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
     >
       <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
         {/* Colors */}
         <div className="flex items-center gap-1 pr-1.5 border-r border-white/30">
-          {colors.map(c => (
+          {colors.map((c) => (
             <button
               key={c.id}
               onClick={() => handleColorClick(c.id)}
@@ -99,73 +106,73 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
           <Edit3 className="w-3.5 h-3.5" />
         </button>
 
-        {/* Speak button */}
-        <button
-          onClick={() => {
-            onSpeakText(text);
-            onClose();
-          }}
-          className="p-1 hover:bg-white/20 text-neutral-200 transition-colors cursor-pointer"
-          title="朗读所选"
-        >
-          <Volume2 className="w-3.5 h-3.5" />
-        </button>
-
         {/* Copy button */}
         <button
           onClick={handleCopy}
-          className="p-1 hover:bg-white/20 text-neutral-200 transition-colors cursor-pointer"
+          className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
           title="复制文本"
         >
           {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
         </button>
 
-        {/* Close */}
+        {/* TTS speak button */}
+        <button
+          onClick={() => {
+            onSpeakText(text);
+            onClose();
+          }}
+          className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
+          title="朗读选中文字"
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Close toolbar */}
         <button
           onClick={onClose}
-          className="p-1 hover:bg-white/20 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+          className="p-1 hover:bg-white/20 transition-colors text-neutral-400 hover:text-white cursor-pointer ml-0.5"
+          title="关闭"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Note input popover */}
+      {/* Note input popup */}
       {isNoteInputOpen && (
-        <div className="mt-2 w-72 p-3 bg-neutral-950 text-white border-2 border-white shadow-2xl space-y-2 text-xs">
-          <div className="flex items-center justify-between text-[10px] text-neutral-300 font-bold uppercase">
-            <span>// ADD ANNOTATION</span>
-            <div className="flex gap-1">
-              {colors.map(c => (
+        <div className="mt-1 bg-neutral-950 text-white border-2 border-white p-2 shadow-2xl w-64">
+          <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-white/20">
+            <span className="text-[10px] uppercase font-bold text-neutral-400">选择高亮颜色：</span>
+            <div className="flex items-center gap-1">
+              {colors.map((c) => (
                 <button
                   key={c.id}
                   onClick={() => setSelectedColor(c.id)}
-                  className={`w-3 h-3 ${c.bg} ${
-                    selectedColor === c.id ? 'ring-2 ring-white scale-110' : 'opacity-50'
-                  }`}
+                  className={`w-3 h-3 ${c.bg} border ${
+                    selectedColor === c.id ? 'border-white scale-125 ring-1 ring-white' : 'border-black/40'
+                  } transition-transform cursor-pointer`}
                 />
               ))}
             </div>
           </div>
           <textarea
-            autoFocus
-            rows={3}
-            placeholder="写下对这段文字的思考..."
             value={noteText}
-            onChange={e => setNoteText(e.target.value)}
-            className="w-full p-2 bg-neutral-900 text-neutral-100 placeholder-neutral-500 border border-white/20 outline-none focus:border-white resize-none text-xs font-sans"
+            onChange={(e) => setNoteText(e.target.value)}
+            placeholder="输入阅读批注与灵感..."
+            className="w-full h-16 bg-neutral-900 border border-white/30 text-white text-xs p-1.5 outline-none focus:border-white font-sans resize-none"
+            autoFocus
           />
-          <div className="flex justify-end gap-1.5">
+          <div className="flex justify-end gap-1.5 mt-1.5">
             <button
               onClick={() => setIsNoteInputOpen(false)}
-              className="px-2 py-1 border border-white/20 hover:bg-white/20 text-[10px] uppercase font-bold cursor-pointer"
+              className="px-2 py-0.5 border border-white/30 hover:bg-white/10 text-[10px] cursor-pointer"
             >
-              CANCEL
+              取消
             </button>
             <button
               onClick={handleSaveNote}
-              className="px-3 py-1 bg-white text-black hover:bg-neutral-200 font-bold text-[10px] uppercase cursor-pointer"
+              className="px-2.5 py-0.5 bg-swiss-red border border-swiss-red hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer"
             >
-              SAVE NOTE
+              保存高亮
             </button>
           </div>
         </div>

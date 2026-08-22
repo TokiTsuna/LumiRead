@@ -8,26 +8,31 @@ import {
   X,
 } from 'lucide-react';
 import { TtsState } from '../services/tts';
+import { useTTS } from '../hooks/useTTS';
+import { useUI } from '../hooks/useUI';
 
 interface TtsPlayerProps {
-  ttsState: TtsState;
-  onTogglePlayPause: () => void;
-  onPrev: () => void;
-  onNext: () => void;
-  onStop: () => void;
-  rate: number;
-  onChangeRate: (rate: number) => void;
+  ttsState?: TtsState;
+  onTogglePlayPause?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onStop?: () => void;
+  rate?: number;
+  onChangeRate?: (rate: number) => void;
 }
 
-export const TtsPlayer: React.FC<TtsPlayerProps> = ({
-  ttsState,
-  onTogglePlayPause,
-  onPrev,
-  onNext,
-  onStop,
-  rate,
-  onChangeRate,
-}) => {
+export const TtsPlayer: React.FC<TtsPlayerProps> = (props) => {
+  const tts = useTTS();
+  const ui = useUI();
+
+  const ttsState = props.ttsState || tts.ttsState;
+  const onTogglePlayPause = props.onTogglePlayPause || tts.togglePlayPause;
+  const onPrev = props.onPrev || tts.prevSentence;
+  const onNext = props.onNext || tts.nextSentence;
+  const onStop = props.onStop || tts.stop;
+  const rate = props.rate !== undefined ? props.rate : ui.settings.ttsRate;
+  const onChangeRate = props.onChangeRate || tts.setRate;
+
   if (!ttsState.isPlaying && !ttsState.isPaused) return null;
 
   return (
@@ -52,7 +57,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = ({
       <div className="flex items-center justify-between text-xs">
         {/* Rate switcher */}
         <div className="flex items-center gap-1">
-          {[0.75, 1, 1.25, 1.5].map(r => (
+          {[0.75, 1, 1.25, 1.5].map((r) => (
             <button
               key={r}
               onClick={() => onChangeRate(r)}
