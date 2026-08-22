@@ -17,7 +17,7 @@ import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { useTTS } from '../hooks/useTTS';
 
-export const Header: React.FC = () => {
+const HeaderComponent: React.FC = () => {
   const {
     settings,
     cycleTheme,
@@ -257,3 +257,5 @@ export const Header: React.FC = () => {
     </header>
   );
 };
+
+export const Header = React.memo(HeaderComponent);

@@ -3,6 +3,7 @@ import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/re
 import { StorageService } from '../services/storage';
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
+import { useProgress } from '../hooks/useProgress';
 import { searchDocument } from '../services/search';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { matchEpubHref } from '../services/epubParser';
@@ -32,9 +33,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     epubParseResult,
     currentChapterIndex,
     setCurrentChapterIndex,
-    readingProgress,
-    setReadingProgress,
   } = useReader();
+  const { readingProgress, setReadingProgress } = useProgress();
   const { textSelection, setTextSelection } = useUI();
 
   const [highlights, setHighlights] = useState<Highlight[]>([]);

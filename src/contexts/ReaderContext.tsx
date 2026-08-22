@@ -14,7 +14,6 @@ export interface ReaderContextType {
   currentChapterIndex: number;
   toc: TocItem[];
   activeTocId: string | null;
-  readingProgress: number;
   isLoading: boolean;
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
   loadMarkdownContent: (rawText: string, metadata: BookMetadata) => void;
@@ -28,7 +27,6 @@ export interface ReaderContextType {
   handleDeleteBook: (bookId: string) => Promise<void>;
   setCurrentChapterIndex: (index: number | ((prev: number) => number)) => void;
   setActiveTocId: (id: string | null) => void;
-  setReadingProgress: (progress: number | ((prev: number) => number)) => void;
   persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
   scrollToSection: (id: string) => void;
   selectTocItem: (item: TocItem) => void;
@@ -46,7 +44,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(0);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
-  const [readingProgress, setReadingProgress] = useState<number>(0);
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -207,7 +204,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setActiveTocId(null);
       setCurrentChapterIndex(0);
       setCurrentBook(metadata);
-      setReadingProgress(metadata.readingProgress || 0);
     } finally {
       if (seq === loadSeqRef.current) {
         setIsLoading(false);
@@ -257,7 +253,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setCurrentBook(mergedMetadata);
 
       setCurrentChapterIndex(initialChapter);
-      setReadingProgress(mergedMetadata.readingProgress || 0);
 
       return mergedMetadata;
     } catch (err) {
@@ -493,7 +488,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setToc([]);
         setActiveTocId(null);
         setCurrentChapterIndex(0);
-        setReadingProgress(0);
       }
       const updatedBooks = await StorageService.getAllBooks();
       setBooks(updatedBooks);
@@ -552,7 +546,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       currentChapterIndex,
       toc,
       activeTocId,
-      readingProgress,
       pendingAnchor,
       setPendingAnchor,
       isLoading,
@@ -568,7 +561,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       handleDeleteBook,
       setCurrentChapterIndex,
       setActiveTocId,
-      setReadingProgress,
       persistProgress,
       scrollToSection,
       selectTocItem,
@@ -581,7 +573,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       currentChapterIndex,
       toc,
       activeTocId,
-      readingProgress,
       pendingAnchor,
       setPendingAnchor,
       isLoading,
@@ -597,7 +588,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       handleDeleteBook,
       setCurrentChapterIndex,
       setActiveTocId,
-      setReadingProgress,
       persistProgress,
       scrollToSection,
       selectTocItem,

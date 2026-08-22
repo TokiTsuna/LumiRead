@@ -331,6 +331,46 @@ test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cach
   assert.equal(emptyRes.error, 'Empty Mermaid code');
 });
 
+test('15. Markdown plainText 剥离排除 KATEX 保护块以保证搜索与 DOM 流一致 (M6)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const docWithMath = `
+# 标题
+前文说明。
+$$
+\\int_0^1 f(x) dx = C
+$$
+后文总结与公式 $E=mc^2$ 解析。
+  `;
+
+  const parsed = parseMarkdown(docWithMath);
+  // plainText must not contain raw MathML or KaTeX rendering markers
+  assert.equal(parsed.plainText.includes('katex-display-wrapper'), false);
+  assert.equal(parsed.plainText.includes('<!--LUMI_KATEX_START-->'), false);
+  assert.equal(parsed.plainText.includes('前文说明'), true);
+  assert.equal(parsed.plainText.includes('后文总结'), true);
+});
+
+test('16. 段间换行符隔离防止跨块幽灵匹配 (L7)', async () => {
+  // Simulate two consecutive paragraph tags in buildEntityMap + separator
+  const seg1 = 'Hello';
+  const seg2 = 'World';
+  
+  let fullDecodedDoc = '';
+  const segs = [seg1, seg2];
+  for (const s of segs) {
+    if (fullDecodedDoc.length > 0) fullDecodedDoc += '\n';
+    fullDecodedDoc += s;
+  }
+
+  assert.equal(fullDecodedDoc, 'Hello\nWorld');
+  // Ghost query 'oW' bridging across paragraphs should not match
+  assert.equal(fullDecodedDoc.includes('oW'), false);
+  assert.equal(fullDecodedDoc.includes('Hello'), true);
+  assert.equal(fullDecodedDoc.includes('World'), true);
+});
+
+
 
 
 

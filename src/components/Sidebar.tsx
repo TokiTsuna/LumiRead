@@ -12,7 +12,7 @@ import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { matchEpubHref } from '../services/epubParser';
 
-export const Sidebar: React.FC = () => {
+const SidebarComponent: React.FC = () => {
   const {
     isSidebarOpen,
     setIsSidebarOpen,
@@ -558,3 +558,5 @@ export const Sidebar: React.FC = () => {
     </aside>
   );
 };
+
+export const Sidebar = React.memo(SidebarComponent);

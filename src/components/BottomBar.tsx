@@ -1,9 +1,11 @@
 import React from 'react';
 import { ArrowUp } from 'lucide-react';
 import { useReader } from '../hooks/useReader';
+import { useProgress } from '../hooks/useProgress';
 
 export const BottomBar: React.FC = () => {
-  const { currentBook, readingProgress, mdParseResult } = useReader();
+  const { currentBook, mdParseResult } = useReader();
+  const { readingProgress } = useProgress();
 
   if (!currentBook) return null;
 

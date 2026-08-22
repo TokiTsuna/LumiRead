@@ -773,7 +773,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
 
   // Extract plain text from cleanHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
   const plainText = cleanHtml
-    .replace(/<!--LUMI_MERMAID_START-->[\s\S]*?<!--LUMI_MERMAID_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<div class="code-block-wrapper[\s\S]*?<\/div>|<[^>]+>/gi, ' ')
+    .replace(/(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<[^>]+>)/gi, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

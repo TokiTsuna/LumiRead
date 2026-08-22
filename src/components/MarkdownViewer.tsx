@@ -9,6 +9,7 @@ import { decodeHtmlEntities, buildEntityMap, escapeHtml } from '../utils/htmlUti
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
 import { useAnnotations } from '../hooks/useAnnotations';
+import { useProgress } from '../hooks/useProgress';
 
 interface MarkdownViewerProps {
   htmlContent?: string;
@@ -80,6 +81,9 @@ function injectHighlightsSafely(
       continue;
     }
     const { decoded, map } = buildEntityMap(seg);
+    if (fullDecodedDoc.length > 0) {
+      fullDecodedDoc += '\n';
+    }
     const docStart = fullDecodedDoc.length;
     fullDecodedDoc += decoded;
     const docEnd = fullDecodedDoc.length;
@@ -345,9 +349,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     handleSelectBook,
     setPendingAnchor,
     setActiveTocId,
-    setReadingProgress,
     persistProgress,
   } = useReader();
+  const { setReadingProgress } = useProgress();
   const ui = useUI();
   const annotations = useAnnotations();
 
