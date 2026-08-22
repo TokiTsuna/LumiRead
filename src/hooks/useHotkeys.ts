@@ -6,6 +6,7 @@ export function useHotkeys() {
   const {
     cycleTheme,
     setIsSidebarOpen,
+    setSidebarTab,
     setIsSettingsOpen,
     setIsHelpOpen,
     setTextSelection,
@@ -30,7 +31,35 @@ export function useHotkeys() {
         return;
       }
 
+      // Full document search hotkey: Ctrl+F / Cmd+F
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        setIsSidebarOpen(true);
+        setSidebarTab('search');
+        return;
+      }
+
       switch (e.key) {
+        case 'j':
+        case 'J':
+        case 'ArrowDown': {
+          e.preventDefault();
+          const container = document.getElementById('reader-scroll-container');
+          if (container) {
+            container.scrollBy({ top: 120, behavior: 'smooth' });
+          }
+          break;
+        }
+        case 'k':
+        case 'K':
+        case 'ArrowUp': {
+          e.preventDefault();
+          const container = document.getElementById('reader-scroll-container');
+          if (container) {
+            container.scrollBy({ top: -120, behavior: 'smooth' });
+          }
+          break;
+        }
         case 'm':
         case 'M':
           e.preventDefault();
@@ -71,6 +100,7 @@ export function useHotkeys() {
   }, [
     cycleTheme,
     setIsSidebarOpen,
+    setSidebarTab,
     setIsSettingsOpen,
     setIsHelpOpen,
     setTextSelection,

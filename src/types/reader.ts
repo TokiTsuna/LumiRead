@@ -29,7 +29,8 @@ export interface TocItem {
   id: string;
   title: string;
   level: number;
-  href?: string; // For EPUB: path to chapter or anchor
+  href?: string; // For EPUB: path to chapter
+  hash?: string; // For EPUB: anchor/fragment
   targetId?: string; // For Markdown: element ID
   children?: TocItem[];
 }

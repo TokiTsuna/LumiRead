@@ -31,7 +31,56 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, '\u00A0');
+}
+
+function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
+  let decoded = '';
+  const map: { start: number; end: number }[] = [];
+  
+  const entityRegex = /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = entityRegex.exec(raw)) !== null) {
+    for (let i = lastIndex; i < match.index; i++) {
+      map.push({ start: i, end: i + 1 });
+      decoded += raw[i];
+    }
+
+    const ent = match[0].toLowerCase();
+    let decodedChar = '';
+    if (ent === '&amp;') decodedChar = '&';
+    else if (ent === '&lt;') decodedChar = '<';
+    else if (ent === '&gt;') decodedChar = '>';
+    else if (ent === '&quot;') decodedChar = '"';
+    else if (ent === '&#39;' || ent === '&apos;') decodedChar = "'";
+    else if (ent === '&nbsp;') decodedChar = '\u00A0';
+    else if (ent.startsWith('&#x')) {
+      const code = parseInt(ent.slice(3, -1), 16);
+      decodedChar = !isNaN(code) ? String.fromCharCode(code) : match[0];
+    } else if (ent.startsWith('&#' )) {
+      const code = parseInt(ent.slice(2, -1), 10);
+      decodedChar = !isNaN(code) ? String.fromCharCode(code) : match[0];
+    } else {
+      decodedChar = match[0];
+    }
+
+    for (let j = 0; j < decodedChar.length; j++) {
+      map.push({ start: match.index, end: match.index + match[0].length });
+      decoded += decodedChar[j];
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  for (let i = lastIndex; i < raw.length; i++) {
+    map.push({ start: i, end: i + 1 });
+    decoded += raw[i];
+  }
+
+  return { decoded, map };
 }
 
 /**
@@ -72,43 +121,110 @@ function injectEpubHighlightsSafely(
   // Global search highlight counter for data-search-index
   let searchIndex = 0;
 
-  // 3. Process each pure text segment
+  // 3. Process each pure text segment with entity mapping
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (!seg || seg.startsWith('<')) {
       continue;
     }
 
-    let textSeg = seg;
+    const { decoded, map } = buildEntityMap(seg);
+    if (!decoded || map.length === 0) {
+      continue;
+    }
 
-    // Apply user saved highlights with entity normalization
+    interface MarkRange {
+      start: number;
+      end: number;
+      tagOpen: string;
+      tagClose: string;
+      priority: number;
+    }
+    const marks: MarkRange[] = [];
+
+    // Match user saved highlights
     if (validHighlights.length > 0) {
       for (const h of validHighlights) {
-        const decodedHighlightText = decodeHtmlEntities(h.text);
-        const escaped = decodedHighlightText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+        const decodedHlText = decodeHtmlEntities(h.text);
+        if (!decodedHlText) continue;
+        const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const regex = new RegExp(escaped, 'gi');
-        textSeg = textSeg.replace(
-          regex,
-          match => `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">${match}</mark>`
-        );
+        let m: RegExpExecArray | null;
+        while ((m = regex.exec(decoded)) !== null) {
+          const matchStart = m.index;
+          const matchEnd = matchStart + m[0].length;
+          if (matchStart < map.length && matchEnd - 1 < map.length) {
+            const origStart = map[matchStart].start;
+            const origEnd = map[matchEnd - 1].end;
+            const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
+            marks.push({
+              start: origStart,
+              end: origEnd,
+              tagOpen: `<mark class="hl-${h.color} cursor-pointer transition-all" data-highlight-id="${h.id}" title="${safeNote}">`,
+              tagClose: '</mark>',
+              priority: 1,
+            });
+          }
+          if (m[0].length === 0) break;
+        }
       }
     }
 
-    // Apply search keyword highlight with data-search-index
+    // Match search keyword highlight with data-search-index
     if (cleanSearchQuery.length >= 1) {
-      const escapedQuery = cleanSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escapedQuery, 'gi');
-      textSeg = textSeg.replace(
-        searchRegex,
-        match => {
-          const idx = searchIndex++;
-          return `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse" data-search-index="${idx}">${match}</mark>`;
+      const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
+      if (decodedSearch) {
+        const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const searchRegex = new RegExp(escapedQuery, 'gi');
+        let m: RegExpExecArray | null;
+        while ((m = searchRegex.exec(decoded)) !== null) {
+          const matchStart = m.index;
+          const matchEnd = matchStart + m[0].length;
+          if (matchStart < map.length && matchEnd - 1 < map.length) {
+            const origStart = map[matchStart].start;
+            const origEnd = map[matchEnd - 1].end;
+            const idx = searchIndex++;
+            marks.push({
+              start: origStart,
+              end: origEnd,
+              tagOpen: `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse" data-search-index="${idx}">`,
+              tagClose: '</mark>',
+              priority: 2,
+            });
+          }
+          if (m[0].length === 0) break;
         }
-      );
+      }
     }
 
-    segments[i] = textSeg;
+    if (marks.length === 0) {
+      continue;
+    }
+
+    // Sort marks: earlier start first; if tie, higher priority or longer range
+    marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
+
+    // Filter non-overlapping marks
+    const nonOverlapping: MarkRange[] = [];
+    let lastEnd = 0;
+    for (const mark of marks) {
+      if (mark.start >= lastEnd && mark.end <= seg.length) {
+        nonOverlapping.push(mark);
+        lastEnd = mark.end;
+      }
+    }
+
+    // Reconstruct segment
+    let rebuilt = '';
+    let cursor = 0;
+    for (const mark of nonOverlapping) {
+      rebuilt += seg.slice(cursor, mark.start);
+      rebuilt += mark.tagOpen + seg.slice(mark.start, mark.end) + mark.tagClose;
+      cursor = mark.end;
+    }
+    rebuilt += seg.slice(cursor);
+
+    segments[i] = rebuilt;
   }
 
   let resultHtml = segments.join('');
@@ -171,8 +287,10 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
 
     const totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
-    onScrollProgress(Math.min(100, Math.max(0, totalProgress)));
-  }, [currentChapterIndex, chapters.length, onScrollProgress]);
+    const clampedProgress = Math.min(100, Math.max(0, totalProgress));
+    onScrollProgress(clampedProgress);
+    reader.persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
+  }, [currentChapterIndex, chapters.length, onScrollProgress, reader]);
 
   // Restore initial scroll position if specified
   useEffect(() => {
@@ -190,12 +308,16 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     }
   }, [initialLocation, currentChapterIndex]);
 
-  // Scroll to top when chapter changes (except initial restore)
+  // Scroll to top and persist chapter position when chapter changes (after initial restore)
   useEffect(() => {
     if (containerRef.current && isInitialScrollApplied.current) {
       containerRef.current.scrollTop = 0;
+      if (chapters.length > 0) {
+        const totalProgress = (currentChapterIndex / chapters.length) * 100;
+        reader.persistProgress(totalProgress, '0', currentChapterIndex);
+      }
     }
-  }, [currentChapterIndex]);
+  }, [currentChapterIndex, chapters.length, reader]);
 
   // Intercept internal links in EPUB content and navigate safely
   useEffect(() => {
@@ -340,6 +462,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
             lineHeight: settings.lineHeight,
             letterSpacing: `${settings.letterSpacing || 0}px`,
             textAlign: settings.textAlign,
+            ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
           }}
           dangerouslySetInnerHTML={{ __html: processedHtml }}
         />

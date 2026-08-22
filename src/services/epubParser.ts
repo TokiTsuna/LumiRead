@@ -144,7 +144,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
             const a = li.querySelector(':scope > a, :scope > span > a');
             const title = a?.textContent?.trim() || li.textContent?.trim() || `Chapter ${idx + 1}`;
             const rawHref = a?.getAttribute('href') || '';
-            const normalizedHref = rawHref ? resolvePath(getDir(fullNavPath), rawHref) : '';
+            const [rawPath, rawHash] = rawHref.split('#');
+            const normalizedHref = rawPath ? resolvePath(getDir(fullNavPath), rawPath) : '';
             
             const nestedOl = li.querySelector(':scope > ol, :scope > ul');
             const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
@@ -154,6 +155,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
               title,
               level,
               href: normalizedHref,
+              hash: rawHash || undefined,
               children,
             });
           });
@@ -182,7 +184,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
           const title = textEl?.textContent?.trim() || 'Untitled';
           const contentEl = pointEl.querySelector(':scope > content');
           const rawSrc = contentEl?.getAttribute('src') || '';
-          const normalizedHref = rawSrc ? resolvePath(getDir(fullNcxPath), rawSrc) : '';
+          const [rawPath, rawHash] = rawSrc.split('#');
+          const normalizedHref = rawPath ? resolvePath(getDir(fullNcxPath), rawPath) : '';
 
           const childPoints = Array.from(pointEl.querySelectorAll(':scope > navPoint'));
           const children = childPoints.length > 0 ? childPoints.map(p => parseNcxPoint(p, level + 1)) : undefined;
@@ -192,6 +195,7 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
             title,
             level,
             href: normalizedHref,
+            hash: rawHash || undefined,
             children,
           };
         };

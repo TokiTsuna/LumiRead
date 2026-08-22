@@ -38,9 +38,16 @@ const ReaderLayout: React.FC = () => {
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
           {currentBook?.format === 'epub' && epubParseResult ? (
-            <EpubViewer key={currentBook.id} />
+            <EpubViewer
+              key={currentBook.id}
+              initialLocation={currentBook.currentLocation}
+              currentChapterIndex={currentBook.currentChapterIndex}
+            />
           ) : mdParseResult ? (
-            <MarkdownViewer key={currentBook?.id} />
+            <MarkdownViewer
+              key={currentBook?.id}
+              initialScrollPosition={currentBook?.currentLocation}
+            />
           ) : (
             <DropZone />
           )}

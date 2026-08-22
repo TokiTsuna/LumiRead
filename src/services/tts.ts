@@ -51,6 +51,7 @@ class TtsService {
 
   private keepAliveTimer: any = null;
   private rateDebounceTimer: any = null;
+  private currentRequestId: number = 0;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -178,15 +179,19 @@ class TtsService {
       return;
     }
 
+    const requestId = ++this.currentRequestId;
     this.synth.cancel();
     this.currentSentenceIndex = index;
     const text = this.sentences[index];
     const progress = Math.round((index / this.sentences.length) * 100);
 
     this.updateState({
+      isPlaying: true,
+      isPaused: false,
       currentSentence: text,
       progress,
     });
+    this.startKeepAlive();
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = this.rate;
@@ -201,6 +206,7 @@ class TtsService {
     }
 
     utterance.onend = () => {
+      if (this.currentRequestId !== requestId) return;
       if (this.state.isPlaying && !this.state.isPaused) {
         if (this.currentSentenceIndex + 1 < this.sentences.length) {
           this.speakSentence(this.currentSentenceIndex + 1);
@@ -210,7 +216,10 @@ class TtsService {
       }
     };
 
-    utterance.onerror = () => {
+    utterance.onerror = (e) => {
+      if (this.currentRequestId !== requestId) return;
+      // Speech cancellation creates 'interrupted' or 'canceled' errors; do not stop on intentional cancel
+      if (e.error === 'interrupted' || e.error === 'canceled') return;
       this.stop();
     };
 
@@ -254,6 +263,7 @@ class TtsService {
   }
 
   public stop() {
+    this.currentRequestId++;
     this.stopKeepAlive();
     if (this.synth) {
       this.synth.cancel();

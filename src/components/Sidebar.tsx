@@ -55,6 +55,18 @@ export const Sidebar: React.FC = () => {
     }
   }, [sidebarTab]);
 
+  // Clear search results on book switch
+  useEffect(() => {
+    setSearchResults([]);
+  }, [currentBook?.id]);
+
+  // Clear search results when search query is cleared
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+    }
+  }, [searchQuery]);
+
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setCollapsedItems((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -95,9 +107,29 @@ export const Sidebar: React.FC = () => {
     return highlights.filter((h) => h.color === highlightColorFilter);
   }, [highlights, highlightColorFilter]);
 
+  // Normalize and compare TOC href / active IDs, ignoring hash fragments
+  const matchTocHref = (active: string | null, targetHref: string | undefined): boolean => {
+    if (!active || !targetHref) return false;
+    const cleanActive = active.split('#')[0];
+    const cleanTarget = targetHref.split('#')[0];
+    return (
+      active === targetHref ||
+      cleanActive === cleanTarget ||
+      cleanActive.endsWith(cleanTarget) ||
+      cleanTarget.endsWith(cleanActive)
+    );
+  };
+
+  const checkIsDirectActive = (item: TocItem): boolean => {
+    if (activeTocId === item.id) return true;
+    if (item.targetId && activeTocId === item.targetId) return true;
+    if (item.href && matchTocHref(activeTocId, item.href)) return true;
+    return false;
+  };
+
   // Check if an item or any of its descendants is currently active
   const isItemOrChildActive = (item: TocItem): boolean => {
-    if (activeTocId === item.id || (item.targetId && activeTocId === item.targetId) || (item.href && activeTocId === item.href)) {
+    if (checkIsDirectActive(item)) {
       return true;
     }
     if (item.children) {
@@ -122,10 +154,7 @@ export const Sidebar: React.FC = () => {
         {items.map((item, idx) => {
           const isCollapsed = !!collapsedItems[item.id];
           const hasChildren = item.children && item.children.length > 0;
-          const isDirectActive =
-            activeTocId === item.id ||
-            (item.targetId && activeTocId === item.targetId) ||
-            (item.href && activeTocId === item.href);
+          const isDirectActive = checkIsDirectActive(item);
           const hasActiveDescendant = !isDirectActive && isItemOrChildActive(item);
 
           // Numbering scheme: Level 1: "01", Level 2: "1.1", Level 3: "1.1.1"

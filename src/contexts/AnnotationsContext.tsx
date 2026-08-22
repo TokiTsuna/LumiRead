@@ -40,15 +40,34 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Sync annotations on currentBook change
+  // Sync annotations on currentBook change with race condition protection
   useEffect(() => {
     if (!currentBook) {
       setHighlights([]);
       setBookmarks([]);
       return;
     }
-    StorageService.getHighlights(currentBook.id).then(setHighlights);
-    StorageService.getBookmarks(currentBook.id).then(setBookmarks);
+
+    let cancelled = false;
+    const bookId = currentBook.id;
+
+    Promise.all([
+      StorageService.getHighlights(bookId),
+      StorageService.getBookmarks(bookId),
+    ])
+      .then(([hls, bms]) => {
+        if (cancelled) return;
+        setHighlights(hls);
+        setBookmarks(bms);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Failed to load annotations:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentBook?.id]);
 
   const handleAddHighlight = useCallback(
@@ -139,18 +158,30 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
       setReadingProgress(percent);
 
-      if (currentBook?.format === 'epub' && epubParseResult) {
-        const targetChapter = bm.chapterTitle
+      if (currentBook?.format === 'epub' && epubParseResult && epubParseResult.chapters.length > 0) {
+        const chaptersCount = epubParseResult.chapters.length;
+        let targetChapter = bm.chapterTitle
           ? epubParseResult.chapters.findIndex((c) => c.title === bm.chapterTitle)
           : -1;
+
+        if (targetChapter === -1) {
+          targetChapter = Math.min(chaptersCount - 1, Math.floor((percent / 100) * chaptersCount));
+        }
+
         if (targetChapter !== -1 && targetChapter !== currentChapterIndex) {
           setCurrentChapterIndex(targetChapter);
         }
+
+        // Convert total book percent back to chapter-local scroll ratio:
+        // localRatio = (totalPercent / 100) * chaptersCount - targetChapter
+        const rawRatio = (percent / 100) * chaptersCount - targetChapter;
+        const localRatio = Math.max(0, Math.min(1, rawRatio));
+
         setTimeout(() => {
           const container = document.getElementById('reader-scroll-container');
           if (container) {
             const { scrollHeight, clientHeight } = container;
-            container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+            container.scrollTop = (scrollHeight - clientHeight) * localRatio;
           }
         }, 200);
       } else {

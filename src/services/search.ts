@@ -1,5 +1,16 @@
 import { BookMetadata, SearchMatch, EpubChapter } from '../types/reader';
 
+export function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, '\u00A0');
+}
+
 export function searchDocument(
   book: BookMetadata,
   plainText: string | undefined,
@@ -11,12 +22,13 @@ export function searchDocument(
   const lower = query.toLowerCase();
 
   if (book.format === 'markdown' && plainText) {
+    const text = decodeHtmlEntities(plainText);
     let pos = 0;
     let matchIdx = 0;
-    while ((pos = plainText.toLowerCase().indexOf(lower, pos)) !== -1) {
+    while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
       const start = Math.max(0, pos - 40);
-      const end = Math.min(plainText.length, pos + query.length + 40);
-      const snippet = (start > 0 ? '...' : '') + plainText.slice(start, end) + (end < plainText.length ? '...' : '');
+      const end = Math.min(text.length, pos + query.length + 40);
+      const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
       const idx = matchIdx++;
       results.push({
         id: `search-md-${idx}`,
@@ -30,8 +42,9 @@ export function searchDocument(
   } else if (book.format === 'epub' && chapters) {
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
-      // Fast text stripping without creating DOM nodes
-      const text = ch.htmlContent.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/gi, ' ').replace(/\s+/g, ' ');
+      // Fast text stripping and HTML entity decoding
+      const rawText = ch.htmlContent.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/gi, ' ').replace(/\s+/g, ' ');
+      const text = decodeHtmlEntities(rawText);
       let pos = 0;
       let chMatchIdx = 0;
       while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -136,15 +136,18 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
-  // Navigation security: block in-app navigation to external URLs
+  // Navigation security: strictly block in-app navigation away from application UI
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowedOrigins = process.env.VITE_DEV_SERVER_URL
-      ? [new URL(process.env.VITE_DEV_SERVER_URL).origin]
-      : ['file://'];
-    const isAllowed = allowedOrigins.some(origin => url.startsWith(origin));
+    const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+    const isAllowed = isDev
+      ? url.startsWith(new URL(process.env.VITE_DEV_SERVER_URL!).origin)
+      : url.startsWith(pathToFileURL(path.join(__dirname, '../dist/index.html')).href) || (mainWindow && url === mainWindow.webContents.getURL());
+
     if (!isAllowed) {
       event.preventDefault();
-      shell.openExternal(url).catch(() => {});
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        shell.openExternal(url).catch(() => {});
+      }
     }
   });
 

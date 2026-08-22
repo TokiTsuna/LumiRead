@@ -137,8 +137,8 @@
 }
 
 .reader-content p {
-  margin-top: 1em;
-  margin-bottom: 1em;
+  margin-top: var(--paragraph-spacing, 1em);
+  margin-bottom: var(--paragraph-spacing, 1em);
   line-height: inherit;
 }
 

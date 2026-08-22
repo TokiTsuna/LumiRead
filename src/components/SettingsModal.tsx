@@ -56,7 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
   const [isPlayingSample, setIsPlayingSample] = useState(false);
   const [resetToast, setResetToast] = useState(false);
 
-  // Load available system TTS voices
+  // Load available system TTS voices with listener cleanup
   useEffect(() => {
     if (!isOpen) return;
 
@@ -69,7 +69,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
     loadVoices();
     if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.onvoiceschanged = loadVoices;
+      if (window.speechSynthesis.addEventListener) {
+        window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+        return () => {
+          window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+        };
+      } else {
+        const prev = window.speechSynthesis.onvoiceschanged;
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+        return () => {
+          window.speechSynthesis.onvoiceschanged = prev;
+        };
+      }
     }
   }, [isOpen]);
 
@@ -511,6 +522,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                     <button
                       onClick={() =>
                         onUpdateSettings({ letterSpacing: Number(Math.min(4, (settings.letterSpacing || 0) + 0.5).toFixed(1)) })
+                      }
+                      className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Paragraph Spacing */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-neutral-300 font-medium">段落间距 (Paragraph Spacing)</span>
+                    <span className="font-mono text-swiss-red font-bold text-sm">
+                      {settings.paragraphSpacing || 1.2} rem
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() =>
+                        onUpdateSettings({
+                          paragraphSpacing: Number(Math.max(0.5, (settings.paragraphSpacing || 1.2) - 0.1).toFixed(1)),
+                        })
+                      }
+                      className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="2.5"
+                      step="0.1"
+                      value={settings.paragraphSpacing || 1.2}
+                      onChange={e => onUpdateSettings({ paragraphSpacing: Number(e.target.value) })}
+                      className="flex-1 accent-swiss-red h-1.5 bg-neutral-700 rounded-lg cursor-pointer"
+                    />
+                    <button
+                      onClick={() =>
+                        onUpdateSettings({
+                          paragraphSpacing: Number(Math.min(2.5, (settings.paragraphSpacing || 1.2) + 0.1).toFixed(1)),
+                        })
                       }
                       className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >

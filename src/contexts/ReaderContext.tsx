@@ -29,6 +29,7 @@ export interface ReaderContextType {
   setCurrentChapterIndex: (index: number | ((prev: number) => number)) => void;
   setActiveTocId: (id: string | null) => void;
   setReadingProgress: (progress: number | ((prev: number) => number)) => void;
+  persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
   scrollToSection: (id: string) => void;
   selectTocItem: (item: TocItem) => void;
 }
@@ -48,11 +49,16 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const activeBlobUrlsRef = useRef<string[]>([]);
+  const loadSeqRef = useRef<number>(0);
+  const persistTimerRef = useRef<any>(null);
 
   // Cleanup Blob URLs on unmount
   useEffect(() => {
     return () => {
       cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      if (persistTimerRef.current) {
+        clearTimeout(persistTimerRef.current);
+      }
     };
   }, []);
 
@@ -68,6 +74,40 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     };
     initBooks();
   }, []);
+
+  const persistProgress = useCallback(
+    (progress: number, currentLocation?: string, chapterIndex?: number) => {
+      if (!currentBook) return;
+      const bookId = currentBook.id;
+      const roundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
+
+      if (persistTimerRef.current) {
+        clearTimeout(persistTimerRef.current);
+      }
+
+      persistTimerRef.current = setTimeout(async () => {
+        try {
+          await StorageService.updateProgress(bookId, roundedProgress, currentLocation, chapterIndex);
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.id === bookId
+                ? {
+                    ...b,
+                    readingProgress: roundedProgress,
+                    lastReadAt: Date.now(),
+                    ...(currentLocation !== undefined ? { currentLocation } : {}),
+                    ...(chapterIndex !== undefined ? { currentChapterIndex: chapterIndex } : {}),
+                  }
+                : b
+            )
+          );
+        } catch (err) {
+          console.error('Failed to persist reading progress:', err);
+        }
+      }, 400);
+    },
+    [currentBook]
+  );
 
   const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata) => {
     setIsLoading(true);
@@ -111,7 +151,14 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const openFilePayload = useCallback(
     async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
-      const isEpub = ext === 'epub' || payload.isBinary;
+      const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
+      const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
+
+      if (!isEpub && !isMd) {
+        alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+        return;
+      }
+
       const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const metadata: BookMetadata = {
         id: bookId,
@@ -190,10 +237,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         const payload = await window.electronAPI.openNativeFileDialog();
         if (payload) {
           await openFilePayload(payload);
-          return;
         }
+        // Native dialog was shown; whether user selected a file or cancelled (null), return directly
+        return;
       } catch (err) {
-        console.error('Failed to open native file dialog:', err);
+        console.error('Failed to open native file dialog, falling back to web file input:', err);
       }
     }
     hiddenFileInputRef.current?.click();
@@ -242,14 +290,24 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleSelectBook = useCallback(
     async (bookId: string) => {
+      const seq = ++loadSeqRef.current;
       const fullBook = await StorageService.getBook(bookId);
-      if (!fullBook) return;
+      if (seq !== loadSeqRef.current || !fullBook) return;
+
+      fullBook.lastReadAt = Date.now();
+      await StorageService.saveBook(fullBook);
+      if (seq !== loadSeqRef.current) return;
 
       if (fullBook.format === 'markdown' && fullBook.rawContent) {
         loadMarkdownContent(fullBook.rawContent, fullBook);
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
         await loadEpubBlob(fullBook.epubBlob, fullBook);
       }
+
+      if (seq !== loadSeqRef.current) return;
+      const updatedBooks = await StorageService.getAllBooks();
+      if (seq !== loadSeqRef.current) return;
+      setBooks(updatedBooks);
     },
     [loadEpubBlob, loadMarkdownContent]
   );
@@ -335,6 +393,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setCurrentChapterIndex,
         setActiveTocId,
         setReadingProgress,
+        persistProgress,
         scrollToSection,
         selectTocItem,
       }}
