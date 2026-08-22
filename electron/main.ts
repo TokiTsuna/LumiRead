@@ -165,24 +165,34 @@ function createWindow() {
 }
 
 // Register IPC Handlers
-ipcMain.on('window:minimize', () => {
-  mainWindow?.minimize();
-});
-
-ipcMain.on('window:maximize', () => {
-  if (mainWindow?.isMaximized()) {
-    mainWindow.unmaximize();
-  } else {
-    mainWindow?.maximize();
+ipcMain.on('window:minimize', (event) => {
+  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (targetWin && !targetWin.isDestroyed()) {
+    targetWin.minimize();
   }
 });
 
-ipcMain.on('window:close', () => {
-  mainWindow?.close();
+ipcMain.on('window:maximize', (event) => {
+  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (targetWin && !targetWin.isDestroyed()) {
+    if (targetWin.isMaximized()) {
+      targetWin.unmaximize();
+    } else {
+      targetWin.maximize();
+    }
+  }
 });
 
-ipcMain.handle('window:isMaximized', () => {
-  return mainWindow?.isMaximized() || false;
+ipcMain.on('window:close', (event) => {
+  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (targetWin && !targetWin.isDestroyed()) {
+    targetWin.close();
+  }
+});
+
+ipcMain.handle('window:isMaximized', (event) => {
+  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  return targetWin ? targetWin.isMaximized() : false;
 });
 
 ipcMain.handle('shell:openExternal', async (_, url: string) => {
