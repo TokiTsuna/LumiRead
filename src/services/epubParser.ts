@@ -41,7 +41,7 @@ export function resolvePath(baseDir: string, relativePath: string): string {
 }
 
 // Helper: Get file from JSZip with encoded and decoded fallback
-function getZipFile(zip: JSZip, filePath: string) {
+export function getZipFile(zip: JSZip, filePath: string) {
   const decoded = safeDecodeURI(filePath);
   return zip.file(filePath) || zip.file(decoded) || (decoded !== filePath ? zip.file(encodeURI(decoded)) : null);
 }
@@ -186,7 +186,7 @@ export async function parseEpub(
 
     manifestItems.set(id, { id, href, mediaType, properties });
 
-    if (properties.includes('cover-image') || id.toLowerCase().includes('cover')) {
+    if (properties.includes('cover-image') && !coverId) {
       coverId = id;
     }
     if (properties.includes('nav')) {
@@ -197,7 +197,7 @@ export async function parseEpub(
     }
   });
 
-  // Check meta tag for cover
+  // Check meta tag for cover (EPUB 2 convention)
   if (!coverId) {
     const metaCover = opfDoc.querySelector('metadata > meta[name="cover"]');
     if (metaCover) {
@@ -205,16 +205,28 @@ export async function parseEpub(
     }
   }
 
+  // Heuristic fallback: image item with id containing 'cover'
+  if (!coverId) {
+    for (const [, item] of manifestItems.entries()) {
+      if (item.mediaType.startsWith('image/') && item.id.toLowerCase().includes('cover')) {
+        coverId = item.id;
+        break;
+      }
+    }
+  }
+
   // Extract cover image
   let coverBlobUrl: string | undefined;
   if (coverId && manifestItems.has(coverId)) {
     const item = manifestItems.get(coverId)!;
-    const fullCoverPath = resolvePath(opfDir, item.href);
-    const coverZipFile = getZipFile(zip, fullCoverPath);
-    if (coverZipFile) {
-      const coverBlob = await coverZipFile.async('blob');
-      coverBlobUrl = URL.createObjectURL(coverBlob);
-      blobUrls.push(coverBlobUrl);
+    if (item.mediaType.startsWith('image/')) {
+      const fullCoverPath = resolvePath(opfDir, item.href);
+      const coverZipFile = getZipFile(zip, fullCoverPath);
+      if (coverZipFile) {
+        const coverBlob = await coverZipFile.async('blob');
+        coverBlobUrl = URL.createObjectURL(coverBlob);
+        blobUrls.push(coverBlobUrl);
+      }
     }
   }
 

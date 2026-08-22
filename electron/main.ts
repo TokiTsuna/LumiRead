@@ -44,9 +44,11 @@ async function readFilePayload(filePath: string) {
 
   if (isBinary) {
     const buffer = await fs.promises.readFile(filePath);
+    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
     return {
       name,
       path: filePath,
+      data: arrayBuffer,
       dataBase64: buffer.toString('base64'),
       isBinary: true,
     };

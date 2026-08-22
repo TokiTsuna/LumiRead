@@ -18,7 +18,7 @@ export interface ReaderContextType {
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
   loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => void;
   loadEpubBlob: (blob: Blob, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => Promise<BookMetadata | null>;
-  openFilePayload: (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+  openFilePayload: (payload: { name: string; path: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
   handleOpenSampleMd: () => Promise<void>;
@@ -272,7 +272,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, []);
 
   const openFilePayload = useCallback(
-    async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
+    async (payload: { name: string; path: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -290,7 +290,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         id: bookId,
         title: payload.name.replace(/\.[^/.]+$/, ''),
         format: isEpub ? 'epub' : 'markdown',
-        fileSize: payload.content
+        fileSize: payload.data
+          ? payload.data.byteLength
+          : payload.content
           ? payload.content.length
           : payload.dataBase64
           ? Math.round(payload.dataBase64.length * 0.75)
@@ -300,18 +302,23 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         readingProgress: 0,
       };
 
-      if (isEpub && payload.dataBase64) {
-        const binaryString = atob(payload.dataBase64);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
+      if (isEpub) {
+        let blob: Blob | null = null;
+        if (payload.data) {
+          blob = new Blob([new Uint8Array(payload.data)], { type: 'application/epub+zip' });
+        } else if (payload.dataBase64) {
+          const binaryString = atob(payload.dataBase64);
+          const bytes = Uint8Array.from(binaryString, c => c.charCodeAt(0));
+          blob = new Blob([bytes], { type: 'application/epub+zip' });
         }
-        const blob = new Blob([bytes], { type: 'application/epub+zip' });
-        const loadedMeta = await loadEpubBlob(blob, metadata, seq);
-        if (loadedMeta && seq === loadSeqRef.current) {
-          await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
-        } else {
-          return;
+
+        if (blob) {
+          const loadedMeta = await loadEpubBlob(blob, metadata, seq);
+          if (loadedMeta && seq === loadSeqRef.current) {
+            await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+          } else {
+            return;
+          }
         }
       } else if (payload.content !== undefined) {
         loadMarkdownContent(payload.content, metadata, seq);

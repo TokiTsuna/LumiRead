@@ -2,6 +2,7 @@ export interface ElectronFilePayload {
   name: string;
   path: string;
   content?: string;
+  data?: ArrayBuffer;
   dataBase64?: string;
   isBinary: boolean;
 }

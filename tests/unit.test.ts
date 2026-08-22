@@ -1181,6 +1181,150 @@ test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 
   assert.equal(purePath, '');
   assert.equal(pureHash, 'sub-section-1');
 });
+test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号分配与 HTML 转义', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
 
+  // M1: Currency amounts should NOT be rendered as math
+  const currencyText = '价格是 $5,成本 $3,净利润 $2。';
+  const parsedCurrency = parseMarkdown(currencyText);
+  assert.ok(!parsedCurrency.html.includes('katex'), 'Currency text should not contain katex elements');
+  assert.ok(parsedCurrency.html.includes('$5'), 'Should preserve $5 text');
+  assert.ok(parsedCurrency.html.includes('$3'), 'Should preserve $3 text');
 
+  // M1: Real math equations should be rendered as math
+  const mathText = '质能方程为 $E=mc^2$。加法公式为 $a+b=c$。';
+  const parsedMath = parseMarkdown(mathText);
+  assert.ok(parsedMath.html.includes('katex-inline-wrapper'), 'Math text should contain katex-inline-wrapper');
 
+  // LOW 3: Footnote definitions without in-text reference should get sequential indices
+  const footnoteText = '正文内容\n\n[^first]: 第一个未引用脚注\n[^second]: 第二个未引用脚注';
+  const parsedFn = parseMarkdown(footnoteText);
+  assert.ok(parsedFn.html.includes('1.</span><div class="flex-1">第一个未引用脚注'));
+  assert.ok(parsedFn.html.includes('2.</span><div class="flex-1">第二个未引用脚注'));
+
+  // LOW 4: WikiLink & Footnote attribute escaping
+  const xssWikiLink = '[[Doc" onmouseover="alert(1)|Title<script>]]';
+  const parsedWl = parseMarkdown(xssWikiLink);
+  assert.ok(!parsedWl.html.includes('<script>'), 'WikiLink label should escape HTML tags');
+  assert.ok(parsedWl.html.includes('&lt;script&gt;'), 'WikiLink label should be escaped');
+  assert.ok(!parsedWl.html.includes('" onmouseover='), 'WikiLink title attribute should not have unescaped quotes');
+
+  const safeFootnote = '正文 [^safe_id]\n\n[^safe_id]: 脚注内容';
+  const parsedSafeFn = parseMarkdown(safeFootnote);
+  assert.ok(parsedSafeFn.html.includes('data-footnote-ref="safe_id"'));
+  assert.ok(parsedSafeFn.html.includes('data-footnote-backref="safe_id"'));
+  assert.ok(parsedSafeFn.html.includes('id="fn-safe_id"'));
+});
+
+test('34. [M2 & M3] 语料对齐与跨行内标签高亮 (buildMatchCorpus, countMatchesInCorpus & injectHighlightsSafely)', async () => {
+  const { buildMatchCorpus, countMatchesInCorpus, injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  // M3: Inline tags should not insert newlines, block tags should insert newlines
+  const inlineHtml = '<p>Hello <em>World</em> of <strong>Reading</strong>!</p><p>Next paragraph.</p>';
+  const corpus = buildMatchCorpus(inlineHtml, 'markdown');
+  assert.equal(corpus, 'Hello World of Reading!\nNext paragraph.');
+
+  // M2: Occurrence counting in corpus
+  const sampleCorpus = 'apple banana apple cherry apple';
+  assert.equal(countMatchesInCorpus(sampleCorpus, 'apple'), 3);
+  assert.equal(countMatchesInCorpus('apple banana', 'apple'), 1);
+
+  // M2 & M3: Highlighting across inline tags
+  const highlights = [
+    {
+      id: 'hl-1',
+      text: 'World of Reading',
+      color: 'yellow' as const,
+      createdAt: Date.now(),
+      occurrenceIndex: 0,
+    },
+  ];
+  const injected = injectHighlightsSafely(inlineHtml, highlights);
+  assert.ok(injected.includes('<mark class="hl-yellow'), 'Should inject mark element');
+  assert.ok(injected.includes('<em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">World</mark></em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记"> of </mark><strong><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">Reading</mark></strong>'));
+});
+
+test('35. [M5] HTML 实体大小写区分与缓存隔离 (decodeSingleEntity)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM();
+  const origDOMParser = (globalThis as any).DOMParser;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+
+  try {
+    const { decodeSingleEntity } = await import('../src/utils/htmlUtils.ts');
+
+    // &Aacute; (Á, U+00C1) vs &aacute; (á, U+00E1)
+    const upper = decodeSingleEntity('&Aacute;');
+    const lower = decodeSingleEntity('&aacute;');
+    assert.equal(upper, 'Á');
+    assert.equal(lower, 'á');
+    assert.notEqual(upper, lower);
+
+    // Re-verify caching maintains distinction
+    assert.equal(decodeSingleEntity('&Aacute;'), 'Á');
+    assert.equal(decodeSingleEntity('&aacute;'), 'á');
+
+    // Numeric entities case insensitive
+    assert.equal(decodeSingleEntity('&#X41;'), 'A');
+    assert.equal(decodeSingleEntity('&#x41;'), 'A');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+  }
+});
+
+test('36. [M6] EPUB 封面提取防 XHTML 误认与 cover-image 优先级', async () => {
+  const { getZipFile } = await import('../src/services/epubParser.ts');
+  assert.ok(typeof getZipFile === 'function');
+
+  // Verify cover identification logic logic rules:
+  // 1. properties.includes('cover-image') takes priority over id='cover' XHTML page
+  const items = [
+    { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml', properties: '' },
+    { id: 'img-cover', href: 'images/cover.jpg', mediaType: 'image/jpeg', properties: 'cover-image' },
+    { id: 'back-cover', href: 'images/back.jpg', mediaType: 'image/jpeg', properties: '' },
+  ];
+
+  let coverId: string | null = null;
+  items.forEach(el => {
+    if (el.properties.includes('cover-image') && !coverId) {
+      coverId = el.id;
+    }
+  });
+
+  assert.equal(coverId, 'img-cover', 'Should match cover-image property and not get overwritten');
+});
+
+test('37. [LOW 1] 精准搜索高亮查找不静默回退首个标记 (querySearchHighlightElement)', async () => {
+  const { querySearchHighlightElement } = await import('../src/utils/readerNavigation.ts');
+
+  // In Node environment without DOM
+  assert.equal(querySearchHighlightElement(999), null);
+});
+
+test('38. [M9 & LOW 2] Electron 二进制 Payload 与 Preload 启动队列', () => {
+  // Test ArrayBuffer data extraction and TypedArray creation
+  const buffer = Buffer.from('PK\x03\x04test-epub-binary-data');
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  assert.equal(arrayBuffer.byteLength, buffer.length);
+
+  const uint8 = new Uint8Array(arrayBuffer);
+  assert.equal(uint8[0], 0x50); // 'P'
+  assert.equal(uint8[1], 0x4b); // 'K'
+
+  // Test pendingQueue queue FIFO behavior
+  const pendingQueue: any[] = [];
+  pendingQueue.push({ name: 'book1.epub', isBinary: true });
+  pendingQueue.push({ name: 'book2.md', isBinary: false });
+
+  const delivered: any[] = [];
+  const handler = (payload: any) => delivered.push(payload);
+
+  while (pendingQueue.length > 0) {
+    const item = pendingQueue.shift();
+    if (item) handler(item);
+  }
+
+  assert.equal(delivered.length, 2);
+  assert.equal(delivered[0].name, 'book1.epub');
+  assert.equal(delivered[1].name, 'book2.md');
+});

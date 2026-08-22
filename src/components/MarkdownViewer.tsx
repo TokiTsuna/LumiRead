@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
+import { MermaidModal } from './MermaidModal';
 import { escapeHtml } from '../utils/htmlUtils';
 import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
 
@@ -141,6 +142,97 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
 
+  const foldedSectionsRef = useRef<Map<string, boolean>>(new Map());
+  const taskStateRef = useRef<Map<number, boolean>>(new Map());
+
+  // Clear fold and task states when changing book
+  useEffect(() => {
+    foldedSectionsRef.current.clear();
+    taskStateRef.current.clear();
+  }, [currentBook?.id]);
+
+  const applyFoldToHeading = useCallback((headingEl: HTMLElement, isFolded: boolean) => {
+    const currentLevel = parseInt(headingEl.getAttribute('data-heading-level') || '1', 10);
+    const foldBtn = headingEl.querySelector('.heading-fold-btn');
+    const iconEl = foldBtn?.querySelector('.fold-icon');
+
+    headingEl.setAttribute('data-section-folded', String(isFolded));
+    if (iconEl) {
+      if (isFolded) {
+        iconEl.classList.add('-rotate-90', 'text-swiss-red');
+      } else {
+        iconEl.classList.remove('-rotate-90', 'text-swiss-red');
+      }
+    }
+
+    let sibling = headingEl.nextElementSibling as HTMLElement | null;
+    let activeChildFoldLevel: number | null = null;
+
+    while (sibling) {
+      if (sibling.classList.contains('reader-heading')) {
+        const siblingLevel = parseInt(sibling.getAttribute('data-heading-level') || '1', 10);
+        if (siblingLevel <= currentLevel) {
+          break;
+        }
+        if (activeChildFoldLevel !== null && siblingLevel <= activeChildFoldLevel) {
+          activeChildFoldLevel = null;
+        }
+        if (!isFolded && sibling.getAttribute('data-section-folded') === 'true') {
+          activeChildFoldLevel = siblingLevel;
+        }
+      }
+
+      if (isFolded) {
+        sibling.setAttribute('data-folded-by-parent', 'true');
+        sibling.style.display = 'none';
+      } else {
+        if (activeChildFoldLevel !== null && !sibling.classList.contains('reader-heading')) {
+          sibling.setAttribute('data-folded-by-parent', 'true');
+          sibling.style.display = 'none';
+        } else {
+          sibling.removeAttribute('data-folded-by-parent');
+          sibling.style.display = '';
+        }
+      }
+      sibling = sibling.nextElementSibling as HTMLElement | null;
+    }
+  }, []);
+
+  const restoreFoldAndTaskState = useCallback(() => {
+    if (!contentRef.current) return;
+
+    // 1. Restore fold states
+    if (foldedSectionsRef.current.size > 0) {
+      const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
+      headings.forEach(headingEl => {
+        const isFolded = foldedSectionsRef.current.get(headingEl.id);
+        if (isFolded !== undefined) {
+          applyFoldToHeading(headingEl, isFolded);
+        }
+      });
+    }
+
+    // 2. Restore task checkbox states
+    if (taskStateRef.current.size > 0) {
+      const checkboxes = contentRef.current.querySelectorAll<HTMLInputElement>('.task-list-checkbox');
+      checkboxes.forEach((cb, idx) => {
+        const isChecked = taskStateRef.current.get(idx);
+        if (isChecked !== undefined) {
+          cb.checked = isChecked;
+          const itemLi = cb.closest('.task-list-item');
+          const contentDiv = itemLi?.querySelector('.task-content');
+          if (contentDiv) {
+            if (isChecked) {
+              contentDiv.classList.add('line-through', 'opacity-60');
+            } else {
+              contentDiv.classList.remove('line-through', 'opacity-60');
+            }
+          }
+        }
+      });
+    }
+  }, [applyFoldToHeading]);
+
   // Floating Toast State for WikiLinks or feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -274,6 +366,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   // Initial and reactive hydration + MutationObserver guardian
   useEffect(() => {
     hydrateMermaidContainers();
+    restoreFoldAndTaskState();
 
     if (!contentRef.current) return;
 
@@ -287,7 +380,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     });
 
     return () => observer.disconnect();
-  }, [processedHtml, settings.theme, hydrateMermaidContainers]);
+  }, [processedHtml, settings.theme, hydrateMermaidContainers, restoreFoldAndTaskState]);
 
   // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
   useEffect(() => {
@@ -384,53 +477,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         const headingEl = foldBtn.closest('.reader-heading') as HTMLElement | null;
         if (!headingEl) return;
 
-        const currentLevel = parseInt(headingEl.getAttribute('data-heading-level') || '1', 10);
-        const iconEl = foldBtn.querySelector('.fold-icon');
         const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
         const nextFoldState = !isCurrentlyFolded;
-
-        headingEl.setAttribute('data-section-folded', String(nextFoldState));
-        if (iconEl) {
-          if (nextFoldState) {
-            iconEl.classList.add('-rotate-90', 'text-swiss-red');
-          } else {
-            iconEl.classList.remove('-rotate-90', 'text-swiss-red');
-          }
-        }
-
-        // Traverse sibling DOM nodes until next heading with level <= currentLevel
-        let sibling = headingEl.nextElementSibling as HTMLElement | null;
-        let activeChildFoldLevel: number | null = null;
-
-        while (sibling) {
-          if (sibling.classList.contains('reader-heading')) {
-            const siblingLevel = parseInt(sibling.getAttribute('data-heading-level') || '1', 10);
-            if (siblingLevel <= currentLevel) {
-              break;
-            }
-            if (activeChildFoldLevel !== null && siblingLevel <= activeChildFoldLevel) {
-              activeChildFoldLevel = null;
-            }
-            if (!nextFoldState && sibling.getAttribute('data-section-folded') === 'true') {
-              activeChildFoldLevel = siblingLevel;
-            }
-          }
-
-          if (nextFoldState) {
-            sibling.setAttribute('data-folded-by-parent', 'true');
-            sibling.style.display = 'none';
-          } else {
-            if (activeChildFoldLevel !== null && !sibling.classList.contains('reader-heading')) {
-              // Keep child nodes of collapsed sub-heading hidden
-              sibling.setAttribute('data-folded-by-parent', 'true');
-              sibling.style.display = 'none';
-            } else {
-              sibling.removeAttribute('data-folded-by-parent');
-              sibling.style.display = '';
-            }
-          }
-          sibling = sibling.nextElementSibling as HTMLElement | null;
-        }
+        foldedSectionsRef.current.set(headingEl.id, nextFoldState);
+        applyFoldToHeading(headingEl, nextFoldState);
         return;
       }
 
@@ -494,8 +544,15 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       if (taskCheckbox) {
         const itemLi = taskCheckbox.closest('.task-list-item');
         const contentDiv = itemLi?.querySelector('.task-content');
+        const allCheckboxes = Array.from(contentRef.current?.querySelectorAll('.task-list-checkbox') || []);
+        const taskIdx = allCheckboxes.indexOf(taskCheckbox);
+        const nextChecked = !taskCheckbox.checked;
+        taskCheckbox.checked = nextChecked;
+        if (taskIdx !== -1) {
+          taskStateRef.current.set(taskIdx, nextChecked);
+        }
         if (contentDiv) {
-          if (taskCheckbox.checked) {
+          if (nextChecked) {
             contentDiv.classList.add('line-through', 'opacity-60');
           } else {
             contentDiv.classList.remove('line-through', 'opacity-60');
@@ -618,6 +675,13 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
     for (let i = 0; i < headings.length; i++) {
       const heading = headings[i];
+      if (
+        heading.style.display === 'none' ||
+        heading.offsetParent === null ||
+        (heading.offsetWidth === 0 && heading.offsetHeight === 0)
+      ) {
+        continue;
+      }
       const rect = heading.getBoundingClientRect();
       if (rect.top - containerTop <= 120) {
         currentHeadingId = heading.id;
@@ -729,17 +793,15 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         const preRange = document.createRange();
         preRange.selectNodeContents(contentRef.current);
         preRange.setEnd(range.startContainer, range.startOffset);
-        const preText = preRange.toString();
-        startOffset = preText.length;
-        endOffset = startOffset + selectedText.length;
+        const fragment = preRange.cloneContents();
+        const tempDiv = document.createElement('div');
+        tempDiv.appendChild(fragment);
+        const preHtml = tempDiv.innerHTML;
+        const preCorpus = buildMatchCorpus(preHtml, 'markdown');
 
-        let count = 0;
-        let pos = 0;
-        while ((pos = preText.indexOf(selectedText, pos)) !== -1) {
-          count++;
-          pos += selectedText.length;
-        }
-        occurrenceIndex = count;
+        occurrenceIndex = countMatchesInCorpus(preCorpus, selectedText);
+        startOffset = preCorpus.length;
+        endOffset = startOffset + selectedText.length;
       } catch (err) {
         console.warn('Failed to calculate selection occurrence index:', err);
       }

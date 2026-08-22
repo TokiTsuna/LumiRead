@@ -3,7 +3,7 @@ import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../ty
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getFontFamilyClass } from '../utils/typography';
 import { resolvePath, getDir, matchEpubHref } from '../services/epubParser';
-import { injectHighlightsSafely } from '../utils/documentStream';
+import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
 
 export const injectEpubHighlightsSafely = (
   html: string,
@@ -342,17 +342,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
         const preRange = document.createRange();
         preRange.selectNodeContents(contentRef.current);
         preRange.setEnd(range.startContainer, range.startOffset);
-        const preText = preRange.toString();
-        startOffset = preText.length;
-        endOffset = startOffset + selectedText.length;
+        const fragment = preRange.cloneContents();
+        const tempDiv = document.createElement('div');
+        tempDiv.appendChild(fragment);
+        const preHtml = tempDiv.innerHTML;
+        const preCorpus = buildMatchCorpus(preHtml, 'epub');
 
-        let count = 0;
-        let pos = 0;
-        while ((pos = preText.indexOf(selectedText, pos)) !== -1) {
-          count++;
-          pos += selectedText.length;
-        }
-        occurrenceIndex = count;
+        occurrenceIndex = countMatchesInCorpus(preCorpus, selectedText);
+        startOffset = preCorpus.length;
+        endOffset = startOffset + selectedText.length;
       } catch (err) {
         console.warn('Failed to calculate EPUB selection occurrence index:', err);
       }

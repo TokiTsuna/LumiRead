@@ -2,6 +2,7 @@ import { Marked } from 'marked';
 import hljs from 'highlight.js';
 import katex from 'katex';
 import { TocItem } from '../types/reader';
+import { escapeHtml } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import {
   makeProtectSpan,
@@ -249,8 +250,10 @@ function processWikiLinks(markdown: string): string {
     }
 
     const titleAttr = targetDoc ? (targetHeading ? `${targetDoc} #${targetHeading}` : targetDoc) : `#${targetHeading}`;
+    const safeTitleAttr = escapeHtml(titleAttr);
+    const safeDisplayLabel = escapeHtml(displayLabel);
 
-    return `<a class="obsidian-wikilink text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 underline decoration-dotted underline-offset-4 cursor-pointer font-medium inline-flex items-center gap-0.5 group/wikilink" data-wikilink-doc="${encodeURIComponent(targetDoc)}" data-wikilink-heading="${encodeURIComponent(targetHeading)}" title="${titleAttr}"><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">[[</span><span>${displayLabel}</span><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">]]</span></a>`;
+    return `<a class="obsidian-wikilink text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 underline decoration-dotted underline-offset-4 cursor-pointer font-medium inline-flex items-center gap-0.5 group/wikilink" data-wikilink-doc="${encodeURIComponent(targetDoc)}" data-wikilink-heading="${encodeURIComponent(targetHeading)}" title="${safeTitleAttr}"><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">[[</span><span>${safeDisplayLabel}</span><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">]]</span></a>`;
   });
 
   codeBlocks.forEach((code, idx) => {
@@ -277,7 +280,10 @@ function processFootnotes(markdown: string): string {
 
   // Extract footnote definitions: [^1]: definition text
   let cleaned = temp.replace(/(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g, (_, id, text) => {
-    footnoteDefs.set(id, text.trim());
+    const safeId = id.replace(/[^\w-]/g, '');
+    if (safeId) {
+      footnoteDefs.set(safeId, text.trim());
+    }
     return '';
   });
 
@@ -290,19 +296,29 @@ function processFootnotes(markdown: string): string {
 
   // Replace inline footnote references: [^1]
   cleaned = cleaned.replace(/(?<!\[)\[\^([a-zA-Z0-9_-]+)\](?!:)/g, (_, id) => {
-    if (!footnoteDefs.has(id)) return `[^${id}]`;
+    const safeId = id.replace(/[^\w-]/g, '');
+    if (!safeId || !footnoteDefs.has(safeId)) return `[^${id}]`;
+    if (!noteIndexMap.has(safeId)) {
+      noteIndexMap.set(safeId, noteIndex++);
+    }
+    const idx = noteIndexMap.get(safeId)!;
+    const escapedId = escapeHtml(safeId);
+    return `<sup><a href="#fn-${escapedId}" id="fnref-${escapedId}" class="footnote-ref text-swiss-red hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${escapedId}">[${idx}]</a></sup>`;
+  });
+
+  // Assign sequential index numbers for unreferenced footnote definitions
+  for (const id of footnoteDefs.keys()) {
     if (!noteIndexMap.has(id)) {
       noteIndexMap.set(id, noteIndex++);
     }
-    const idx = noteIndexMap.get(id)!;
-    return `<sup><a href="#fn-${id}" id="fnref-${id}" class="footnote-ref text-swiss-red hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${id}">[${idx}]</a></sup>`;
-  });
+  }
 
   // Append footnotes section at the bottom
   const notesHtml = Array.from(footnoteDefs.entries())
     .map(([id, text]) => {
       const idx = noteIndexMap.get(id) || 1;
-      return `<li id="fn-${id}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${text}<a href="#fnref-${id}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${id}" title="返回正文引用处">↩</a></div></li>`;
+      const escapedId = escapeHtml(id);
+      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${text}<a href="#fnref-${escapedId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${escapedId}" title="返回正文引用处">↩</a></div></li>`;
     })
     .join('');
 

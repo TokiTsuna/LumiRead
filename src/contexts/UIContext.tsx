@@ -30,6 +30,7 @@ export const UIContext = createContext<UIContextType | undefined>(undefined);
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const isLoadedRef = useRef(false);
+  const pendingRef = useRef<Partial<ReaderSettings> | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('toc');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -41,7 +42,9 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   useEffect(() => {
     StorageService.getSettings()
       .then((loaded) => {
-        setSettings(loaded);
+        const merged = pendingRef.current ? { ...loaded, ...pendingRef.current } : loaded;
+        pendingRef.current = null;
+        setSettings(merged);
         isLoadedRef.current = true;
       })
       .catch((err) => {
@@ -59,10 +62,16 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   }, [settings]);
 
   const updateSettings = useCallback(async (partial: Partial<ReaderSettings>) => {
+    if (!isLoadedRef.current) {
+      pendingRef.current = { ...pendingRef.current, ...partial };
+    }
     setSettings((prev) => ({ ...prev, ...partial }));
   }, []);
 
   const resetSettings = useCallback(async () => {
+    if (!isLoadedRef.current) {
+      pendingRef.current = { ...DEFAULT_SETTINGS };
+    }
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
@@ -71,7 +80,11 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     setSettings((prev) => {
       const currentIndex = modes.indexOf(prev.theme);
       const nextIndex = (currentIndex + 1) % modes.length;
-      return { ...prev, theme: modes[nextIndex] };
+      const nextTheme = modes[nextIndex];
+      if (!isLoadedRef.current) {
+        pendingRef.current = { ...pendingRef.current, theme: nextTheme };
+      }
+      return { ...prev, theme: nextTheme };
     });
   }, []);
 

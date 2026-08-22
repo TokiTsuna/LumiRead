@@ -90,10 +90,7 @@ export function queryHighlightElement(highlightId: string): Element | null {
  */
 export function querySearchHighlightElement(searchIndex: number): Element | null {
   if (typeof document === 'undefined') return null;
-  return (
-    document.querySelector(`mark.search-highlight[data-search-index="${searchIndex}"]`) ||
-    document.querySelector('mark.search-highlight')
-  );
+  return document.querySelector(`mark.search-highlight[data-search-index="${searchIndex}"]`);
 }
 
 /**
