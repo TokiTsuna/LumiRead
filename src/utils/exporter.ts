@@ -24,5 +24,5 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   a.href = url;
   a.download = `${book.title}_读书笔记.md`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

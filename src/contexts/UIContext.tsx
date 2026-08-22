@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 
@@ -29,6 +29,7 @@ export const UIContext = createContext<UIContextType | undefined>(undefined);
 
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
+  const isLoadedRef = useRef(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('toc');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -36,25 +37,33 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [textSelection, setTextSelection] = useState<TextSelectionData | null>(null);
 
+  // Initial load from IndexedDB
   useEffect(() => {
     StorageService.getSettings()
-      .then(setSettings)
-      .catch((err) => console.error('Failed to load settings:', err));
+      .then((loaded) => {
+        setSettings(loaded);
+        isLoadedRef.current = true;
+      })
+      .catch((err) => {
+        console.error('Failed to load settings:', err);
+        isLoadedRef.current = true;
+      });
   }, []);
 
+  // Persist settings whenever settings change after initial load
+  useEffect(() => {
+    if (!isLoadedRef.current) return;
+    StorageService.saveSettings(settings).catch((err) =>
+      console.error('Failed to save settings:', err)
+    );
+  }, [settings]);
+
   const updateSettings = useCallback(async (partial: Partial<ReaderSettings>) => {
-    setSettings((prev) => {
-      const updated = { ...prev, ...partial };
-      StorageService.saveSettings(updated).catch((err) =>
-        console.error('Failed to save settings:', err)
-      );
-      return updated;
-    });
+    setSettings((prev) => ({ ...prev, ...partial }));
   }, []);
 
   const resetSettings = useCallback(async () => {
     setSettings(DEFAULT_SETTINGS);
-    await StorageService.saveSettings(DEFAULT_SETTINGS);
   }, []);
 
   const cycleTheme = useCallback(() => {
@@ -62,11 +71,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     setSettings((prev) => {
       const currentIndex = modes.indexOf(prev.theme);
       const nextIndex = (currentIndex + 1) % modes.length;
-      const updated: ReaderSettings = { ...prev, theme: modes[nextIndex] };
-      StorageService.saveSettings(updated).catch((err) =>
-        console.error('Failed to save theme setting:', err)
-      );
-      return updated;
+      return { ...prev, theme: modes[nextIndex] };
     });
   }, []);
 

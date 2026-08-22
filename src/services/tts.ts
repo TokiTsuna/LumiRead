@@ -52,6 +52,7 @@ class TtsService {
   private keepAliveTimer: any = null;
   private rateDebounceTimer: any = null;
   private currentRequestId: number = 0;
+  private desiredVoiceName: string = '';
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -94,6 +95,10 @@ class TtsService {
     return () => this.listeners.delete(listener);
   }
 
+  public getState(): TtsState {
+    return this.state;
+  }
+
   private updateState(partial: Partial<TtsState>) {
     this.state = { ...this.state, ...partial };
     this.listeners.forEach(fn => fn(this.state));
@@ -101,20 +106,30 @@ class TtsService {
 
   public getVoices(): SpeechSynthesisVoice[] {
     if (!this.synth) return [];
-    return this.synth.getVoices();
+    const list = this.synth.getVoices();
+    // If a desired voice was requested earlier before voices were loaded, re-attempt matching
+    if (this.desiredVoiceName && list.length > 0) {
+      const match = list.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
+      if (match) {
+        this.voice = match;
+      }
+    }
+    return list;
   }
 
   public setVoice(voice: SpeechSynthesisVoice | null) {
     this.voice = voice;
+    this.desiredVoiceName = voice ? voice.name : '';
   }
 
   public setVoiceByName(name: string) {
-    if (!name) {
+    this.desiredVoiceName = name || '';
+    if (!this.desiredVoiceName) {
       this.voice = null;
       return;
     }
     const voices = this.getVoices();
-    const match = voices.find(v => v.name === name || v.voiceURI === name);
+    const match = voices.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
     this.voice = match || null;
   }
 
@@ -125,6 +140,15 @@ class TtsService {
   public speakSample(sampleText: string = '欢迎使用 LumiRead，这是一段语音朗读试听效果。') {
     if (!this.synth) return;
     this.stop();
+
+    const reqId = ++this.currentRequestId;
+    this.updateState({
+      isPlaying: true,
+      isPaused: false,
+      currentText: sampleText,
+      currentSentence: sampleText,
+      progress: 0,
+    });
 
     const utterance = new SpeechSynthesisUtterance(sampleText);
     utterance.rate = this.rate;
@@ -137,6 +161,31 @@ class TtsService {
       if (preferred) utterance.voice = preferred;
     }
 
+    utterance.onend = () => {
+      if (this.currentRequestId !== reqId) return;
+      this.stopKeepAlive();
+      this.updateState({
+        isPlaying: false,
+        isPaused: false,
+        currentText: '',
+        currentSentence: '',
+        progress: 100,
+      });
+    };
+
+    utterance.onerror = (e) => {
+      if (this.currentRequestId !== reqId) return;
+      if (e.error === 'canceled' || e.error === 'interrupted') return;
+      this.stopKeepAlive();
+      this.updateState({
+        isPlaying: false,
+        isPaused: false,
+        currentText: '',
+        currentSentence: '',
+      });
+    };
+
+    this.startKeepAlive();
     this.synth.speak(utterance);
   }
 

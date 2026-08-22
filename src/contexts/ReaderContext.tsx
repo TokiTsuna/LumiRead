@@ -18,7 +18,7 @@ export interface ReaderContextType {
   isLoading: boolean;
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
   loadMarkdownContent: (rawText: string, metadata: BookMetadata) => void;
-  loadEpubBlob: (blob: Blob, metadata: BookMetadata) => Promise<void>;
+  loadEpubBlob: (blob: Blob, metadata: BookMetadata) => Promise<BookMetadata | null>;
   openFilePayload: (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
@@ -139,25 +139,43 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  const loadEpubBlob = useCallback(async (blob: Blob, metadata: BookMetadata) => {
+  const loadEpubBlob = useCallback(async (blob: Blob, metadata: BookMetadata): Promise<BookMetadata | null> => {
     setIsLoading(true);
     try {
-      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
-
+      // 1. Parse first so failure doesn't destroy existing active reader assets
       const result = await parseEpub(blob);
+
+      // 2. Clean up previous EPUB Blob URLs after parse success
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
       activeBlobUrlsRef.current = result.blobUrls || [];
+
+      // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
+      const mergedMetadata: BookMetadata = {
+        ...metadata,
+        ...result.metadata,
+        id: metadata.id,
+        title: metadata.title || result.metadata.title,
+        readingProgress: metadata.readingProgress || 0,
+        currentChapterIndex: metadata.currentChapterIndex ?? 0,
+        currentLocation: metadata.currentLocation,
+        totalChapters: result.chapters.length,
+      };
 
       setEpubParseResult(result);
       setMdParseResult(null);
       setToc(result.toc);
       setActiveTocId(null);
-      setCurrentBook(metadata);
-      const rawChapter = metadata.currentChapterIndex || 0;
+      setCurrentBook(mergedMetadata);
+
+      const rawChapter = mergedMetadata.currentChapterIndex || 0;
       const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
       setCurrentChapterIndex(initialChapter);
-      setReadingProgress(metadata.readingProgress || 0);
+      setReadingProgress(mergedMetadata.readingProgress || 0);
+
+      return mergedMetadata;
     } catch (err) {
       alert(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
     } finally {
       setIsLoading(false);
     }
@@ -196,8 +214,12 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           bytes[i] = binaryString.charCodeAt(i);
         }
         const blob = new Blob([bytes], { type: 'application/epub+zip' });
-        await loadEpubBlob(blob, metadata);
-        await StorageService.saveBook({ ...metadata, epubBlob: blob });
+        const loadedMeta = await loadEpubBlob(blob, metadata);
+        if (loadedMeta) {
+          await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+        } else {
+          return;
+        }
       } else if (payload.content !== undefined) {
         loadMarkdownContent(payload.content, metadata);
         await StorageService.saveBook({ ...metadata, rawContent: payload.content });
@@ -236,8 +258,12 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         loadMarkdownContent(rawText, metadata);
         await StorageService.saveBook({ ...metadata, rawContent: rawText });
       } else {
-        await loadEpubBlob(file, metadata);
-        await StorageService.saveBook({ ...metadata, epubBlob: file });
+        const loadedMeta = await loadEpubBlob(file, metadata);
+        if (loadedMeta) {
+          await StorageService.saveBook({ ...loadedMeta, epubBlob: file });
+        } else {
+          return;
+        }
       }
 
       const updatedBooks = await StorageService.getAllBooks();
@@ -311,8 +337,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           currentChapterIndex: 0,
         };
 
-    await loadEpubBlob(epubBlob, metadata);
-    await StorageService.saveBook({ ...metadata, epubBlob });
+    const savedMeta = await loadEpubBlob(epubBlob, metadata);
+    if (savedMeta) {
+      await StorageService.saveBook({ ...savedMeta, epubBlob });
+    }
     const updatedBooks = await StorageService.getAllBooks();
     setBooks(updatedBooks);
   }, [loadEpubBlob]);
@@ -383,18 +411,24 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     // EPUB jump
     if (currentBook?.format === 'epub' && epubParseResult && item.href) {
       const [path, hash] = item.href.split('#');
-      const chapterIdx = epubParseResult.chapters.findIndex(
-        (c) => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
-      );
+      if (path) {
+        const chapterIdx = epubParseResult.chapters.findIndex(
+          (c) => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+        );
 
-      if (chapterIdx !== -1) {
-        setCurrentChapterIndex(chapterIdx);
-        if (hash) {
-          setTimeout(() => {
-            const anchorEl = document.getElementById(hash);
-            if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth' });
-          }, 150);
+        if (chapterIdx !== -1) {
+          setCurrentChapterIndex(chapterIdx);
+          if (hash) {
+            setTimeout(() => {
+              const anchorEl = document.getElementById(hash) || document.querySelector(`[name="${hash}"]`);
+              if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 150);
+          }
         }
+      } else if (hash) {
+        // Pure in-chapter anchor jump (path is empty)
+        const anchorEl = document.getElementById(hash) || document.querySelector(`[name="${hash}"]`);
+        if (anchorEl) anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
   }, [currentBook?.format, epubParseResult]);

@@ -112,8 +112,9 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
       }
     })();
 
+    let timeoutId: any;
     const timeoutPromise = new Promise<string>((_, reject) => {
-      setTimeout(() => reject(new Error('Mermaid render timeout (4s)')), 4000);
+      timeoutId = setTimeout(() => reject(new Error('Mermaid render timeout (4s)')), 4000);
     });
 
     try {
@@ -134,6 +135,9 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
       const errorMsg = err?.message || '图表语法解析异常';
       return { success: false, error: errorMsg, code: cleanCode };
     } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
       // Clean up any temporary or error elements inserted by Mermaid into document.body
       if (typeof document !== 'undefined') {
         const stray = document.querySelectorAll(`div[id^="d${chartId}"], div[id^="${chartId}"]`);

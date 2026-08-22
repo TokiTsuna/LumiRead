@@ -22,7 +22,7 @@ import {
   THEME_CONFIGS,
 } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
-import { ttsService } from '../services/tts';
+import { ttsService, TtsState } from '../services/tts';
 
 import { useUI } from '../hooks/useUI';
 
@@ -53,8 +53,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [isPlayingSample, setIsPlayingSample] = useState(false);
+  const [ttsState, setTtsState] = useState<TtsState>(ttsService.getState());
   const [resetToast, setResetToast] = useState(false);
+
+  // Subscribe to real-time TTS playback state
+  useEffect(() => {
+    return ttsService.subscribe(setTtsState);
+  }, []);
 
   // Load available system TTS voices with listener cleanup
   useEffect(() => {
@@ -199,13 +204,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
   };
 
   const handleTestTts = () => {
-    if (isPlayingSample) {
+    if (ttsState.isPlaying) {
       ttsService.stop();
-      setIsPlayingSample(false);
     } else {
-      setIsPlayingSample(true);
       ttsService.speakSample('欢迎使用 LumiRead，瑞士极简风格双引擎桌面阅读器。');
-      setTimeout(() => setIsPlayingSample(false), 4000);
     }
   };
 
@@ -918,7 +920,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   onClick={handleTestTts}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs shadow-lg shadow-blue-500/25 transition-all cursor-pointer hover:scale-102 active:scale-98"
                 >
-                  {isPlayingSample ? (
+                  {ttsState.isPlaying ? (
                     <>
                       <Square className="w-3.5 h-3.5 fill-current" />
                       <span>停止播放</span>

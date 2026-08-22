@@ -18,7 +18,7 @@ export function useHotkeys() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore shortcut when typing in input, textarea or contenteditable
+      // Ignore shortcuts when typing in input, textarea or contenteditable (except Escape)
       const target = e.target as HTMLElement;
       if (
         target.tagName === 'INPUT' ||
@@ -27,8 +27,10 @@ export function useHotkeys() {
       ) {
         if (e.key === 'Escape') {
           target.blur();
+          // Do not return; fall through to execute Escape modal/selection close
+        } else {
+          return;
         }
-        return;
       }
 
       // Full document search hotkey: Ctrl+F / Cmd+F

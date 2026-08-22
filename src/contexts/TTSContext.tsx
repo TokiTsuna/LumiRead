@@ -47,29 +47,28 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     ttsService.setRate(settings.ttsRate);
     ttsService.setPitch(settings.ttsPitch);
-    if (settings.ttsVoice) {
-      ttsService.setVoiceByName(settings.ttsVoice);
-    }
+    ttsService.setVoiceByName(settings.ttsVoice || '');
   }, [settings.ttsRate, settings.ttsPitch, settings.ttsVoice]);
 
-  // Load available voices
+  // Load available voices and re-apply desired voice setting
   useEffect(() => {
     const loadVoices = () => {
       const v = ttsService.getVoices();
       if (v.length > 0) {
         setVoices(v);
+        ttsService.setVoiceByName(settings.ttsVoice || '');
       }
     };
     loadVoices();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.onvoiceschanged = loadVoices;
+      window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
     }
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.onvoiceschanged = null;
+        window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
       }
     };
-  }, []);
+  }, [settings.ttsVoice]);
 
   const startReading = useCallback((fullText: string, startIndex?: number) => {
     if (!fullText.trim()) return;
