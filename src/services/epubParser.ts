@@ -73,6 +73,44 @@ export function matchEpubHref(
   return false;
 }
 
+// URI whitelist: standard protocols + blob: protocol support without disabling URI validation
+export const EPUB_ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+
+export const EPUB_DOMPURIFY_CONFIG = {
+  ADD_TAGS: ['svg', 'image', 'path', 'g'],
+  ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
+  ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
+};
+
+export function sanitizeEpubHtml(html: string): string {
+  if (typeof (DOMPurify as any)?.sanitize === 'function') {
+    return (DOMPurify as any).sanitize(html, EPUB_DOMPURIFY_CONFIG);
+  }
+  if (typeof DOMPurify === 'function') {
+    try {
+      let win = typeof window !== 'undefined' ? window : (globalThis as any).window;
+      if (!win) {
+        try {
+          const { JSDOM } = require('jsdom');
+          win = new JSDOM('').window;
+        } catch {
+          // ignore
+        }
+      }
+      if (win) {
+        const purify = (DOMPurify as any)(win);
+        if (typeof purify?.sanitize === 'function') {
+          return purify.sanitize(html, EPUB_DOMPURIFY_CONFIG);
+        }
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  return '';
+}
+
 export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {
@@ -308,12 +346,8 @@ export async function parseEpub(fileOrBlob: File | Blob): Promise<EpubParseResul
     // Clean inline stylesheets or keep scoped body
     const bodyContent = chapterDoc.body ? chapterDoc.body.innerHTML : rawHtml;
 
-    // Sanitize chapter body HTML - include ADD_URI_SAFE_ATTR so blob: URLs are not stripped by DOMPurify
-    const sanitizedHtml = DOMPurify.sanitize(bodyContent, {
-      ADD_TAGS: ['svg', 'image', 'path', 'g'],
-      ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
-      ADD_URI_SAFE_ATTR: ['src', 'href', 'xlink:href'],
-    });
+    // Sanitize chapter body HTML using URI whitelist with blob: protocol support
+    const sanitizedHtml = sanitizeEpubHtml(bodyContent);
 
     chapters.push({
       id: idref,

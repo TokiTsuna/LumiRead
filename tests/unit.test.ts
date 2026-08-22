@@ -300,5 +300,25 @@ test('12. 全文搜索 (searchDocument) 大小写与连续匹配稳定性', () =
   assert.equal(results[0].snippet.toLowerCase().includes('world'), true);
 });
 
+test('13. EPUB DOMPurify URI 白名单协议防回归 (XSS javascript: 拦截与 blob: 图片保留)', async () => {
+  const { sanitizeEpubHtml } = await import('../src/services/epubParser.ts');
+
+  // 1. javascript: link must be stripped (no XSS bypass)
+  const xssInput = '<a href="javascript:alert(1)">x</a>';
+  const sanitizedXss = sanitizeEpubHtml(xssInput);
+  assert.equal(sanitizedXss.includes('javascript:'), false);
+
+  // 2. blob: img src must be preserved
+  const blobImgInput = '<img src="blob:http://x/y">';
+  const sanitizedBlobImg = sanitizeEpubHtml(blobImgInput);
+  assert.equal(sanitizedBlobImg.includes('src="blob:http://x/y"'), true);
+
+  // 3. SVG image blob: xlink:href / href must be preserved
+  const svgBlobImgInput = '<svg><image xlink:href="blob:http://x/y" href="blob:http://x/y" /></svg>';
+  const sanitizedSvgBlob = sanitizeEpubHtml(svgBlobImgInput);
+  assert.equal(sanitizedSvgBlob.includes('blob:http://x/y'), true);
+});
+
+
 
 
