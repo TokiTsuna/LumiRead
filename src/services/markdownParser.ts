@@ -150,12 +150,12 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
       });
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START--><div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div><!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START--><span class="lumi-protect-start" data-lumi-protect-start="katex" style="display:none"></span><div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div><span class="lumi-protect-end" data-lumi-protect-end="katex" style="display:none"></span><!--LUMI_KATEX_END-->`
       );
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START--><pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre><!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START--><span class="lumi-protect-start" data-lumi-protect-start="katex" style="display:none"></span><pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre><span class="lumi-protect-end" data-lumi-protect-end="katex" style="display:none"></span><!--LUMI_KATEX_END-->`
       );
     }
     return placeholder;
@@ -172,12 +172,12 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
       });
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START--><span class="katex-inline-wrapper">${rendered}</span><!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START--><span class="lumi-protect-start" data-lumi-protect-start="katex" style="display:none"></span><span class="katex-inline-wrapper">${rendered}</span><span class="lumi-protect-end" data-lumi-protect-end="katex" style="display:none"></span><!--LUMI_KATEX_END-->`
       );
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START--><code class="katex-error text-red-500 text-xs">${equation}</code><!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START--><span class="lumi-protect-start" data-lumi-protect-start="katex" style="display:none"></span><code class="katex-error text-red-500 text-xs">${equation}</code><span class="lumi-protect-end" data-lumi-protect-end="katex" style="display:none"></span><!--LUMI_KATEX_END-->`
       );
     }
     return placeholder;
@@ -655,7 +655,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
           return `
-            <!--LUMI_MERMAID_START--><div class="lumi-mermaid-container my-6 border border-current/15 bg-current/2 rounded-md overflow-hidden font-sans select-none" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
+            <!--LUMI_MERMAID_START--><span class="lumi-protect-start" data-lumi-protect-start="mermaid" style="display:none"></span><div class="lumi-mermaid-container my-6 border border-current/15 bg-current/2 rounded-md overflow-hidden font-sans select-none" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
               <div class="lumi-mermaid-header flex items-center justify-between px-3 py-1.5 bg-current/5 border-b border-current/10 text-xs font-mono select-none">
                 <div class="flex items-center gap-1.5 font-bold tracking-wider opacity-80 text-[11px]">
                   <span class="w-2 h-2 bg-swiss-red inline-block"></span>
@@ -678,7 +678,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
                   <span>RENDERING DIAGRAM...</span>
                 </div>
               </div>
-            </div><!--LUMI_MERMAID_END-->
+            </div><span class="lumi-protect-end" data-lumi-protect-end="mermaid" style="display:none"></span><!--LUMI_MERMAID_END-->
           `;
         }
 
@@ -690,7 +690,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const encodedCode = encodeURIComponent(text);
 
         return `
-          <!--LUMI_CODE_START--><div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm rounded-sm overflow-hidden">
+          <!--LUMI_CODE_START--><span class="lumi-protect-start" data-lumi-protect-start="code" style="display:none"></span><div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm rounded-sm overflow-hidden">
             <div class="code-header flex items-center justify-between px-3.5 py-1.5 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-400 select-none font-mono">
               <span class="font-bold uppercase tracking-wider text-neutral-300">${validLang || 'CODE'}</span>
               <button 
@@ -703,7 +703,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
               </button>
             </div>
             <pre class="p-3.5 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
-          </div><!--LUMI_CODE_END-->
+          </div><span class="lumi-protect-end" data-lumi-protect-end="code" style="display:none"></span><!--LUMI_CODE_END-->
         `;
       },
       table(token) {
@@ -742,6 +742,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     ],
     ADD_ATTR: [
       'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id',
+      'data-lumi-protect', 'data-lumi-protect-start', 'data-lumi-protect-end',
       'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
       'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
       'data-footnote-ref', 'data-footnote-backref'
@@ -753,7 +754,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
 
   // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
   const plainText = rawHtml
-    .replace(/(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<[^>]+>)/gi, ' ')
+    .replace(/(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\s\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\/span>|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<svg[\s\S]*?<\/svg>|<pre[\s\S]*?<\/pre>|<[^>]+>)/gi, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

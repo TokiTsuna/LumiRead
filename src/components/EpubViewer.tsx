@@ -8,8 +8,9 @@ import { injectHighlightsSafely } from '../utils/documentStream';
 export const injectEpubHighlightsSafely = (
   html: string,
   chapterHighlights: Highlight[],
-  activeSearchQuery?: string
-) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub');
+  activeSearchQuery?: string,
+  expectedMatchCount?: number
+) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub', expectedMatchCount);
 
 export { injectHighlightsSafely };
 

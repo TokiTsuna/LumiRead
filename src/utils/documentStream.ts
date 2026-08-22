@@ -41,7 +41,7 @@ export function appendSegment(
 }
 
 const MARKDOWN_PROTECT_REGEX =
-  /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<div class="lumi-mermaid-container"[\s\S]*?<\/div>\s*<\/div>|<div class="code-block-wrapper"[\s\S]*?<\/pre>\s*<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi;
+  /(<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\s\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\s\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\/span>|<div class="lumi-mermaid-container[\s\S]*?<\/div>\s*<\/div>\s*<\/div>|<div class="code-block-wrapper[\s\S]*?<\/div>|<pre[\s\S]*?<\/pre>|<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>)/gi;
 
 const EPUB_PROTECT_REGEX =
   /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
@@ -53,6 +53,7 @@ const MARKDOWN_SANITIZE_CONFIG = {
   ],
   ADD_ATTR: [
     'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'data-search-index',
+    'data-lumi-protect', 'data-lumi-protect-start', 'data-lumi-protect-end',
     'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
     'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
     'data-footnote-ref', 'data-footnote-backref'
@@ -89,7 +90,8 @@ export function injectHighlightsSafely(
   html: string,
   highlights: Highlight[],
   activeSearchQuery?: string,
-  format: 'markdown' | 'epub' = 'markdown'
+  format: 'markdown' | 'epub' = 'markdown',
+  expectedMatchCount?: number
 ): string {
   if (!html) return '';
 
@@ -218,20 +220,37 @@ export function injectHighlightsSafely(
       const searchRegex = new RegExp(escapedQuery, 'gi');
       let m: RegExpExecArray | null;
 
+      const searchMatches: { start: number; end: number; idx: number }[] = [];
+
       while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
         const matchDocStart = m.index;
         const matchDocEnd = matchDocStart + m[0].length;
         const idx = searchIndex++;
 
+        searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
+
+        if (m[0].length === 0) break;
+      }
+
+      // Requirement 2: Fallback check & truncation (宁缺勿错位)
+      if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
+        console.warn(
+          `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`
+        );
+      }
+
+      const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
+      const allowedCount = Math.min(searchMatches.length, maxLimit);
+
+      for (let i = 0; i < allowedCount; i++) {
+        const match = searchMatches[i];
         addMarkToSegments(
-          matchDocStart,
-          matchDocEnd,
-          `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${idx}">`,
+          match.start,
+          match.end,
+          `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${match.idx}">`,
           '</mark>',
           2
         );
-
-        if (m[0].length === 0) break;
       }
     }
   }

@@ -435,6 +435,67 @@ test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护
   assert.equal(sanitizeSafe(''), '');
 });
 
+test('19. 端到端搜索编号一致性与公式区排除 (Math Exclusion & Search Match Index Parity / 要求 3)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../src/services/search.ts');
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  // Multi-paragraph document containing both inline $...$ and block $$...$$ formulas,
+  // where the word 'energy' appears in formula and in prose.
+  const docMarkdown = `
+# 能量守恒定律研究
+
+第一段：爱因斯坦提出了质能方程 $E=mc^2$ ，其中代表 energy 能量。
+
+$$
+\\text{energy} = m \\cdot c^2
+$$
+
+第二段：在宏观物理中，机械能 energy 守恒是一个基本定律。
+
+第三段：微观量子领域中，能量 energy 表现为离散能级。
+  `;
+
+  const parsed = parseMarkdown(docMarkdown);
+  const book = {
+    id: 'math-doc-1',
+    title: 'Math Doc',
+    format: 'markdown' as const,
+  };
+
+  // 1. Search for 'energy'
+  // In prose, 'energy' appears 3 times (first paragraph, second paragraph, third paragraph)
+  const searchResults = searchDocument(book, parsed.plainText, undefined, 'energy');
+  assert.equal(searchResults.length, 3);
+  assert.equal(searchResults[0].matchIndex, 0);
+  assert.equal(searchResults[1].matchIndex, 1);
+  assert.equal(searchResults[2].matchIndex, 2);
+
+  // 2. Inject search highlights into cleanHtml (which has gone through DOMPurify)
+  const injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown', searchResults.length);
+
+  // 3. Count occurrences of data-search-index marks in injectedHtml
+  const matchRegex = /data-search-index="(\d+)"/g;
+  const foundIndices: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = matchRegex.exec(injectedHtml)) !== null) {
+    foundIndices.push(parseInt(m[1], 10));
+  }
+
+  // Exact parity assertion: number of injected marks === searchDocument results
+  assert.equal(foundIndices.length, searchResults.length);
+  assert.deepEqual(foundIndices, [0, 1, 2]);
+
+  // 4. Verify each search match index can be found in the DOM output
+  for (const sr of searchResults) {
+    assert.equal(injectedHtml.includes(`data-search-index="${sr.matchIndex}"`), true);
+  }
+
+  // 5. Verify that formula regions themselves are preserved intact
+  assert.equal(injectedHtml.includes('katex-inline-wrapper'), true);
+  assert.equal(injectedHtml.includes('katex-display-wrapper'), true);
+});
+
 
 
 
