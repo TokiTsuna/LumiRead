@@ -1,0 +1,313 @@
+import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import { BookMetadata, TocItem } from '../types/reader';
+import { StorageService } from '../services/storage';
+import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
+import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
+import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
+import { createSampleEpubBlob } from '../assets/sampleEpub';
+
+export interface ReaderContextType {
+  books: BookMetadata[];
+  currentBook: BookMetadata | null;
+  mdParseResult: MarkdownParseResult | null;
+  epubParseResult: EpubParseResult | null;
+  currentChapterIndex: number;
+  toc: TocItem[];
+  activeTocId: string | null;
+  readingProgress: number;
+  isLoading: boolean;
+  hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
+  loadMarkdownContent: (rawText: string, metadata: BookMetadata) => void;
+  loadEpubBlob: (blob: Blob, metadata: BookMetadata) => Promise<void>;
+  openFilePayload: (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+  handleFileLoaded: (file: File) => Promise<void>;
+  handleOpenFilePicker: () => Promise<void>;
+  handleOpenSampleMd: () => Promise<void>;
+  handleOpenSampleEpub: () => Promise<void>;
+  handleSelectBook: (bookId: string) => Promise<void>;
+  handleDeleteBook: (bookId: string) => Promise<void>;
+  setCurrentChapterIndex: (index: number | ((prev: number) => number)) => void;
+  setActiveTocId: (id: string | null) => void;
+  setReadingProgress: (progress: number | ((prev: number) => number)) => void;
+  scrollToSection: (id: string) => void;
+}
+
+export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
+
+export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [books, setBooks] = useState<BookMetadata[]>([]);
+  const [currentBook, setCurrentBook] = useState<BookMetadata | null>(null);
+  const [mdParseResult, setMdParseResult] = useState<MarkdownParseResult | null>(null);
+  const [epubParseResult, setEpubParseResult] = useState<EpubParseResult | null>(null);
+  const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(0);
+  const [toc, setToc] = useState<TocItem[]>([]);
+  const [activeTocId, setActiveTocId] = useState<string | null>(null);
+  const [readingProgress, setReadingProgress] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const hiddenFileInputRef = useRef<HTMLInputElement>(null);
+  const activeBlobUrlsRef = useRef<string[]>([]);
+
+  // Cleanup Blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    };
+  }, []);
+
+  // Initialize books from IndexedDB
+  useEffect(() => {
+    const initBooks = async () => {
+      try {
+        const allBooks = await StorageService.getAllBooks();
+        setBooks(allBooks);
+      } catch (err) {
+        console.error('Failed to load initial books:', err);
+      }
+    };
+    initBooks();
+  }, []);
+
+  const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata) => {
+    setIsLoading(true);
+    try {
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      activeBlobUrlsRef.current = [];
+
+      const result = parseMarkdown(rawText);
+      setMdParseResult(result);
+      setEpubParseResult(null);
+      setToc(result.toc);
+      setCurrentBook(metadata);
+      setReadingProgress(metadata.readingProgress || 0);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadEpubBlob = useCallback(async (blob: Blob, metadata: BookMetadata) => {
+    setIsLoading(true);
+    try {
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+
+      const result = await parseEpub(blob);
+      activeBlobUrlsRef.current = result.blobUrls || [];
+
+      setEpubParseResult(result);
+      setMdParseResult(null);
+      setToc(result.toc);
+      setCurrentBook(metadata);
+      const initialChapter = metadata.currentChapterIndex || 0;
+      setCurrentChapterIndex(initialChapter);
+      setReadingProgress(metadata.readingProgress || 0);
+    } catch (err) {
+      alert(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const openFilePayload = useCallback(
+    async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
+      const ext = payload.name.split('.').pop()?.toLowerCase() || '';
+      const isEpub = ext === 'epub' || payload.isBinary;
+      const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const metadata: BookMetadata = {
+        id: bookId,
+        title: payload.name.replace(/\.[^/.]+$/, ''),
+        format: isEpub ? 'epub' : 'markdown',
+        fileSize: payload.content
+          ? payload.content.length
+          : payload.dataBase64
+          ? Math.round(payload.dataBase64.length * 0.75)
+          : 0,
+        addedAt: Date.now(),
+        lastReadAt: Date.now(),
+        readingProgress: 0,
+      };
+
+      if (isEpub && payload.dataBase64) {
+        const binaryString = atob(payload.dataBase64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'application/epub+zip' });
+        await loadEpubBlob(blob, metadata);
+        await StorageService.saveBook({ ...metadata, epubBlob: blob });
+      } else if (payload.content !== undefined) {
+        loadMarkdownContent(payload.content, metadata);
+        await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+      }
+
+      const updatedBooks = await StorageService.getAllBooks();
+      setBooks(updatedBooks);
+    },
+    [loadEpubBlob, loadMarkdownContent]
+  );
+
+  const handleFileLoaded = useCallback(
+    async (file: File) => {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      const isEpub = ext === 'epub';
+      const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
+
+      if (!isEpub && !isMd) {
+        alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+        return;
+      }
+
+      const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const metadata: BookMetadata = {
+        id: bookId,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        format: isEpub ? 'epub' : 'markdown',
+        fileSize: file.size,
+        addedAt: Date.now(),
+        lastReadAt: Date.now(),
+        readingProgress: 0,
+      };
+
+      if (isMd) {
+        const rawText = await file.text();
+        loadMarkdownContent(rawText, metadata);
+        await StorageService.saveBook({ ...metadata, rawContent: rawText });
+      } else {
+        await loadEpubBlob(file, metadata);
+        await StorageService.saveBook({ ...metadata, epubBlob: file });
+      }
+
+      const updatedBooks = await StorageService.getAllBooks();
+      setBooks(updatedBooks);
+    },
+    [loadEpubBlob, loadMarkdownContent]
+  );
+
+  const handleOpenFilePicker = useCallback(async () => {
+    if (window.electronAPI?.openNativeFileDialog) {
+      try {
+        const payload = await window.electronAPI.openNativeFileDialog();
+        if (payload) {
+          await openFilePayload(payload);
+          return;
+        }
+      } catch (err) {
+        console.error('Failed to open native file dialog:', err);
+      }
+    }
+    hiddenFileInputRef.current?.click();
+  }, [openFilePayload]);
+
+  const handleOpenSampleMd = useCallback(async () => {
+    const bookId = 'sample-lumi-markdown-guide';
+    const metadata: BookMetadata = {
+      id: bookId,
+      title: 'LumiRead 阅读指南与功能演示',
+      author: 'LumiRead Team',
+      format: 'markdown',
+      fileSize: SAMPLE_MARKDOWN.length,
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+    };
+
+    loadMarkdownContent(SAMPLE_MARKDOWN, metadata);
+    await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+    const updatedBooks = await StorageService.getAllBooks();
+    setBooks(updatedBooks);
+  }, [loadMarkdownContent]);
+
+  const handleOpenSampleEpub = useCallback(async () => {
+    const bookId = 'sample-suntzu-art-of-war';
+    const epubBlob = await createSampleEpubBlob();
+    const metadata: BookMetadata = {
+      id: bookId,
+      title: '《孙子兵法精读》经典珍藏版',
+      author: '孙武',
+      format: 'epub',
+      fileSize: epubBlob.size,
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+      totalChapters: 5,
+      currentChapterIndex: 0,
+    };
+
+    await loadEpubBlob(epubBlob, metadata);
+    await StorageService.saveBook({ ...metadata, epubBlob });
+    const updatedBooks = await StorageService.getAllBooks();
+    setBooks(updatedBooks);
+  }, [loadEpubBlob]);
+
+  const handleSelectBook = useCallback(
+    async (bookId: string) => {
+      const fullBook = await StorageService.getBook(bookId);
+      if (!fullBook) return;
+
+      if (fullBook.format === 'markdown' && fullBook.rawContent) {
+        loadMarkdownContent(fullBook.rawContent, fullBook);
+      } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
+        await loadEpubBlob(fullBook.epubBlob, fullBook);
+      }
+    },
+    [loadEpubBlob, loadMarkdownContent]
+  );
+
+  const handleDeleteBook = useCallback(
+    async (bookId: string) => {
+      await StorageService.deleteBook(bookId);
+      if (currentBook?.id === bookId) {
+        cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+        activeBlobUrlsRef.current = [];
+        setCurrentBook(null);
+        setMdParseResult(null);
+        setEpubParseResult(null);
+        setToc([]);
+        setReadingProgress(0);
+      }
+      const updatedBooks = await StorageService.getAllBooks();
+      setBooks(updatedBooks);
+    },
+    [currentBook?.id]
+  );
+
+  const scrollToSection = useCallback((id: string) => {
+    setActiveTocId(id);
+    const element = document.getElementById(id);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  return (
+    <ReaderContext.Provider
+      value={{
+        books,
+        currentBook,
+        mdParseResult,
+        epubParseResult,
+        currentChapterIndex,
+        toc,
+        activeTocId,
+        readingProgress,
+        isLoading,
+        hiddenFileInputRef,
+        loadMarkdownContent,
+        loadEpubBlob,
+        openFilePayload,
+        handleFileLoaded,
+        handleOpenFilePicker,
+        handleOpenSampleMd,
+        handleOpenSampleEpub,
+        handleSelectBook,
+        handleDeleteBook,
+        setCurrentChapterIndex,
+        setActiveTocId,
+        setReadingProgress,
+        scrollToSection,
+      }}
+    >
+      {children}
+    </ReaderContext.Provider>
+  );
+};
