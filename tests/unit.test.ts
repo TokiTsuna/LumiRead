@@ -914,13 +914,17 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
   // a. mutateFn 正常完成，bookId 在 mutate 期间保持 'book-b'
   const run2 = guard2.run(async () => {});
 
-  // c. 确认 refetch 已被调用但尚未 resolve（待决期间）
+  // b. 确认 refetch 已被调用但尚未 resolve（待决期间，自旋等待并设置上界防挂死）
+  let ticks = 0;
   while (!refetchCalled) {
+    if (++ticks > 100) {
+      throw new Error('refetch was never called');
+    }
     await Promise.resolve();
   }
   assert.equal(refetchCalled, true, 'refetch must have been invoked after mutate passed window 1');
 
-  // 在 refetch 待决期间切换书籍
+  // c. 在 refetch 待决期间切换书籍
   currentBookId = 'book-c';
 
   // d. resolve refetch（返回旧书 book-b 的数据）

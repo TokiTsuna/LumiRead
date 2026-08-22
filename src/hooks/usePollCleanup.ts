@@ -38,6 +38,5 @@ export function usePollCleanup() {
   return {
     cancel,
     setHandle,
-    cancelRef,
   };
 }
