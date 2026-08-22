@@ -158,3 +158,72 @@ test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () =>
   assert.equal(calcProgress(2, 0), 40);
   assert.equal(calcProgress(2, 1.0), 100);
 });
+
+test('7. Obsidian Markdown 解析与扩展能力 (Frontmatter, Highlights, WikiLinks, Callouts, Footnotes)', async () => {
+  const { parseMarkdown, extractFrontmatter } = await import('../src/services/markdownParser.ts');
+
+  const testDoc = `---
+title: 测试 Obsidian 笔记
+tags: [Obsidian, 阅读器, 技术]
+author: LumiRead
+rating: 5
+---
+
+# 第一章 概览
+
+这里是一段含有 ==高亮内容== 的句子。
+还有 [[#第二章 深入|点击跳转第二章]] 和 [[外部书籍#导论|查看外部书籍导论]]。
+
+> [!TIP]+ 可折叠技巧
+> 这是展开的提示内容。
+
+> [!FAQ]- 常见问题解答
+> 这是默认折叠的问题解答。
+
+- [x] 已完成的任务项
+- [ ] 待处理的任务项
+
+这是一个尾注引用[^1]。
+
+[^1]: 这是第一条尾注的详细说明。
+`;
+
+  const { content, frontmatter } = extractFrontmatter(testDoc);
+  assert.notEqual(frontmatter, null);
+  assert.equal(frontmatter?.title, '测试 Obsidian 笔记');
+  assert.deepEqual(frontmatter?.tags, ['Obsidian', '阅读器', '技术']);
+  assert.equal(frontmatter?.author, 'LumiRead');
+  assert.equal(frontmatter?.rating, 5);
+
+  const result = parseMarkdown(testDoc);
+  assert.notEqual(result.frontmatter, null);
+  assert.equal(result.frontmatter?.title, '测试 Obsidian 笔记');
+
+  // Check Obsidian Highlights
+  assert.equal(result.html.includes('<mark class="obsidian-highlight'), true);
+  assert.equal(result.html.includes('高亮内容'), true);
+
+  // Check WikiLinks
+  assert.equal(result.html.includes('class="obsidian-wikilink'), true);
+  assert.equal(result.html.includes('data-wikilink-heading="%E7%AC%AC%E4%BA%8C%E7%AB%A0%20%E6%B7%B1%E5%85%A5"'), true);
+  assert.equal(result.html.includes('data-wikilink-doc="%E5%A4%96%E9%83%A8%E4%B9%A6%E7%B1%8D"'), true);
+
+  // Check Callouts
+  assert.equal(result.html.includes('<details class="obsidian-callout'), true);
+  assert.equal(result.html.includes('可折叠技巧'), true);
+  assert.equal(result.html.includes('常见问题解答'), true);
+
+  // Check Task Lists
+  assert.equal(result.html.includes('task-list-checkbox'), true);
+  assert.equal(result.html.includes('checked'), true);
+
+  // Check Footnotes
+  assert.equal(result.html.includes('footnote-ref'), true);
+  assert.equal(result.html.includes('footnote-backref'), true);
+  assert.equal(result.html.includes('第一条尾注的详细说明'), true);
+
+  // Check Section Folding button on Heading
+  assert.equal(result.html.includes('heading-fold-btn'), true);
+  assert.equal(result.html.includes('data-heading-level="1"'), true);
+});
+

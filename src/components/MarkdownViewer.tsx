@@ -118,34 +118,34 @@ function injectHighlightsSafely(
       const localEnd = overlapDocEnd - segInfo.docStart;
 
       if (localStart < segInfo.map.length && localEnd - 1 < segInfo.map.length) {
-        const origStart = segInfo.map[localStart].start;
-        const origEnd = segInfo.map[localEnd - 1].end;
-
-        if (!segMarksMap.has(segInfo.segIndex)) {
-          segMarksMap.set(segInfo.segIndex, []);
+        const rawStart = segInfo.map[localStart].start;
+        const rawEnd = segInfo.map[localEnd - 1].end;
+        if (rawStart < rawEnd) {
+          if (!segMarksMap.has(segInfo.segIndex)) {
+            segMarksMap.set(segInfo.segIndex, []);
+          }
+          segMarksMap.get(segInfo.segIndex)!.push({
+            start: rawStart,
+            end: rawEnd,
+            tagOpen,
+            tagClose,
+            priority,
+          });
         }
-        segMarksMap.get(segInfo.segIndex)!.push({
-          start: origStart,
-          end: origEnd,
-          tagOpen,
-          tagClose,
-          priority,
-        });
       }
     }
   };
 
-  // 3. Match User Saved Highlights across entire document stream
+  // 3. Match User Annotations / Highlights
   const highlightOccurrenceTracker = new Map<string, number>();
-  if (validHighlights.length > 0) {
-    for (const h of validHighlights) {
-      const decodedHlText = decodeHtmlEntities(h.text);
-      if (!decodedHlText) continue;
-      const escaped = decodedHlText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      const regex = new RegExp(escaped, 'gi');
+  for (const h of validHighlights) {
+    const decodedTarget = decodeHtmlEntities(h.text.trim());
+    if (decodedTarget) {
+      const escapedTarget = decodedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      const targetRegex = new RegExp(escapedTarget, 'gi');
       let m: RegExpExecArray | null;
 
-      while ((m = regex.exec(fullDecodedDoc)) !== null) {
+      while ((m = targetRegex.exec(fullDecodedDoc)) !== null) {
         const matchDocStart = m.index;
         const matchDocEnd = matchDocStart + m[0].length;
         const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
@@ -201,7 +201,6 @@ function injectHighlightsSafely(
     const marks = segMarksMap.get(segInfo.segIndex);
     if (!marks || marks.length === 0) continue;
 
-    // Sort marks: earlier start first; if tie, higher priority or longer range
     marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
 
     const nonOverlapping: MarkRange[] = [];
@@ -234,16 +233,120 @@ function injectHighlightsSafely(
   });
 
   return DOMPurify.sanitize(resultHtml, {
-    ADD_TAGS: ['svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'math', 'annotation', 'mark'],
-    ADD_ATTR: ['id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'data-search-index', 'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan', 'title'],
+    ADD_TAGS: [
+      'svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+      'math', 'annotation', 'mark', 'details', 'summary', 'sup', 'input', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'
+    ],
+    ADD_ATTR: [
+      'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line', 'data-highlight-id', 'data-search-index',
+      'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
+      'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
+      'data-footnote-ref', 'data-footnote-backref'
+    ],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
     ALLOW_DATA_ATTR: true,
   });
 }
 
+/**
+ * Obsidian-Style Frontmatter Properties Card View
+ */
+const FrontmatterPropertiesCard: React.FC<{ frontmatter: Record<string, any> }> = ({ frontmatter }) => {
+  const [isOpen, setIsOpen] = useState(true);
+  const keys = Object.keys(frontmatter);
+
+  if (keys.length === 0) return null;
+
+  return (
+    <div className="obsidian-properties-card mb-8 border border-current/15 bg-current/3 rounded-lg overflow-hidden font-sans transition-all text-xs">
+      <button
+        type="button"
+        onClick={() => setIsOpen(prev => !prev)}
+        className="w-full flex items-center justify-between px-3.5 py-2 bg-current/5 hover:bg-current/10 transition-colors cursor-pointer select-none text-current/80"
+      >
+        <div className="flex items-center gap-2 font-bold tracking-wider uppercase text-[11px]">
+          <svg className="w-3.5 h-3.5 text-swiss-red" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+          </svg>
+          <span>PROPERTIES / 文档属性</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-current/10 font-mono opacity-70">
+            {keys.length}
+          </span>
+        </div>
+        <svg
+          className={`w-4 h-4 transform transition-transform duration-200 opacity-60 ${isOpen ? 'rotate-180' : ''}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+
+      {isOpen && (
+        <div className="p-3.5 divide-y divide-current/10 space-y-2">
+          {keys.map(key => {
+            const val = frontmatter[key];
+            const isTag = key.toLowerCase() === 'tags' || key.toLowerCase() === 'tag';
+
+            return (
+              <div key={key} className="flex items-start justify-between gap-4 pt-2 first:pt-0">
+                <span className="font-mono text-[11px] uppercase tracking-wider opacity-60 min-w-[90px] select-none pt-0.5">
+                  {key}
+                </span>
+                <div className="flex-1 text-right flex flex-wrap justify-end gap-1.5">
+                  {isTag && Array.isArray(val) ? (
+                    val.map((t, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
+                      >
+                        <span className="opacity-60">#</span>
+                        {t}
+                      </span>
+                    ))
+                  ) : Array.isArray(val) ? (
+                    val.map((item, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
+                      >
+                        {String(item)}
+                      </span>
+                    ))
+                  ) : typeof val === 'boolean' ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                        val ? 'bg-green-500/20 text-green-600 dark:text-green-400' : 'bg-red-500/20 text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {val ? 'TRUE' : 'FALSE'}
+                    </span>
+                  ) : (
+                    <span className="font-medium text-current/90 break-all select-all">{String(val)}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
-  const { mdParseResult, setActiveTocId, setReadingProgress, persistProgress } = useReader();
+  const {
+    books,
+    currentBook,
+    mdParseResult,
+    handleSelectBook,
+    setPendingAnchor,
+    setActiveTocId,
+    setReadingProgress,
+    persistProgress,
+  } = useReader();
   const ui = useUI();
   const annotations = useAnnotations();
 
@@ -258,6 +361,16 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
+
+  // Floating Toast State for WikiLinks or feedback
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage(prev => (prev === msg ? null : prev));
+    }, 2500);
+  }, []);
 
   // State for Fullscreen Zoom Modal
   const [modalDiagram, setModalDiagram] = useState<{
@@ -392,7 +505,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     return () => observer.disconnect();
   }, [processedHtml, settings.theme, hydrateMermaidContainers]);
 
-  // Handle Toolbar Click Events (Copy Code & Zoom Modal)
+  // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
   useEffect(() => {
     if (!contentRef.current) return;
 
@@ -478,20 +591,175 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         }
         return;
       }
+
+      // 4. Section Folding Button on Headings (Obsidian-Style)
+      const foldBtn = target.closest('.heading-fold-btn') as HTMLButtonElement | null;
+      if (foldBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const headingEl = foldBtn.closest('.reader-heading') as HTMLElement | null;
+        if (!headingEl) return;
+
+        const currentLevel = parseInt(headingEl.getAttribute('data-heading-level') || '1', 10);
+        const iconEl = foldBtn.querySelector('.fold-icon');
+        const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
+        const nextFoldState = !isCurrentlyFolded;
+
+        headingEl.setAttribute('data-section-folded', String(nextFoldState));
+        if (iconEl) {
+          if (nextFoldState) {
+            iconEl.classList.add('-rotate-90', 'text-swiss-red');
+          } else {
+            iconEl.classList.remove('-rotate-90', 'text-swiss-red');
+          }
+        }
+
+        // Traverse sibling DOM nodes until next heading with level <= currentLevel
+        let sibling = headingEl.nextElementSibling as HTMLElement | null;
+        while (sibling) {
+          if (sibling.classList.contains('reader-heading')) {
+            const siblingLevel = parseInt(sibling.getAttribute('data-heading-level') || '1', 10);
+            if (siblingLevel <= currentLevel) {
+              break;
+            }
+          }
+          if (nextFoldState) {
+            sibling.setAttribute('data-folded-by-parent', 'true');
+            sibling.style.display = 'none';
+          } else {
+            sibling.removeAttribute('data-folded-by-parent');
+            sibling.style.display = '';
+          }
+          sibling = sibling.nextElementSibling as HTMLElement | null;
+        }
+        return;
+      }
+
+      // 5. Obsidian WikiLinks [[Doc#Heading|Alias]] Click Resolution
+      const wikiLink = target.closest('.obsidian-wikilink') as HTMLAnchorElement | null;
+      if (wikiLink) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rawDoc = wikiLink.getAttribute('data-wikilink-doc') || '';
+        const rawHeading = wikiLink.getAttribute('data-wikilink-heading') || '';
+
+        const targetDoc = decodeURIComponent(rawDoc).trim();
+        const targetHeading = decodeURIComponent(rawHeading).trim();
+
+        // A. Same document heading jump
+        if (targetHeading && (!targetDoc || targetDoc === currentBook?.title)) {
+          const headings = contentRef.current?.querySelectorAll<HTMLElement>('.reader-heading');
+          let matchedEl: HTMLElement | null = null;
+          if (headings) {
+            for (const h of Array.from(headings)) {
+              const plain = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
+              if (plain.toLowerCase() === targetHeading.toLowerCase() || h.id === `heading-${targetHeading}`) {
+                matchedEl = h;
+                break;
+              }
+            }
+          }
+          if (matchedEl) {
+            matchedEl.scrollIntoView({ behavior: 'smooth' });
+            matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
+            setTimeout(() => {
+              matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
+            }, 1600);
+          } else {
+            showToast(`本篇未找到对应章节: "${targetHeading}"`);
+          }
+          return;
+        }
+
+        // B. Cross-document Link: Search in Bookshelf
+        if (targetDoc) {
+          const matchedBook = books.find(
+            b => b.title.toLowerCase() === targetDoc.toLowerCase() || b.title.toLowerCase().includes(targetDoc.toLowerCase())
+          );
+
+          if (matchedBook) {
+            showToast(`正在跳转至书架笔记: "${matchedBook.title}"...`);
+            if (targetHeading) {
+              setPendingAnchor(`heading-${encodeURIComponent(targetHeading)}`);
+            }
+            await handleSelectBook(matchedBook.id);
+          } else {
+            showToast(`未在本地书架找到文档: "${targetDoc}"`);
+          }
+          return;
+        }
+      }
+
+      // 6. Interactive Task List Checkbox Toggling
+      const taskCheckbox = target.closest('.task-list-checkbox') as HTMLInputElement | null;
+      if (taskCheckbox) {
+        const itemLi = taskCheckbox.closest('.task-list-item');
+        const contentDiv = itemLi?.querySelector('.task-content');
+        if (contentDiv) {
+          if (taskCheckbox.checked) {
+            contentDiv.classList.add('line-through', 'opacity-60');
+          } else {
+            contentDiv.classList.remove('line-through', 'opacity-60');
+          }
+        }
+        return;
+      }
+
+      // 7. Footnotes References & Backreferences
+      const fnRef = target.closest('.footnote-ref') as HTMLAnchorElement | null;
+      if (fnRef) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = fnRef.getAttribute('data-footnote-ref');
+        const targetEl = document.getElementById(`fn-${id}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth' });
+          targetEl.classList.add('bg-swiss-red/15', 'rounded', 'px-1', 'transition-colors');
+          setTimeout(() => {
+            targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'px-1');
+          }, 1800);
+        }
+        return;
+      }
+
+      const fnBackref = target.closest('.footnote-backref') as HTMLAnchorElement | null;
+      if (fnBackref) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = fnBackref.getAttribute('data-footnote-backref');
+        const targetEl = document.getElementById(`fnref-${id}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth' });
+          targetEl.classList.add('bg-swiss-red/25', 'rounded', 'px-1', 'transition-colors');
+          setTimeout(() => {
+            targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'px-1');
+          }, 1800);
+        }
+        return;
+      }
     };
 
     const contentEl = contentRef.current;
     contentEl.addEventListener('click', handleClick);
     return () => contentEl.removeEventListener('click', handleClick);
-  }, [settings.theme]);
+  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, showToast]);
 
-  // Intercept links: external to browser, in-page hash to smooth scroll, block arbitrary local navigation
+  // Intercept standard external and internal anchor links
   useEffect(() => {
     if (!contentRef.current) return;
 
     const handleLinkClick = (e: MouseEvent) => {
       const anchor = (e.target as HTMLElement).closest('a');
       if (!anchor) return;
+
+      // Skip custom-handled links
+      if (
+        anchor.classList.contains('obsidian-wikilink') ||
+        anchor.classList.contains('footnote-ref') ||
+        anchor.classList.contains('footnote-backref')
+      ) {
+        return;
+      }
 
       const href = anchor.getAttribute('href');
       if (!href) return;
@@ -654,26 +922,47 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     return () => document.removeEventListener('mouseup', handleMouseUp);
   }, [onTextSelected]);
 
+  const frontmatter = mdParseResult?.frontmatter;
+
   return (
     <div
       id="reader-scroll-container"
       ref={containerRef}
       onScroll={handleScroll}
-      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150"
+      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150 relative"
     >
-      <article
-        ref={contentRef}
-        className={`reader-content select-text mx-auto ${getFontFamilyClass(settings.fontFamily)}`}
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
+          <svg className="w-3.5 h-3.5 text-swiss-red shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      <div
+        className="mx-auto"
         style={{
           maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
-          fontSize: `${settings.fontSize}px`,
-          lineHeight: settings.lineHeight,
-          letterSpacing: `${settings.letterSpacing || 0}px`,
-          textAlign: settings.textAlign,
-          ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
         }}
-        dangerouslySetInnerHTML={{ __html: processedHtml }}
-      />
+      >
+        {/* Obsidian Frontmatter Properties Card */}
+        {frontmatter && <FrontmatterPropertiesCard frontmatter={frontmatter} />}
+
+        <article
+          ref={contentRef}
+          className={`reader-content select-text ${getFontFamilyClass(settings.fontFamily)}`}
+          style={{
+            fontSize: `${settings.fontSize}px`,
+            lineHeight: settings.lineHeight,
+            letterSpacing: `${settings.letterSpacing || 0}px`,
+            textAlign: settings.textAlign,
+            ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
+          }}
+          dangerouslySetInnerHTML={{ __html: processedHtml }}
+        />
+      </div>
 
       {/* Fullscreen Interactive Mermaid Modal */}
       {modalDiagram && (
