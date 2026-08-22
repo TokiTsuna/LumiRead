@@ -1,5 +1,4 @@
 import { Marked } from 'marked';
-import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 import katex from 'katex';
 import { TocItem } from '../types/reader';
@@ -168,8 +167,8 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
     return placeholder;
   });
 
-  // 2. Inline math: $...$ (strictly single line, no cross-paragraph matching)
-  processed = processed.replace(/(?<!\\)\$((?!\$)[^\n$]+?)(?<!\\)\$/g, (_, equation) => {
+  // 2. Inline math: $...$ (strictly single line, no cross-paragraph matching, Pandoc tight constraints)
+  processed = processed.replace(/(?<!\\)\$(?!\s)((?:[^\n$])+?)(?<![\s\\])\$/g, (_, equation) => {
     if (!equation.trim()) return '$' + equation + '$';
     const placeholder = `%%KATEX_INLINE_${randPrefix}_${placeholderCount++}%%`;
     try {
@@ -614,22 +613,8 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // 5. Preprocess Footnotes ([^1])
   const withFootnotes = processFootnotes(withWikiLinks);
 
-  // 6. Configure Marked with highlight & custom renderers
-  const marked = new Marked(
-    markedHighlight({
-      emptyLangClass: 'hljs',
-      langPrefix: 'hljs language-',
-      highlight(code, lang) {
-        const baseLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
-        if (baseLang === 'mermaid') {
-          return code;
-        }
-        const language = hljs.getLanguage(baseLang) ? baseLang : 'plaintext';
-        const highlighted = hljs.highlight(code, { language }).value;
-        return highlighted;
-      },
-    })
-  );
+  // 6. Configure Marked with custom renderers
+  const marked = new Marked();
 
   // Custom renderer for headings with IDs, section folding buttons, task lists, and mermaid
   marked.use({
@@ -653,20 +638,21 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         `;
       },
       listitem(item) {
+        const inner = this.parser.parse(item.tokens, !!item.loose);
         // @ts-ignore - marked task list tokens
         if (item.task) {
           // @ts-ignore
           const checked = !!item.checked;
           return `
             <li class="task-list-item flex items-start gap-2.5 my-1.5 list-none -ml-4">
-              <input type="checkbox" ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-current/30 accent-red-600 focus:ring-red-500 cursor-pointer" />
+              <input type="checkbox" disabled ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-current/30 accent-red-600 focus:ring-red-500 cursor-pointer" />
               <div class="task-content flex-1 text-xs ${checked ? 'line-through opacity-60' : ''}">
-                ${this.parser.parseInline(item.tokens)}
+                ${inner}
               </div>
             </li>
           `;
         }
-        return `<li>${this.parser.parse(item.tokens)}</li>`;
+        return `<li>${inner}</li>`;
       },
       code(token) {
         const text = 'text' in token ? token.text : '';

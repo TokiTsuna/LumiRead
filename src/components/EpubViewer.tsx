@@ -33,6 +33,14 @@ interface EpubViewerProps {
   onPendingAnchorChange?: (anchor: string | null) => void;
 }
 
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const {
     epubParseResult,
@@ -129,7 +137,9 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress]);
 
   // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry
-  const scrollToHashAfterRender = useCallback((hash: string, maxAttempts = 15) => {
+  const scrollToHashAfterRender = useCallback((rawHash: string, maxAttempts = 15) => {
+    const cleanHash = rawHash.replace(/^#/, '');
+    const hash = safeDecode(cleanHash);
     let attempts = 0;
     let rafId: number | null = null;
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -265,13 +275,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       }
 
       e.preventDefault();
-      const [path, hash] = rawHref.split('#');
+      const [rawPath, rawHash] = rawHref.split('#');
+      const hash = rawHash ? safeDecode(rawHash) : undefined;
 
-      if (path) {
+      if (rawPath) {
+        const path = safeDecode(rawPath);
         // Resolve relative paths (../, ./, etc.) against the current chapter directory
         const resolvedPath = resolvePath(getDir(currentChapter.href), path);
         const targetChapterIdx = chapters.findIndex(
-          c => matchEpubHref(c.href, resolvedPath) || matchEpubHref(c.href, path) || c.id === path
+          c => matchEpubHref(c.href, resolvedPath) || matchEpubHref(c.href, path) || matchEpubHref(c.href, rawPath) || c.id === path || c.id === rawPath
         );
         if (targetChapterIdx !== -1) {
           if (targetChapterIdx !== currentChapterIndex) {

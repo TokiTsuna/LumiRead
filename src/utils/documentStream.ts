@@ -23,27 +23,80 @@ interface TextSegInfo {
   docEnd: number;
 }
 
-/**
- * Appends a decoded text segment to fullDecodedDoc with a newline delimiter in between.
- * Invariant: The '\n' delimiter falls strictly between segments (in the inter-segment gap)
- * and is not included within any segment's [docStart, docEnd) range, preserving entityMap accuracy.
- */
-function appendSegment(
-  doc: string,
-  decoded: string
-): { nextDoc: string; docStart: number; docEnd: number } {
-  let nextDoc = doc;
-  if (nextDoc.length > 0) {
-    nextDoc += '\n';
+const BLOCK_TAGS = new Set([
+  'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol',
+  'blockquote', 'section', 'article', 'header', 'footer', 'nav', 'aside',
+  'main', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+  'dt', 'dd', 'figure', 'figcaption', 'hr', 'pre', 'address', 'br',
+]);
+
+function containsBlockTag(tags: string[]): boolean {
+  for (const tag of tags) {
+    const match = tag.match(/^<\/?([a-zA-Z0-9]+)/);
+    if (match && BLOCK_TAGS.has(match[1].toLowerCase())) {
+      return true;
+    }
   }
-  const docStart = nextDoc.length;
-  nextDoc += decoded;
-  const docEnd = nextDoc.length;
-  return { nextDoc, docStart, docEnd };
+  return false;
 }
 
 const EPUB_PROTECT_REGEX =
   /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
+
+/**
+ * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
+ * while keeping inline tags contiguous, and stripping protected verbatim blocks.
+ */
+export function buildMatchCorpus(
+  html: string,
+  format: 'markdown' | 'epub' = 'markdown'
+): string {
+  if (!html) return '';
+
+  const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
+  const protectedHtml = html.replace(protectRegex, ' ');
+
+  const segments = protectedHtml.split(/(<[^>]+>)/g);
+  let corpus = '';
+  let pendingTags: string[] = [];
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg) continue;
+    if (seg.startsWith('<')) {
+      pendingTags.push(seg);
+      continue;
+    }
+
+    const decoded = decodeHtmlEntities(seg);
+    if (!decoded) continue;
+
+    if (corpus.length > 0 && containsBlockTag(pendingTags)) {
+      corpus += '\n';
+    }
+    corpus += decoded;
+    pendingTags = [];
+  }
+
+  return corpus;
+}
+
+/**
+ * Count the occurrences of targetText within a corpus string up to its end.
+ */
+export function countMatchesInCorpus(corpus: string, targetText: string): number {
+  const decodedTarget = decodeHtmlEntities(targetText.trim());
+  if (!decodedTarget) return 0;
+  const escapedTarget = decodedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const targetRegex = new RegExp(escapedTarget, 'gi');
+  let count = 0;
+  let m: RegExpExecArray | null;
+  while ((m = targetRegex.exec(corpus)) !== null) {
+    count++;
+    if (m[0].length === 0) break;
+  }
+  return count;
+}
 
 const MARKDOWN_SANITIZE_CONFIG = {
   ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
@@ -121,15 +174,25 @@ export function injectHighlightsSafely(
   const segments = protectedHtml.split(/(<[^>]+>)/g);
   const textSegInfos: TextSegInfo[] = [];
   let fullDecodedDoc = '';
+  let pendingTags: string[] = [];
 
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
-    if (!seg || seg.startsWith('<')) {
+    if (!seg) continue;
+    if (seg.startsWith('<')) {
+      pendingTags.push(seg);
       continue;
     }
     const { decoded, map } = buildEntityMap(seg);
-    const { nextDoc, docStart, docEnd } = appendSegment(fullDecodedDoc, decoded);
-    fullDecodedDoc = nextDoc;
+    let docStart = fullDecodedDoc.length;
+    if (fullDecodedDoc.length > 0 && containsBlockTag(pendingTags)) {
+      fullDecodedDoc += '\n';
+      docStart = fullDecodedDoc.length;
+    }
+    fullDecodedDoc += decoded;
+    const docEnd = fullDecodedDoc.length;
+    pendingTags = [];
+
     textSegInfos.push({
       segIndex: i,
       raw: seg,

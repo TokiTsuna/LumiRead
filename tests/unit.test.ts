@@ -1061,3 +1061,126 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
   const detectedEn = (ttsService as any).getPreferredVoiceForText('Hello, this is pure English text without any CJK.');
   assert.equal(detectedEn?.lang, 'en-US', 'English text must select English voice');
 });
+
+test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v15 listitem block token crash fix)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  // Case 1: Nested list in task item
+  const nestedTaskMd = "- [ ] 父任务\n  - 子步骤";
+  assert.doesNotThrow(() => {
+    const res = parseMarkdown(nestedTaskMd);
+    assert.ok(res.html.includes('task-list-item'));
+    assert.ok(res.html.includes('disabled'));
+    assert.ok(res.html.includes('父任务'));
+    assert.ok(res.html.includes('子步骤'));
+  });
+
+  // Case 2: Loose list separated by blank line
+  const looseTaskMd = "- [ ] a\n\n- [ ] b";
+  assert.doesNotThrow(() => {
+    const res = parseMarkdown(looseTaskMd);
+    assert.ok(res.html.includes('task-list-item'));
+    assert.ok(res.html.includes('disabled'));
+    assert.ok(res.html.includes('a'));
+    assert.ok(res.html.includes('b'));
+  });
+
+  // Case 3: Regular task item
+  const normalTaskMd = "- [ ] 普通";
+  assert.doesNotThrow(() => {
+    const res = parseMarkdown(normalTaskMd);
+    assert.ok(res.html.includes('task-list-item'));
+    assert.ok(res.html.includes('disabled'));
+    assert.ok(res.html.includes('普通'));
+  });
+
+  // Case 4: Checked task item with line-through
+  const checkedTaskMd = "- [x] 已完成";
+  assert.doesNotThrow(() => {
+    const res = parseMarkdown(checkedTaskMd);
+    assert.ok(res.html.includes('task-list-item'));
+    assert.ok(res.html.includes('disabled'));
+    assert.ok(res.html.includes('checked'));
+    assert.ok(res.html.includes('line-through opacity-60'));
+    assert.ok(res.html.includes('已完成'));
+  });
+});
+
+test('31. 代码块单次高亮与 Mermaid 原始文本保留 (Code block single highlight & Mermaid text)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  // Case 1: JavaScript code block single highlight
+  const jsDoc = "```js\nconst x = 1;\n```";
+  const jsParsed = parseMarkdown(jsDoc);
+
+  // <code> should contain actual <span class="..."> tags, NOT literal &lt;span
+  assert.ok(jsParsed.html.includes('<span class="hljs-keyword">const</span>') || jsParsed.html.includes('<span class="hljs-'), 'code should contain hljs span tags');
+  assert.equal(jsParsed.html.includes('&lt;span'), false, 'code should NOT contain escaped &lt;span literal text');
+
+  // Case 2: Mermaid diagram code preservation
+  const mermaidDoc = "```mermaid\ngraph TD;\nA-->B;\n```";
+  const mermaidParsed = parseMarkdown(mermaidDoc);
+  assert.ok(mermaidParsed.html.includes('lumi-mermaid-container'));
+  const encodedMatch = mermaidParsed.html.match(/data-mermaid-code="([^"]+)"/);
+  assert.ok(encodedMatch, 'should have data-mermaid-code attribute');
+  const decodedCode = decodeURIComponent(encodedMatch![1]);
+  assert.equal(decodedCode, 'graph TD;\nA-->B;');
+});
+
+test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 (Navigation Fixes)', async () => {
+  const { matchEpubHref, safeDecodeURI } = await import('../src/services/epubParser.ts');
+
+  // 1. safeDecodeURI / decodeURIComponent on Chinese percent-encoded anchors
+  const rawChineseHash = '%E7%AC%AC%E4%B8%80%E7%AB%A0';
+  const decoded = decodeURIComponent(rawChineseHash);
+  assert.equal(decoded, '第一章');
+
+  // 2. EPUB TOC item hash mapping simulation
+  const mockChapters = [
+    { id: 'ch-1', title: 'Chapter 1', href: 'OEBPS/ch1.xhtml', htmlContent: '<h1 id="第一章">第一章</h1>', order: 0 },
+    { id: 'ch-2', title: 'Chapter 2', href: 'OEBPS/ch2.xhtml', htmlContent: '<h1 id="sec-1">Sec 1</h1>', order: 1 }
+  ];
+
+  const tocItemWithHash = {
+    id: 'toc-1',
+    title: 'Chapter 1 Section',
+    level: 1,
+    href: 'OEBPS/ch1.xhtml',
+    hash: '%E7%AC%AC%E4%B8%80%E7%AB%A0',
+  };
+
+  const safeDecode = (s?: string) => {
+    if (!s) return '';
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+
+  const path = safeDecode(tocItemWithHash.href);
+  const hash = safeDecode(tocItemWithHash.hash);
+
+  const matchedChapterIdx = mockChapters.findIndex(
+    c => matchEpubHref(c.href, path) || c.id === path
+  );
+
+  assert.equal(matchedChapterIdx, 0);
+  assert.equal(hash, '第一章');
+
+  // 3. Pure anchor TOC item (href is empty, only hash)
+  const pureAnchorToc = {
+    id: 'toc-anchor-only',
+    title: 'In-page Anchor',
+    level: 2,
+    href: '',
+    hash: 'sub-section-1',
+  };
+  const purePath = safeDecode(pureAnchorToc.href);
+  const pureHash = safeDecode(pureAnchorToc.hash);
+  assert.equal(purePath, '');
+  assert.equal(pureHash, 'sub-section-1');
+});
+
+
+

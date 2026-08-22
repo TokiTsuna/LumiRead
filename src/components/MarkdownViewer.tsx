@@ -2,9 +2,8 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
-import { MermaidModal } from './MermaidModal';
 import { escapeHtml } from '../utils/htmlUtils';
-import { injectHighlightsSafely } from '../utils/documentStream';
+import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
 
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
@@ -482,7 +481,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
             if (targetHeading) {
               setPendingAnchor(`heading-${encodeURIComponent(targetHeading)}`);
             }
-            await handleSelectBook(matchedBook.id);
+            await handleSelectBook(matchedBook.id, { keepPendingAnchor: true });
           } else {
             showToast(`未在本地书架找到文档: "${targetDoc}"`);
           }

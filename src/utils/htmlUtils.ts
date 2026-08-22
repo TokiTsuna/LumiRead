@@ -42,19 +42,19 @@ let domParserInstance: DOMParser | null = null;
  * Decode a single entity (e.g. &amp;, &#123;, &#x1F600;) to its unicode character
  */
 export function decodeSingleEntity(entity: string): string {
-  const lower = entity.toLowerCase();
-  if (entityCache.has(lower)) {
-    return entityCache.get(lower)!;
+  const key = entity.startsWith('&#') ? entity.toLowerCase() : entity;
+  if (entityCache.has(key)) {
+    return entityCache.get(key)!;
   }
 
   // Hex entity: &#x...;
-  if (lower.startsWith('&#x')) {
-    const hex = lower.slice(3, -1);
+  if (key.startsWith('&#x')) {
+    const hex = key.slice(3, -1);
     const code = parseInt(hex, 16);
     if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
       try {
         const char = String.fromCodePoint(code);
-        entityCache.set(lower, char);
+        entityCache.set(key, char);
         return char;
       } catch {
         return entity;
@@ -64,13 +64,13 @@ export function decodeSingleEntity(entity: string): string {
   }
 
   // Decimal entity: &#...;
-  if (lower.startsWith('&#')) {
-    const dec = lower.slice(2, -1);
+  if (key.startsWith('&#')) {
+    const dec = key.slice(2, -1);
     const code = parseInt(dec, 10);
     if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
       try {
         const char = String.fromCodePoint(code);
-        entityCache.set(lower, char);
+        entityCache.set(key, char);
         return char;
       } catch {
         return entity;
@@ -87,7 +87,7 @@ export function decodeSingleEntity(entity: string): string {
       }
       const doc = domParserInstance.parseFromString(entity, 'text/html');
       const decoded = doc.body.textContent || entity;
-      entityCache.set(lower, decoded);
+      entityCache.set(key, decoded);
       return decoded;
     } catch {
       return entity;
