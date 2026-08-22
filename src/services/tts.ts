@@ -107,6 +107,38 @@ class TtsService {
     this.voice = voice;
   }
 
+  public setVoiceByName(name: string) {
+    if (!name) {
+      this.voice = null;
+      return;
+    }
+    const voices = this.getVoices();
+    const match = voices.find(v => v.name === name || v.voiceURI === name);
+    this.voice = match || null;
+  }
+
+  public getCurrentVoice(): SpeechSynthesisVoice | null {
+    return this.voice;
+  }
+
+  public speakSample(sampleText: string = '欢迎使用 LumiRead，这是一段语音朗读试听效果。') {
+    if (!this.synth) return;
+    this.stop();
+
+    const utterance = new SpeechSynthesisUtterance(sampleText);
+    utterance.rate = this.rate;
+    utterance.pitch = this.pitch;
+    if (this.voice) {
+      utterance.voice = this.voice;
+    } else {
+      const voices = this.getVoices();
+      const preferred = voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en'));
+      if (preferred) utterance.voice = preferred;
+    }
+
+    this.synth.speak(utterance);
+  }
+
   public setRate(rate: number) {
     this.rate = rate;
     if (this.state.isPlaying && !this.state.isPaused) {

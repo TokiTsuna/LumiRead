@@ -88,9 +88,12 @@ export const App: React.FC = () => {
       try {
         const savedSettings = await StorageService.getSettings();
         setSettings(savedSettings);
-        // Sync TTS engine with persisted settings so actual speed/pitch matches UI
+        // Sync TTS engine with persisted settings so actual speed/pitch/voice matches UI
         ttsService.setRate(savedSettings.ttsRate);
         ttsService.setPitch(savedSettings.ttsPitch);
+        if (savedSettings.ttsVoice) {
+          ttsService.setVoiceByName(savedSettings.ttsVoice);
+        }
         const allBooks = await StorageService.getAllBooks();
         setBooks(allBooks);
       } catch (err) {
@@ -137,6 +140,9 @@ export const App: React.FC = () => {
     }
     if (newSettings.ttsPitch !== undefined) {
       ttsService.setPitch(newSettings.ttsPitch);
+    }
+    if (newSettings.ttsVoice !== undefined) {
+      ttsService.setVoiceByName(newSettings.ttsVoice);
     }
     await StorageService.saveSettings(updated);
   };
