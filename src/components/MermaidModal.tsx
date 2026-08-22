@@ -65,25 +65,34 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
     return () => container.removeEventListener('wheel', handleNativeWheel);
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     setIsDragging(true);
     setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  useEffect(() => {
     if (!isDragging) return;
-    setPosition({
-      x: e.clientX - dragStart.x,
-      y: e.clientY - dragStart.y,
-    });
-  };
 
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      setPosition({
+        x: e.clientX - dragStart.x,
+        y: e.clientY - dragStart.y,
+      });
+    };
+
+    const handleWindowMouseUp = () => {
+      setIsDragging(false);
+    };
+
+    window.addEventListener('mousemove', handleWindowMouseMove);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, [isDragging, dragStart]);
 
   const handleCopyCode = async () => {
     try {
@@ -95,10 +104,11 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
     }
   };
 
+  if (!isOpen) return null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none font-sans animate-fadeIn"
-      onMouseUp={handleMouseUp}
     >
       <div
         className="w-full max-w-5xl h-[85vh] bg-neutral-900 text-neutral-100 border border-neutral-700 shadow-2xl rounded-lg overflow-hidden flex flex-col relative"
@@ -180,7 +190,6 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
         <div
           ref={containerRef}
           onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
           className={`flex-1 overflow-hidden bg-neutral-950 flex items-center justify-center p-6 relative ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}

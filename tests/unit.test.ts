@@ -984,3 +984,80 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
   assert.equal(attemptsC, attemptsAtCancel, 'no further polling after cancel');
   assert.ok(attemptsC < 10);
 });
+
+test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
+  const { exportHighlightsToMarkdown } = await import('../src/utils/exporter.ts');
+  const { ttsService } = await import('../src/services/tts.ts');
+
+  // 1. Export Markdown note formatting check
+  const origDoc = (globalThis as any).document;
+  const origBlob = (globalThis as any).Blob;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    let capturedMarkdown = '';
+    (globalThis as any).Blob = class MockBlob {
+      constructor(content: any[]) {
+        capturedMarkdown = content.join('');
+      }
+    };
+    (globalThis as any).URL = {
+      createObjectURL: () => 'blob:mock-url',
+      revokeObjectURL: () => {},
+    };
+    (globalThis as any).document = {
+      body: {
+        appendChild: () => {},
+        removeChild: () => {},
+      },
+      createElement: () => ({
+        style: {},
+        setAttribute: () => {},
+        click: () => {},
+      }),
+    };
+
+    const book = {
+      id: 'test-book-1',
+      title: '测试书籍',
+      format: 'markdown' as const,
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+    };
+    const highlights = [
+      {
+        id: 'hl-1',
+        text: '重点摘录内容',
+        note: '这是一条深入思考的批注内容\n第二行思考',
+        color: 'yellow' as const,
+        createdAt: Date.now(),
+      },
+    ];
+
+    exportHighlightsToMarkdown(book, highlights);
+    assert.ok(capturedMarkdown.includes('> 重点摘录内容'), 'quoted text must be blockquoted');
+    assert.ok(capturedMarkdown.includes('> ✍️ 这是一条深入思考的批注内容'), 'notes must be formatted with note blockquote');
+    assert.ok(capturedMarkdown.includes('> ✍️ 第二行思考'), 'multiline notes must each be prefixed with note blockquote');
+  } finally {
+    (globalThis as any).document = origDoc;
+    (globalThis as any).Blob = origBlob;
+    (globalThis as any).URL = origURL;
+  }
+
+  // 2. TTS Voice Language Preference
+  const zhVoice = { name: 'Chinese Voice', lang: 'zh-CN', voiceURI: 'zh-voice' } as SpeechSynthesisVoice;
+  const enVoice = { name: 'English Voice', lang: 'en-US', voiceURI: 'en-voice' } as SpeechSynthesisVoice;
+
+  (ttsService as any).synth = {
+    getVoices: () => [zhVoice, enVoice],
+    cancel: () => {},
+    speak: () => {},
+  };
+
+  const detectedZh = (ttsService as any).getPreferredVoiceForText('你好，这是中文测试内容。');
+  assert.equal(detectedZh?.lang, 'zh-CN', 'Chinese text must select Chinese voice');
+
+  const detectedEn = (ttsService as any).getPreferredVoiceForText('Hello, this is pure English text without any CJK.');
+  assert.equal(detectedEn?.lang, 'en-US', 'English text must select English voice');
+});

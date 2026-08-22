@@ -28,11 +28,10 @@ export function useHotkeys() {
 
       // 2. Ignore plain character shortcuts when typing in inputs/controls (except Escape)
       const target = e.target as HTMLElement;
-      const isInputControl =
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable;
+      const isInputControl = Boolean(
+        target.closest('input, textarea, select, [contenteditable="true"]') ||
+        target.isContentEditable
+      );
 
       if (isInputControl) {
         if (e.key === 'Escape') {
@@ -98,14 +97,11 @@ export function useHotkeys() {
           toggleFullscreen();
           break;
         case ' ': {
-          const isInteractive =
-            target.tagName === 'BUTTON' ||
-            target.tagName === 'A' ||
-            target.tagName === 'SELECT' ||
-            target.getAttribute('role') === 'button' ||
-            target.getAttribute('role') === 'tab';
+          const isInteractive = Boolean(
+            target.closest('button, a, select, [role="button"], [role="tab"]')
+          );
 
-          if (!isInteractive && ttsState.isPlaying) {
+          if (!isInteractive && !isSettingsOpen && !isHelpOpen && ttsState.isPlaying) {
             e.preventDefault();
             if (ttsState.isPaused) {
               resume();

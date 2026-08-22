@@ -41,7 +41,7 @@ const FrontmatterPropertiesCard: React.FC<{ frontmatter: Record<string, any> }> 
       >
         <div className="flex items-center gap-2 font-bold tracking-wider uppercase text-[11px]">
           <svg className="w-3.5 h-3.5 text-swiss-red" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
           </svg>
           <span>PROPERTIES / 文档属性</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-current/10 font-mono opacity-70">
@@ -54,7 +54,7 @@ const FrontmatterPropertiesCard: React.FC<{ frontmatter: Record<string, any> }> 
           viewBox="0 0 24 24"
           stroke="currentColor"
         >
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
 
@@ -116,6 +116,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     currentBook,
     mdParseResult,
     handleSelectBook,
+    pendingAnchor,
     setPendingAnchor,
     setActiveTocId,
     persistProgress,
@@ -400,19 +401,34 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
         // Traverse sibling DOM nodes until next heading with level <= currentLevel
         let sibling = headingEl.nextElementSibling as HTMLElement | null;
+        let activeChildFoldLevel: number | null = null;
+
         while (sibling) {
           if (sibling.classList.contains('reader-heading')) {
             const siblingLevel = parseInt(sibling.getAttribute('data-heading-level') || '1', 10);
             if (siblingLevel <= currentLevel) {
               break;
             }
+            if (activeChildFoldLevel !== null && siblingLevel <= activeChildFoldLevel) {
+              activeChildFoldLevel = null;
+            }
+            if (!nextFoldState && sibling.getAttribute('data-section-folded') === 'true') {
+              activeChildFoldLevel = siblingLevel;
+            }
           }
+
           if (nextFoldState) {
             sibling.setAttribute('data-folded-by-parent', 'true');
             sibling.style.display = 'none';
           } else {
-            sibling.removeAttribute('data-folded-by-parent');
-            sibling.style.display = '';
+            if (activeChildFoldLevel !== null && !sibling.classList.contains('reader-heading')) {
+              // Keep child nodes of collapsed sub-heading hidden
+              sibling.setAttribute('data-folded-by-parent', 'true');
+              sibling.style.display = 'none';
+            } else {
+              sibling.removeAttribute('data-folded-by-parent');
+              sibling.style.display = '';
+            }
           }
           sibling = sibling.nextElementSibling as HTMLElement | null;
         }
@@ -632,6 +648,41 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     }
   }, [initialScrollPosition, processedHtml]);
 
+  // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
+  useEffect(() => {
+    if (!pendingAnchor || !contentRef.current) return;
+    const rawAnchor = pendingAnchor.replace(/^#/, '');
+    const targetHeadingText = rawAnchor.startsWith('heading-')
+      ? decodeURIComponent(rawAnchor.replace(/^heading-/, ''))
+      : rawAnchor;
+
+    const timer = setTimeout(() => {
+      let matchedEl: HTMLElement | null = document.getElementById(rawAnchor);
+      if (!matchedEl && contentRef.current) {
+        const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
+        for (const h of Array.from(headings)) {
+          const text = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
+          if (
+            text.toLowerCase() === targetHeadingText.toLowerCase() ||
+            h.id === `heading-${targetHeadingText}`
+          ) {
+            matchedEl = h;
+            break;
+          }
+        }
+      }
+      if (matchedEl) {
+        matchedEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
+        setTimeout(() => {
+          matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
+        }, 1600);
+      }
+      setPendingAnchor(null);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [pendingAnchor, processedHtml, setPendingAnchor]);
+
   // Listen to Text Selection for Highlights with strict container boundary checking
   useEffect(() => {
     const handleMouseUp = (e: MouseEvent) => {
@@ -725,7 +776,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       {toastMessage && (
         <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
           <svg className="w-3.5 h-3.5 text-swiss-red shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span>{toastMessage}</span>
         </div>

@@ -189,6 +189,23 @@ class TtsService {
     return this.voice;
   }
 
+  private getPreferredVoiceForText(text: string): SpeechSynthesisVoice | null {
+    if (this.voice) return this.voice;
+    const voices = this.getVoices();
+    if (voices.length === 0) return null;
+
+    const hasChinese = /[\u4e00-\u9fa5]/.test(text);
+    if (hasChinese) {
+      const zhVoice = voices.find(v => v.lang.startsWith('zh'));
+      if (zhVoice) return zhVoice;
+    } else {
+      const enVoice = voices.find(v => v.lang.startsWith('en'));
+      if (enVoice) return enVoice;
+    }
+
+    return voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en')) || voices[0] || null;
+  }
+
   private isSampleMode: boolean = false;
 
   public speakSample(sampleText: string = '欢迎使用 LumiRead，这是一段语音朗读试听效果。') {
@@ -212,13 +229,8 @@ class TtsService {
     this.activeUtterance = utterance;
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
-    if (this.voice) {
-      utterance.voice = this.voice;
-    } else {
-      const voices = this.getVoices();
-      const preferred = voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en'));
-      if (preferred) utterance.voice = preferred;
-    }
+    const selectedVoice = this.getPreferredVoiceForText(sampleText);
+    if (selectedVoice) utterance.voice = selectedVoice;
 
     utterance.onend = () => {
       if (this.currentRequestId !== reqId) return;
@@ -316,14 +328,8 @@ class TtsService {
     this.activeUtterance = utterance;
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
-    if (this.voice) {
-      utterance.voice = this.voice;
-    } else {
-      // Prefer Chinese or English native voice
-      const voices = this.getVoices();
-      const preferred = voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en'));
-      if (preferred) utterance.voice = preferred;
-    }
+    const selectedVoice = this.getPreferredVoiceForText(text);
+    if (selectedVoice) utterance.voice = selectedVoice;
 
     utterance.onend = () => {
       if (this.currentRequestId !== requestId) return;

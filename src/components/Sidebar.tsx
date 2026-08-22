@@ -46,6 +46,7 @@ const SidebarComponent: React.FC = () => {
     setSearchResults,
   } = useAnnotations();
 
+  const [searchInputVal, setSearchInputVal] = useState('');
   const [tocFilter, setTocFilter] = useState('');
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
@@ -87,18 +88,21 @@ const SidebarComponent: React.FC = () => {
 
   // Clear search results and reset TOC collapsed state on book switch
   useEffect(() => {
+    setSearchInputVal('');
+    setSearchQuery('');
     setSearchResults([]);
     setCollapsedItems({});
     setTocFilter('');
     setHighlightColorFilter('all');
-  }, [currentBook?.id]);
+  }, [currentBook?.id, setSearchQuery, setSearchResults]);
 
-  // Clear search results when search query is cleared
+  // Clear search results when search input is emptied
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    if (!searchInputVal.trim()) {
+      setSearchQuery('');
       setSearchResults([]);
     }
-  }, [searchQuery]);
+  }, [searchInputVal, setSearchQuery, setSearchResults]);
 
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -107,8 +111,10 @@ const SidebarComponent: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
-    const results = handleSearch(searchQuery);
+    const query = searchInputVal.trim();
+    if (!query) return;
+    setSearchQuery(query);
+    const results = handleSearch(query);
     setSearchResults(results);
   };
 
@@ -412,16 +418,28 @@ const SidebarComponent: React.FC = () => {
                 ref={searchInputRef}
                 type="text"
                 placeholder="搜索文档全文内容..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-12"
+                value={searchInputVal}
+                onChange={(e) => setSearchInputVal(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-16"
               />
-              <button
-                type="submit"
-                className="absolute right-1 top-1/2 -translate-y-1/2 px-2 py-0.5 border border-current/20 hover:bg-current/10 text-[10px] font-mono cursor-pointer"
-              >
-                查找
-              </button>
+              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {searchInputVal && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInputVal('')}
+                    className="p-1 text-xs opacity-50 hover:opacity-100 cursor-pointer"
+                    title="清空"
+                  >
+                    ✕
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-2 py-0.5 border border-current/20 hover:bg-current/10 text-[10px] font-mono cursor-pointer"
+                >
+                  查找
+                </button>
+              </div>
             </form>
 
             {searchResults.length > 0 ? (

@@ -20,9 +20,9 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
     if (h.note) {
       const formattedNote = h.note
         .split(/\r?\n/)
-        .map(line => `  ${line}`)
+        .map(line => `> ✍️ ${line}`)
         .join('\n');
-      mdText += `✍️ **批注**：\n${formattedNote}\n\n`;
+      mdText += `**批注**：\n${formattedNote}\n\n`;
     }
     mdText += `*标记时间：${new Date(h.createdAt).toLocaleString()}*\n\n---\n\n`;
   });
