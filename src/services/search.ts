@@ -17,32 +17,34 @@ export function searchDocument(
       const start = Math.max(0, pos - 40);
       const end = Math.min(plainText.length, pos + query.length + 40);
       const snippet = (start > 0 ? '...' : '') + plainText.slice(start, end) + (end < plainText.length ? '...' : '');
+      const idx = matchIdx++;
       results.push({
-        id: `search-md-${matchIdx++}`,
+        id: `search-md-${idx}`,
         snippet,
-        matchIndex: pos,
+        matchIndex: idx,
         rawText: query,
       });
       pos += query.length;
       if (results.length >= 60) break;
     }
   } else if (book.format === 'epub' && chapters) {
-    let matchIdx = 0;
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
       // Fast text stripping without creating DOM nodes
       const text = ch.htmlContent.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>/gi, ' ').replace(/\s+/g, ' ');
       let pos = 0;
+      let chMatchIdx = 0;
       while ((pos = text.toLowerCase().indexOf(lower, pos)) !== -1) {
         const start = Math.max(0, pos - 40);
         const end = Math.min(text.length, pos + query.length + 40);
         const snippet = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
+        const idx = chMatchIdx++;
         results.push({
-          id: `search-epub-${chIdx}-${matchIdx++}`,
+          id: `search-epub-${chIdx}-${idx}`,
           chapterIndex: chIdx,
           chapterTitle: ch.title,
           snippet,
-          matchIndex: pos,
+          matchIndex: idx,
           rawText: query,
         });
         pos += query.length;

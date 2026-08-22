@@ -16,6 +16,19 @@ interface MarkdownViewerProps {
 }
 
 /**
+ * Decode common HTML entities for accurate text matching against rendered content
+ */
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, '\u00A0');
+}
+
+/**
  * Segment-based safe HTML highlight and search marker injection algorithm
  * Splits HTML into tags and text segments to strictly prevent tag/attribute corruption
  */
@@ -51,6 +64,9 @@ function injectHighlightsSafely(
   const validHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
   const cleanSearchQuery = (activeSearchQuery || '').trim();
 
+  // Global search highlight counter for data-search-index
+  let searchIndex = 0;
+
   // 3. Process each pure text segment
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
@@ -60,10 +76,12 @@ function injectHighlightsSafely(
 
     let textSeg = seg;
 
-    // Apply user saved highlights
+    // Apply user saved highlights with entity normalization
     if (validHighlights.length > 0) {
       for (const h of validHighlights) {
-        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Try matching both raw text and entity-decoded version
+        const decodedHighlightText = decodeHtmlEntities(h.text);
+        const escaped = decodedHighlightText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
         const regex = new RegExp(escaped, 'gi');
         textSeg = textSeg.replace(
@@ -73,13 +91,16 @@ function injectHighlightsSafely(
       }
     }
 
-    // Apply search keyword highlight
+    // Apply search keyword highlight with data-search-index
     if (cleanSearchQuery.length >= 1) {
       const escapedQuery = cleanSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const searchRegex = new RegExp(escapedQuery, 'gi');
       textSeg = textSeg.replace(
         searchRegex,
-        match => `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse">${match}</mark>`
+        match => {
+          const idx = searchIndex++;
+          return `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${idx}">${match}</mark>`;
+        }
       );
     }
 
@@ -303,6 +324,34 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({
     contentEl.addEventListener('click', handleClick);
     return () => contentEl.removeEventListener('click', handleClick);
   }, [settings.theme]);
+
+  // Intercept external links: open in system browser instead of navigating away
+  useEffect(() => {
+    if (!contentRef.current) return;
+
+    const handleLinkClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement).closest('a');
+      if (!anchor) return;
+
+      const href = anchor.getAttribute('href');
+      if (!href) return;
+
+      if (href.startsWith('http://') || href.startsWith('https://')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const w = window as any;
+        if (w.electronAPI?.openExternal) {
+          w.electronAPI.openExternal(href);
+        } else {
+          window.open(href, '_blank', 'noopener');
+        }
+      }
+    };
+
+    const el = contentRef.current;
+    el.addEventListener('click', handleLinkClick);
+    return () => el.removeEventListener('click', handleLinkClick);
+  }, []);
 
   // ScrollSpy & Progress Tracker
   const handleScroll = useCallback(() => {

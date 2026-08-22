@@ -88,6 +88,9 @@ export const App: React.FC = () => {
       try {
         const savedSettings = await StorageService.getSettings();
         setSettings(savedSettings);
+        // Sync TTS engine with persisted settings so actual speed/pitch matches UI
+        ttsService.setRate(savedSettings.ttsRate);
+        ttsService.setPitch(savedSettings.ttsPitch);
         const allBooks = await StorageService.getAllBooks();
         setBooks(allBooks);
       } catch (err) {
@@ -140,6 +143,8 @@ export const App: React.FC = () => {
 
   const handleResetSettings = async () => {
     setSettings(DEFAULT_SETTINGS);
+    ttsService.setRate(DEFAULT_SETTINGS.ttsRate);
+    ttsService.setPitch(DEFAULT_SETTINGS.ttsPitch);
     await StorageService.saveSettings(DEFAULT_SETTINGS);
   };
 
@@ -343,6 +348,16 @@ export const App: React.FC = () => {
       setMdParseResult(null);
       setEpubParseResult(null);
       setToc([]);
+      // Reset all residual reader state for the deleted book
+      setHighlights([]);
+      setBookmarks([]);
+      setReadingProgress(0);
+      setCurrentChapterIndex(0);
+      setTextSelection(null);
+      setSearchQuery('');
+      setSidebarTab('toc');
+      setActiveTocId('');
+      ttsService.stop();
     }
     const updatedBooks = await StorageService.getAllBooks();
     setBooks(updatedBooks);
@@ -469,8 +484,35 @@ export const App: React.FC = () => {
 
   const handleSelectBookmark = (bm: Bookmark) => {
     const percent = parseFloat(bm.location);
-    if (!isNaN(percent)) {
-      setReadingProgress(percent);
+    if (isNaN(percent)) return;
+
+    setReadingProgress(percent);
+
+    if (currentBook?.format === 'epub' && epubParseResult) {
+      // For EPUB: jump to the bookmarked chapter first, then scroll within it
+      const targetChapter = bm.chapterTitle
+        ? epubParseResult.chapters.findIndex(c => c.title === bm.chapterTitle)
+        : -1;
+      if (targetChapter !== -1 && targetChapter !== currentChapterIndex) {
+        setCurrentChapterIndex(targetChapter);
+      }
+      // Scroll to position after chapter renders
+      setTimeout(() => {
+        const container = document.getElementById('reader-scroll-container');
+        if (container) {
+          const { scrollHeight, clientHeight } = container;
+          container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+        }
+      }, 200);
+    } else {
+      // For Markdown: directly scroll by percentage
+      setTimeout(() => {
+        const container = document.getElementById('reader-scroll-container');
+        if (container) {
+          const { scrollHeight, clientHeight } = container;
+          container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+        }
+      }, 50);
     }
   };
 
@@ -489,11 +531,13 @@ export const App: React.FC = () => {
     if (match.chapterIndex !== undefined && epubParseResult) {
       setCurrentChapterIndex(match.chapterIndex);
     }
-    // Scroll to first search highlight in view
+    // Scroll to specific search highlight in view using data-search-index
     setTimeout(() => {
-      const firstMark = document.querySelector('mark.search-highlight');
-      if (firstMark) {
-        firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const targetMark =
+        document.querySelector(`mark.search-highlight[data-search-index="${match.matchIndex}"]`) ||
+        document.querySelector('mark.search-highlight');
+      if (targetMark) {
+        targetMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }, 150);
   };
@@ -535,6 +579,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 0. F11 -> toggle fullscreen (allow even when focused on inputs)
+      if (e.key === 'F11') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
       // Ignore when focused in form inputs/textareas
       if (['input', 'textarea'].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
         return;
@@ -608,7 +659,12 @@ export const App: React.FC = () => {
         ref={hiddenFileInputRef}
         type="file"
         accept=".md,.markdown,.epub,.txt"
-        onChange={e => e.target.files?.[0] && handleFileLoaded(e.target.files[0])}
+        onChange={e => {
+          if (e.target.files?.[0]) {
+            handleFileLoaded(e.target.files[0]);
+          }
+          e.target.value = '';
+        }}
         className="hidden"
       />
 
@@ -663,6 +719,7 @@ export const App: React.FC = () => {
             <>
               {currentBook.format === 'markdown' && mdParseResult && (
                 <MarkdownViewer
+                  key={currentBook.id}
                   htmlContent={mdParseResult.html}
                   settings={settings}
                   onActiveHeadingChange={setActiveTocId}
@@ -676,6 +733,7 @@ export const App: React.FC = () => {
 
               {currentBook.format === 'epub' && epubParseResult && (
                 <EpubViewer
+                  key={currentBook.id}
                   chapters={epubParseResult.chapters}
                   currentChapterIndex={currentChapterIndex}
                   onChapterChange={setCurrentChapterIndex}

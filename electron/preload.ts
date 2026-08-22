@@ -47,4 +47,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openNativeFileDialog: () => {
     return ipcRenderer.invoke('dialog:openFile');
   },
+
+  openExternal: (url: string) => {
+    return ipcRenderer.invoke('shell:openExternal', url);
+  },
 });

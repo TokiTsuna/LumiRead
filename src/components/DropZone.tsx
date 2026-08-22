@@ -41,6 +41,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
     if (e.target.files && e.target.files.length > 0) {
       onFileLoaded(e.target.files[0]);
     }
+    e.target.value = '';
   };
 
   return (

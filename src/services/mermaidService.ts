@@ -1,4 +1,5 @@
 import mermaid from 'mermaid';
+import DOMPurify from 'dompurify';
 
 let isInitialized = false;
 let diagramCounter = 0;
@@ -21,7 +22,7 @@ export function initMermaidOnce(): void {
   try {
     mermaid.initialize({
       startOnLoad: false,
-      securityLevel: 'loose',
+      securityLevel: 'strict',
       suppressErrorRendering: true,
       logLevel: 'error',
       fontFamily: 'Inter, system-ui, sans-serif',
@@ -116,7 +117,16 @@ export async function renderMermaidSvgSafe(rawCode: string, theme: string): Prom
     });
 
     try {
-      const svg = await Promise.race([renderPromise, timeoutPromise]);
+      const rawSvg = await Promise.race([renderPromise, timeoutPromise]);
+      // Sanitize SVG to strip any residual XSS vectors
+      const svg = DOMPurify.sanitize(rawSvg, {
+        USE_PROFILES: { svg: true, svgFilters: true },
+        ADD_TAGS: ['foreignObject', 'style'],
+        ADD_ATTR: ['class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
+          'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+          'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
+          'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns'],
+      });
       // Cache successful SVG
       svgCache.set(cacheKey, svg);
       return { success: true, svg, code: cleanCode };

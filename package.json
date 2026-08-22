@@ -16,6 +16,10 @@
     "electron:build:nsis": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/playfair-display": "^5.3.0",
+    "@fontsource/source-serif-4": "^5.3.0",
     "clsx": "^2.1.1",
     "dompurify": "^3.2.4",
     "highlight.js": "^11.11.1",

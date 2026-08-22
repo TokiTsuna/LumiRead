@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useCallback, useMemo } from 'react';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getFontFamilyClass } from '../utils/typography';
+import { resolvePath, getDir } from '../services/epubParser';
 
 interface EpubViewerProps {
   chapters: EpubChapter[];
@@ -14,6 +15,19 @@ interface EpubViewerProps {
   highlights: Highlight[];
   activeSearchQuery?: string;
   initialLocation?: string;
+}
+
+/**
+ * Decode common HTML entities for accurate text matching against rendered content
+ */
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, '\u00A0');
 }
 
 /**
@@ -51,6 +65,9 @@ function injectEpubHighlightsSafely(
   const validHighlights = (chapterHighlights || []).filter(h => h.text && h.text.trim().length >= 1);
   const cleanSearchQuery = (activeSearchQuery || '').trim();
 
+  // Global search highlight counter for data-search-index
+  let searchIndex = 0;
+
   // 3. Process each pure text segment
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
@@ -60,10 +77,11 @@ function injectEpubHighlightsSafely(
 
     let textSeg = seg;
 
-    // Apply user saved highlights
+    // Apply user saved highlights with entity normalization
     if (validHighlights.length > 0) {
       for (const h of validHighlights) {
-        const escaped = h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const decodedHighlightText = decodeHtmlEntities(h.text);
+        const escaped = decodedHighlightText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const safeNote = (h.note || '高亮标记').replace(/"/g, '&quot;');
         const regex = new RegExp(escaped, 'gi');
         textSeg = textSeg.replace(
@@ -73,13 +91,16 @@ function injectEpubHighlightsSafely(
       }
     }
 
-    // Apply search keyword highlight
+    // Apply search keyword highlight with data-search-index
     if (cleanSearchQuery.length >= 1) {
       const escapedQuery = cleanSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const searchRegex = new RegExp(escapedQuery, 'gi');
       textSeg = textSeg.replace(
         searchRegex,
-        match => `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse">${match}</mark>`
+        match => {
+          const idx = searchIndex++;
+          return `<mark class="search-highlight bg-amber-300 dark:bg-amber-500/60 font-bold px-0.5 rounded animate-pulse" data-search-index="${idx}">${match}</mark>`;
+        }
       );
     }
 
@@ -180,7 +201,16 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       const rawHref = anchor.getAttribute('href');
       if (!rawHref) return;
 
+      // External links: open in system browser
       if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const w = window as any;
+        if (w.electronAPI?.openExternal) {
+          w.electronAPI.openExternal(rawHref);
+        } else {
+          window.open(rawHref, '_blank', 'noopener');
+        }
         return;
       }
 
@@ -188,8 +218,10 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
       const [path, hash] = rawHref.split('#');
 
       if (path) {
+        // Resolve relative paths (../, ./, etc.) against the current chapter directory
+        const resolvedPath = resolvePath(getDir(currentChapter.href), path);
         const targetChapterIdx = chapters.findIndex(
-          c => c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
+          c => c.href === resolvedPath || c.href.endsWith(path) || c.href.includes(path) || path.endsWith(c.id)
         );
         if (targetChapterIdx !== -1) {
           onChapterChange(targetChapterIdx);
@@ -227,7 +259,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = ({
     const el = contentRef.current;
     el.addEventListener('click', handleLinkClick);
     return () => el.removeEventListener('click', handleLinkClick);
-  }, [chapters, onChapterChange]);
+  }, [chapters, currentChapter, onChapterChange]);
 
   // Listen to Text Selection for Highlights with strict container boundary check
   useEffect(() => {

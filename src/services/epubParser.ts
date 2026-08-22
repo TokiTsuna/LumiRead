@@ -11,7 +11,7 @@ export interface EpubParseResult {
 }
 
 // Utility: Normalize path relative to base directory
-function resolvePath(baseDir: string, relativePath: string): string {
+export function resolvePath(baseDir: string, relativePath: string): string {
   if (relativePath.startsWith('/')) return relativePath.slice(1);
   const stack = baseDir ? baseDir.split('/').filter(Boolean) : [];
   const parts = relativePath.split('/');
@@ -28,7 +28,7 @@ function resolvePath(baseDir: string, relativePath: string): string {
 }
 
 // Get directory name of a file path
-function getDir(path: string): string {
+export function getDir(path: string): string {
   const parts = path.split('/');
   parts.pop();
   return parts.join('/');

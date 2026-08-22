@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
 
@@ -19,6 +19,14 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
   const [noteText, setNoteText] = useState('');
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
   const [isCopied, setIsCopied] = useState(false);
+
+  // Reset all internal state when selection changes or closes
+  useEffect(() => {
+    setIsNoteInputOpen(false);
+    setNoteText('');
+    setSelectedColor('yellow');
+    setIsCopied(false);
+  }, [selection]);
 
   if (!selection) return null;
 
