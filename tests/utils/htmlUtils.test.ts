@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { decodeHtmlEntities, decodeSingleEntity, buildEntityMap, getEpubPlainText, escapeHtml, sanitizeFilename } from '../../src/utils/htmlUtils.ts';
+
+
+test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMap)', () => {
+  // Standard & Typography named entities
+  assert.equal(decodeHtmlEntities('Hello &amp; World'), 'Hello & World');
+  assert.equal(decodeHtmlEntities('It&rsquo;s &ldquo;Quote&rdquo; &mdash; Dash &hellip;'), 'It’s “Quote” — Dash …');
+  assert.equal(decodeHtmlEntities('&lt;div&gt;&nbsp;&copy; 2026&lt;/div&gt;'), '<div>\u00A0© 2026</div>');
+
+  // Decimal & Hex entities
+  assert.equal(decodeHtmlEntities('&#65;&#66;&#67;'), 'ABC');
+  assert.equal(decodeHtmlEntities('&#x41;&#x42;&#x43;'), 'ABC');
+  assert.equal(decodeHtmlEntities('&#x1F600;'), '😀');
+
+  // buildEntityMap accuracy for character offset reconstruction
+  const raw = 'A&amp;B&rsquo;C';
+  const { decoded, map } = buildEntityMap(raw);
+  assert.equal(decoded, 'A&B’C');
+  assert.equal(map.length, 5);
+  // 'A' at index 0
+  assert.deepEqual(map[0], { start: 0, end: 1 });
+  // '&' from '&amp;' (span 1 to 6)
+  assert.deepEqual(map[1], { start: 1, end: 6 });
+  // 'B' at index 6
+  assert.deepEqual(map[2], { start: 6, end: 7 });
+  // '’' from '&rsquo;' (span 7 to 14)
+  assert.deepEqual(map[3], { start: 7, end: 14 });
+  // 'C' at index 14
+  assert.deepEqual(map[4], { start: 14, end: 15 });
+
+  // PROMPT-3: Emoji surrogate pair support (&#x1F600; -> 😀)
+  const rawEmoji = 'Hi &#x1F600;!';
+  const emojiResult = buildEntityMap(rawEmoji);
+  assert.equal(emojiResult.decoded.includes('😀'), true);
+  assert.equal(emojiResult.map.length, emojiResult.decoded.length);
+  assert.deepEqual(emojiResult.map[3], { start: 3, end: 12 }); // &#x1F600; span is 3 to 12
+  assert.deepEqual(emojiResult.map[4], { start: 3, end: 12 }); // &#x1F600; surrogate pair second code unit
+});
+
+test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', () => {
+  const chapterHtml = `
+    <div>
+      <style>.hidden { display: none; }</style>
+      <h1>Chapter 1: &ldquo;Beginnings&rdquo;</h1>
+      <p>This is standard text with &amp; symbols.</p>
+      <script>console.log("secret");</script>
+      <pre><code>const a = 1;</code></pre>
+      <svg><path d="M0 0" /></svg>
+      <p>End paragraph &mdash; enjoy!</p>
+    </div>
+  `;
+
+  const plain = getEpubPlainText(chapterHtml);
+  assert.equal(plain.includes('console.log'), false);
+  assert.equal(plain.includes('.hidden'), false);
+  assert.equal(plain.includes('const a = 1'), false);
+  assert.equal(plain.includes('Chapter 1: “Beginnings”'), true);
+  assert.equal(plain.includes('This is standard text with & symbols.'), true);
+  assert.equal(plain.includes('End paragraph — enjoy!'), true);
+
+  // escapeHtml
+  assert.equal(escapeHtml('<script>alert("xss") & \'foo\'</script>'), '&lt;script&gt;alert(&quot;xss&quot;) &amp; &#39;foo&#39;&lt;/script&gt;');
+});
+
+test('5. 文件名净化与 Windows 安全字符 (sanitizeFilename)', () => {
+  assert.equal(sanitizeFilename('《孙子兵法》:精读版/珍藏*|?'), '《孙子兵法》_精读版_珍藏_');
+  assert.equal(sanitizeFilename('my<doc>name:v1?.md'), 'my_doc_name_v1_.md');
+  assert.equal(sanitizeFilename(''), '未命名文档');
+  assert.equal(sanitizeFilename('   '), '未命名文档');
+});
+
+test('10. Windows 保留文件名与末尾空格/点净化 (sanitizeFilename Windows Reserved Names)', () => {
+  assert.equal(sanitizeFilename('CON.txt'), '_CON.txt');
+  assert.equal(sanitizeFilename('prn.md'), '_prn.md');
+  assert.equal(sanitizeFilename('aux'), '_aux');
+  assert.equal(sanitizeFilename('NUL.doc'), '_NUL.doc');
+  assert.equal(sanitizeFilename('com1.epub'), '_com1.epub');
+  assert.equal(sanitizeFilename('lpt9'), '_lpt9');
+  assert.equal(sanitizeFilename('normal_file.txt...'), 'normal_file.txt');
+  assert.equal(sanitizeFilename('spaced_name.md   '), 'spaced_name.md');
+});
+
+test('35. [M5] HTML 实体大小写区分与缓存隔离 (decodeSingleEntity)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM();
+  const origDOMParser = (globalThis as any).DOMParser;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+
+  try {
+    const { decodeSingleEntity } = await import('../../src/utils/htmlUtils.ts');
+
+    // &Aacute; (Á, U+00C1) vs &aacute; (á, U+00E1)
+    const upper = decodeSingleEntity('&Aacute;');
+    const lower = decodeSingleEntity('&aacute;');
+    assert.equal(upper, 'Á');
+    assert.equal(lower, 'á');
+    assert.notEqual(upper, lower);
+
+    // Re-verify caching maintains distinction
+    assert.equal(decodeSingleEntity('&Aacute;'), 'Á');
+    assert.equal(decodeSingleEntity('&aacute;'), 'á');
+
+    // Numeric entities case insensitive
+    assert.equal(decodeSingleEntity('&#X41;'), 'A');
+    assert.equal(decodeSingleEntity('&#x41;'), 'A');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+  }
+});
+
+test('52. HTML 大写十六进制实体 &#X...; 完美解码与高亮对齐 (New Bug 3.6)', async () => {
+  const { decodeHtmlEntities, decodeSingleEntity, buildEntityMap } = await import('../../src/utils/htmlUtils.ts');
+
+  assert.equal(decodeSingleEntity('&#X1F600;'), '😀');
+  assert.equal(decodeSingleEntity('&#X41;'), 'A');
+  assert.equal(decodeHtmlEntities('测试 &#X1F600; 表情与 &#X41; 字母'), '测试 😀 表情与 A 字母');
+
+  const raw = '<b>&#X1F600;</b>';
+  const { decoded, map } = buildEntityMap(raw);
+  assert.ok(decoded.includes('😀'));
+  assert.equal(map.length, raw.length - '&#X1F600;'.length + '😀'.length);
+});
+
+test('72. 导出文件名超长时截断并保留扩展名', async () => {
+  const { sanitizeFilename } = await import('../../src/utils/htmlUtils.ts');
+
+  const longName = '这是一个非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的书名.md';
+  const safe = sanitizeFilename(longName);
+  assert.ok(safe.length <= 80, 'sanitized filename must not exceed 80 chars');
+  assert.ok(safe.endsWith('.md'), 'extension must be preserved');
+});

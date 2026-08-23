@@ -1,0 +1,214 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { searchDocument } from '../../src/services/search.ts';
+import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
+
+
+test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', () => {
+  const dummyBook: BookMetadata = {
+    id: 'book-1',
+    title: 'Test Book',
+    format: 'epub',
+    fileSize: 1000,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const chapters: EpubChapter[] = [
+    {
+      id: 'ch-1',
+      title: 'Chapter One',
+      href: 'OEBPS/ch1.xhtml',
+      htmlContent: '<p>The author&rsquo;s magnificent story of bravery &amp; adventure.</p>',
+      order: 0,
+    },
+    {
+      id: 'ch-2',
+      title: 'Chapter Two',
+      href: 'OEBPS/ch2.xhtml',
+      htmlContent: '<p>Nothing interesting here, move along.</p>',
+      order: 1,
+    }
+  ];
+
+  // Search for "author’s" (decoded form of author&rsquo;s)
+  const results1 = searchDocument(dummyBook, undefined, chapters, 'author’s');
+  assert.equal(results1.length, 1);
+  assert.equal(results1[0].chapterIndex, 0);
+  assert.equal(results1[0].snippet.includes('author’s'), true);
+
+  // Search for "bravery & adventure"
+  const results2 = searchDocument(dummyBook, undefined, chapters, 'bravery & adventure');
+  assert.equal(results2.length, 1);
+  assert.equal(results2[0].chapterIndex, 0);
+
+  // Markdown search
+  const mdBook: BookMetadata = { ...dummyBook, format: 'markdown' };
+  const mdPlain = 'Special Markdown guide featuring &rsquo;quotes&rsquo; and code samples.';
+  const results3 = searchDocument(mdBook, mdPlain, undefined, '’quotes’');
+  assert.equal(results3.length, 1);
+});
+
+test('12. 全文搜索 (searchDocument) 大小写与连续匹配稳定性', () => {
+  const mdBook: BookMetadata = {
+    id: 'md-1',
+    title: 'Search Performance Test',
+    format: 'markdown',
+    fileSize: 500,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const mdContent = 'Hello WORLD, this is a world test with multiple WORLD occurrences in World context.';
+  const results = searchDocument(mdBook, mdContent, undefined, 'world');
+  assert.equal(results.length, 4);
+  assert.equal(results[0].snippet.toLowerCase().includes('world'), true);
+});
+
+test('19. 端到端搜索编号一致性与公式区排除去掩蔽验证 (Math Exclusion & Parity Unmasking / 要求 ①)', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  // Multi-paragraph document containing both inline $...$ and block $$...$$ formulas,
+  // where the word 'energy' appears in formula and in prose.
+  const docMarkdown = `
+# 能量守恒定律研究
+
+第一段：爱因斯坦提出了质能方程 $E=mc^2$ ，其中代表 energy 能量。
+
+$$
+\text{energy} = m \cdot c^2
+$$
+
+第二段：在宏观物理中，机械能 energy 守恒是一个基本定律。
+
+第三段：微观量子领域中，能量 energy 表现为离散能级。
+  `;
+
+  const parsed = parseMarkdown(docMarkdown);
+  const book = {
+    id: 'math-doc-1',
+    title: 'Math Doc',
+    format: 'markdown' as const,
+  };
+
+  // 1. Search for 'energy'
+  // In prose, 'energy' appears 3 times (first paragraph, second paragraph, third paragraph)
+  const searchResults = searchDocument(book, parsed.plainText, undefined, 'energy');
+  assert.equal(searchResults.length, 3);
+  assert.equal(searchResults[0].matchIndex, 0);
+  assert.equal(searchResults[1].matchIndex, 1);
+  assert.equal(searchResults[2].matchIndex, 2);
+
+  // 2. Inject search highlights WITHOUT expectedMatchCount (natural flow, unmasked)
+  const warnMock = mock.method(console, 'warn', () => {});
+  let injectedHtml: string;
+  try {
+    injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown');
+    assert.equal(warnMock.mock.callCount(), 0);
+  } finally {
+    warnMock.mock.restore();
+  }
+
+  // 3. Count occurrences of data-search-index marks in injectedHtml
+  const matchRegex = /data-search-index="(\d+)"/g;
+  const foundIndices: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = matchRegex.exec(injectedHtml)) !== null) {
+    foundIndices.push(parseInt(m[1], 10));
+  }
+
+  // Exact parity assertion: number of injected marks === searchDocument results
+  assert.equal(foundIndices.length, searchResults.length);
+  assert.deepEqual(foundIndices, [0, 1, 2]);
+
+  // 4. Verify each search match index can be found in the DOM output
+  for (const sr of searchResults) {
+    assert.equal(injectedHtml.includes(`data-search-index="${sr.matchIndex}"`), true);
+  }
+
+  // 5. Verify that formula regions themselves are preserved intact
+  assert.equal(injectedHtml.includes('katex-inline-wrapper'), true);
+  assert.equal(injectedHtml.includes('katex-display-wrapper'), true);
+});
+
+test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
+  const { getCachedChapterPlainText, clearChapterSearchCache, searchDocument } = await import('../../src/services/search.ts');
+
+  clearChapterSearchCache();
+
+  const chapterA = {
+    id: 'ch-shared-1',
+    title: 'Chapter 1',
+    href: 'ch1.xhtml',
+    htmlContent: '<p>Book Alpha exclusive content about Quantum Computing.</p>',
+    order: 0,
+  };
+
+  const chapterB = {
+    id: 'ch-shared-1',
+    title: 'Chapter 1',
+    href: 'ch1.xhtml',
+    htmlContent: '<p>Book Beta exclusive content about Culinary Arts.</p>',
+    order: 0,
+  };
+
+  const bookA = {
+    id: 'book-alpha',
+    title: 'Book Alpha',
+    format: 'epub' as const,
+  };
+
+  const bookB = {
+    id: 'book-beta',
+    title: 'Book Beta',
+    format: 'epub' as const,
+  };
+
+  // Search Book Alpha for Quantum
+  const resA = searchDocument(bookA as any, undefined, [chapterA], 'Quantum');
+  assert.equal(resA.length, 1);
+  assert.ok(resA[0].snippet.includes('Quantum Computing'));
+
+  // Search Book Beta for Quantum (should NOT find anything despite same chapter ID 'ch-shared-1')
+  const resB = searchDocument(bookB as any, undefined, [chapterB], 'Quantum');
+  assert.equal(resB.length, 0);
+
+  // Search Book Beta for Culinary
+  const resB2 = searchDocument(bookB as any, undefined, [chapterB], 'Culinary');
+  assert.equal(resB2.length, 1);
+  assert.ok(resB2[0].snippet.includes('Culinary Arts'));
+});
+
+test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  const book = {
+    id: 'b-whitespace',
+    title: 'Whitespace Test',
+    format: 'markdown' as const,
+    addedAt: 0,
+    lastReadAt: 0,
+    readingProgress: 0,
+  };
+
+  // Multiple spaces inside one paragraph
+  const multiSpace = parseMarkdown('foo   bar');
+  const results1 = searchDocument(book, multiSpace.plainText, undefined, 'foo bar');
+  assert.equal(results1.length, 1, 'multi-space text must match normalized query');
+  const injected1 = injectHighlightsSafely(multiSpace.html, [], 'foo bar', 'markdown', results1.length);
+  assert.ok(injected1.includes('data-search-index'), 'multi-space query must inject search mark');
+
+  // Newline between words
+  const newline = parseMarkdown('foo\nbar');
+  const results2 = searchDocument(book, newline.plainText, undefined, 'foo bar');
+  assert.equal(results2.length, 1, 'newline-separated text must match normalized query');
+  const injected2 = injectHighlightsSafely(newline.html, [], 'foo bar', 'markdown', results2.length);
+  assert.ok(injected2.includes('data-search-index'), 'newline query must inject search mark');
+});

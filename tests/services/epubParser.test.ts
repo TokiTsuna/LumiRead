@@ -1,0 +1,554 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { resolvePath, getDir, normalizeEpubHref, matchEpubHref } from '../../src/services/epubParser.ts';
+
+
+test('1. EPUB 路径匹配与规范化 (matchEpubHref & resolvePath)', () => {
+  // Exact matches
+  assert.equal(matchEpubHref('OEBPS/Text/chapter1.xhtml', 'OEBPS/Text/chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('/OEBPS/chapter1.xhtml', 'OEBPS/chapter1.xhtml'), true);
+
+  // Subpath matches with boundary '/'
+  assert.equal(matchEpubHref('OEBPS/Text/chapter1.xhtml', 'chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('chapter1.xhtml', 'OEBPS/Text/chapter1.xhtml'), true);
+
+  // Hash fragment stripping
+  assert.equal(matchEpubHref('OEBPS/chapter1.xhtml#section-2', 'OEBPS/chapter1.xhtml'), true);
+  assert.equal(matchEpubHref('OEBPS/chapter1.xhtml', 'chapter1.xhtml#p1'), true);
+
+  // Negative tests: boundary protection against prefix/substring false positives
+  assert.equal(matchEpubHref('OEBPS/chapter11.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('OEBPS/mychapter1.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('OEBPS/1.xhtml', 'chapter1.xhtml'), false);
+  assert.equal(matchEpubHref('chapter1.xhtml', 'chapter11.xhtml'), false);
+
+  // resolvePath & getDir
+  assert.equal(resolvePath('OEBPS/Text', '../Images/cover.jpg'), 'OEBPS/Images/cover.jpg');
+  assert.equal(resolvePath('OEBPS/Text', './chapter2.xhtml'), 'OEBPS/Text/chapter2.xhtml');
+  assert.equal(resolvePath('OEBPS', 'chapter1.xhtml'), 'OEBPS/chapter1.xhtml');
+  assert.equal(getDir('OEBPS/Text/ch01.xhtml'), 'OEBPS/Text');
+  assert.equal(getDir('chapter1.xhtml'), '');
+});
+
+test('9. EPUB 路径与百分号 URL 解码安全性 (safeDecodeURI & resolvePath)', () => {
+  assert.equal(resolvePath('OEBPS/Text', '第%20一章.xhtml'), 'OEBPS/Text/第 一章.xhtml');
+  assert.equal(resolvePath('OEBPS/Text', 'chapter%201.xhtml'), 'OEBPS/Text/chapter 1.xhtml');
+  assert.equal(normalizeEpubHref('OEBPS/Text/chapter%201.xhtml#section-1'), 'OEBPS/Text/chapter 1.xhtml');
+});
+
+test('13. EPUB DOMPurify URI 白名单协议防回归 (XSS javascript: 拦截与 blob: 图片保留)', async () => {
+  const { sanitizeEpubHtml } = await import('../../src/services/epubParser.ts');
+
+  // 1. javascript: link must be stripped (no XSS bypass)
+  const xssInput = '<a href="javascript:alert(1)">x</a>';
+  const sanitizedXss = sanitizeEpubHtml(xssInput);
+  assert.equal(sanitizedXss.includes('javascript:'), false);
+
+  // 2. blob: img src must be preserved
+  const blobImgInput = '<img src="blob:http://x/y">';
+  const sanitizedBlobImg = sanitizeEpubHtml(blobImgInput);
+  assert.equal(sanitizedBlobImg.includes('src="blob:http://x/y"'), true);
+
+  // 3. SVG image blob: xlink:href / href must be preserved
+  const svgBlobImgInput = '<svg><image xlink:href="blob:http://x/y" href="blob:http://x/y" /></svg>';
+  const sanitizedSvgBlob = sanitizeEpubHtml(svgBlobImgInput);
+  assert.equal(sanitizedSvgBlob.includes('blob:http://x/y'), true);
+});
+
+test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gradients 等)', async () => {
+  const { sanitizeEpubHtml, EPUB_DOMPURIFY_CONFIG } = await import('../../src/services/epubParser.ts');
+
+  // Verify all required SVG tags are present in ADD_TAGS
+  const expectedSvgTags = [
+    'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+    'text', 'tspan', 'defs', 'use', 'clipPath', 'linearGradient', 'radialGradient', 'stop'
+  ];
+
+  for (const tag of expectedSvgTags) {
+    assert.equal(EPUB_DOMPURIFY_CONFIG.ADD_TAGS.includes(tag), true, `Tag ${tag} should be in ADD_TAGS`);
+  }
+
+  // Verify that an SVG containing these elements is preserved by sanitizeEpubHtml
+  const complexSvgHtml = `
+    <div>
+      <svg viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="grad1"><stop offset="0%" stop-color="red" /></linearGradient>
+          <radialGradient id="grad2"><stop offset="100%" stop-color="blue" /></radialGradient>
+          <clipPath id="clip1"><rect width="50" height="50" /></clipPath>
+        </defs>
+        <circle cx="50" cy="50" r="40" />
+        <ellipse cx="20" cy="20" rx="10" ry="5" />
+        <line x1="0" y1="0" x2="100" y2="100" />
+        <polyline points="0,0 10,10 20,0" />
+        <polygon points="10,10 20,20 30,10" />
+        <use href="#grad1" />
+        <text x="10" y="20"><tspan>Hello SVG</tspan></text>
+      </svg>
+    </div>
+  `;
+
+  const sanitized = sanitizeEpubHtml(complexSvgHtml);
+  for (const tag of expectedSvgTags) {
+    assert.equal(sanitized.toLowerCase().includes(`<${tag.toLowerCase()}`), true, `Sanitized output should retain <${tag}>`);
+  }
+});
+
+test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DOMException)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const parser = new dom.window.DOMParser();
+  const { pickTocNav } = await import('../../src/services/epubParser.ts');
+
+  const navHtml = `
+    <nav epub:type="landmarks">
+      <h2>Landmarks</h2>
+      <ol><li><a href="cover.xhtml">Cover</a></li></ol>
+    </nav>
+    <nav epub:type="toc" id="toc">
+      <h2>Table of Contents</h2>
+      <ol>
+        <li><a href="ch1.xhtml">Chapter 1</a></li>
+        <li><a href="ch2.xhtml">Chapter 2</a></li>
+      </ol>
+    </nav>
+  `;
+
+  const navDoc = parser.parseFromString(navHtml, 'text/html');
+  const tocNav = pickTocNav(navDoc);
+
+  assert.notEqual(tocNav, null);
+  assert.equal(tocNav?.getAttribute('epub:type'), 'toc');
+  assert.equal(tocNav?.getAttribute('id'), 'toc');
+
+  // Fallback to single nav without attributes
+  const singleNavHtml = `<nav><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>`;
+  const singleNavDoc = parser.parseFromString(singleNavHtml, 'text/html');
+  const fallbackTocNav = pickTocNav(singleNavDoc);
+
+  assert.notEqual(fallbackTocNav, null);
+  assert.equal(fallbackTocNav?.querySelectorAll('li').length, 1);
+});
+
+test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEpub integration)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    const revokedUrls: string[] = [];
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: (url: string) => {
+        revokedUrls.push(url);
+      },
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub, cleanupEpubBlobUrls } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    // 1. Container XML
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    // 2. OPF Package
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Integration Test Book</dc:title>
+          <dc:creator>Test Author</dc:creator>
+        </metadata>
+        <manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // 2b. Cover image (1x1 transparent PNG)
+    zip.file(
+      'OEBPS/cover.png',
+      Uint8Array.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      ])
+    );
+
+    // 3. EPUB 3 NAV document with <nav epub:type="toc">
+    zip.file(
+      'OEBPS/nav.xhtml',
+      `<!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+        <head><title>Navigation</title></head>
+        <body>
+          <nav epub:type="landmarks">
+            <h2>Landmarks</h2>
+            <ol><li><a href="ch1.xhtml">Start</a></li></ol>
+          </nav>
+          <nav epub:type="toc" id="toc">
+            <h2>Table of Contents</h2>
+            <ol>
+              <li><a href="ch1.xhtml">第一章：测试章节</a></li>
+            </ol>
+          </nav>
+        </body>
+      </html>`
+    );
+
+    // 4. Chapter 1
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<!DOCTYPE html>
+      <html>
+        <head><title>第一章：测试章节</title></head>
+        <body>
+          <h1>第一章：测试章节</h1>
+          <p>这是真实 EPUB 解析集成测试正文内容。</p>
+        </body>
+      </html>`
+    );
+
+    const epubBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    const result = await parseEpub(epubBuffer);
+
+    assert.equal(result.metadata.title, 'Integration Test Book');
+    assert.equal(result.metadata.author, 'Test Author');
+    assert.equal(result.toc.length, 1);
+    assert.equal(result.toc[0].title, '第一章：测试章节');
+    assert.equal(result.chapters.length, 1);
+    assert.equal(result.chapters[0].title, '第一章：测试章节');
+    assert.equal(result.chapters[0].htmlContent.includes('真实 EPUB 解析集成测试'), true);
+
+    // Resource release: every blob URL handed out by the parser must be revoked
+    assert.ok(result.blobUrls.length > 0, 'parser should have produced at least one blob URL');
+    cleanupEpubBlobUrls(result.blobUrls);
+    assert.deepEqual(
+      revokedUrls,
+      result.blobUrls,
+      'revokeObjectURL must be called exactly once per blob URL'
+    );
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 (Navigation Fixes)', async () => {
+  const { matchEpubHref, safeDecodeURI } = await import('../../src/services/epubParser.ts');
+
+  // 1. safeDecodeURI / decodeURIComponent on Chinese percent-encoded anchors
+  const rawChineseHash = '%E7%AC%AC%E4%B8%80%E7%AB%A0';
+  const decoded = decodeURIComponent(rawChineseHash);
+  assert.equal(decoded, '第一章');
+
+  // 2. EPUB TOC item hash mapping simulation
+  const mockChapters = [
+    { id: 'ch-1', title: 'Chapter 1', href: 'OEBPS/ch1.xhtml', htmlContent: '<h1 id="第一章">第一章</h1>', order: 0 },
+    { id: 'ch-2', title: 'Chapter 2', href: 'OEBPS/ch2.xhtml', htmlContent: '<h1 id="sec-1">Sec 1</h1>', order: 1 }
+  ];
+
+  const tocItemWithHash = {
+    id: 'toc-1',
+    title: 'Chapter 1 Section',
+    level: 1,
+    href: 'OEBPS/ch1.xhtml',
+    hash: '%E7%AC%AC%E4%B8%80%E7%AB%A0',
+  };
+
+  const safeDecode = (s?: string) => {
+    if (!s) return '';
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+
+  const path = safeDecode(tocItemWithHash.href);
+  const hash = safeDecode(tocItemWithHash.hash);
+
+  const matchedChapterIdx = mockChapters.findIndex(
+    c => matchEpubHref(c.href, path) || c.id === path
+  );
+
+  assert.equal(matchedChapterIdx, 0);
+  assert.equal(hash, '第一章');
+
+  // 3. Pure anchor TOC item (href is empty, only hash)
+  const pureAnchorToc = {
+    id: 'toc-anchor-only',
+    title: 'In-page Anchor',
+    level: 2,
+    href: '',
+    hash: 'sub-section-1',
+  };
+  const purePath = safeDecode(pureAnchorToc.href);
+  const pureHash = safeDecode(pureAnchorToc.hash);
+  assert.equal(purePath, '');
+  assert.equal(pureHash, 'sub-section-1');
+});
+
+test('36. [M6] EPUB 封面提取防 XHTML 误认与 cover-image 优先级', async () => {
+  const { getZipFile } = await import('../../src/services/epubParser.ts');
+  assert.ok(typeof getZipFile === 'function');
+
+  // Verify cover identification logic logic rules:
+  // 1. properties.includes('cover-image') takes priority over id='cover' XHTML page
+  const items = [
+    { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml', properties: '' },
+    { id: 'img-cover', href: 'images/cover.jpg', mediaType: 'image/jpeg', properties: 'cover-image' },
+    { id: 'back-cover', href: 'images/back.jpg', mediaType: 'image/jpeg', properties: '' },
+  ];
+
+  let coverId: string | null = null;
+  items.forEach(el => {
+    if (el.properties.includes('cover-image') && !coverId) {
+      coverId = el.id;
+    }
+  });
+
+  assert.equal(coverId, 'img-cover', 'Should match cover-image property and not get overwritten');
+});
+
+test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安全清空防护 (Issue A)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    const revokedUrls: string[] = [];
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: (url: string) => {
+        revokedUrls.push(url);
+      },
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub, cleanupEpubBlobUrls } = await import('../../src/services/epubParser.ts');
+
+    // Build a test EPUB with SVG <image src="...">, <image href="...">, and <use href="...">
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-svg-security</dc:identifier>
+          <dc:title>SVG Security Test</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="local-img" href="images/valid.png" media-type="image/png"/>
+          <item id="local-svg" href="images/icons.svg" media-type="image/svg+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // Fake png and svg content
+    zip.file('OEBPS/images/valid.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    zip.file(
+      'OEBPS/images/icons.svg',
+      `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`
+    );
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Chapter 1</title></head>
+        <body>
+          <h1>SVG & Image Security</h1>
+          <!-- 1. Valid local image in zip -->
+          <img src="images/valid.png" alt="valid" />
+          
+          <!-- 2. Unresolved image via src and href -->
+          <image src="../secret.png" width="100" height="100" />
+          <image href="../secret_href.png" width="100" height="100" />
+          <image xlink:href="../secret_xlink.png" width="100" height="100" />
+          <img src="../forbidden.jpg" alt="forbidden" />
+
+          <!-- 3. Safe anchor vs unresolvable external SVG reference vs valid zip SVG reference -->
+          <svg viewBox="0 0 100 100">
+            <defs>
+              <g id="internal-icon"><circle cx="10" cy="10" r="5" /></g>
+            </defs>
+            <use href="#internal-icon" />
+            <use href="images/icons.svg#target-symbol" />
+            <use href="../external.svg#icon" />
+            <use xlink:href="../external_xlink.svg#icon" />
+          </svg>
+        </body>
+      </html>`
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    const ch1Html = result.chapters[0].htmlContent;
+
+    // 1. Valid image in zip is resolved to blob: URL
+    assert.ok(ch1Html.includes('blob:'), 'valid image must resolve to blob URL');
+
+    // 2. Unresolved image paths (src, href, xlink:href) must be stripped/cleared
+    assert.ok(!ch1Html.includes('../secret.png'), 'relative path in image src must be cleared');
+    assert.ok(!ch1Html.includes('../secret_href.png'), 'relative path in image href must be cleared');
+    assert.ok(!ch1Html.includes('../secret_xlink.png'), 'relative path in image xlink:href must be cleared');
+    assert.ok(!ch1Html.includes('../forbidden.jpg'), 'relative path in img src must be cleared');
+
+    // 3. Safe anchor #internal-icon is preserved
+    assert.ok(ch1Html.includes('href="#internal-icon"'), 'safe local SVG anchor must be preserved');
+
+    // 4. Valid SVG in zip referenced via use href is rewritten to blob URL with hash
+    assert.ok(/href="blob:[^"]+#target-symbol"/.test(ch1Html), 'valid zip SVG use reference must resolve to blob URL with symbol hash');
+    assert.ok(!ch1Html.includes('href="images/icons.svg#target-symbol"'), 'original relative path in use href must not remain');
+
+    // 5. External unresolved SVG use href/xlink:href must be cleared
+    assert.ok(!ch1Html.includes('../external.svg#icon'), 'unresolved external SVG file in use href must be cleared');
+    assert.ok(!ch1Html.includes('../external_xlink.svg#icon'), 'unresolved external SVG file in use xlink:href must be cleared');
+
+    // Clean up blob URLs
+    cleanupEpubBlobUrls(result.blobUrls);
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清空 (New Bug 4)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: () => {},
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-corrupted-img</dc:identifier>
+          <dc:title>Fault Tolerant Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="broken-img" href="images/broken.png" media-type="image/png"/>
+          <item id="good-img" href="images/good.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // Provide valid good image
+    zip.file('OEBPS/images/good.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    // Broken image entry (override async to simulate decompression/blob error)
+    const brokenFile = zip.file('OEBPS/images/broken.png', new Uint8Array([0, 0, 0]));
+    if (brokenFile) {
+      brokenFile.async = (() => Promise.reject(new Error('Corrupted zip entry decompression error'))) as any;
+    }
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Chapter 1</title></head>
+        <body>
+          <h1>Resilience Test</h1>
+          <img src="images/good.png" alt="good" />
+          <img src="images/broken.png" alt="broken" />
+        </body>
+      </html>`
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    assert.equal(result.metadata.title, 'Fault Tolerant Book');
+    assert.equal(result.chapters.length, 1);
+    const ch1 = result.chapters[0].htmlContent;
+    assert.ok(ch1.includes('blob:'), 'good image should still be resolved to blob URL');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('66. EPUB data URI 图片在 sanitizeEpubHtml 后保留', async () => {
+  const { sanitizeEpubHtml } = await import('../../src/services/epubParser.ts');
+
+  const out = sanitizeEpubHtml('<img src="data:image/png;base64,abc">');
+  assert.ok(out.includes('data:image/png;base64,abc'));
+});
