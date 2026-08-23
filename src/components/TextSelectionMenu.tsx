@@ -40,10 +40,14 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     setIsCopied(false);
   }, [selection]);
 
-  // Close selection toolbar on scroll or resize to prevent floating mismatch
+  // Close selection toolbar on scroll or resize to prevent floating mismatch,
+  // but ignore events in the first 250ms after opening so the initial
+  // selection-related scroll/resize does not instantly dismiss it.
   useEffect(() => {
     if (!selection) return;
+    const openedAt = Date.now();
     const handleScrollOrResize = () => {
+      if (Date.now() - openedAt < 250) return;
       onClose();
     };
     window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
