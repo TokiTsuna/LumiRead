@@ -108,11 +108,18 @@ export function decodeSingleEntity(entity: string): string {
 }
 
 /**
+ * Robust HTML Tag Matching Regular Expressions
+ * Properly handles attribute values containing '>' inside single or double quotes
+ */
+export const HTML_TAG_REGEX = /<(?:"[^"]*"|'[^']*'|[^'">])*>/g;
+export const HTML_TAG_SPLIT_REGEX = /(<(?:"[^"]*"|'[^']*'|[^'">])*>)/g;
+
+/**
  * Full HTML entity decoder for arbitrary text
  */
 export function decodeHtmlEntities(text: string): string {
   if (!text || !text.includes('&')) return text;
-  return text.replace(/&(?:[a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/g, match => {
+  return text.replace(/&(?:[a-zA-Z0-9]+|#\d+|#[xX][0-9a-fA-F]+);/g, match => {
     return decodeSingleEntity(match);
   });
 }
@@ -124,7 +131,7 @@ export function decodeHtmlEntities(text: string): string {
 export function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
   let decoded = '';
   const map: { start: number; end: number }[] = [];
-  const entityRegex = /&(?:[a-zA-Z0-9]+|#\d+|#x[0-9a-fA-F]+);/gi;
+  const entityRegex = /&(?:[a-zA-Z0-9]+|#\d+|#[xX][0-9a-fA-F]+);/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -161,7 +168,7 @@ export function getEpubPlainText(html: string): string {
     /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
     ' '
   );
-  const withoutTags = withoutProtected.replace(/<[^>]+>/g, ' ');
+  const withoutTags = withoutProtected.replace(HTML_TAG_REGEX, ' ');
   return decodeHtmlEntities(withoutTags).replace(/\s+/g, ' ').trim();
 }
 

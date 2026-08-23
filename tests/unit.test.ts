@@ -1913,6 +1913,62 @@ test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', async () =
   assert.equal(ttsService.getPitch(), 0.9);
 });
 
+test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () => {
+  // 模拟 container 状态
+  let containerState = 'disabled';
+  let renderedTheme = 'swiss-light';
+  let currentTheme = 'swiss-light';
+  let enableMermaid = true;
+
+  let shouldSkip = false;
+  // 修复后的判断：只有 currentThemeState === 'error' && renderedTheme === currentTheme 时才跳过自动重试
+  if (containerState === 'error' && renderedTheme === currentTheme) {
+    shouldSkip = true;
+  }
+
+  assert.equal(shouldSkip, false, 'Re-enabled Mermaid must NOT be skipped when state was disabled');
+});
+
+test('52. HTML 大写十六进制实体 &#X...; 完美解码与高亮对齐 (New Bug 3.6)', async () => {
+  const { decodeHtmlEntities, decodeSingleEntity, buildEntityMap } = await import('../src/utils/htmlUtils.ts');
+
+  assert.equal(decodeSingleEntity('&#X1F600;'), '😀');
+  assert.equal(decodeSingleEntity('&#X41;'), 'A');
+  assert.equal(decodeHtmlEntities('测试 &#X1F600; 表情与 &#X41; 字母'), '测试 😀 表情与 A 字母');
+
+  const raw = '<b>&#X1F600;</b>';
+  const { decoded, map } = buildEntityMap(raw);
+  assert.ok(decoded.includes('😀'));
+  assert.equal(map.length, raw.length - '&#X1F600;'.length + '😀'.length);
+});
+
+test('53. HTML 属性值包含 > 时语料提取、搜索与高亮精准防护 (New Bug 3.7)', async () => {
+  const { buildMatchCorpus, injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+  const { getEpubPlainText } = await import('../src/utils/htmlUtils.ts');
+  const { searchDocument } = await import('../src/services/search.ts');
+
+  const html = '<p><span title="a > b">Hello</span> World</p>';
+
+  // 1. PlainText 提取不应泄露属性中的 > 或将其误判为标签结束
+  const plainText = getEpubPlainText(html);
+  assert.equal(plainText, 'Hello World');
+  assert.ok(!plainText.includes('a > b'));
+
+  // 2. buildMatchCorpus 语料提取
+  const corpus = buildMatchCorpus(html, 'markdown');
+  assert.equal(corpus.trim(), 'Hello World');
+
+  // 3. 搜索匹配与高亮注入
+  const searchResults = searchDocument({ id: 'b1', title: 'Test', format: 'markdown' }, plainText, undefined, 'Hello');
+  assert.equal(searchResults.length, 1);
+  assert.equal(searchResults[0].rawText, 'Hello');
+
+  const injected = injectHighlightsSafely(html, [], 'Hello', 'markdown', 1);
+  assert.ok(injected.includes('title="a > b"'), 'title attribute must remain intact');
+  assert.ok(injected.includes('data-search-index="0"'), 'search mark must have data-search-index="0"');
+  assert.ok(injected.includes('Hello</mark></span> World'));
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

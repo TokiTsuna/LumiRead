@@ -654,7 +654,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     renderer: {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens);
-        const plainTitle = text.replace(/<[^>]+>/g, '').trim();
+        const plainTitle = text.replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g, '').trim();
         const id = `heading-${headingCounter++}`;
         flatHeadings.push({ id, title: plainTitle || `Heading ${depth}`, level: depth });
 

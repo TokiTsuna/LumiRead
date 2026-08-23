@@ -1,5 +1,5 @@
 import { Highlight } from '../types/reader';
-import { decodeHtmlEntities, buildEntityMap, escapeHtml } from './htmlUtils';
+import { decodeHtmlEntities, buildEntityMap, escapeHtml, HTML_TAG_SPLIT_REGEX } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
 import { PROTECT_PATTERNS, SANITIZE_EXTRAS } from './protectTokens';
 import { EPUB_DOMPURIFY_CONFIG } from './sanitizeConfig';
@@ -28,6 +28,7 @@ const BLOCK_TAGS = new Set([
   'blockquote', 'section', 'article', 'header', 'footer', 'nav', 'aside',
   'main', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
   'dt', 'dd', 'figure', 'figcaption', 'hr', 'pre', 'address', 'br',
+  'fieldset', 'form', 'legend', 'details', 'summary', 'canvas', 'video', 'audio'
 ]);
 
 function containsBlockTag(tags: string[]): boolean {
@@ -57,7 +58,7 @@ export function buildMatchCorpus(
   let protCounter = 0;
   const protectedHtml = html.replace(protectRegex, () => `<!--__LUMI_PROT_${protCounter++}__-->`);
 
-  const segments = protectedHtml.split(/(<[^>]+>)/g);
+  const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   let corpus = '';
   let pendingTags: string[] = [];
 
@@ -164,8 +165,8 @@ export function injectHighlightsSafely(
     return token;
   });
 
-  // 2. Split HTML by tags: /(<[^>]+>)/g
-  const segments = protectedHtml.split(/(<[^>]+>)/g);
+  // 2. Split HTML by robust tags pattern
+  const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   const textSegInfos: TextSegInfo[] = [];
   let fullDecodedDoc = '';
   let pendingTags: string[] = [];

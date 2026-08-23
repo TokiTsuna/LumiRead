@@ -47,9 +47,9 @@ export const PROTECT_SOURCE =
 export const PROTECT_PATTERNS = new RegExp('(' + PROTECT_SOURCE + ')', 'gi');
 
 /**
- * PlainText strip pattern (matches PROTECT_PATTERNS or any HTML tag).
+ * PlainText strip pattern (matches PROTECT_PATTERNS or any HTML tag with quoted attributes).
  */
-export const PLAIN_TEXT_STRIP_REGEX = new RegExp('(' + PROTECT_SOURCE + '|<[^>]+>)', 'gi');
+export const PLAIN_TEXT_STRIP_REGEX = new RegExp('(' + PROTECT_SOURCE + '|<(?:"[^"]*"|\'[^\']*\'|[^\'">])*>)', 'gi');
 
 /**
  * Extra tags and attributes to whitelist in DOMPurify for protected tokens.

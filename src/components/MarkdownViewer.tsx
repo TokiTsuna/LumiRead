@@ -338,8 +338,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         continue;
       }
 
-      // If already errored or disabled for this theme, skip auto retry
-      if ((currentThemeState === 'error' || currentThemeState === 'disabled') && renderedTheme === settings.theme) {
+      // If already errored for this theme, skip auto retry
+      if (currentThemeState === 'error' && renderedTheme === settings.theme) {
         continue;
       }
 
