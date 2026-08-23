@@ -265,7 +265,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Header */}
-        <div className="px-5 py-4 border-b border-current/10 flex items-center justify-between flex-shrink-0">
+        <div className="px-5 py-4 border-b border-current/20 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-none bg-swiss-red flex items-center justify-center">
               <Sliders className="w-4 h-4 text-white" />
@@ -279,7 +279,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   </span>
                 )}
               </h2>
-              <p className="text-[11px] text-current/60 font-mono">
+              <p className="text-[11px] text-current/80 font-mono">
                 LumiRead Preferences & Aesthetics
               </p>
             </div>
@@ -287,7 +287,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-none border border-current/10 hover:border-current/30 hover:bg-current/10 flex items-center justify-center text-current/70 hover:text-current transition-all cursor-pointer"
+            className="w-8 h-8 rounded-none border border-current/20 hover:border-current/30 hover:bg-current/10 flex items-center justify-center text-current/90 hover:text-current transition-all cursor-pointer"
             title="关闭 (Esc)"
           >
             <X className="w-4 h-4" />
@@ -295,13 +295,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
         </div>
 
         {/* Swiss Underline Tab Navigation */}
-        <div className="grid grid-cols-4 border-b border-current/15 font-mono text-[11px] flex-shrink-0">
+        <div className="grid grid-cols-4 border-b border-current/25 font-mono text-[11px] flex-shrink-0">
           <button
             onClick={() => setActiveTab('typography')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/15 transition-all cursor-pointer font-medium ${
+            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
               activeTab === 'typography'
                 ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/60 hover:text-current hover:bg-current/5'
+                : 'text-current/80 hover:text-current hover:bg-current/10'
             }`}
           >
             <Type className="w-3.5 h-3.5" />
@@ -310,10 +310,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
           <button
             onClick={() => setActiveTab('appearance')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/15 transition-all cursor-pointer font-medium ${
+            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
               activeTab === 'appearance'
                 ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/60 hover:text-current hover:bg-current/5'
+                : 'text-current/80 hover:text-current hover:bg-current/10'
             }`}
           >
             <Palette className="w-3.5 h-3.5" />
@@ -322,10 +322,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
           <button
             onClick={() => setActiveTab('speech')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/15 transition-all cursor-pointer font-medium ${
+            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
               activeTab === 'speech'
                 ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/60 hover:text-current hover:bg-current/5'
+                : 'text-current/80 hover:text-current hover:bg-current/10'
             }`}
           >
             <Volume2 className="w-3.5 h-3.5" />
@@ -334,10 +334,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
           <button
             onClick={() => setActiveTab('shortcuts')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/15 transition-all cursor-pointer font-medium ${
+            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
               activeTab === 'shortcuts'
                 ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/60 hover:text-current hover:bg-current/5'
+                : 'text-current/80 hover:text-current hover:bg-current/10'
             }`}
           >
             <Keyboard className="w-3.5 h-3.5" />
@@ -357,7 +357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 THEME_CONFIGS.find(t => t.id === settings.theme)?.border || 'border-current/20'
               }`}
             >
-              <div className="flex items-center justify-between text-[10px] font-mono opacity-60 pb-1.5 mb-1.5 border-b border-current/15">
+              <div className="flex items-center justify-between text-[10px] font-mono opacity-80 pb-1.5 mb-1.5 border-b border-current/25">
                 <span className="flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-swiss-red" />
                   <span>实时排版效果预览 (LIVE PREVIEW)</span>
@@ -390,26 +390,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               {/* 1. Quick Presets */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider">
+                  <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider">
                     // 一键排版预设 (QUICK PRESETS)
                   </label>
-                  <span className="text-[10px] text-current/60">点击即刻应用推荐组合</span>
+                  <span className="text-[10px] text-current/80">点击即刻应用推荐组合</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {presets.map(p => (
                     <button
                       key={p.name}
                       onClick={() => handleApplyPreset(p)}
-                      className="p-2 rounded-none bg-current/5 hover:bg-current/10 border border-current/10 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
+                      className="p-2 rounded-none bg-current/10 hover:bg-current/10 border border-current/20 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
                     >
                       <div className="flex items-center justify-between w-full mb-1">
                         <span className="text-base">{p.icon}</span>
-                        <span className="text-[10px] text-current/60 group-hover:text-current font-mono opacity-0 group-hover:opacity-100 transition-opacity">
+                        <span className="text-[10px] text-current/80 group-hover:text-current font-mono opacity-0 group-hover:opacity-100 transition-opacity">
                           应用 →
                         </span>
                       </div>
                       <div className="font-bold text-xs text-current">{p.name}</div>
-                      <div className="text-[10px] text-current/60 truncate">{p.desc}</div>
+                      <div className="text-[10px] text-current/80 truncate">{p.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -417,7 +417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
               {/* 2. Font Family Selection */}
               <div className="space-y-2">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 字体系列 (FONT FAMILY)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -430,17 +430,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                         className={`p-3 rounded-none border text-left transition-all cursor-pointer relative overflow-hidden ${
                           isSelected
                             ? 'bg-current/15 border-swiss-red ring-1 ring-swiss-red shadow-none'
-                            : 'bg-current/5 border-current/10 hover:border-current/20 hover:bg-current/10'
+                            : 'bg-current/10 border-current/20 hover:border-current/20 hover:bg-current/10'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-1">
                           <div className="font-bold text-xs text-current">{f.name}</div>
-                          <span className="text-[10px] font-mono text-current/60">{f.enName}</span>
+                          <span className="text-[10px] font-mono text-current/80">{f.enName}</span>
                         </div>
                         <div className={`text-xs text-current/80 mb-1 ${f.cssClass}`}>
                           {f.sample}
                         </div>
-                        <div className="text-[10px] text-current/60 font-sans">
+                        <div className="text-[10px] text-current/80 font-sans">
                           {f.desc}
                         </div>
                         {isSelected && (
@@ -453,15 +453,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               </div>
 
               {/* 3. Sliders Section */}
-              <div className="p-4 rounded-none bg-current/5 border border-current/10 space-y-4">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+              <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-4">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 尺寸与微调参数 (TYPOGRAPHY METRICS)
                 </label>
 
                 {/* Font Size */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">正文字号大小</span>
+                    <span className="text-current/90 font-medium">正文字号大小</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.fontSize} px
                     </span>
@@ -469,7 +469,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -484,7 +484,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                     />
                     <button
                       onClick={() => onUpdateSettings({ fontSize: Math.min(36, settings.fontSize + 1) })}
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -494,7 +494,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 {/* Line Height */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">行间距 (Line Height)</span>
+                    <span className="text-current/90 font-medium">行间距 (Line Height)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.lineHeight}x
                     </span>
@@ -504,7 +504,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ lineHeight: Number(Math.max(1.2, settings.lineHeight - 0.05).toFixed(2)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -521,7 +521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ lineHeight: Number(Math.min(2.5, settings.lineHeight + 0.05).toFixed(2)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -531,7 +531,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 {/* Letter Spacing */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">字间距 (Letter Spacing)</span>
+                    <span className="text-current/90 font-medium">字间距 (Letter Spacing)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       +{settings.letterSpacing || 0} px
                     </span>
@@ -541,7 +541,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ letterSpacing: Number(Math.max(0, (settings.letterSpacing || 0) - 0.5).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -558,7 +558,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ letterSpacing: Number(Math.min(4, (settings.letterSpacing || 0) + 0.5).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -568,7 +568,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 {/* Paragraph Spacing */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">段落间距 (Paragraph Spacing)</span>
+                    <span className="text-current/90 font-medium">段落间距 (Paragraph Spacing)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.paragraphSpacing || 1.2} rem
                     </span>
@@ -580,7 +580,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                           paragraphSpacing: Number(Math.max(0.5, (settings.paragraphSpacing || 1.2) - 0.1).toFixed(1)),
                         })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -599,7 +599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                           paragraphSpacing: Number(Math.min(2.5, (settings.paragraphSpacing || 1.2) + 0.1).toFixed(1)),
                         })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -609,7 +609,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 {/* Max Width */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">阅读正文版宽 (Max Width)</span>
+                    <span className="text-current/90 font-medium">阅读正文版宽 (Max Width)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.maxWidth >= 1400 ? '100% 全宽' : `${settings.maxWidth} px`}
                     </span>
@@ -617,7 +617,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => onUpdateSettings({ maxWidth: Math.max(600, settings.maxWidth - 50) })}
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -632,7 +632,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                     />
                     <button
                       onClick={() => onUpdateSettings({ maxWidth: Math.min(1400, settings.maxWidth + 50) })}
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -643,17 +643,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               {/* 4. Alignment & EPUB Mode */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Text Alignment */}
-                <div className="p-3.5 rounded-none bg-current/5 border border-current/10 space-y-2">
-                  <label className="text-[11px] font-mono font-bold text-current/70 uppercase block">
+                <div className="p-3.5 rounded-none bg-current/10 border border-current/20 space-y-2">
+                  <label className="text-[11px] font-mono font-bold text-current/90 uppercase block">
                     文本对齐方式
                   </label>
-                  <div className="flex bg-current/5 p-1 rounded-none border border-current/10 gap-1">
+                  <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
                     <button
                       onClick={() => onUpdateSettings({ textAlign: 'left' })}
                       className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                         settings.textAlign === 'left'
                           ? 'bg-swiss-red text-white font-bold '
-                          : 'text-current/60 hover:text-current'
+                          : 'text-current/80 hover:text-current'
                       }`}
                     >
                       <AlignLeft className="w-3.5 h-3.5" />
@@ -664,7 +664,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                         settings.textAlign === 'justify'
                           ? 'bg-swiss-red text-white font-bold '
-                          : 'text-current/60 hover:text-current'
+                          : 'text-current/80 hover:text-current'
                       }`}
                     >
                       <AlignJustify className="w-3.5 h-3.5" />
@@ -674,17 +674,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 </div>
 
                 {/* EPUB Reading Mode */}
-                <div className="p-3.5 rounded-none bg-current/5 border border-current/10 space-y-2">
-                  <label className="text-[11px] font-mono font-bold text-current/70 uppercase block">
+                <div className="p-3.5 rounded-none bg-current/10 border border-current/20 space-y-2">
+                  <label className="text-[11px] font-mono font-bold text-current/90 uppercase block">
                     EPUB 电子书阅读模式
                   </label>
-                  <div className="flex bg-current/5 p-1 rounded-none border border-current/10 gap-1">
+                  <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
                     <button
                       onClick={() => onUpdateSettings({ readingMode: 'scroll' })}
                       className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                         settings.readingMode === 'scroll'
                           ? 'bg-swiss-red text-white font-bold '
-                          : 'text-current/60 hover:text-current'
+                          : 'text-current/80 hover:text-current'
                       }`}
                     >
                       <BookOpen className="w-3.5 h-3.5" />
@@ -695,7 +695,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                         settings.readingMode === 'paginated'
                           ? 'bg-swiss-red text-white font-bold '
-                          : 'text-current/60 hover:text-current'
+                          : 'text-current/80 hover:text-current'
                       }`}
                     >
                       <Columns className="w-3.5 h-3.5" />
@@ -712,7 +712,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
             <div className="space-y-6 animate-fadeIn">
               {/* Theme Color Cards */}
               <div className="space-y-3">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 主题配色方案 (COLOR THEMES)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -725,7 +725,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                         className={`p-4 rounded-none border text-left transition-all cursor-pointer flex items-center justify-between group ${t.bg} ${t.text} ${
                           isSelected
                             ? 'ring-2 ring-swiss-red border-swiss-red shadow-none'
-                            : 'border-current/10 hover:border-current/30 opacity-85 hover:opacity-100'
+                            : 'border-current/20 hover:border-current/30 opacity-95 hover:opacity-100'
                         }`}
                       >
                         <div className="space-y-1">
@@ -757,14 +757,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               </div>
 
               {/* Functional Toggles */}
-              <div className="p-4 rounded-none bg-current/5 border border-current/10 space-y-3">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+              <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-3">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 功能与扩展开关 (EXTENSIONS)
                 </label>
                 <div className="flex items-center justify-between py-1">
                   <div>
                     <div className="font-bold text-xs text-current">Mermaid 矢量图表引擎</div>
-                    <div className="text-[10px] text-current/60">
+                    <div className="text-[10px] text-current/80">
                       自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表
                     </div>
                   </div>
@@ -791,10 +791,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               {/* Voice Selector */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider">
+                  <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider">
                     // 系统语音引擎选择 (VOICE ENGINE)
                   </label>
-                  <span className="text-[10px] text-current/60">
+                  <span className="text-[10px] text-current/80">
                     检测到 {systemVoices.length} 个系统发音人
                   </span>
                 </div>
@@ -805,7 +805,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                     onChange={e => onUpdateSettings({ ttsVoice: e.target.value })}
                     className="w-full p-3 rounded-none bg-current/10 border border-current/20 text-current text-xs outline-none focus:border-swiss-red cursor-pointer font-sans"
                   >
-                    <option value="" className="bg-inherit text-current/70">
+                    <option value="" className="bg-inherit text-current/90">
                       默认智能语音 (优先中文/英文自然语音)
                     </option>
 
@@ -830,9 +830,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                     )}
 
                     {otherVoices.length > 0 && (
-                      <optgroup label="—— 其他语言语音 ——" className="bg-inherit text-current/60">
+                      <optgroup label="—— 其他语言语音 ——" className="bg-inherit text-current/80">
                         {otherVoices.map(v => (
-                          <option key={v.name} value={v.name} className="bg-inherit text-current/60">
+                          <option key={v.name} value={v.name} className="bg-inherit text-current/80">
                             {v.name} ({v.lang})
                           </option>
                         ))}
@@ -843,15 +843,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               </div>
 
               {/* TTS Speed & Pitch */}
-              <div className="p-4 rounded-none bg-current/5 border border-current/10 space-y-4">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+              <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-4">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 朗读速度与声调 (PLAYBACK SPEED & PITCH)
                 </label>
 
                 {/* Rate Slider */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">朗读语速 (Playback Rate)</span>
+                    <span className="text-current/90 font-medium">朗读语速 (Playback Rate)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.ttsRate}x
                     </span>
@@ -861,7 +861,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ ttsRate: Number(Math.max(0.5, settings.ttsRate - 0.1).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -878,7 +878,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ ttsRate: Number(Math.min(2.5, settings.ttsRate + 0.1).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -893,7 +893,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                         className={`flex-1 py-1 rounded-none border text-[10px] font-mono font-bold transition-all cursor-pointer ${
                           settings.ttsRate === r
                             ? 'bg-swiss-red text-white border-swiss-red'
-                            : 'bg-current/5 border-current/10 text-current/60 hover:text-current hover:bg-current/10'
+                            : 'bg-current/10 border-current/20 text-current/80 hover:text-current hover:bg-current/10'
                         }`}
                       >
                         {r}x
@@ -903,9 +903,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                 </div>
 
                 {/* Pitch Slider */}
-                <div className="space-y-2 pt-2 border-t border-current/10">
+                <div className="space-y-2 pt-2 border-t border-current/20">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-current/70 font-medium">声音音调 (Voice Pitch)</span>
+                    <span className="text-current/90 font-medium">声音音调 (Voice Pitch)</span>
                     <span className="font-mono text-swiss-red font-bold text-sm">
                       {settings.ttsPitch}x
                     </span>
@@ -915,7 +915,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ ttsPitch: Number(Math.max(0.5, settings.ttsPitch - 0.1).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       −
                     </button>
@@ -932,7 +932,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                       onClick={() =>
                         onUpdateSettings({ ttsPitch: Number(Math.min(1.5, settings.ttsPitch + 0.1).toFixed(1)) })
                       }
-                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/10 flex items-center justify-center font-bold text-sm cursor-pointer"
+                      className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
                     >
                       +
                     </button>
@@ -941,10 +941,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               </div>
 
               {/* Interactive Audio Test Button */}
-              <div className="p-4 rounded-none bg-current/5 border border-current/20 flex items-center justify-between">
+              <div className="p-4 rounded-none bg-current/10 border border-current/20 flex items-center justify-between">
                 <div>
                   <div className="font-bold text-xs text-current">试听发音效果</div>
-                  <div className="text-[10px] text-current/70">
+                  <div className="text-[10px] text-current/90">
                     使用当前选择的发音人与语速播放一段测试文本
                   </div>
                 </div>
@@ -973,12 +973,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
           {activeTab === 'shortcuts' && (
             <div className="space-y-5 animate-fadeIn">
               <div className="space-y-2">
-                <label className="text-[11px] font-mono font-bold text-current/70 uppercase tracking-wider block">
+                <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
                   // 全局键盘快捷键 (KEYBOARD SHORTCUTS)
                 </label>
-                <div className="rounded-none border border-current/10 bg-current/5 overflow-hidden divide-y divide-current/5 text-xs font-mono">
+                <div className="rounded-none border border-current/20 bg-current/10 overflow-hidden divide-y divide-current/5 text-xs font-mono">
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">向下平滑滚动 / 下一小节</span>
+                    <span className="text-current/90">向下平滑滚动 / 下一小节</span>
                     <div className="flex gap-1">
                       <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">J</kbd>
                       <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">↓</kbd>
@@ -986,7 +986,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">向上平滑滚动 / 上一小节</span>
+                    <span className="text-current/90">向上平滑滚动 / 上一小节</span>
                     <div className="flex gap-1">
                       <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">K</kbd>
                       <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">↑</kbd>
@@ -994,44 +994,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">展开 / 收起大纲与侧边栏</span>
+                    <span className="text-current/90">展开 / 收起大纲与侧边栏</span>
                     <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">M</kbd>
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">快速循环切换 5 套阅读主题</span>
+                    <span className="text-current/90">快速循环切换 5 套阅读主题</span>
                     <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">T</kbd>
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">全书搜索 (聚焦搜索框)</span>
+                    <span className="text-current/90">全书搜索 (聚焦搜索框)</span>
                     <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">Ctrl + F / ⌘ + F</kbd>
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">切换沉浸式全屏模式</span>
+                    <span className="text-current/90">切换沉浸式全屏模式</span>
                     <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">F11</kbd>
                   </div>
 
                   <div className="flex items-center justify-between p-2.5">
-                    <span className="text-current/70">关闭所有弹窗 / 取消划词选区</span>
+                    <span className="text-current/90">关闭所有弹窗 / 取消划词选区</span>
                     <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">Escape</kbd>
                   </div>
                 </div>
               </div>
 
               {/* About Box */}
-              <div className="p-4 rounded-none bg-current/5 border border-current/10 space-y-2">
+              <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-2">
                 <div className="flex items-center gap-2">
                   <div className="w-5 h-5 rounded-none bg-swiss-red flex items-center justify-center font-mono font-black text-[10px] text-white">
                     LM
                   </div>
                   <span className="font-bold text-current text-xs">LumiRead 1.0.1_Beta</span>
-                  <span className="text-[10px] text-current/60 font-mono">
+                  <span className="text-[10px] text-current/80 font-mono">
                     Universal Edition
                   </span>
                 </div>
-                <p className="text-[11px] text-current/60 leading-relaxed font-sans">
+                <p className="text-[11px] text-current/80 leading-relaxed font-sans">
                   基于 Electron + React 19 + TypeScript + Tailwind CSS 构建，集成了 KaTeX、Mermaid 11.4 与 EPUB 2/3 解析引擎的轻量级现代化桌面阅读器。
                 </p>
               </div>
@@ -1040,10 +1040,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
         </div>
 
         {/* Modal Bottom Footer Actions */}
-        <div className="px-5 py-3.5 border-t border-current/10 bg-current/5 flex items-center justify-between flex-shrink-0">
+        <div className="px-5 py-3.5 border-t border-current/20 bg-current/10 flex items-center justify-between flex-shrink-0">
           <button
             onClick={handleReset}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-none border border-current/15 hover:border-current/30 bg-current/5 hover:bg-current/10 text-current/70 hover:text-current text-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-none border border-current/25 hover:border-current/30 bg-current/10 hover:bg-current/10 text-current/90 hover:text-current text-xs transition-all cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>恢复默认设置</span>
