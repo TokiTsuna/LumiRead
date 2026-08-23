@@ -101,10 +101,12 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (currentBook?.format === 'markdown' && mdParseResult) {
         textToRead = mdParseResult.plainText;
       } else if (currentBook?.format === 'epub' && epubParseResult) {
-        const ch = epubParseResult.chapters[currentChapterIndex];
-        if (ch) {
-          textToRead = getEpubPlainText(ch.htmlContent);
-        }
+        // Read from the current chapter to the end of the book.
+        const remainingChapters = epubParseResult.chapters.slice(currentChapterIndex);
+        textToRead = remainingChapters
+          .map((ch) => getEpubPlainText(ch.htmlContent))
+          .filter(Boolean)
+          .join('\n\n');
       }
       if (textToRead) {
         ttsService.startReading(textToRead);
