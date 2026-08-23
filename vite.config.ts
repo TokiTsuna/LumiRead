@@ -34,6 +34,14 @@ export default defineConfig({
         vite: {
           build: {
             outDir: 'dist-electron',
+            rollupOptions: {
+              onwarn(warning, defaultWarn) {
+                if (warning.code === 'UNKNOWN_OPTION' && warning.message.includes('platform')) {
+                  return;
+                }
+                defaultWarn(warning);
+              },
+            },
           },
         },
       },
@@ -48,6 +56,12 @@ export default defineConfig({
             outDir: 'dist-electron',
             rollupOptions: {
               external: ['electron'],
+              onwarn(warning, defaultWarn) {
+                if (warning.code === 'UNKNOWN_OPTION' && warning.message.includes('platform')) {
+                  return;
+                }
+                defaultWarn(warning);
+              },
               output: {
                 format: 'cjs',
                 exports: 'auto',

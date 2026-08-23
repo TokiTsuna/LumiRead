@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 export interface ElectronFilePayload {
   name: string;
-  path?: string;
   content?: string;
   /** Primary zero-copy binary buffer for Electron IPC */
   data?: ArrayBuffer;

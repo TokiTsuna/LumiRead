@@ -1,8 +1,8 @@
 import { BookMetadata, Highlight } from '../types/reader';
 import { sanitizeFilename } from './htmlUtils';
 
-export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highlight[]): void {
-  if (!book || highlights.length === 0) return;
+export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highlight[]): boolean {
+  if (!book || highlights.length === 0) return false;
 
   let mdText = `# 《${book.title}》 读书笔记与划词摘录\n\n`;
   mdText += `- **作者**：${book.author || '未知'}\n`;
@@ -44,4 +44,5 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
       // Ignore
     }
   }, 120000);
+  return true;
 }

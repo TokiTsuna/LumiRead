@@ -150,8 +150,16 @@ export function useHighlights({
   );
 
   const handleExportHighlights = useCallback(() => {
-    if (!currentBook || highlights.length === 0) return;
-    exportHighlightsToMarkdown(currentBook, highlights);
+    if (!currentBook || highlights.length === 0) {
+      alert('暂无可导出的划线与批注');
+      return false;
+    }
+    const success = exportHighlightsToMarkdown(currentBook, highlights);
+    if (!success) {
+      alert('暂无可导出的划线与批注');
+      return false;
+    }
+    return true;
   }, [currentBook, highlights]);
 
   return {

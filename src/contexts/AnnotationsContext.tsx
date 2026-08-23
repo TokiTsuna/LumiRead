@@ -22,7 +22,7 @@ export interface AnnotationsContextType {
   handleSelectBookmark: (bm: Bookmark) => void;
   handleSearch: (query: string) => SearchMatch[];
   handleSelectSearchResult: (match: SearchMatch) => void;
-  handleExportHighlights: () => void;
+  handleExportHighlights: () => boolean | void;
 }
 
 export const AnnotationsContext = createContext<AnnotationsContextType | undefined>(undefined);

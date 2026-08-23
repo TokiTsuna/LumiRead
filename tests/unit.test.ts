@@ -727,7 +727,13 @@ test('24. 笔记导出 DOM 挂载与立即移除 (exportHighlightsToMarkdown DOM
       createdAt: Date.now(),
     }];
 
-    exportHighlightsToMarkdown(book, highlights);
+    const resSuccess = exportHighlightsToMarkdown(book, highlights);
+    const resEmpty = exportHighlightsToMarkdown(book, []);
+    const resNoBook = exportHighlightsToMarkdown(null as any, highlights);
+
+    assert.equal(resSuccess, true, 'exportHighlightsToMarkdown must return true on success');
+    assert.equal(resEmpty, false, 'exportHighlightsToMarkdown must return false when highlights are empty');
+    assert.equal(resNoBook, false, 'exportHighlightsToMarkdown must return false when book is null');
 
     assert.equal(appendCalled, true, 'document.body.appendChild should be called');
     assert.equal(clickCalled, true, 'a.click() should be called');

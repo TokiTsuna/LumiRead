@@ -270,7 +270,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, []);
 
   const openFilePayload = useCallback(
-    async (payload: { name: string; path?: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
+    async (payload: { name: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
