@@ -114,6 +114,11 @@
    - 位置：`Sidebar.tsx`、`DropZone.tsx`、`Header.tsx`、`MarkdownViewer.tsx`、`MermaidDiagram.tsx`
    - 修复：书架选中/删除、最近阅读、添加书签、Mermaid 渲染 promise 均增加 `.catch`，避免 unhandled rejection。
 
+6. **`saveBook` 非原子写入可能造成书架元数据缺失**
+   - 位置：`src/services/storage.ts`
+   - 根因：`books` 与 `bookMeta` 两次独立 `put`，第二次失败时会留下“有完整记录但无轻量元数据”的不一致状态。
+   - 修复：改为同一 IndexedDB 事务内原子写入 `books` + `bookMeta`。
+
 ## 验证证据
 
 - `npm test`：79/79 通过

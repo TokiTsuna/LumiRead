@@ -89,8 +89,14 @@ export const StorageService = {
       coverUrl && !coverUrl.startsWith('blob:')
         ? { ...meta, coverUrl, rawContent, epubBlob }
         : { ...meta, rawContent, epubBlob };
-    await db.put('books', cleanBook);
-    await db.put('bookMeta', coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta);
+    const cleanMeta = coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta;
+
+    // Persist full book data and lightweight metadata atomically so a quota or
+    // I/O failure cannot leave the shelf with a full record but no metadata.
+    const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
+    await tx.objectStore('books').put(cleanBook);
+    await tx.objectStore('bookMeta').put(cleanMeta);
+    await tx.done;
   },
 
   async getBook(id: string): Promise<BookData | undefined> {
