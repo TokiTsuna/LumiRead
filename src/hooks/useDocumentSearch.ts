@@ -1,6 +1,6 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
-import { searchDocument } from '../services/search';
+import { searchDocument, clearChapterSearchCache } from '../services/search';
 import { pollAndScrollToElement, querySearchHighlightElement } from '../utils/readerNavigation';
 import { usePollCleanup } from './usePollCleanup';
 
@@ -16,13 +16,26 @@ export function useDocumentSearch({
   currentBook,
   mdPlainText,
   epubChapters,
-  currentChapterIndex,
+  currentChapterIndex = 0,
   setCurrentChapterIndex,
 }: UseDocumentSearchOptions) {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
 
-  const { setHandle: setScrollCancel } = usePollCleanup();
+  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const pendingNavigationRef = useRef<{
+    targetChapter: number;
+    matchIndex: number;
+  } | null>(null);
+
+  // Clear cache and reset state on currentBook change
+  useEffect(() => {
+    pendingNavigationRef.current = null;
+    cancelPendingScroll();
+    clearChapterSearchCache();
+    setSearchQuery('');
+    setSearchResults([]);
+  }, [currentBook?.id]);
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
@@ -44,20 +57,46 @@ export function useDocumentSearch({
 
   const handleSelectSearchResult = useCallback(
     (match: SearchMatch) => {
-      if (match.chapterIndex !== undefined && epubChapters && setCurrentChapterIndex) {
-        if (match.chapterIndex !== currentChapterIndex) {
-          setCurrentChapterIndex(match.chapterIndex);
-        }
+      if (
+        match.chapterIndex !== undefined &&
+        epubChapters &&
+        setCurrentChapterIndex &&
+        match.chapterIndex !== currentChapterIndex
+      ) {
+        pendingNavigationRef.current = {
+          targetChapter: match.chapterIndex,
+          matchIndex: match.matchIndex,
+        };
+        setCurrentChapterIndex(match.chapterIndex);
+      } else {
+        pendingNavigationRef.current = null;
+        setScrollCancel(
+          pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
+            maxRetries: 5,
+            intervalMs: 150,
+          })
+        );
       }
+    },
+    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel]
+  );
+
+  // Execute pending navigation once chapter changes and renders
+  useEffect(() => {
+    if (
+      pendingNavigationRef.current &&
+      pendingNavigationRef.current.targetChapter === currentChapterIndex
+    ) {
+      const { matchIndex } = pendingNavigationRef.current;
+      pendingNavigationRef.current = null;
       setScrollCancel(
-        pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
+        pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
           maxRetries: 5,
           intervalMs: 150,
         })
       );
-    },
-    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel]
-  );
+    }
+  }, [currentChapterIndex, setScrollCancel]);
 
   return {
     searchQuery,

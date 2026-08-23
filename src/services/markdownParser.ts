@@ -12,6 +12,17 @@ import {
   SANITIZE_EXTRAS,
 } from '../utils/protectTokens';
 
+export const MARKDOWN_ALLOWED_URI_REGEXP = /^(?:(?:https?|data|blob):|#)/i;
+
+export function generateRandomPrefix(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const array = new Uint8Array(8);
+    crypto.getRandomValues(array);
+    return Array.from(array, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+}
+
 export function sanitizeHtml(html: string, options?: any): string {
   return sanitizeSafe(html, options);
 }
@@ -133,7 +144,7 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
  */
 function processMath(markdown: string): { processed: string; mathMap: Map<string, string> } {
   const mathMap = new Map<string, string>();
-  const randPrefix = Math.random().toString(36).substring(2, 10);
+  const randPrefix = generateRandomPrefix();
   let placeholderCount = 0;
 
   // Protect fenced code blocks (``` or ~~~) and inline code (`...`) from math regex
@@ -203,11 +214,13 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
  * 3. Obsidian Highlights (==text==)
  */
 function processObsidianHighlights(markdown: string): string {
+  const randPrefix = generateRandomPrefix();
   // Protect fenced code and inline code
   const codeBlocks: string[] = [];
   let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+    const token = `%%LUMI_HL_CODE_${randPrefix}_${codeBlocks.length}%%`;
     codeBlocks.push(match);
-    return `%%LUMI_HL_CODE_${codeBlocks.length - 1}%%`;
+    return token;
   });
 
   temp = temp.replace(/==([^=\n\r]+?)==/g, (_, text) => {
@@ -215,7 +228,7 @@ function processObsidianHighlights(markdown: string): string {
   });
 
   codeBlocks.forEach((code, idx) => {
-    temp = temp.replace(`%%LUMI_HL_CODE_${idx}%%`, () => code);
+    temp = temp.replace(`%%LUMI_HL_CODE_${randPrefix}_${idx}%%`, () => code);
   });
 
   return temp;
@@ -225,11 +238,13 @@ function processObsidianHighlights(markdown: string): string {
  * 4. Obsidian WikiLinks [[doc#heading|alias]]
  */
 function processWikiLinks(markdown: string): string {
+  const randPrefix = generateRandomPrefix();
   // Protect fenced code and inline code
   const codeBlocks: string[] = [];
   let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+    const token = `%%LUMI_WL_CODE_${randPrefix}_${codeBlocks.length}%%`;
     codeBlocks.push(match);
-    return `%%LUMI_WL_CODE_${codeBlocks.length - 1}%%`;
+    return token;
   });
 
   // Regex matching [[targetDoc#heading|alias]], [[targetDoc|alias]], [[#heading]], [[targetDoc]]
@@ -257,7 +272,7 @@ function processWikiLinks(markdown: string): string {
   });
 
   codeBlocks.forEach((code, idx) => {
-    temp = temp.replace(`%%LUMI_WL_CODE_${idx}%%`, () => code);
+    temp = temp.replace(`%%LUMI_WL_CODE_${randPrefix}_${idx}%%`, () => code);
   });
 
   return temp;
@@ -267,11 +282,13 @@ function processWikiLinks(markdown: string): string {
  * 5. Footnotes Parser ([^1] and [^1]: Footnote text)
  */
 function processFootnotes(markdown: string): string {
+  const randPrefix = generateRandomPrefix();
   // Protect fenced code (``` or ~~~) and inline code (`...`) from footnote matching
   const codeBlocks: string[] = [];
   let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+    const token = `%%LUMI_FN_CODE_${randPrefix}_${codeBlocks.length}%%`;
     codeBlocks.push(match);
-    return `%%LUMI_FN_CODE_${codeBlocks.length - 1}%%`;
+    return token;
   });
 
   const footnoteDefs = new Map<string, string>();
@@ -289,7 +306,7 @@ function processFootnotes(markdown: string): string {
 
   if (footnoteDefs.size === 0) {
     codeBlocks.forEach((code, idx) => {
-      cleaned = cleaned.replace(`%%LUMI_FN_CODE_${idx}%%`, () => code);
+      cleaned = cleaned.replace(`%%LUMI_FN_CODE_${randPrefix}_${idx}%%`, () => code);
     });
     return cleaned;
   }
@@ -326,7 +343,7 @@ function processFootnotes(markdown: string): string {
 
   // Restore protected code blocks
   codeBlocks.forEach((code, idx) => {
-    cleaned = cleaned.replace(`%%LUMI_FN_CODE_${idx}%%`, () => code);
+    cleaned = cleaned.replace(`%%LUMI_FN_CODE_${randPrefix}_${idx}%%`, () => code);
   });
 
   return cleaned;
@@ -768,6 +785,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       'data-footnote-ref', 'data-footnote-backref',
       ...SANITIZE_EXTRAS.ADD_ATTR,
     ],
+    ALLOWED_URI_REGEXP: MARKDOWN_ALLOWED_URI_REGEXP,
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
     ALLOW_DATA_ATTR: true,

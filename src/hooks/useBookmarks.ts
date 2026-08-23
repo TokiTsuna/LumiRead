@@ -29,6 +29,10 @@ export function useBookmarks({
   }, [currentBook]);
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const pendingNavigationRef = useRef<{
+    targetChapter: number;
+    ratio: number;
+  } | null>(null);
 
   const bookmarkGuard = useMemo(
     () =>
@@ -42,6 +46,7 @@ export function useBookmarks({
 
   // Sync bookmarks on currentBook change with race condition protection
   useEffect(() => {
+    pendingNavigationRef.current = null;
     cancelPendingScroll();
     setBookmarks([]);
     if (!currentBook) return;
@@ -146,30 +151,52 @@ export function useBookmarks({
 
         if (targetChapter !== -1) {
           if (targetChapter !== currentChapterIndex) {
+            pendingNavigationRef.current = {
+              targetChapter,
+              ratio: localRatio,
+            };
             setCurrentChapterIndex(targetChapter);
+          } else {
+            pendingNavigationRef.current = null;
+            setScrollCancel(
+              pollAndScrollContainer('reader-scroll-container', localRatio, {
+                maxRetries: 5,
+                intervalMs: 50,
+              })
+            );
           }
-          setScrollCancel(
-            pollAndScrollContainer('reader-scroll-container', localRatio, {
-              maxRetries: 5,
-              intervalMs: 200,
-            })
-          );
         }
       } else if (!isNaN(percent)) {
         if (setReadingProgress) {
           setReadingProgress(percent);
-        } else {
-          setScrollCancel(
-            pollAndScrollContainer('reader-scroll-container', percent / 100, {
-              maxRetries: 5,
-              intervalMs: 50,
-            })
-          );
         }
+        setScrollCancel(
+          pollAndScrollContainer('reader-scroll-container', percent / 100, {
+            maxRetries: 5,
+            intervalMs: 50,
+          })
+        );
       }
     },
     [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress, setScrollCancel]
   );
+
+  // Execute pending cross-chapter navigation once chapter index changes and renders
+  useEffect(() => {
+    if (
+      pendingNavigationRef.current &&
+      pendingNavigationRef.current.targetChapter === currentChapterIndex
+    ) {
+      const { ratio } = pendingNavigationRef.current;
+      pendingNavigationRef.current = null;
+      setScrollCancel(
+        pollAndScrollContainer('reader-scroll-container', ratio, {
+          maxRetries: 5,
+          intervalMs: 50,
+        })
+      );
+    }
+  }, [currentChapterIndex, setScrollCancel]);
 
   return {
     bookmarks,

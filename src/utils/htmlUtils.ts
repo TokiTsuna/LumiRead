@@ -136,9 +136,9 @@ export function buildEntityMap(raw: string): { decoded: string; map: { start: nu
 
     const decodedChar = decodeSingleEntity(match[0]);
 
-    for (const char of Array.from(decodedChar)) {
+    for (let c = 0; c < decodedChar.length; c++) {
       map.push({ start: match.index, end: match.index + match[0].length });
-      decoded += char;
+      decoded += decodedChar[c];
     }
 
     lastIndex = match.index + match[0].length;

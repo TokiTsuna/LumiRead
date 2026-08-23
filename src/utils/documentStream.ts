@@ -2,7 +2,7 @@ import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
 import { PROTECT_PATTERNS, SANITIZE_EXTRAS } from './protectTokens';
-import { EPUB_ALLOWED_URI_REGEXP } from './sanitizeConfig';
+import { EPUB_DOMPURIFY_CONFIG } from '../services/epubParser';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
@@ -114,23 +114,16 @@ const MARKDOWN_SANITIZE_CONFIG = {
 };
 
 const EPUB_SANITIZE_CONFIG = {
-  ADD_TAGS: ['mark', 'svg', 'image', 'path', 'g'],
-  ADD_ATTR: [
-    'class',
-    'data-highlight-id',
-    'data-search-index',
-    'title',
-    'src',
-    'href',
-    'xlink:href',
-    'id',
-    'style',
-    'viewBox',
-    'width',
-    'height',
-    'xmlns',
-  ],
-  ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
+  ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
+  ADD_ATTR: Array.from(
+    new Set([
+      ...EPUB_DOMPURIFY_CONFIG.ADD_ATTR,
+      'data-highlight-id',
+      'data-search-index',
+      'title',
+    ])
+  ),
+  ALLOWED_URI_REGEXP: EPUB_DOMPURIFY_CONFIG.ALLOWED_URI_REGEXP,
 };
 
 /**

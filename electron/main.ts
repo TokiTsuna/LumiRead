@@ -187,16 +187,33 @@ function createWindow() {
   }
 
   // Navigation security: strictly block in-app navigation away from application UI
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
-    const isAllowed = isDev
-      ? url.startsWith(new URL(process.env.VITE_DEV_SERVER_URL!).origin)
-      : url.startsWith(pathToFileURL(path.join(__dirname, '../dist/index.html')).href) || (mainWindow && url === mainWindow.webContents.getURL());
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    let isAllowed = false;
+    try {
+      const parsedUrl = new URL(navigationUrl);
+      if (process.env.VITE_DEV_SERVER_URL) {
+        const devServerUrl = new URL(process.env.VITE_DEV_SERVER_URL);
+        isAllowed = parsedUrl.origin === devServerUrl.origin;
+      } else {
+        if (parsedUrl.protocol === 'file:') {
+          const targetPath = path.normalize(fileURLToPath(parsedUrl.href));
+          const indexPath = path.normalize(path.join(__dirname, '../dist/index.html'));
+          isAllowed = targetPath === indexPath;
+        }
+      }
+    } catch {
+      isAllowed = false;
+    }
 
     if (!isAllowed) {
       event.preventDefault();
-      if (url.startsWith('http://') || url.startsWith('https://')) {
-        shell.openExternal(url).catch(() => {});
+      try {
+        const parsed = new URL(navigationUrl);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          shell.openExternal(parsed.href).catch(() => {});
+        }
+      } catch {
+        // Ignore invalid URLs
       }
     }
   });

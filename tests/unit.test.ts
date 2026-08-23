@@ -64,8 +64,9 @@ test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMa
   const rawEmoji = 'Hi &#x1F600;!';
   const emojiResult = buildEntityMap(rawEmoji);
   assert.equal(emojiResult.decoded.includes('😀'), true);
-  assert.equal(emojiResult.map.length, Array.from(emojiResult.decoded).length);
+  assert.equal(emojiResult.map.length, emojiResult.decoded.length);
   assert.deepEqual(emojiResult.map[3], { start: 3, end: 12 }); // &#x1F600; span is 3 to 12
+  assert.deepEqual(emojiResult.map[4], { start: 3, end: 12 }); // &#x1F600; surrogate pair second code unit
 });
 
 test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', () => {
@@ -1401,4 +1402,193 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   assert.equal('data' in dispatchedText, false);
   assert.equal('dataBase64' in dispatchedText, false);
 });
+
+test('40. Emoji 与 HTML 实体组合文本高亮及搜索精准对齐 (Item 9)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+  const { buildEntityMap } = await import('../src/utils/htmlUtils.ts');
+
+  // 1. buildEntityMap test with mixed emojis and HTML entities
+  const rawHtml = '<p>Hello 🌟 world 😃 &amp; peace! 🚀</p>';
+  const { decoded, map } = buildEntityMap('Hello 🌟 world 😃 &amp; peace! 🚀');
+  assert.equal(decoded, 'Hello 🌟 world 😃 & peace! 🚀');
+  assert.equal(map.length, decoded.length, 'map length must match UTF-16 decoded length');
+
+  // 2. Highlight text containing emoji
+  const highlights = [
+    {
+      id: 'hl-emoji-1',
+      text: 'world 😃',
+      color: 'blue' as const,
+      createdAt: Date.now(),
+    },
+  ];
+
+  const highlighted = injectHighlightsSafely(rawHtml, highlights);
+  assert.ok(highlighted.includes('data-highlight-id="hl-emoji-1"'));
+  assert.ok(highlighted.includes('world 😃</mark>'));
+  assert.ok(highlighted.includes('&amp; peace! 🚀'));
+
+  // 3. Search text immediately following emoji
+  const searchResult = injectHighlightsSafely(rawHtml, [], 'peace');
+  assert.ok(searchResult.includes('data-search-index="0"'));
+  assert.ok(searchResult.includes('peace</mark>'));
+  assert.ok(searchResult.includes('🚀'));
+});
+
+test('41. Markdown 预处理唯一 Token 防字面量占位符冲突 (Item 12)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const textWithLiteralTokens = `
+# 测试文档
+
+这里是正文字面量：
+%%LUMI_HL_CODE_0%%
+%%LUMI_WL_CODE_0%%
+%%LUMI_FN_CODE_0%%
+%%KATEX_BLOCK_0%%
+
+\`\`\`javascript
+const x = 1;
+\`\`\`
+
+==真实高亮==
+[[真实文档#真实章节|真实链接]]
+[^1]
+
+[^1]: 真实脚注内容。
+`;
+
+  const parsed = parseMarkdown(textWithLiteralTokens);
+
+  // Literal placeholder strings in user content must NOT be overwritten or corrupted
+  assert.ok(parsed.html.includes('%%LUMI_HL_CODE_0%%'), 'literal %%LUMI_HL_CODE_0%% must be preserved');
+  assert.ok(parsed.html.includes('%%LUMI_WL_CODE_0%%'), 'literal %%LUMI_WL_CODE_0%% must be preserved');
+  assert.ok(parsed.html.includes('%%LUMI_FN_CODE_0%%'), 'literal %%LUMI_FN_CODE_0%% must be preserved');
+  assert.ok(parsed.html.includes('%%KATEX_BLOCK_0%%'), 'literal %%KATEX_BLOCK_0%% must be preserved');
+
+  // Real features must still work properly
+  assert.ok(parsed.html.includes('obsidian-highlight'));
+  assert.ok(parsed.html.includes('obsidian-wikilink'));
+  assert.ok(parsed.html.includes('footnote-ref'));
+});
+
+test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const dangerousMarkdown = `
+[Safe Link](https://example.com)
+[Data Link](data:text/html,test)
+[Blob Link](blob:http://localhost/test)
+[Anchor Link](#section-1)
+[Dangerous File Link](file:///C:/Windows/System32/cmd.exe)
+[Dangerous JS Link](javascript:alert(1))
+
+<img src="file:///C:/secret.png" alt="secret" />
+<img src="https://example.com/safe.png" alt="safe" />
+<img src="data:image/png;base64,abc" alt="data" />
+`;
+
+  const parsed = parseMarkdown(dangerousMarkdown);
+
+  // Whitelisted URLs must be kept
+  assert.ok(parsed.html.includes('href="https://example.com"'));
+  assert.ok(parsed.html.includes('href="data:text/html,test"'));
+  assert.ok(parsed.html.includes('href="blob:http://localhost/test"'));
+  assert.ok(parsed.html.includes('href="#section-1"'));
+  assert.ok(parsed.html.includes('src="https://example.com/safe.png"'));
+  assert.ok(parsed.html.includes('src="data:image/png;base64,abc"'));
+
+  // Disallowed URLs must be stripped
+  assert.ok(!parsed.html.includes('file:///C:/Windows/System32/cmd.exe'));
+  assert.ok(!parsed.html.includes('file:///C:/secret.png'));
+  assert.ok(!parsed.html.includes('javascript:alert(1)'));
+});
+
+test('43. EPUB 高亮注入与搜索流 SVG 完整子结构保留 (Item 3)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const epubHtmlWithSvg = `
+    <div class="chapter-body">
+      <h2>Chapter 1 Overview</h2>
+      <svg viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="grad"><stop offset="0%" stop-color="red" /></linearGradient>
+        </defs>
+        <rect width="100" height="100" fill="url(#grad)" />
+        <circle cx="50" cy="50" r="30" />
+        <text x="10" y="20"><tspan>Diagram Text</tspan></text>
+      </svg>
+      <p>This is standard EPUB paragraph text for highlight testing.</p>
+    </div>
+  `;
+
+  const injected = injectHighlightsSafely(
+    epubHtmlWithSvg,
+    [{ id: 'hl-svg-1', text: 'Overview', color: 'yellow' as const, createdAt: Date.now() }],
+    'paragraph',
+    'epub'
+  );
+
+  // Assert highlight and search marks are injected
+  assert.ok(injected.includes('data-highlight-id="hl-svg-1"'));
+  assert.ok(injected.includes('data-search-index="0"'));
+
+  // Assert full SVG hierarchy is preserved intact
+  assert.ok(injected.includes('<svg'));
+  assert.ok(injected.includes('<defs'));
+  assert.ok(injected.includes('<lineargradient') || injected.includes('<linearGradient'));
+  assert.ok(injected.includes('<rect'));
+  assert.ok(injected.includes('<circle'));
+  assert.ok(injected.includes('<text'));
+  assert.ok(injected.includes('<tspan'));
+});
+
+test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
+  const { getCachedChapterPlainText, clearChapterSearchCache, searchDocument } = await import('../src/services/search.ts');
+
+  clearChapterSearchCache();
+
+  const chapterA = {
+    id: 'ch-shared-1',
+    title: 'Chapter 1',
+    href: 'ch1.xhtml',
+    htmlContent: '<p>Book Alpha exclusive content about Quantum Computing.</p>',
+    order: 0,
+  };
+
+  const chapterB = {
+    id: 'ch-shared-1',
+    title: 'Chapter 1',
+    href: 'ch1.xhtml',
+    htmlContent: '<p>Book Beta exclusive content about Culinary Arts.</p>',
+    order: 0,
+  };
+
+  const bookA = {
+    id: 'book-alpha',
+    title: 'Book Alpha',
+    format: 'epub' as const,
+  };
+
+  const bookB = {
+    id: 'book-beta',
+    title: 'Book Beta',
+    format: 'epub' as const,
+  };
+
+  // Search Book Alpha for Quantum
+  const resA = searchDocument(bookA as any, undefined, [chapterA], 'Quantum');
+  assert.equal(resA.length, 1);
+  assert.ok(resA[0].snippet.includes('Quantum Computing'));
+
+  // Search Book Beta for Quantum (should NOT find anything despite same chapter ID 'ch-shared-1')
+  const resB = searchDocument(bookB as any, undefined, [chapterB], 'Quantum');
+  assert.equal(resB.length, 0);
+
+  // Search Book Beta for Culinary
+  const resB2 = searchDocument(bookB as any, undefined, [chapterB], 'Culinary');
+  assert.equal(resB2.length, 1);
+  assert.ok(resB2[0].snippet.includes('Culinary Arts'));
+});
+
 

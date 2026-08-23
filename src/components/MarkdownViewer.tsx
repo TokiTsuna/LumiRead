@@ -293,6 +293,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
           </div>
         `;
         container.setAttribute('data-mermaid-rendered', 'disabled');
+        container.setAttribute('data-mermaid-theme', settings.theme);
       }
       return;
     }
@@ -313,54 +314,77 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
       // Check current render state
       const currentThemeState = container.getAttribute('data-mermaid-rendered');
+      const renderedTheme = container.getAttribute('data-mermaid-theme');
       const hasSvg = !!bodyEl.querySelector('svg');
 
       // 1. Instant Cache Check (0ms restore)
       const cachedSvg = getCachedMermaidSvg(rawCode, settings.theme);
       if (cachedSvg) {
-        if (currentThemeState !== settings.theme || !hasSvg) {
+        if (renderedTheme !== settings.theme || !hasSvg) {
           bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${cachedSvg}</div>`;
-          container.setAttribute('data-mermaid-rendered', settings.theme);
+          container.setAttribute('data-mermaid-rendered', 'rendered');
+          container.setAttribute('data-mermaid-theme', settings.theme);
         }
         continue;
       }
 
-      // 2. Asynchronous Render through Sequential Mutex Queue
-      if (currentThemeState !== 'loading' && (currentThemeState !== settings.theme || !hasSvg)) {
-        container.setAttribute('data-mermaid-rendered', 'loading');
-        bodyEl.innerHTML = `
-          <div class="lumi-mermaid-loading flex items-center gap-2 opacity-60 font-mono text-xs py-4">
-            <span class="inline-block w-2 h-2 bg-swiss-red rounded-full animate-ping"></span>
-            <span>RENDERING DIAGRAM...</span>
-          </div>
-        `;
-
-        renderMermaidSvgSafe(rawCode, settings.theme).then(result => {
-          if (!container.isConnected) return;
-
-          if (result.success && result.svg) {
-            bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
-            container.setAttribute('data-mermaid-rendered', settings.theme);
-          } else {
-            // 3. Graceful Error Fallback with XSS escaping
-            const errorMsg = result.error || '图表语法解析异常';
-            bodyEl.innerHTML = `
-              <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
-                <div class="flex items-center gap-1.5 text-red-500 font-bold text-xs">
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-                  <span>图表渲染异常</span>
-                </div>
-                <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${escapeHtml(errorMsg)}</p>
-                <details class="w-full text-left text-xs opacity-75 mt-2">
-                  <summary class="cursor-pointer font-mono text-[10px] text-neutral-400 hover:text-neutral-200 uppercase select-none">// 查看图表源码</summary>
-                  <pre class="mt-2 p-3 bg-black/40 border border-current/10 font-mono text-[10px] overflow-x-auto leading-relaxed text-neutral-300">${escapeHtml(result.code)}</pre>
-                </details>
-              </div>
-            `;
-            container.setAttribute('data-mermaid-rendered', 'error');
-          }
-        });
+      // If already rendered with current theme and has SVG, skip
+      if (currentThemeState === 'rendered' && renderedTheme === settings.theme && hasSvg) {
+        continue;
       }
+
+      // If currently loading, skip
+      if (currentThemeState === 'loading') {
+        continue;
+      }
+
+      // If already errored or disabled for this theme, skip auto retry
+      if ((currentThemeState === 'error' || currentThemeState === 'disabled') && renderedTheme === settings.theme) {
+        continue;
+      }
+
+      // 2. Asynchronous Render through Sequential Mutex Queue
+      container.setAttribute('data-mermaid-rendered', 'loading');
+      container.setAttribute('data-mermaid-theme', settings.theme);
+      bodyEl.innerHTML = `
+        <div class="lumi-mermaid-loading flex items-center gap-2 opacity-60 font-mono text-xs py-4">
+          <span class="inline-block w-2 h-2 bg-swiss-red rounded-full animate-ping"></span>
+          <span>RENDERING DIAGRAM...</span>
+        </div>
+      `;
+
+      renderMermaidSvgSafe(rawCode, settings.theme).then(result => {
+        if (!container.isConnected) return;
+
+        if (result.success && result.svg) {
+          bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
+          container.setAttribute('data-mermaid-rendered', 'rendered');
+          container.setAttribute('data-mermaid-theme', settings.theme);
+        } else {
+          // 3. Graceful Error Fallback with XSS escaping & manual retry button
+          const errorMsg = result.error || '图表语法解析异常';
+          bodyEl.innerHTML = `
+            <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
+              <div class="flex items-center gap-1.5 text-red-500 font-bold text-xs">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
+                <span>图表渲染异常</span>
+              </div>
+              <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${escapeHtml(errorMsg)}</p>
+              <div class="flex items-center gap-2 mt-1">
+                <button type="button" class="lumi-mermaid-retry-btn px-2.5 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 rounded text-[11px] font-mono cursor-pointer transition-colors" title="重新尝试渲染此图表">
+                  重试渲染
+                </button>
+              </div>
+              <details class="w-full text-left text-xs opacity-75 mt-2">
+                <summary class="cursor-pointer font-mono text-[10px] text-neutral-400 hover:text-neutral-200 uppercase select-none">// 查看图表源码</summary>
+                <pre class="mt-2 p-3 bg-black/40 border border-current/10 font-mono text-[10px] overflow-x-auto leading-relaxed text-neutral-300">${escapeHtml(result.code)}</pre>
+              </details>
+            </div>
+          `;
+          container.setAttribute('data-mermaid-rendered', 'error');
+          container.setAttribute('data-mermaid-theme', settings.theme);
+        }
+      });
     }
   }, [settings.theme, settings.enableMermaid]);
 
@@ -470,7 +494,19 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         return;
       }
 
-      // 4. Section Folding Button on Headings (Obsidian-Style)
+      // 4. Retry button for failed Mermaid diagrams
+      const mermaidRetryBtn = target.closest('.lumi-mermaid-retry-btn') as HTMLButtonElement | null;
+      if (mermaidRetryBtn) {
+        const container = mermaidRetryBtn.closest('.lumi-mermaid-container');
+        if (container) {
+          container.removeAttribute('data-mermaid-rendered');
+          container.removeAttribute('data-mermaid-theme');
+          hydrateMermaidContainers();
+        }
+        return;
+      }
+
+      // 5. Section Folding Button on Headings (Obsidian-Style)
       const foldBtn = target.closest('.heading-fold-btn') as HTMLButtonElement | null;
       if (foldBtn) {
         e.preventDefault();

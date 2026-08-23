@@ -4,6 +4,7 @@ import { ElectronFilePayload } from '../types/electron';
 import { StorageService } from '../services/storage';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
 import { parseEpub, EpubParseResult, cleanupEpubBlobUrls, matchEpubHref } from '../services/epubParser';
+import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 
@@ -84,17 +85,24 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload
+  // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload/visibilitychange
   useEffect(() => {
     const handleUnload = () => {
       flushPendingProgress();
     };
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        flushPendingProgress();
+      }
+    };
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       flushPendingProgress();
       cleanupEpubBlobUrls(activeBlobUrlsRef.current);
     };
@@ -180,7 +188,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (persistTimerRef.current) {
           clearTimeout(persistTimerRef.current);
         }
-        persistTimerRef.current = setTimeout(doSave, 400);
+        persistTimerRef.current = setTimeout(doSave, 200);
       }
     },
     [currentBook]
@@ -199,6 +207,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const result = parseMarkdown(rawText);
       if (seq !== loadSeqRef.current) return;
 
+      clearChapterSearchCache();
       setMdParseResult(result);
       setEpubParseResult(null);
       setToc(result.toc);
@@ -249,6 +258,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
       if (seq !== loadSeqRef.current) return null;
 
+      clearChapterSearchCache();
       setEpubParseResult(result);
       setMdParseResult(null);
       setToc(result.toc);
@@ -504,6 +514,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setPendingAnchor(null);
       await StorageService.deleteBook(bookId);
       if (currentBook?.id === bookId) {
+        clearChapterSearchCache();
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = [];
         setCurrentBook(null);

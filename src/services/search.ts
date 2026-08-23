@@ -6,16 +6,17 @@ export { decodeHtmlEntities };
 const chapterPlainTextCache = new Map<string, string>();
 const MAX_SEARCH_CACHE_SIZE = 500;
 
-export function getCachedChapterPlainText(chapter: EpubChapter): string {
-  if (chapterPlainTextCache.has(chapter.id)) {
-    return chapterPlainTextCache.get(chapter.id)!;
+export function getCachedChapterPlainText(chapter: EpubChapter, bookId?: string): string {
+  const cacheKey = bookId ? `${bookId}:${chapter.id}` : chapter.id;
+  if (chapterPlainTextCache.has(cacheKey)) {
+    return chapterPlainTextCache.get(cacheKey)!;
   }
   const text = getEpubPlainText(chapter.htmlContent);
   if (chapterPlainTextCache.size >= MAX_SEARCH_CACHE_SIZE) {
     const firstKey = chapterPlainTextCache.keys().next().value;
     if (firstKey) chapterPlainTextCache.delete(firstKey);
   }
-  chapterPlainTextCache.set(chapter.id, text);
+  chapterPlainTextCache.set(cacheKey, text);
   return text;
 }
 
@@ -56,7 +57,7 @@ export function searchDocument(
   } else if (book.format === 'epub' && chapters) {
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
-      const text = getCachedChapterPlainText(ch);
+      const text = getCachedChapterPlainText(ch, book.id);
       const lowerText = text.toLowerCase();
       let pos = 0;
       let chMatchIdx = 0;

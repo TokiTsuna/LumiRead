@@ -262,12 +262,12 @@ export async function parseEpub(
     imageEntries.map(async (entry) => {
       const blob = await entry.zipFile.async('blob');
       const url = URL.createObjectURL(blob);
+      blobUrls.push(url);
       return { ...entry, url };
     })
   );
 
   for (const { itemHref, fullPath, url } of loadedImages) {
-    blobUrls.push(url);
     imageMap.set(fullPath, url);
     imageMap.set(itemHref, url);
     imageMap.set(safeDecodeURI(fullPath), url);
@@ -389,12 +389,18 @@ export async function parseEpub(
     const chapterTitleEl = chapterDoc.querySelector('h1, h2, h3, title');
     const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
 
-    // Replace relative image URLs with generated Blob URLs
+    // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
     const imgElements = chapterDoc.querySelectorAll('img, image');
     imgElements.forEach(img => {
       const rawSrc = img.getAttribute('src') || img.getAttribute('href') || img.getAttribute('xlink:href') || '';
       const src = safeDecodeURI(rawSrc);
-      if (src && !src.startsWith('data:') && !src.startsWith('http')) {
+      const isExternalOrBlob =
+        src.startsWith('data:') ||
+        src.startsWith('http://') ||
+        src.startsWith('https://') ||
+        src.startsWith('blob:');
+
+      if (src && !isExternalOrBlob) {
         const resolved = resolvePath(chapterDir, src);
         const blobUrl = imageMap.get(resolved) || imageMap.get(src) || imageMap.get(rawSrc);
         if (blobUrl) {
@@ -403,6 +409,14 @@ export async function parseEpub(
             img.setAttribute('xlink:href', blobUrl);
           } else {
             img.setAttribute('src', blobUrl);
+          }
+        } else {
+          // Block unresolved relative local paths to prevent local file reads
+          if (img.tagName.toLowerCase() === 'image') {
+            img.setAttribute('href', '');
+            img.setAttribute('xlink:href', '');
+          } else {
+            img.setAttribute('src', '');
           }
         }
       }

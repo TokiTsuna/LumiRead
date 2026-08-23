@@ -32,6 +32,11 @@ export function useHighlights({
   }, [currentBook]);
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const pendingNavigationRef = useRef<{
+    targetChapter: number;
+    highlightId: string;
+    targetId?: string;
+  } | null>(null);
 
   const highlightGuard = useMemo(
     () =>
@@ -45,6 +50,7 @@ export function useHighlights({
 
   // Sync highlights on currentBook change with race condition protection
   useEffect(() => {
+    pendingNavigationRef.current = null;
     cancelPendingScroll();
     setHighlights([]);
     if (!currentBook) return;
@@ -135,19 +141,49 @@ export function useHighlights({
         const idx = epubParseResult.chapters.findIndex((c: EpubChapter) => matchEpubHref(c.href, chapterHref));
         if (idx !== -1) {
           if (idx !== currentChapterIndex) {
+            pendingNavigationRef.current = {
+              targetChapter: idx,
+              highlightId: hl.id,
+              targetId: hl.targetId,
+            };
             setCurrentChapterIndex(idx);
+          } else {
+            pendingNavigationRef.current = null;
+            setScrollCancel(
+              pollAndScrollToElement(
+                () => queryHighlightElement(hl.id) || (hl.targetId ? document.getElementById(hl.targetId) : null),
+                {
+                  maxRetries: 5,
+                  intervalMs: 150,
+                }
+              )
+            );
           }
-          setScrollCancel(
-            pollAndScrollToElement(() => queryHighlightElement(hl.id), {
-              maxRetries: 5,
-              intervalMs: 200,
-            })
-          );
         }
       }
     },
     [epubParseResult, setCurrentChapterIndex, currentChapterIndex, setScrollCancel]
   );
+
+  // Execute pending cross-chapter navigation once chapter index changes and renders
+  useEffect(() => {
+    if (
+      pendingNavigationRef.current &&
+      pendingNavigationRef.current.targetChapter === currentChapterIndex
+    ) {
+      const { highlightId, targetId } = pendingNavigationRef.current;
+      pendingNavigationRef.current = null;
+      setScrollCancel(
+        pollAndScrollToElement(
+          () => queryHighlightElement(highlightId) || (targetId ? document.getElementById(targetId) : null),
+          {
+            maxRetries: 5,
+            intervalMs: 150,
+          }
+        )
+      );
+    }
+  }, [currentChapterIndex, setScrollCancel]);
 
   const handleExportHighlights = useCallback(() => {
     if (!currentBook || highlights.length === 0) {
