@@ -8,6 +8,7 @@ import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 import { decodeTextBuffer } from '../utils/encodingUtils';
+import { computeTextFingerprint, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
 
 export interface ReaderContextType {
@@ -310,33 +311,80 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const seq = ++loadSeqRef.current;
       setPendingAnchor(null);
 
-      const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const metadata: BookMetadata = {
-        id: bookId,
-        title: payload.name.replace(/\.[^/.]+$/, ''),
-        format: isEpub ? 'epub' : 'markdown',
-        fileSize: payload.data
+      // Stable content fingerprint → stable book id, so reopening the same file
+      // updates the existing shelf entry instead of adding a duplicate.
+      let fingerprint = '';
+      let blob: Blob | null = null;
+      try {
+        if (isEpub) {
+          if (payload.data) {
+            fingerprint = await computeBufferFingerprint(payload.data);
+            blob = new Blob([new Uint8Array(payload.data)], { type: 'application/epub+zip' });
+          } else if (payload.dataBase64) {
+            const binaryString = atob(payload.dataBase64);
+            const bytes = Uint8Array.from(binaryString, c => c.charCodeAt(0));
+            fingerprint = await computeBufferFingerprint(bytes);
+            blob = new Blob([bytes], { type: 'application/epub+zip' });
+          } else {
+            alert('无法读取 EPUB 文件内容');
+            return;
+          }
+        } else {
+          if (payload.content === undefined) {
+            alert('无法读取文本文件内容');
+            return;
+          }
+          fingerprint = await computeTextFingerprint(payload.content);
+        }
+      } catch (e) {
+        console.error('Failed to compute file fingerprint:', e);
+        alert('文件内容读取失败，无法打开');
+        return;
+      }
+
+      if (seq !== loadSeqRef.current) return;
+
+      const bookId = `book-${fingerprint}`;
+      const existing = await StorageService.getBook(bookId);
+      if (seq !== loadSeqRef.current) return;
+
+      const fileSize = isEpub
+        ? payload.data
           ? payload.data.byteLength
-          : payload.content
-          ? payload.content.length
           : payload.dataBase64
           ? Math.round(payload.dataBase64.length * 0.75)
-          : 0,
-        addedAt: Date.now(),
-        lastReadAt: Date.now(),
-        readingProgress: 0,
-      };
+          : 0
+        : payload.content
+        ? payload.content.length
+        : 0;
+
+      const metadata: BookMetadata = existing
+        ? {
+            id: bookId,
+            title: payload.name.replace(/\.[^/.]+$/, ''),
+            format: isEpub ? 'epub' : 'markdown',
+            fileSize,
+            addedAt: existing.addedAt,
+            lastReadAt: Date.now(),
+            readingProgress: existing.readingProgress || 0,
+            currentLocation: existing.currentLocation,
+            currentChapterIndex: existing.currentChapterIndex,
+            totalChapters: existing.totalChapters,
+            wordCount: existing.wordCount,
+            author: existing.author,
+            description: existing.description,
+          }
+        : {
+            id: bookId,
+            title: payload.name.replace(/\.[^/.]+$/, ''),
+            format: isEpub ? 'epub' : 'markdown',
+            fileSize,
+            addedAt: Date.now(),
+            lastReadAt: Date.now(),
+            readingProgress: 0,
+          };
 
       if (isEpub) {
-        let blob: Blob | null = null;
-        if (payload.data) {
-          blob = new Blob([new Uint8Array(payload.data)], { type: 'application/epub+zip' });
-        } else if (payload.dataBase64) {
-          const binaryString = atob(payload.dataBase64);
-          const bytes = Uint8Array.from(binaryString, c => c.charCodeAt(0));
-          blob = new Blob([bytes], { type: 'application/epub+zip' });
-        }
-
         if (blob) {
           const loadedMeta = await loadEpubBlob(blob, metadata, seq);
           if (loadedMeta && seq === loadSeqRef.current) {
@@ -397,22 +445,61 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const seq = ++loadSeqRef.current;
       setPendingAnchor(null);
 
-      const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const metadata: BookMetadata = {
-        id: bookId,
-        title: file.name.replace(/\.[^/.]+$/, ''),
-        format: isEpub ? 'epub' : 'markdown',
-        fileSize: file.size,
-        addedAt: Date.now(),
-        lastReadAt: Date.now(),
-        readingProgress: 0,
-      };
+      // Stable content fingerprint → stable book id (same dedup as Electron path).
+      let fingerprint = '';
+      let rawText = '';
+      let blob: Blob | null = null;
+      try {
+        if (isMd) {
+          const arrayBuf = await file.arrayBuffer();
+          if (seq !== loadSeqRef.current) return;
+          rawText = decodeTextBuffer(arrayBuf).text;
+          fingerprint = await computeTextFingerprint(rawText);
+        } else {
+          const arrayBuf = await file.arrayBuffer();
+          if (seq !== loadSeqRef.current) return;
+          fingerprint = await computeBufferFingerprint(arrayBuf);
+          blob = new Blob([arrayBuf], { type: 'application/epub+zip' });
+        }
+      } catch (e) {
+        console.error('Failed to compute file fingerprint:', e);
+        alert('文件内容读取失败，无法打开');
+        return;
+      }
+
+      if (seq !== loadSeqRef.current) return;
+
+      const bookId = `book-${fingerprint}`;
+      const existing = await StorageService.getBook(bookId);
+      if (seq !== loadSeqRef.current) return;
+
+      const metadata: BookMetadata = existing
+        ? {
+            id: bookId,
+            title: file.name.replace(/\.[^/.]+$/, ''),
+            format: isEpub ? 'epub' : 'markdown',
+            fileSize: file.size,
+            addedAt: existing.addedAt,
+            lastReadAt: Date.now(),
+            readingProgress: existing.readingProgress || 0,
+            currentLocation: existing.currentLocation,
+            currentChapterIndex: existing.currentChapterIndex,
+            totalChapters: existing.totalChapters,
+            wordCount: existing.wordCount,
+            author: existing.author,
+            description: existing.description,
+          }
+        : {
+            id: bookId,
+            title: file.name.replace(/\.[^/.]+$/, ''),
+            format: isEpub ? 'epub' : 'markdown',
+            fileSize: file.size,
+            addedAt: Date.now(),
+            lastReadAt: Date.now(),
+            readingProgress: 0,
+          };
 
       if (isMd) {
-        const arrayBuf = await file.arrayBuffer();
-        if (seq !== loadSeqRef.current) return;
-        const decoded = decodeTextBuffer(arrayBuf);
-        const rawText = decoded.text;
         loadMarkdownContent(rawText, metadata, seq);
         if (seq === loadSeqRef.current) {
           try {
@@ -421,11 +508,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             console.error('Failed to save Markdown to storage:', e);
           }
         }
-      } else {
-        const loadedMeta = await loadEpubBlob(file, metadata, seq);
+      } else if (blob) {
+        const loadedMeta = await loadEpubBlob(blob, metadata, seq);
         if (loadedMeta && seq === loadSeqRef.current) {
           try {
-            await StorageService.saveBook({ ...loadedMeta, epubBlob: file });
+            await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
           } catch (e) {
             console.error('Failed to save EPUB to storage:', e);
           }

@@ -2380,6 +2380,23 @@ test('68. Markdown 任务清单保留 checkbox type 标记 (选中/未选中不�
   assert.ok(res.html.includes('checked'), 'checked task must keep checked state');
 });
 
+test('69. 内容指纹稳定且不同内容不碰撞 (书架去重依据)', async () => {
+  const { computeTextFingerprint, computeBufferFingerprint } = await import('../src/utils/fileFingerprint.ts');
+
+  const a1 = await computeTextFingerprint('同一份 Markdown 内容');
+  const a2 = await computeTextFingerprint('同一份 Markdown 内容');
+  const b = await computeTextFingerprint('不同内容');
+  assert.equal(a1, a2, 'same text must produce same fingerprint');
+  assert.notEqual(a1, b, 'different text must produce different fingerprint');
+
+  const bytes = new TextEncoder().encode('epub-binary-content');
+  const buf1 = await computeBufferFingerprint(bytes);
+  const buf2 = await computeBufferFingerprint(bytes.slice());
+  const buf3 = await computeBufferFingerprint(new TextEncoder().encode('other-epub'));
+  assert.equal(buf1, buf2, 'same binary content must produce same fingerprint');
+  assert.notEqual(buf1, buf3, 'different binary content must produce different fingerprint');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
