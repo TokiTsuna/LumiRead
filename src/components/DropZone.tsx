@@ -38,12 +38,15 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      Promise.resolve(onFileLoaded(e.dataTransfer.files[0])).catch((err) => {
-        console.error('Failed to load dropped file:', err);
-        alert('文件读取失败，请重试');
-      });
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length === 0) return;
+    if (files.length > 1) {
+      alert('一次仅支持打开一个文件，已打开第一个');
     }
+    Promise.resolve(onFileLoaded(files[0])).catch((err) => {
+      console.error('Failed to load dropped file:', err);
+      alert('文件读取失败，请重试');
+    });
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {

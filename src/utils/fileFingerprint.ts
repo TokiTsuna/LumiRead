@@ -39,6 +39,23 @@ export async function computeTextFingerprint(text: string): Promise<string> {
 }
 
 /**
+ * Computes a file-level text fingerprint.
+ *
+ * Empty/whitespace-only files all share the same content hash, which would make
+ * different empty files collide on the bookshelf. For those files we include the
+ * file name and size so each empty file keeps its own identity.
+ */
+export async function computeTextFingerprintForFile(
+  text: string,
+  name: string,
+  size: number
+): Promise<string> {
+  return text.trim()
+    ? computeTextFingerprint(text)
+    : computeTextFingerprint(`${name}:${size}`);
+}
+
+/**
  * Computes a stable fingerprint for binary content (EPUB).
  */
 export async function computeBufferFingerprint(data: ArrayBuffer | Uint8Array): Promise<string> {

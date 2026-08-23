@@ -112,9 +112,10 @@ const MARKDOWN_SANITIZE_CONFIG = {
   FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
   FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
   ALLOW_DATA_ATTR: true,
-  // Keep the same URI whitelist as parseMarkdown so data:/blob: links/images are
-  // not stripped when highlights or search markers trigger re-sanitization.
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|data|blob):|#)/i,
+  // Keep the same URI whitelist as parseMarkdown so data:/blob: links/images and
+  // non-URI attribute values (e.g. type="checkbox") are not stripped when
+  // highlights or search markers trigger re-sanitization.
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
 };
 
 const EPUB_SANITIZE_CONFIG = {

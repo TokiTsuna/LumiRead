@@ -2397,6 +2397,30 @@ test('69. 内容指纹稳定且不同内容不碰撞 (书架去重依据)', asyn
   assert.notEqual(buf1, buf3, 'different binary content must produce different fingerprint');
 });
 
+test('70. 高亮/搜索注入二次净化后任务清单仍保留 checkbox type', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const res = parseMarkdown('- [x] 已完成\n- [ ] 未完成');
+  assert.ok(res.html.includes('type="checkbox"'), 'base markdown must keep type="checkbox"');
+
+  const injected = injectHighlightsSafely(res.html, [], '完成', 'markdown', 2);
+  assert.ok(injected.includes('type="checkbox"'), 'search injection must not strip type="checkbox"');
+  assert.ok(injected.includes('checked'), 'checked task must keep checked state');
+});
+
+test('71. 空文本文件指纹按文件名+大小区分，非空仍按内容去重', async () => {
+  const { computeTextFingerprintForFile } = await import('../src/utils/fileFingerprint.ts');
+
+  const emptyA = await computeTextFingerprintForFile('', 'a.md', 0);
+  const emptyB = await computeTextFingerprintForFile('', 'b.md', 0);
+  assert.notEqual(emptyA, emptyB, 'different empty files must not share a fingerprint');
+
+  const nonEmptyA = await computeTextFingerprintForFile('hello', 'a.md', 5);
+  const nonEmptyB = await computeTextFingerprintForFile('hello', 'b.md', 5);
+  assert.equal(nonEmptyA, nonEmptyB, 'non-empty identical content should still dedup by content');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

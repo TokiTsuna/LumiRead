@@ -8,7 +8,7 @@ import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 import { decodeTextBuffer } from '../utils/encodingUtils';
-import { computeTextFingerprint, computeBufferFingerprint } from '../utils/fileFingerprint';
+import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
 
 export interface ReaderContextType {
@@ -72,12 +72,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     chapterIndex?: number;
   } | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
 
-  const flushPendingProgress = useCallback(async () => {
-    if (persistTimerRef.current) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
+  const writePendingProgress = useCallback(async () => {
     const pending = pendingProgressRef.current;
     if (!pending) return;
     pendingProgressRef.current = null;
@@ -90,10 +87,42 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         pending.chapterIndex
       );
       lastActualSaveAtRef.current = Date.now();
+      setCurrentBook((prev) =>
+        prev && prev.id === pending.bookId
+          ? {
+              ...prev,
+              readingProgress: pending.progress,
+              lastReadAt: Date.now(),
+              ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
+              ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
+            }
+          : prev
+      );
+      setBooks((prev) =>
+        prev.map((b) =>
+          b.id === pending.bookId
+            ? {
+                ...b,
+                readingProgress: pending.progress,
+                lastReadAt: Date.now(),
+                ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
+                ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
+              }
+            : b
+        )
+      );
     } catch (err) {
-      console.error('Failed to flush reading progress:', err);
+      console.error('Failed to persist reading progress:', err);
     }
   }, []);
+
+  const flushPendingProgress = useCallback(() => {
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    saveChainRef.current = saveChainRef.current.catch(() => {}).then(writePendingProgress);
+  }, [writePendingProgress]);
 
   useEffect(() => {
     currentBookRef.current = currentBook;
@@ -149,63 +178,27 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         chapterIndex,
       };
 
-      const doSave = async () => {
+      const scheduleSave = () => {
         if (persistTimerRef.current) {
           clearTimeout(persistTimerRef.current);
           persistTimerRef.current = null;
         }
-        const pending = pendingProgressRef.current;
-        if (!pending) return;
-        pendingProgressRef.current = null;
-
-        try {
-          await StorageService.updateProgress(
-            pending.bookId,
-            pending.progress,
-            pending.currentLocation,
-            pending.chapterIndex
-          );
-          lastActualSaveAtRef.current = Date.now();
-          setCurrentBook((prev) =>
-            prev && prev.id === pending.bookId
-              ? {
-                  ...prev,
-                  readingProgress: pending.progress,
-                  lastReadAt: Date.now(),
-                  ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
-                  ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
-                }
-              : prev
-          );
-          setBooks((prev) =>
-            prev.map((b) =>
-              b.id === pending.bookId
-                ? {
-                    ...b,
-                    readingProgress: pending.progress,
-                    lastReadAt: Date.now(),
-                    ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
-                    ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
-                  }
-                : b
-            )
-          );
-        } catch (err) {
-          console.error('Failed to persist reading progress:', err);
-        }
+        saveChainRef.current = saveChainRef.current.catch(() => {}).then(writePendingProgress);
       };
 
-      // Throttling: if continuous scrolling lasts >= 1500ms, force flush
+      // Throttling: if continuous scrolling lasts >= 1500ms, force flush.
+      // All writes are serialized through saveChainRef so a newer progress value
+      // can never be overwritten by an older in-flight write.
       if (now - lastActualSaveAtRef.current >= 1500) {
-        doSave();
+        scheduleSave();
       } else {
         if (persistTimerRef.current) {
           clearTimeout(persistTimerRef.current);
         }
-        persistTimerRef.current = setTimeout(doSave, 200);
+        persistTimerRef.current = setTimeout(scheduleSave, 200);
       }
     },
-    [currentBook]
+    [currentBook, writePendingProgress]
   );
 
   const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => {
@@ -334,7 +327,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             alert('无法读取文本文件内容');
             return;
           }
-          fingerprint = await computeTextFingerprint(payload.content);
+          fingerprint = await computeTextFingerprintForFile(payload.content, payload.name, payload.content.length);
         }
       } catch (e) {
         console.error('Failed to compute file fingerprint:', e);
@@ -454,7 +447,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           const arrayBuf = await file.arrayBuffer();
           if (seq !== loadSeqRef.current) return;
           rawText = decodeTextBuffer(arrayBuf).text;
-          fingerprint = await computeTextFingerprint(rawText);
+          fingerprint = await computeTextFingerprintForFile(rawText, file.name, file.size);
         } else {
           const arrayBuf = await file.arrayBuffer();
           if (seq !== loadSeqRef.current) return;
