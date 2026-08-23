@@ -1,6 +1,24 @@
 import { BookMetadata, Highlight } from '../types/reader';
 import { sanitizeFilename } from './htmlUtils';
 
+const pendingRevokeUrls = new Set<string>();
+const pendingRevokeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => {
+    pendingRevokeTimers.forEach(clearTimeout);
+    pendingRevokeTimers.clear();
+    pendingRevokeUrls.forEach(url => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore
+      }
+    });
+    pendingRevokeUrls.clear();
+  });
+}
+
 export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highlight[]): boolean {
   if (!book || highlights.length === 0) return false;
 
@@ -37,12 +55,17 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => {
+
+  pendingRevokeUrls.add(url);
+  const timer = setTimeout(() => {
+    pendingRevokeTimers.delete(timer);
+    pendingRevokeUrls.delete(url);
     try {
       URL.revokeObjectURL(url);
     } catch {
       // Ignore
     }
   }, 120000);
+  pendingRevokeTimers.add(timer);
   return true;
 }

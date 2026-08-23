@@ -298,6 +298,13 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
         return;
       }
 
+      // Block data: and blob: links
+      if (rawHref.startsWith('data:') || rawHref.startsWith('blob:')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
       e.preventDefault();
       const hashIdx = rawHref.indexOf('#');
       const rawPath = hashIdx !== -1 ? rawHref.slice(0, hashIdx) : rawHref;

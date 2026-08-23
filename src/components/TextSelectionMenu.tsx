@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUI } from '../hooks/useUI';
@@ -72,6 +72,16 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     onClose();
   };
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSaveNote = () => {
     onAddHighlight(selectedColor, noteText.trim(), selection);
     onClose();
@@ -81,7 +91,10 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     try {
       await navigator.clipboard.writeText(text);
       setIsCopied(true);
-      setTimeout(() => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
         setIsCopied(false);
         onClose();
       }, 1000);

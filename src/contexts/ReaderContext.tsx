@@ -34,7 +34,11 @@ export interface ReaderContextType {
   selectTocItem: (item: TocItem) => void;
   pendingAnchor: string | null;
   setPendingAnchor: (anchor: string | null) => void;
+  openSequence: number;
 }
+
+export const MAX_WEB_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
+export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024;  // 50 MB
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
 
@@ -48,6 +52,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const [activeTocId, setActiveTocId] = useState<string | null>(null);
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [openSequence, setOpenSequence] = useState<number>(0);
 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const activeBlobUrlsRef = useRef<string[]>([]);
@@ -214,6 +219,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setActiveTocId(null);
       setCurrentChapterIndex(0);
       setCurrentBook(metadata);
+      setOpenSequence(seq);
     } finally {
       if (seq === loadSeqRef.current) {
         setIsLoading(false);
@@ -264,6 +270,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setToc(result.toc);
       setActiveTocId(null);
       setCurrentBook(mergedMetadata);
+      setOpenSequence(seq);
 
       setCurrentChapterIndex(initialChapter);
 
@@ -365,6 +372,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
       if (!isEpub && !isMd) {
         alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+        return;
+      }
+
+      if (isEpub && file.size > MAX_WEB_EPUB_SIZE_BYTES) {
+        alert('EPUB 文件过大（超过 500MB），无法打开');
+        return;
+      }
+      if (isMd && file.size > MAX_WEB_TEXT_SIZE_BYTES) {
+        alert('文本文件过大（超过 50MB），无法打开');
         return;
       }
 
@@ -683,6 +699,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       persistProgress,
       scrollToSection,
       selectTocItem,
+      openSequence,
     }),
     [
       books,
@@ -694,6 +711,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       activeTocId,
       pendingAnchor,
       setPendingAnchor,
+      openSequence,
       isLoading,
       hiddenFileInputRef,
       loadMarkdownContent,

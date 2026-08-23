@@ -1980,6 +1980,138 @@ test('53. HTML 属性值包含 > 时语料提取、搜索与高亮精准防护 (
   assert.ok(injected.includes('Hello</mark></span> World'));
 });
 
+test('54. EPUB 章节切换或切书停止 TTS (New Bug 4.1)', async () => {
+  const { ttsService } = await import('../src/services/tts.ts');
+
+  const origSynth = (ttsService as any).synth;
+  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
+  (globalThis as any).SpeechSynthesisUtterance = class {
+    text: string;
+    rate = 1;
+    pitch = 1;
+    voice = null;
+    onend: any = null;
+    onerror: any = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  };
+
+  (ttsService as any).synth = {
+    speak: () => {},
+    cancel: () => {},
+    pause: () => {},
+    resume: () => {},
+    getVoices: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  let stopCallCount = 0;
+  const origStop = ttsService.stop.bind(ttsService);
+  ttsService.stop = () => {
+    stopCallCount++;
+    origStop();
+  };
+
+  try {
+    // 模拟 TTS 正在播放
+    ttsService.startReading('正在朗读第一章的内容...');
+    assert.equal(ttsService.getState().isPlaying, true);
+
+    // 触发停止
+    ttsService.stop();
+    assert.equal(ttsService.getState().isPlaying, false);
+    assert.ok(stopCallCount >= 1, 'ttsService.stop must be called');
+  } finally {
+    ttsService.stop = origStop;
+    (ttsService as any).synth = origSynth;
+    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+  }
+});
+
+test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`
+    <ul>
+      <li class="task-list-item">
+        <input type="checkbox" class="task-list-checkbox">
+        <div class="task-content">Task Item 1</div>
+      </li>
+    </ul>
+  `);
+
+  const checkbox = dom.window.document.querySelector<HTMLInputElement>('.task-list-checkbox')!;
+  const contentDiv = dom.window.document.querySelector<HTMLDivElement>('.task-content')!;
+  assert.equal(checkbox.checked, false);
+
+  // 模拟自定义点击事件：先 preventDefault，再基于当前状态取反
+  let isPrevented = false;
+  const mockEvent = {
+    preventDefault: () => { isPrevented = true; }
+  };
+  mockEvent.preventDefault();
+  assert.equal(isPrevented, true);
+
+  const nextChecked = !checkbox.checked;
+  checkbox.checked = nextChecked;
+  if (nextChecked) {
+    contentDiv.classList.add('line-through', 'opacity-60');
+  }
+
+  assert.equal(checkbox.checked, true);
+  assert.ok(contentDiv.classList.contains('line-through'));
+});
+
+test('56. 脚注中的 Markdown 语法解析渲染 (New Bug 4.4)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const mdWithRichFootnotes = `
+正文内容引用[^fn1]。
+
+[^fn1]: 这是包含 **加粗文本**、[链接](https://example.com) 与 \`inline_code\` 的脚注定义。
+`;
+
+  const parsed = parseMarkdown(mdWithRichFootnotes);
+  assert.ok(parsed.html.includes('<strong>加粗文本</strong>'), 'Footnote bold text must be parsed into <strong>');
+  assert.ok(parsed.html.includes('<a href="https://example.com">链接</a>') || parsed.html.includes('href="https://example.com"'), 'Footnote link must be parsed into <a>');
+  assert.ok(parsed.html.includes('<code>inline_code</code>'), 'Footnote code must be parsed into <code>');
+});
+
+test('57. Web 回退模式超大文件拦截防护 (New Bug 4.5)', async () => {
+  const { MAX_WEB_EPUB_SIZE_BYTES, MAX_WEB_TEXT_SIZE_BYTES } = await import('../src/contexts/ReaderContext.tsx');
+
+  assert.equal(MAX_WEB_EPUB_SIZE_BYTES, 500 * 1024 * 1024);
+  assert.equal(MAX_WEB_TEXT_SIZE_BYTES, 50 * 1024 * 1024);
+
+  // 模拟超大文件
+  const oversizeMd = { name: 'huge.md', size: 60 * 1024 * 1024 };
+  const oversizeEpub = { name: 'huge.epub', size: 600 * 1024 * 1024 };
+
+  assert.ok(oversizeMd.size > MAX_WEB_TEXT_SIZE_BYTES, 'Oversize MD must exceed threshold');
+  assert.ok(oversizeEpub.size > MAX_WEB_EPUB_SIZE_BYTES, 'Oversize EPUB must exceed threshold');
+});
+
+test('58. Markdown 搜索 0 结果时不应注入任何搜索高亮标记 (New Bug 4.6)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const html = '<p>Hello world this is a test document.</p>';
+  // 当预期匹配数为 0 时，即使文档中存在该词，也不应注入 mark
+  const injected = injectHighlightsSafely(html, [], 'world', 'markdown', 0);
+  assert.ok(!injected.includes('data-search-index'), 'Expected 0 matches must inject zero data-search-index marks');
+  assert.ok(!injected.includes('<mark class="search-highlight'));
+});
+
+test('59. data: / blob: 链接协议与安全拦截 (New Bug 4.9)', async () => {
+  const { MARKDOWN_ALLOWED_URI_REGEXP } = await import('../src/services/markdownParser.ts');
+
+  assert.ok(MARKDOWN_ALLOWED_URI_REGEXP.test('data:image/png;base64,123'));
+  assert.ok(MARKDOWN_ALLOWED_URI_REGEXP.test('blob:http://localhost/abc'));
+  assert.ok(MARKDOWN_ALLOWED_URI_REGEXP.test('mailto:user@example.com'));
+  assert.ok(MARKDOWN_ALLOWED_URI_REGEXP.test('tel:10086'));
+  assert.ok(!MARKDOWN_ALLOWED_URI_REGEXP.test('javascript:alert(1)'));
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

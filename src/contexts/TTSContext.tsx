@@ -44,10 +44,10 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return unsubscribe;
   }, []);
 
-  // Stop TTS playback immediately when switching books
+  // Stop TTS playback immediately when switching books, or when switching chapters in EPUB format
   useEffect(() => {
     ttsService.stop();
-  }, [currentBook?.id]);
+  }, [currentBook?.id, currentBook?.format === 'epub' ? currentChapterIndex : undefined]);
 
   // Sync rate with TTS engine
   useEffect(() => {

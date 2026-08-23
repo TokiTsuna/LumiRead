@@ -331,11 +331,22 @@ function processFootnotes(markdown: string): string {
   }
 
   // Append footnotes section at the bottom
+  const inlineMarked = new Marked();
   const notesHtml = Array.from(footnoteDefs.entries())
-    .map(([id, text]) => {
+    .map(([id, rawDefText]) => {
       const idx = noteIndexMap.get(id) || 1;
       const escapedId = escapeHtml(id);
-      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${text}<a href="#fnref-${escapedId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${escapedId}" title="返回正文引用处">↩</a></div></li>`;
+      let textWithCode = rawDefText;
+      codeBlocks.forEach((code, codeIdx) => {
+        textWithCode = textWithCode.replace(`%%LUMI_FN_CODE_${randPrefix}_${codeIdx}%%`, () => code);
+      });
+      let parsedText = '';
+      try {
+        parsedText = inlineMarked.parseInline(textWithCode) as string;
+      } catch {
+        parsedText = escapeHtml(textWithCode);
+      }
+      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${parsedText}<a href="#fnref-${escapedId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${escapedId}" title="返回正文引用处">↩</a></div></li>`;
     })
     .join('');
 

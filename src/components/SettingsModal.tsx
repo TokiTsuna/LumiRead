@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sliders,
@@ -230,10 +230,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
     }
   };
 
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleReset = () => {
     onResetSettings();
     setResetToast(true);
-    setTimeout(() => setResetToast(false), 2000);
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+    resetTimerRef.current = setTimeout(() => setResetToast(false), 2000);
   };
 
   // Group voices by Chinese / English / Other

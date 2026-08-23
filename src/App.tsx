@@ -25,6 +25,7 @@ const ReaderLayout: React.FC = () => {
     epubParseResult,
     hiddenFileInputRef,
     handleFileLoaded,
+    openSequence,
   } = useReader();
 
   const { isSettingsOpen } = useUI();
@@ -39,12 +40,12 @@ const ReaderLayout: React.FC = () => {
         <main className="flex-1 flex flex-col relative overflow-hidden">
           {currentBook?.format === 'epub' && epubParseResult ? (
             <EpubViewer
-              key={currentBook.id}
+              key={`${currentBook.id}-${openSequence}`}
               initialLocation={currentBook.currentLocation}
             />
           ) : mdParseResult ? (
             <MarkdownViewer
-              key={currentBook?.id}
+              key={`${currentBook?.id}-${openSequence}`}
               initialScrollPosition={currentBook?.currentLocation}
             />
           ) : (

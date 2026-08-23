@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
@@ -134,7 +134,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
   const expectedMatchCount = props.expectedMatchCount !== undefined
     ? props.expectedMatchCount
-    : (activeSearchQuery && annotations.searchQuery === activeSearchQuery && annotations.searchResults.length > 0
+    : (activeSearchQuery && annotations.searchQuery === activeSearchQuery
         ? annotations.searchResults.length
         : undefined);
   const initialScrollPosition = props.initialScrollPosition;
@@ -145,6 +145,24 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
 
   const foldedSectionsRef = useRef<Map<string, boolean>>(new Map());
   const taskStateRef = useRef<Map<number, boolean>>(new Map());
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const safeSetTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+    return id;
+  }, []);
+
+  // Cleanup all timers on unmount
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach(clearTimeout);
+      timersRef.current.clear();
+    };
+  }, []);
 
   // Clear fold and task states when changing book
   useEffect(() => {
@@ -153,62 +171,47 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   }, [currentBook?.id]);
 
   const applyFoldToHeading = useCallback((headingEl: HTMLElement, isFolded: boolean) => {
-    const currentLevel = parseInt(headingEl.getAttribute('data-heading-level') || '1', 10);
-    const foldBtn = headingEl.querySelector('.heading-fold-btn');
-    const iconEl = foldBtn?.querySelector('.fold-icon');
-
-    headingEl.setAttribute('data-section-folded', String(isFolded));
-    if (iconEl) {
-      if (isFolded) {
-        iconEl.classList.add('-rotate-90', 'text-swiss-red');
-      } else {
-        iconEl.classList.remove('-rotate-90', 'text-swiss-red');
-      }
-    }
+    const levelMatch = headingEl.tagName.match(/^H([1-6])$/i);
+    const level = levelMatch ? parseInt(levelMatch[1], 10) : 1;
 
     let sibling = headingEl.nextElementSibling as HTMLElement | null;
-    let activeChildFoldLevel: number | null = null;
-
     while (sibling) {
-      if (sibling.classList.contains('reader-heading')) {
-        const siblingLevel = parseInt(sibling.getAttribute('data-heading-level') || '1', 10);
-        if (siblingLevel <= currentLevel) {
-          break;
-        }
-        if (activeChildFoldLevel !== null && siblingLevel <= activeChildFoldLevel) {
-          activeChildFoldLevel = null;
-        }
-        if (!isFolded && sibling.getAttribute('data-section-folded') === 'true') {
-          activeChildFoldLevel = siblingLevel;
+      const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
+      if (sibLevelMatch) {
+        const sibLevel = parseInt(sibLevelMatch[1], 10);
+        if (sibLevel <= level) {
+          break; // Stop at next heading of equal or higher level
         }
       }
-
-      if (isFolded) {
-        sibling.setAttribute('data-folded-by-parent', 'true');
-        sibling.style.display = 'none';
-      } else {
-        if (activeChildFoldLevel !== null && !sibling.classList.contains('reader-heading')) {
-          sibling.setAttribute('data-folded-by-parent', 'true');
-          sibling.style.display = 'none';
-        } else {
-          sibling.removeAttribute('data-folded-by-parent');
-          sibling.style.display = '';
-        }
-      }
+      sibling.style.display = isFolded ? 'none' : '';
       sibling = sibling.nextElementSibling as HTMLElement | null;
+    }
+
+    headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
+    const foldIndicator = headingEl.querySelector('.heading-fold-indicator');
+    if (foldIndicator) {
+      if (isFolded) {
+        foldIndicator.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
+        headingEl.classList.add('bg-swiss-red/5', 'rounded-sm');
+      } else {
+        foldIndicator.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
+        headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
+      }
     }
   }, []);
 
+  // Restore Folded Sections & Task Checkboxes on Content Change
   const restoreFoldAndTaskState = useCallback(() => {
     if (!contentRef.current) return;
 
-    // 1. Restore fold states
+    // 1. Restore heading fold states
     if (foldedSectionsRef.current.size > 0) {
-      const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
-      headings.forEach(headingEl => {
-        const isFolded = foldedSectionsRef.current.get(headingEl.id);
-        if (isFolded !== undefined) {
-          applyFoldToHeading(headingEl, isFolded);
+      foldedSectionsRef.current.forEach((isFolded, id) => {
+        if (isFolded) {
+          const el = document.getElementById(id);
+          if (el) {
+            applyFoldToHeading(el, true);
+          }
         }
       });
     }
@@ -234,6 +237,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     }
   }, [applyFoldToHeading]);
 
+  useLayoutEffect(() => {
+    restoreFoldAndTaskState();
+  }, [restoreFoldAndTaskState]);
+
   // Floating Toast State for WikiLinks or feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -241,13 +248,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
+      timersRef.current.delete(toastTimerRef.current);
     }
     setToastMessage(msg);
-    toastTimerRef.current = setTimeout(() => {
+    toastTimerRef.current = safeSetTimeout(() => {
       setToastMessage(null);
       toastTimerRef.current = null;
     }, 2500);
-  }, []);
+  }, [safeSetTimeout]);
 
   // State for Fullscreen Zoom Modal
   const [modalDiagram, setModalDiagram] = useState<{
@@ -426,7 +434,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
             }
             const originalHtml = copyCodeBtn.dataset.originalHtml;
             copyCodeBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            setTimeout(() => {
+            safeSetTimeout(() => {
               copyCodeBtn.innerHTML = originalHtml;
             }, 1800);
           } catch {
@@ -448,7 +456,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
             }
             const originalHtml = mermaidCopyBtn.dataset.originalHtml;
             mermaidCopyBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            setTimeout(() => {
+            safeSetTimeout(() => {
               mermaidCopyBtn.innerHTML = originalHtml;
             }, 1800);
           } catch {
@@ -548,7 +556,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
           if (matchedEl) {
             matchedEl.scrollIntoView({ behavior: 'smooth' });
             matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
-            setTimeout(() => {
+            safeSetTimeout(() => {
               matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
             }, 1600);
           } else {
@@ -579,6 +587,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       // 6. Interactive Task List Checkbox Toggling
       const taskCheckbox = target.closest('.task-list-checkbox') as HTMLInputElement | null;
       if (taskCheckbox) {
+        e.preventDefault();
         const itemLi = taskCheckbox.closest('.task-list-item');
         const contentDiv = itemLi?.querySelector('.task-content');
         const allCheckboxes = Array.from(contentRef.current?.querySelectorAll('.task-list-checkbox') || []);
@@ -608,7 +617,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         if (targetEl) {
           targetEl.scrollIntoView({ behavior: 'smooth' });
           targetEl.classList.add('bg-swiss-red/15', 'rounded', 'px-1', 'transition-colors');
-          setTimeout(() => {
+          safeSetTimeout(() => {
             targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'px-1');
           }, 1800);
         }
@@ -624,7 +633,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         if (targetEl) {
           targetEl.scrollIntoView({ behavior: 'smooth' });
           targetEl.classList.add('bg-swiss-red/25', 'rounded', 'px-1', 'transition-colors');
-          setTimeout(() => {
+          safeSetTimeout(() => {
             targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'px-1');
           }, 1800);
         }
@@ -689,6 +698,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         return;
       }
 
+      // Block data: and blob: links with user notification
+      if (href.startsWith('data:') || href.startsWith('blob:')) {
+        e.preventDefault();
+        e.stopPropagation();
+        showToast('该链接类型不支持打开');
+        return;
+      }
+
       // Block relative and file:// links to prevent in-app navigation away
       e.preventDefault();
       e.stopPropagation();
@@ -697,7 +714,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     const el = contentRef.current;
     el.addEventListener('click', handleLinkClick);
     return () => el.removeEventListener('click', handleLinkClick);
-  }, []);
+  }, [showToast]);
 
   // ScrollSpy & Progress Tracker with requestAnimationFrame throttling
   const handleScroll = useCallback(() => {
@@ -760,7 +777,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     if (initialScrollPosition && !isInitialScrollApplied.current && containerRef.current) {
       const percent = parseFloat(initialScrollPosition);
       if (!isNaN(percent)) {
-        setTimeout(() => {
+        safeSetTimeout(() => {
           if (containerRef.current) {
             const { scrollHeight, clientHeight } = containerRef.current;
             containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
@@ -769,7 +786,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         }, 100);
       }
     }
-  }, [initialScrollPosition, processedHtml]);
+  }, [initialScrollPosition, processedHtml, safeSetTimeout]);
 
   // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
   useEffect(() => {
@@ -779,7 +796,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       ? decodeURIComponent(rawAnchor.replace(/^heading-/, ''))
       : rawAnchor;
 
-    const timer = setTimeout(() => {
+    const timer = safeSetTimeout(() => {
       let matchedEl: HTMLElement | null = document.getElementById(rawAnchor);
       if (!matchedEl && contentRef.current) {
         const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
@@ -797,14 +814,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       if (matchedEl) {
         matchedEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
-        setTimeout(() => {
+        safeSetTimeout(() => {
           matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
         }, 1600);
       }
       setPendingAnchor(null);
     }, 150);
     return () => clearTimeout(timer);
-  }, [pendingAnchor, processedHtml, setPendingAnchor]);
+  }, [pendingAnchor, processedHtml, safeSetTimeout, setPendingAnchor]);
 
   // Listen to Text Selection for Highlights with strict container boundary checking
   useEffect(() => {
