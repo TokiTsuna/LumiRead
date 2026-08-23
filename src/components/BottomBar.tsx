@@ -50,6 +50,7 @@ export const BottomBar: React.FC = () => {
         <button
           onClick={handleScrollToTop}
           title="回到顶部"
+          aria-label="回到顶部"
           className="flex items-center gap-1 px-1.5 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors cursor-pointer text-[10px]"
         >
           <ArrowUp className="w-2.5 h-2.5" />

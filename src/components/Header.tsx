@@ -68,6 +68,7 @@ const HeaderComponent: React.FC = () => {
         <button
           onClick={handleOpenFilePicker}
           title="打开本地文档"
+          aria-label="打开本地文档"
           className="flex items-center gap-1.5 px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5" />
