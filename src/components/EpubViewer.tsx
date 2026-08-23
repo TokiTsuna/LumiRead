@@ -13,9 +13,8 @@ export const injectEpubHighlightsSafely = (
 ) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub', expectedMatchCount);
 
 import { useReader } from '../hooks/useReader';
-import { useUI } from '../hooks/useUI';
-import { useAnnotations } from '../hooks/useAnnotations';
 import { useProgressSetter } from '../hooks/useProgress';
+import { DEFAULT_SETTINGS } from '../services/storage';
 
 interface EpubViewerProps {
   chapters?: EpubChapter[];
@@ -41,7 +40,7 @@ function safeDecode(s: string): string {
   }
 }
 
-export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
+const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
   const {
     epubParseResult,
     currentChapterIndex: readerChapterIndex,
@@ -52,29 +51,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     setPendingAnchor: contextSetPendingAnchor,
   } = useReader();
   const setReadingProgress = useProgressSetter();
-  const ui = useUI();
-  const annotations = useAnnotations();
 
   const chapters = props.chapters || epubParseResult?.chapters || [];
   const currentChapterIndex = props.currentChapterIndex !== undefined ? props.currentChapterIndex : readerChapterIndex;
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
-  const settings = props.settings || ui.settings;
+  const settings = props.settings || DEFAULT_SETTINGS;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
   const onActiveTocChange = props.onActiveTocChange || setActiveTocId;
-  const onTextSelected = props.onTextSelected || ui.setTextSelection;
-  const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
-  const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
-
-  const chapterMatchesCount = useMemo(() => {
-    if (!activeSearchQuery || annotations.searchQuery !== activeSearchQuery || annotations.searchResults.length === 0) {
-      return undefined;
-    }
-    return annotations.searchResults.filter(m => m.chapterIndex === currentChapterIndex).length;
-  }, [activeSearchQuery, annotations.searchQuery, annotations.searchResults, currentChapterIndex]);
-
-  const expectedMatchCount = props.expectedMatchCount !== undefined
-    ? props.expectedMatchCount
-    : chapterMatchesCount;
+  const onTextSelected = props.onTextSelected || (() => {});
+  const highlights = props.highlights !== undefined ? props.highlights : [];
+  const activeSearchQuery = props.activeSearchQuery;
+  const expectedMatchCount = props.expectedMatchCount;
 
   const initialLocation = props.initialLocation;
   const pendingAnchor = props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
@@ -438,6 +425,21 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
           occurrenceIndex,
         },
       });
+
+      // Re-assert the DOM selection on the next frame. The state update triggered
+      // by onTextSelected can clear the native selection highlight; restoring the
+      // Range keeps the blue selection visible after mouseup.
+      requestAnimationFrame(() => {
+        const current = window.getSelection();
+        if (current && range) {
+          try {
+            current.removeAllRanges();
+            current.addRange(range);
+          } catch {
+            // Range may have been invalidated by DOM updates; ignore.
+          }
+        }
+      });
     };
 
     document.addEventListener('mouseup', handleMouseUp);
@@ -532,3 +534,5 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     </div>
   );
 };
+
+export const EpubViewer = React.memo(EpubViewerComponent);

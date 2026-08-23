@@ -4,6 +4,7 @@ import { useHotkeys } from './hooks/useHotkeys';
 import { useElectronBridge } from './hooks/useElectronBridge';
 import { useReader } from './hooks/useReader';
 import { useUI } from './hooks/useUI';
+import { useAnnotations } from './hooks/useAnnotations';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MarkdownViewer } from './components/MarkdownViewer';
@@ -26,9 +27,17 @@ const ReaderLayout: React.FC = () => {
     hiddenFileInputRef,
     handleFileLoaded,
     openSequence,
+    currentChapterIndex,
   } = useReader();
 
-  const { isSettingsOpen } = useUI();
+  const { isSettingsOpen, settings, setTextSelection } = useUI();
+  const annotations = useAnnotations();
+
+  const activeSearchQuery = annotations.searchQuery;
+  const markdownExpectedMatchCount = activeSearchQuery ? annotations.searchResults.length : undefined;
+  const epubExpectedMatchCount = activeSearchQuery
+    ? annotations.searchResults.filter((m) => m.chapterIndex === currentChapterIndex).length
+    : undefined;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden font-sans">
@@ -42,11 +51,21 @@ const ReaderLayout: React.FC = () => {
             <EpubViewer
               key={`${currentBook.id}-${openSequence}`}
               initialLocation={currentBook.currentLocation}
+              settings={settings}
+              onTextSelected={setTextSelection}
+              highlights={annotations.highlights}
+              activeSearchQuery={activeSearchQuery}
+              expectedMatchCount={epubExpectedMatchCount}
             />
           ) : mdParseResult ? (
             <MarkdownViewer
               key={`${currentBook?.id}-${openSequence}`}
               initialScrollPosition={currentBook?.currentLocation}
+              settings={settings}
+              onTextSelected={setTextSelection}
+              highlights={annotations.highlights}
+              activeSearchQuery={activeSearchQuery}
+              expectedMatchCount={markdownExpectedMatchCount}
             />
           ) : (
             <DropZone />

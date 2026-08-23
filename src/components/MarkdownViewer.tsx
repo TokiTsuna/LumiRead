@@ -7,9 +7,8 @@ import { escapeHtml } from '../utils/htmlUtils';
 import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
 
 import { useReader } from '../hooks/useReader';
-import { useUI } from '../hooks/useUI';
-import { useAnnotations } from '../hooks/useAnnotations';
 import { useProgressSetter } from '../hooks/useProgress';
+import { DEFAULT_SETTINGS } from '../services/storage';
 
 interface MarkdownViewerProps {
   htmlContent?: string;
@@ -110,7 +109,7 @@ const FrontmatterPropertiesCard: React.FC<{ frontmatter: Record<string, any> }> 
   );
 };
 
-export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
+const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   const {
     books,
     currentBook,
@@ -122,21 +121,15 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     persistProgress,
   } = useReader();
   const setReadingProgress = useProgressSetter();
-  const ui = useUI();
-  const annotations = useAnnotations();
 
   const htmlContent = props.htmlContent !== undefined ? props.htmlContent : (mdParseResult?.html || '');
-  const settings = props.settings || ui.settings;
+  const settings = props.settings || DEFAULT_SETTINGS;
   const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
-  const onTextSelected = props.onTextSelected || ui.setTextSelection;
-  const highlights = props.highlights !== undefined ? props.highlights : annotations.highlights;
-  const activeSearchQuery = props.activeSearchQuery !== undefined ? props.activeSearchQuery : annotations.searchQuery;
-  const expectedMatchCount = props.expectedMatchCount !== undefined
-    ? props.expectedMatchCount
-    : (activeSearchQuery && annotations.searchQuery === activeSearchQuery
-        ? annotations.searchResults.length
-        : undefined);
+  const onTextSelected = props.onTextSelected || (() => {});
+  const highlights = props.highlights !== undefined ? props.highlights : [];
+  const activeSearchQuery = props.activeSearchQuery;
+  const expectedMatchCount = props.expectedMatchCount;
   const initialScrollPosition = props.initialScrollPosition;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -958,6 +951,21 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
           containerId: targetId,
         },
       });
+
+      // Re-assert the DOM selection on the next frame. The state update triggered
+      // by onTextSelected can clear the native selection highlight; restoring the
+      // Range keeps the blue selection visible after mouseup.
+      requestAnimationFrame(() => {
+        const current = window.getSelection();
+        if (current && range) {
+          try {
+            current.removeAllRanges();
+            current.addRange(range);
+          } catch {
+            // Range may have been invalidated by DOM updates; ignore.
+          }
+        }
+      });
     };
 
     document.addEventListener('mouseup', handleMouseUp);
@@ -1018,3 +1026,5 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     </div>
   );
 };
+
+export const MarkdownViewer = React.memo(MarkdownViewerComponent);
