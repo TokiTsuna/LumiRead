@@ -209,5 +209,15 @@ export function sanitizeFilename(filename: string): string {
     clean = `_${clean}`;
   }
 
+  // Cap total filename length while preserving the extension (Windows-friendly).
+  const MAX_FILENAME_LENGTH = 80;
+  if (clean.length > MAX_FILENAME_LENGTH) {
+    const extIndex = clean.lastIndexOf('.');
+    const ext = extIndex > 0 ? clean.slice(extIndex) : '';
+    const base = extIndex > 0 ? clean.slice(0, extIndex) : clean;
+    const maxBaseLength = Math.max(1, MAX_FILENAME_LENGTH - ext.length);
+    clean = base.slice(0, maxBaseLength) + ext;
+  }
+
   return clean || '未命名文档';
 }

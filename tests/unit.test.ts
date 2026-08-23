@@ -2421,6 +2421,15 @@ test('71. 空文本文件指纹按文件名+大小区分，非空仍按内容去
   assert.equal(nonEmptyA, nonEmptyB, 'non-empty identical content should still dedup by content');
 });
 
+test('72. 导出文件名超长时截断并保留扩展名', async () => {
+  const { sanitizeFilename } = await import('../src/utils/htmlUtils.ts');
+
+  const longName = '这是一个非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的书名.md';
+  const safe = sanitizeFilename(longName);
+  assert.ok(safe.length <= 80, 'sanitized filename must not exceed 80 chars');
+  assert.ok(safe.endsWith('.md'), 'extension must be preserved');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
