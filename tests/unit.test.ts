@@ -2487,6 +2487,23 @@ count: 3
   assert.equal(res.frontmatter?.count, 3);
 });
 
+test('76. Frontmatter 支持基础嵌套对象', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const md = `---
+author:
+  name: Lumi
+  role: reader
+tags:
+  - a
+  - b
+---
+正文`;
+  const res = parseMarkdown(md);
+  assert.deepEqual(res.frontmatter?.author, { name: 'Lumi', role: 'reader' });
+  assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

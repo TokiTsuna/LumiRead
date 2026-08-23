@@ -82,64 +82,83 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
 
   const rawYaml = match[1];
   const content = markdown.slice(match[0].length);
-  const frontmatter: Record<string, any> = {};
+  const root: Record<string, any> = {};
+
+  const stripComment = (value: string): string => {
+    const commentIdx = value.search(/\s+#/);
+    return commentIdx !== -1 ? value.slice(0, commentIdx).trim() : value.trim();
+  };
+
+  const parseScalar = (raw: string): any => {
+    const value = stripComment(raw).replace(/^["']|["']$/g, '');
+    if (value.startsWith('[') && value.endsWith(']')) {
+      return value
+        .slice(1, -1)
+        .split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+    }
+    if (value === 'true' || value === 'false') return value === 'true';
+    if (value !== '' && !isNaN(Number(value))) return Number(value);
+    return value;
+  };
 
   const lines = rawYaml.split(/\r?\n/);
-  let currentKey = '';
-  let inArray = false;
+  const stack: { indent: number; obj: Record<string, any> }[] = [{ indent: -1, obj: root }];
+  let currentArray: { indent: number; arr: any[] } | null = null;
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
 
-    // Multiline array item (- value)
-    if (trimmed.startsWith('- ') && currentKey && inArray) {
-      const rawItem = trimmed.substring(2).trim();
-      const commentIdx = rawItem.search(/\s+#/);
-      const itemVal = (commentIdx !== -1 ? rawItem.slice(0, commentIdx).trim() : rawItem).replace(/^["']|["']$/g, '');
-      if (Array.isArray(frontmatter[currentKey])) {
-        frontmatter[currentKey].push(itemVal);
-      }
+    const indent = line.length - line.trimStart().length;
+
+    // Multiline array item
+    if (currentArray && trimmed.startsWith('- ')) {
+      currentArray.arr.push(parseScalar(trimmed.slice(2)));
       continue;
     }
+    // A non-array line ends the current multiline array
+    currentArray = null;
 
-    const colonIdx = line.indexOf(':');
-    if (colonIdx !== -1) {
-      const key = line.substring(0, colonIdx).trim();
-      const rawVal = line.substring(colonIdx + 1).trim();
-      const commentIdx = rawVal.search(/\s+#/);
-      const rawValClean = commentIdx !== -1 ? rawVal.slice(0, commentIdx).trim() : rawVal;
+    const colonIdx = trimmed.indexOf(':');
+    if (colonIdx === -1) continue;
 
-      if (!rawValClean) {
-        // Could be start of multiline array
-        currentKey = key;
-        inArray = true;
-        frontmatter[key] = [];
-      } else {
-        currentKey = key;
-        inArray = false;
+    const key = trimmed.slice(0, colonIdx).trim();
+    const rawVal = trimmed.slice(colonIdx + 1).trim();
 
-        // Inline array: [a, b, c]
-        if (rawValClean.startsWith('[') && rawValClean.endsWith(']')) {
-          frontmatter[key] = rawValClean
-            .slice(1, -1)
-            .split(',')
-            .map(s => s.trim().replace(/^["']|["']$/g, ''))
-            .filter(Boolean);
-        } else if (rawValClean === 'true' || rawValClean === 'false') {
-          frontmatter[key] = rawValClean === 'true';
-        } else if (!isNaN(Number(rawValClean)) && rawValClean !== '') {
-          frontmatter[key] = Number(rawValClean);
-        } else {
-          frontmatter[key] = rawValClean.replace(/^["']|["']$/g, '');
-        }
+    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+      stack.pop();
+    }
+    const parent = stack[stack.length - 1].obj;
+
+    if (!rawVal) {
+      // Look ahead: next non-empty content line decides array vs nested object
+      let nextContent = '';
+      for (let j = i + 1; j < lines.length; j++) {
+        const nextTrimmed = lines[j].trim();
+        if (!nextTrimmed || nextTrimmed.startsWith('#')) continue;
+        nextContent = nextTrimmed;
+        break;
       }
+      if (nextContent.startsWith('- ')) {
+        const arr: any[] = [];
+        parent[key] = arr;
+        currentArray = { indent, arr };
+      } else {
+        const child: Record<string, any> = {};
+        parent[key] = child;
+        stack.push({ indent, obj: child });
+      }
+    } else {
+      parent[key] = parseScalar(rawVal);
     }
   }
 
   return {
     content,
-    frontmatter: Object.keys(frontmatter).length > 0 ? frontmatter : null,
+    frontmatter: Object.keys(root).length > 0 ? root : null,
   };
 }
 
