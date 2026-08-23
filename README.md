@@ -1,75 +1,231 @@
-# LumiRead — 轻量级带大纲 Markdown & EPUB 双引擎阅读器
+<div align="center">
 
-> 专为深度阅读与技术文档打造的现代化纯前端离线阅读器。支持智能层级大纲、LaTeX 数学公式、代码高亮、Mermaid 架构图、划词高亮批注与 TTS 语音朗读。
+# 📖 LumiRead — Lumen Mentis
+
+**轻量级现代化 Markdown & EPUB 双引擎桌面阅读器**
+
+![Version](https://img.shields.io/badge/version-1.1.0-blue)
+![Codename](https://img.shields.io/badge/codename-Lumen%20Mentis-8A2BE2)
+![Electron](https://img.shields.io/badge/Electron-43-47848F)
+![React](https://img.shields.io/badge/React-19-61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6)
+![Vite](https://img.shields.io/badge/Vite-6-646CFF)
+![Tests](https://img.shields.io/badge/tests-79%2F79-brightgreen)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-9cf)
+
+> 为深度阅读与技术文档打造的纯前端离线阅读器，支持智能大纲、LaTeX、代码高亮、Mermaid、划词批注与 TTS。
+
+</div>
 
 ---
 
-## ✨ 核心特性
+## ✨ 特性总览
 
 - 🚀 **双引擎原生驱动**
-  - **Markdown (.md / .markdown / .txt)**：基于 Marked + Highlight.js + KaTeX + Mermaid 构建，支持表格、任务清单、Footnotes 以及 GitHub Alert 提示块（`[!NOTE]`, `[!TIP]`, `[!WARNING]` 等）。
-  - **EPUB (.epub)**：基于 JSZip 自研轻量级解析引擎，支持 EPUB 2 NCX 与 EPUB 3 NAV 双规范目录树，自动抽取图片 Blob 与样式隔离沙箱，支持连读滚动与分页模式。
-- 📑 **智能多级大纲 (TOC)**
-  - 自动递归构建多级树状大纲，支持折叠展开与关键词即时过滤。
-  - **ScrollSpy 滚动追踪**：向下滚动阅读时，大纲高亮项自动跟随当前视口标题。
-- 🎨 **5 大精心调校阅读主题**
-  - **纸白日间 (Paper White)**：经典白纸质感，高对比度。
-  - **羊皮纸 (Warm Sepia)**：柔和暖调，长时间阅读不累眼。
-  - **暗夜深空 (Dark OLED)**：深色省电，夜间舒适沉浸。
-  - **森林静谧 (Forest Serenity)**：墨绿雅致，静心专注。
-  - **暮光琥珀 (Twilight Amber)**：暖棕复古，温润柔和。
-- 🔤 **专业级自由排版控制**
-  - 字体切换：无衬线 (Inter)、衬线 (Source Serif / 宋体)、等宽 (JetBrains Mono)、楷体 (KaiTi)。
-  - 字号 (12px - 32px)、行间距 (1.3x - 2.5x)、最大阅读宽度 (600px - 1400px / 全宽)、文字对齐方式自由滑动微调。
-- 🖍️ **5 色划词高亮与批注笔记**
-  - 选中正文任意文字即可唤出悬浮菜单，一键标记 5 色荧光笔高亮、添加批注、复制或朗读。
-  - 支持按颜色筛选笔记，一键**导出为 Markdown 读书笔记**文件。
-- 🔊 **Web Speech TTS 语音朗读**
-  - 原生支持文本分句朗读、播放/暂停、上一句/下一句切换以及 0.75x ~ 2.0x 多档调速。
-- 🔒 **100% 离线与本地隐私保护**
-  - 基于 IndexedDB 打造本地书架，阅读进度、书签与高亮笔记均存储在本地浏览器，无需上传任何服务器。
+  - **Markdown / TXT**：Marked + Highlight.js + KaTeX + Mermaid，支持 Frontmatter、Obsidian Callout、WikiLink、脚注、任务清单。
+  - **EPUB**：基于 JSZip 自研解析引擎，兼容 EPUB 2 NCX 与 EPUB 3 NAV，支持图片 Blob、滚动/分页双模式、跨章节导航。
+- 📑 **智能多级大纲**
+  - 自动构建层级 TOC，支持过滤、折叠/展开、ScrollSpy 滚动追踪。
+- 🎨 **5 套精调阅读主题**
+  - 纸白 / 羊皮纸 / 暗夜 / 森林 / 琥珀，支持暗色模式自动切换。
+- 🔤 **专业排版控制**
+  - 字体、字号、行距、字距、段落间距、版宽、对齐方式、EPUB 双栏分页。
+- 🖍️ **划词高亮与批注**
+  - 5 色荧光笔、批注笔记、颜色筛选、一键导出 Markdown 读书笔记。
+- 🔊 **Web Speech TTS**
+  - 智能分句、播放/暂停/上句/下句、语速/音调调节、中文/英文语音自动选择。
+- 🔒 **100% 离线 & 本地隐私**
+  - 所有数据保存在本地 IndexedDB，无服务器上传；Electron 开启沙箱与上下文隔离。
 - 📦 **开箱即用示例**
-  - 内置《LumiRead 完整功能演示指南》Markdown 样例与《孙子兵法精读》标准多章节 EPUB 电子书，一键即可开始体验。
+  - 内置 Markdown 功能演示指南与《孙子兵法精读》EPUB。
 
 ---
 
-## ⌨️ 快捷键速查
+## 🖼️ 界面预览
 
-| 按键 | 功能 |
-| :--- | :--- |
-| **M** | 展开 / 收起左侧大纲与书架面板 |
-| **T** | 循环切换 5 大阅读主题 |
-| **划词选中** | 唤出荧光笔高亮、批注与朗读浮动菜单 |
-| **F11** | 沉浸式全屏阅读 |
-| **Esc** | 关闭设置面板 / 浮动菜单 / 退出全屏 |
+> 截图占位：可在 `docs/screenshots/` 添加实际界面截图后替换此区域。
 
----
-
-## 🛠️ 技术栈
-
-- **前端框架**：React 19 + TypeScript + Vite
-- **排版与样式**：Tailwind CSS 3 + Lucide React 图标库
-- **Markdown 引擎**：`marked` + `marked-highlight` + `highlight.js`
-- **数学公式**：`katex`
-- **图表绘制**：`mermaid`
-- **EPUB 引擎**：`jszip` + `dompurify` + XML DOM Parser
-- **持久化存储**：`idb` (IndexedDB)
-- **语音朗读**：Web Speech API (`speechSynthesis`)
+```
+┌────────────────────────────────────────────────────────────┐
+│  LUMI//READ  打开   [格式] 标题            TTS  主题  设置   │
+├──────────┬─────────────────────────────────────────────────┤
+│  大纲     │  阅读正文区域                                    │
+│  书架     │  · 标题 / 段落 / 代码 / 公式 / 图表              │
+│  搜索     │  · 划词高亮 / 批注 / 朗读                        │
+│  笔记     │                                                  │
+│  书签     │                                                  │
+├──────────┴─────────────────────────────────────────────────┤
+│  进度条   字数 / 阅读时长                          回到顶部   │
+└────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## 🚀 本地启动与构建
+## 🚀 快速开始
+
+### 直接使用
+从 [GitHub Releases](https://github.com/TokiTsuna/LumiRead/releases) 下载最新正式版：
+
+- `LumiRead-Setup-1.1.0.exe` — Windows 安装版
+- `LumiRead-Portable-1.1.0.exe` — Windows 便携版
+
+### 本地开发
 
 ```bash
 # 安装依赖
 npm install
 
-# 启动本地开发服务
+# 启动 Vite 开发服务器
 npm run dev
 
-# 编译打包生产版本
-npm run build
+# 运行测试
+npm test
 
-# 预览生产构建
-npm run preview
+# 生产构建
+npm run build
 ```
+
+### 构建桌面应用
+
+```bash
+# 构建当前平台（Linux/macOS/Windows 原生环境）
+npm run electron:build
+
+# 显式构建 Windows 安装包 / 便携版（支持在 WSL/Linux 下交叉构建）
+npx electron-builder --win
+# 或
+npm run electron:build:nsis
+npm run electron:build:portable
+```
+
+构建产物输出到 `release/`。
+
+---
+
+## 🧱 项目结构
+
+```text
+LumiRead/
+├── docs/
+│   ├── adr/                       # 架构决策记录
+│   └── audit-findings.md          # 代码审计与修复记录
+├── electron/
+│   ├── main.ts                    # Electron 主进程
+│   ├── preload.ts                 # 安全预加载桥
+│   └── filePayload.ts             # 文件读取 payload
+├── src/
+│   ├── assets/                    # 示例 Markdown / EPUB
+│   ├── components/                # UI 组件
+│   ├── contexts/                  # 领域 Context（Reader/UI/TTS/Annotations…）
+│   ├── hooks/                     # 自定义 hooks
+│   ├── services/                  # 解析、搜索、TTS、存储、Mermaid
+│   ├── utils/                     # 纯函数工具（高亮注入、净化、指纹…）
+│   ├── types/                     # TypeScript 类型
+│   ├── App.tsx
+│   └── main.tsx
+├── tests/
+│   └── unit.test.ts               # 单元与回归测试
+├── package.json
+└── vite.config.ts
+```
+
+---
+
+## 🏛️ 架构设计
+
+LumiRead 采用 **分域 Context + 双 Viewer + 共享纯函数管线** 架构：
+
+- 领域状态由 `ReaderProvider`、`UIProvider`、`AnnotationsProvider`、`TTSProvider`、`ProgressProvider` 分层管理。
+- `MarkdownViewer` 与 `EpubViewer` 分别承载格式特有渲染与交互。
+- 搜索、高亮注入、安全净化、进度计算、滚动重试等跨格式能力下沉到 `services` / `utils` 统一复用。
+
+架构决策记录：
+
+- [ADR-0001：统一文档引擎与通用阅读器视图（已废弃）](docs/adr/0001-unified-document-engine-and-reader-view.md)
+- [ADR-0002：分域阅读器架构：保留双 Viewer 并共享纯函数管线](docs/adr/0002-domain-segmented-reader-architecture.md)
+
+---
+
+## ⌨️ 快捷键
+
+| 按键 | 功能 |
+| :--- | :--- |
+| `M` | 展开 / 收起侧边栏 |
+| `T` | 循环切换主题 |
+| `Ctrl / ⌘ + F` | 全文搜索 |
+| `J / ↓` | 向下滚动 |
+| `K / ↑` | 向上滚动 |
+| `F11` | 沉浸式全屏 |
+| `Esc` | 关闭弹窗 / 退出全屏 / 取消选区 |
+| 空格 | TTS 播放 / 暂停 |
+| 划词 | 唤出高亮、批注、复制、朗读菜单 |
+
+---
+
+## 🛠️ 技术栈
+
+| 领域 | 技术 |
+| --- | --- |
+| 桌面框架 | Electron 43 |
+| UI | React 19 + TypeScript + Tailwind CSS |
+| 构建 | Vite 6 + electron-builder |
+| Markdown | marked + marked-highlight + highlight.js |
+| 数学公式 | KaTeX |
+| 图表 | Mermaid 11 |
+| EPUB | JSZip + DOMPurify + XML DOM Parser |
+| 持久化 | IndexedDB（idb） |
+| 语音 | Web Speech API |
+| 测试 | Node Test Runner + vite-node |
+
+---
+
+## 🔐 安全设计
+
+- Markdown / EPUB 内容统一经过 **DOMPurify 白名单净化**。
+- 严格限制 `javascript:`、`data:`、`blob:` 等危险协议。
+- Electron 开启 `contextIsolation`、`sandbox`、`nodeIntegration: false`。
+- 外部链接仅允许 `http/https/mailto/tel`，由主进程校验后打开。
+- 文件指纹用于书架去重，Blob URL 有完整生命周期管理。
+
+---
+
+## 🧪 测试与质量
+
+```bash
+npm test
+npm run build
+```
+
+- 当前单元与回归测试：**79/79 通过**
+- 覆盖范围：Markdown / EPUB 解析、搜索、高亮注入、XSS、TTS、书签、进度、竞态守卫、存储等。
+- 审计与修复记录见 [`docs/audit-findings.md`](docs/audit-findings.md)。
+
+---
+
+## 🗺️ 后续方向
+
+- 完整 YAML Frontmatter 解析
+- TTS 状态机化，进一步收敛边界竞态
+- 接入 ESLint / Prettier / CI 自动化
+- 按模块拆分测试文件
+- 根据实际需要评估统一文档抽象（当前 ADR-0002 明确不强制统一）
+
+---
+
+## 🤝 贡献
+
+欢迎提交 Issue、PR 或审计建议。参与前请先阅读：
+
+- [`docs/agents/domain.md`](docs/agents/domain.md)
+- [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)
+- [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)
+
+---
+
+<div align="center">
+
+**LumiRead 1.1.0 “Lumen Mentis”**
+
+Made with ❤️ for deep readers.
+
+</div>
