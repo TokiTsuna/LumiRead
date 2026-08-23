@@ -50,6 +50,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
   const settings = props.settings || ui.settings;
   const onUpdateSettings = props.onUpdateSettings || ui.updateSettings;
   const onResetSettings = props.onResetSettings || ui.resetSettings;
+  const isLightTheme = settings.theme === 'paper' || settings.theme === 'sepia';
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -261,7 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[92vh] bg-inherit text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col  relative"
+        className={`w-full max-w-2xl max-h-[92vh] ${isLightTheme ? 'bg-white' : 'bg-inherit'} text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col relative`}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Header */}
