@@ -71,10 +71,19 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
 
         {/* Drop Box Zone */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-label="打开 Markdown 或 EPUB 文件"
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
           className={`p-10 sm:p-14 border-2 transition-all duration-150 cursor-pointer flex flex-col items-center justify-center text-center group ${
             isDragOver
               ? 'border-swiss-red bg-current/5 scale-[1.005]'
@@ -104,14 +113,24 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
         {/* Quick Sample Launchers */}
         <div className="flex gap-3 font-mono text-xs">
           <button
-            onClick={onOpenSampleMd}
+            onClick={() => {
+              Promise.resolve(onOpenSampleMd()).catch((err) => {
+                console.error('Failed to open sample markdown:', err);
+                alert('打开 MD 示例失败，请重试');
+              });
+            }}
             className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
           >
             <span className="font-bold">MD 示例</span>
             <span className="opacity-40 text-[10px]">Markdown Guide</span>
           </button>
           <button
-            onClick={onOpenSampleEpub}
+            onClick={() => {
+              Promise.resolve(onOpenSampleEpub()).catch((err) => {
+                console.error('Failed to open sample EPUB:', err);
+                alert('打开 EPUB 示例失败，请重试');
+              });
+            }}
             className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
           >
             <span className="font-bold">EPUB 示例</span>

@@ -112,6 +112,9 @@ const MARKDOWN_SANITIZE_CONFIG = {
   FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
   FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
   ALLOW_DATA_ATTR: true,
+  // Keep the same URI whitelist as parseMarkdown so data:/blob: links/images are
+  // not stripped when highlights or search markers trigger re-sanitization.
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|data|blob):|#)/i,
 };
 
 const EPUB_SANITIZE_CONFIG = {
@@ -284,14 +287,20 @@ export function injectHighlightsSafely(
       const searchRegex = new RegExp(escapedQuery, 'gi');
       let m: RegExpExecArray | null;
 
+      const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
       const searchMatches: { start: number; end: number; idx: number }[] = [];
 
+      // Collect at most the cap we will actually render, while still counting all
+      // matches so the mismatch warning can report the true total. This bounds
+      // memory even when a huge chapter has tens of thousands of matches.
       while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
         const matchDocStart = m.index;
         const matchDocEnd = matchDocStart + m[0].length;
         const idx = searchIndex++;
 
-        searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
+        if (searchMatches.length < maxLimit) {
+          searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
+        }
 
         if (m[0].length === 0) break;
       }
@@ -303,7 +312,6 @@ export function injectHighlightsSafely(
         );
       }
 
-      const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
       const allowedCount = Math.min(searchMatches.length, maxLimit);
 
       for (let i = 0; i < allowedCount; i++) {
@@ -324,14 +332,30 @@ export function injectHighlightsSafely(
     const marks = segMarksMap.get(segInfo.segIndex);
     if (!marks || marks.length === 0) continue;
 
+    // Higher-priority marks (search=2) must win over overlapping lower-priority
+    // marks (highlights=1); otherwise a search match inside a highlight is dropped.
     marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
 
     const nonOverlapping: MarkRange[] = [];
-    let lastEnd = 0;
     for (const mark of marks) {
-      if (mark.start >= lastEnd && mark.end <= segInfo.raw.length) {
+      if (mark.start < 0 || mark.end > segInfo.raw.length) continue;
+
+      // Higher-priority marks (search=2) win over overlapping lower-priority
+      // marks (highlights=1). Remove only the overlapped lower-priority marks
+      // from the tail so an earlier non-overlapping mark is not lost.
+      while (nonOverlapping.length > 0) {
+        const last = nonOverlapping[nonOverlapping.length - 1];
+        if (last.end <= mark.start) break;
+        if (mark.priority > last.priority) {
+          nonOverlapping.pop();
+        } else {
+          break;
+        }
+      }
+
+      const prevEnd = nonOverlapping.length > 0 ? nonOverlapping[nonOverlapping.length - 1].end : 0;
+      if (mark.start >= prevEnd) {
         nonOverlapping.push(mark);
-        lastEnd = mark.end;
       }
     }
 

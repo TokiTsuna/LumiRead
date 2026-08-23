@@ -18,6 +18,12 @@ export function useHotkeys() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 0. When any modal is open, only Escape is handled globally; other shortcuts must
+      // not mutate the reader behind Settings/Help/Mermaid.
+      if (typeof document !== 'undefined' && document.querySelector('[data-modal]') && e.key !== 'Escape') {
+        return;
+      }
+
       // 1. Full document search hotkey: Ctrl+F / Cmd+F should always respond regardless of focused element
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault();
@@ -102,6 +108,9 @@ export function useHotkeys() {
           toggleFullscreen();
           break;
         case ' ': {
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) {
+            break;
+          }
           const isInteractive = Boolean(
             target.closest('button, a, select, [role="button"], [role="tab"]')
           );

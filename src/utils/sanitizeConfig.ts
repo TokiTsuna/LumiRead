@@ -2,9 +2,9 @@
  * sanitizeConfig.ts - Shared sanitization configurations and regexes in utils layer.
  */
 
-// URI whitelist: standard protocols + blob: protocol support without disabling URI validation
+// URI whitelist: standard protocols + blob: + embedded image data: URIs without disabling URI validation
 export const EPUB_ALLOWED_URI_REGEXP =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 export const EPUB_DOMPURIFY_CONFIG = {
   ADD_TAGS: [

@@ -2330,6 +2330,38 @@ test('63. TTS 音调/音色修改会重启当前播放以实时生效', async ()
   }
 });
 
+test('64. 搜索命中高亮内部时搜索 mark 仍注入 (search priority overlap)', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const html = '<p>foo bar</p>';
+  const highlights = [{
+    id: 'hl-overlap',
+    text: 'foo bar',
+    color: 'yellow' as const,
+    createdAt: Date.now(),
+  }];
+
+  const injected = injectHighlightsSafely(html, highlights, 'bar', 'markdown', 1);
+  assert.equal(injected.includes('data-search-index="0"'), true);
+  assert.equal(injected.includes('search-highlight'), true);
+});
+
+test('65. Markdown data URI 图片在搜索/高亮重新净化后保留', async () => {
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const html = '<p><img src="data:image/png;base64,abc" alt="x"> hello</p>';
+  const injected = injectHighlightsSafely(html, [], 'hello', 'markdown', 1);
+
+  assert.ok(injected.includes('src="data:image/png;base64,abc"'));
+});
+
+test('66. EPUB data URI 图片在 sanitizeEpubHtml 后保留', async () => {
+  const { sanitizeEpubHtml } = await import('../src/services/epubParser.ts');
+
+  const out = sanitizeEpubHtml('<img src="data:image/png;base64,abc">');
+  assert.ok(out.includes('data:image/png;base64,abc'));
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

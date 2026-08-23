@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
 
 interface MermaidDiagramProps {
@@ -11,12 +11,15 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string>('');
 
+  const requestIdRef = useRef(0);
+
   useEffect(() => {
     let isMounted = true;
+    const requestId = ++requestIdRef.current;
     setStatus('loading');
 
     renderMermaidSvgSafe(code, theme).then(result => {
-      if (!isMounted) return;
+      if (!isMounted || requestId !== requestIdRef.current) return;
       if (result.success && result.svg) {
         setSvgContent(result.svg);
         setStatus('success');
@@ -28,6 +31,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
 
     return () => {
       isMounted = false;
+      requestIdRef.current++;
     };
   }, [code, theme]);
 

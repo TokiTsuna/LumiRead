@@ -256,6 +256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
 
   return (
     <div
+      data-modal="settings"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-md select-none font-sans animate-fadeIn"
       onClick={onClose}
     >

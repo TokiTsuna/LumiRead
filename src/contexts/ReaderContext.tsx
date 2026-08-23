@@ -59,7 +59,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const activeBlobUrlsRef = useRef<string[]>([]);
   const loadSeqRef = useRef<number>(0);
   const lastActualSaveAtRef = useRef<number>(0);
-  
+  const currentBookRef = useRef<BookMetadata | null>(null);
+  const deletedBookIdsRef = useRef<Set<string>>(new Set());
+
   // Pending progress throttle state
   const pendingProgressRef = useRef<{
     bookId: string;
@@ -90,6 +92,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       console.error('Failed to flush reading progress:', err);
     }
   }, []);
+
+  useEffect(() => {
+    currentBookRef.current = currentBook;
+  }, [currentBook]);
 
   // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload/visibilitychange
   useEffect(() => {
@@ -556,6 +562,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       }
       const fullBook = await StorageService.getBook(bookId);
       if (seq !== loadSeqRef.current || !fullBook) return;
+      if (deletedBookIdsRef.current.has(bookId)) return;
 
       // 1. Load book content immediately so viewing is not blocked
       if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
@@ -565,7 +572,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       }
 
       // If a newer open/delete arrived during async parse, do not touch storage for the stale book
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
 
       // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
       fullBook.lastReadAt = Date.now();
@@ -590,8 +597,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
+      // Tombstone the id immediately: even if a select later increments the load
+      // sequence, it must never resurrect this book.
+      deletedBookIdsRef.current.add(bookId);
       // Invalidate any in-flight book open/parse so it cannot re-save a deleted book
       loadSeqRef.current++;
+      // A stale parse that was invalidated by this delete may never clear loading
+      setIsLoading(false);
       setPendingAnchor(null);
       await flushPendingProgress();
       try {
@@ -602,7 +614,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         return;
       }
 
-      if (currentBook?.id === bookId) {
+      if (currentBookRef.current?.id === bookId) {
         clearChapterSearchCache();
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = [];

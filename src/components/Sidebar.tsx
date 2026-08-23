@@ -71,6 +71,10 @@ const SidebarComponent: React.FC = () => {
 
   useEffect(() => {
     const handleSearchHotkey = (e: KeyboardEvent) => {
+      // Do not steal focus from any open modal (Settings/Help/Mermaid)
+      if (typeof document !== 'undefined' && document.querySelector('[data-modal]')) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault();
         if (!isSidebarOpen) {
@@ -96,13 +100,15 @@ const SidebarComponent: React.FC = () => {
     setHighlightColorFilter('all');
   }, [currentBook?.id, setSearchQuery, setSearchResults]);
 
-  // Clear search results when search input is emptied
+  // Clear search results when the input is emptied or edited to a different query,
+  // so the visible result list always matches what the user is currently searching for.
   useEffect(() => {
-    if (!searchInputVal.trim()) {
+    const trimmed = searchInputVal.trim();
+    if (!trimmed || trimmed !== searchQuery) {
       setSearchQuery('');
       setSearchResults([]);
     }
-  }, [searchInputVal, setSearchQuery, setSearchResults]);
+  }, [searchInputVal, searchQuery, setSearchQuery, setSearchResults]);
 
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();

@@ -35,12 +35,19 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         onClose();
       } else if (e.key === '+' || e.key === '=') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
         setScale(prev => Math.min(prev + 0.25, 4));
       } else if (e.key === '-') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
         setScale(prev => Math.max(prev - 0.25, 0.4));
       } else if (e.key === '0') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
         setScale(1);
         setPosition({ x: 0, y: 0 });
       }
@@ -121,6 +128,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
 
   return (
     <div
+      data-modal="mermaid"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none font-sans animate-fadeIn"
     >
       <div

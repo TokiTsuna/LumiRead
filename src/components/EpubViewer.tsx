@@ -156,6 +156,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     };
   }, []);
 
+  // Cancel in-chapter hash polling when the chapter changes so a stale poll
+  // cannot scroll a newly rendered chapter to a same-named anchor.
+  useEffect(() => {
+    return () => {
+      if (pendingHashCancelRef.current) {
+        pendingHashCancelRef.current();
+        pendingHashCancelRef.current = null;
+      }
+    };
+  }, [currentChapterIndex]);
+
   // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry
   const scrollToHashAfterRender = useCallback((rawHash: string, maxAttempts = 15) => {
     const cleanHash = rawHash.replace(/^#/, '');

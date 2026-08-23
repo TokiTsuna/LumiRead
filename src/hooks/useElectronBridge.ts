@@ -10,9 +10,10 @@ export function useElectronBridge() {
     }
 
     const unsubscribe = window.electronAPI.onOpenFile((payload) => {
-      openFilePayload(payload).catch((err) =>
-        console.error('Failed to handle Electron onOpenFile:', err)
-      );
+      openFilePayload(payload).catch((err) => {
+        console.error('Failed to handle Electron onOpenFile:', err);
+        alert('打开文件失败，请重试');
+      });
     });
 
     return () => {
