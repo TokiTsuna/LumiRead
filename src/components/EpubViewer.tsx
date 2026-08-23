@@ -506,7 +506,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
         >
           <ChevronLeft className="w-4 h-4" />
           <div className="text-left">
-            <div className="text-[10px] opacity-60">上一节 (K / ↑)</div>
+            <div className="text-[10px] opacity-60">上一节</div>
             <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
               {hasPrev ? chapters[currentChapterIndex - 1].title : '已是第一节'}
             </div>
@@ -523,7 +523,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
           }`}
         >
           <div className="text-right">
-            <div className="text-[10px] opacity-60">下一节 (J / ↓)</div>
+            <div className="text-[10px] opacity-60">下一节</div>
             <div className="font-semibold truncate max-w-[120px] sm:max-w-[200px]">
               {hasNext ? chapters[currentChapterIndex + 1].title : '已至末尾'}
             </div>
