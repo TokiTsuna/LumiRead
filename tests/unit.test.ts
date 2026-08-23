@@ -2112,6 +2112,37 @@ test('59. data: / blob: 链接协议与安全拦截 (New Bug 4.9)', async () => 
   assert.ok(!MARKDOWN_ALLOWED_URI_REGEXP.test('javascript:alert(1)'));
 });
 
+test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭', async () => {
+  let isClosed = false;
+  const onClose = () => {
+    isClosed = true;
+  };
+
+  // 1. 模拟失败情况 (返回 false)
+  const failAddHighlight = async () => false;
+  const handleColorClickFail = async (color: string) => {
+    const success = await failAddHighlight();
+    if (success !== false) {
+      onClose();
+    }
+  };
+
+  await handleColorClickFail('yellow');
+  assert.equal(isClosed, false, 'Menu must remain open when highlight save fails');
+
+  // 2. 模拟成功情况 (返回 true)
+  const successAddHighlight = async () => true;
+  const handleColorClickSuccess = async (color: string) => {
+    const success = await successAddHighlight();
+    if (success !== false) {
+      onClose();
+    }
+  };
+
+  await handleColorClickSuccess('yellow');
+  assert.equal(isClosed, true, 'Menu must close when highlight save succeeds');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

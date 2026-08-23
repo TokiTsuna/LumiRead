@@ -8,7 +8,7 @@ import { useTTS } from '../hooks/useTTS';
 interface TextSelectionMenuProps {
   selection?: TextSelectionData | null;
   onClose?: () => void;
-  onAddHighlight?: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => void;
+  onAddHighlight?: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<boolean | void> | boolean | void;
   onSpeakText?: (text: string) => void;
 }
 
@@ -67,9 +67,11 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     { id: 'purple', bg: 'bg-purple-400' },
   ];
 
-  const handleColorClick = (color: Highlight['color']) => {
-    onAddHighlight(color, undefined, selection);
-    onClose();
+  const handleColorClick = async (color: Highlight['color']) => {
+    const success = await onAddHighlight(color, undefined, selection);
+    if (success !== false) {
+      onClose();
+    }
   };
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,9 +84,11 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     };
   }, []);
 
-  const handleSaveNote = () => {
-    onAddHighlight(selectedColor, noteText.trim(), selection);
-    onClose();
+  const handleSaveNote = async () => {
+    const success = await onAddHighlight(selectedColor, noteText.trim(), selection);
+    if (success !== false) {
+      onClose();
+    }
   };
 
   const handleCopy = async () => {

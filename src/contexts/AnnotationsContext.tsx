@@ -14,7 +14,7 @@ export interface AnnotationsContextType {
   setSearchQuery: (query: string) => void;
   searchResults: SearchMatch[];
   setSearchResults: React.Dispatch<React.SetStateAction<SearchMatch[]>>;
-  handleAddHighlight: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<void>;
+  handleAddHighlight: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<boolean>;
   handleDeleteHighlight: (id: string) => Promise<void>;
   handleSelectHighlight: (hl: Highlight) => void;
   handleAddBookmark: () => Promise<void>;

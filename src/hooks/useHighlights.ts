@@ -76,14 +76,14 @@ export function useHighlights({
   }, [currentBook?.id]);
 
   const handleAddHighlight = useCallback(
-    async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => {
-      if (!currentBook) return;
+    async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null): Promise<boolean> => {
+      if (!currentBook) return false;
       const effectiveSelection = selectionOverride !== undefined ? selectionOverride : textSelection;
-      if (!effectiveSelection) return;
+      if (!effectiveSelection) return false;
 
       const bookId = currentBook.id;
       const textToHighlight = effectiveSelection.text.trim();
-      if (!textToHighlight) return;
+      if (!textToHighlight) return false;
 
       const currentChapterHref =
         currentBook.format === 'epub' && epubParseResult
@@ -106,10 +106,11 @@ export function useHighlights({
       const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
       if (res.status === 'mutate_error') {
         alert('保存划线失败，请稍后重试');
-        return;
+        return false;
       }
 
       setTextSelection(null);
+      return true;
     },
     [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection]
   );
