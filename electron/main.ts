@@ -2,16 +2,24 @@ import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import iconv from 'iconv-lite';
+import jschardet from 'jschardet';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Suppress security warnings in development
-process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
+const ALLOWED_EXTENSIONS = ['.md', '.markdown', '.epub', '.txt'] as const;
+const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
+const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024;  // 50 MB
+
+// Suppress security warnings only in development
+if (process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVER_URL)) {
+  process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
+}
 
 let mainWindow: BrowserWindow | null = null;
-let pendingFileToOpen: string | null = null;
+let pendingFilesToOpen: string[] = [];
 
 // Parse file argument from command line argv
 function extractFilePathFromArgv(argv: string[]): string | null {
@@ -25,7 +33,7 @@ function extractFilePathFromArgv(argv: string[]): string | null {
       try {
         if (fs.statSync(arg).isFile()) {
           const ext = path.extname(arg).toLowerCase();
-          if (['.md', '.markdown', '.epub', '.txt'].includes(ext)) {
+          if (ALLOWED_EXTENSIONS.includes(ext as any)) {
             return arg;
           }
         }
@@ -42,11 +50,41 @@ async function readFilePayload(filePath: string) {
   const ext = path.extname(filePath).toLowerCase();
   const isBinary = ext === '.epub';
 
+  // Check file size before reading to prevent OOM
+  const stat = await fs.promises.stat(filePath);
   if (isBinary) {
+    if (stat.size > MAX_EPUB_SIZE_BYTES) {
+      const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
+      throw new Error(`文件过大（${sizeMb} MB），超过 EPUB 支持的 500MB 上限`);
+    }
     const buffer = await fs.promises.readFile(filePath);
     return buildBinaryPayload(filePath, buffer);
   } else {
-    const content = await fs.promises.readFile(filePath, 'utf-8');
+    if (stat.size > MAX_TEXT_SIZE_BYTES) {
+      const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
+      throw new Error(`文件过大（${sizeMb} MB），超过文本文件支持的 50MB 上限`);
+    }
+
+    const buffer = await fs.promises.readFile(filePath);
+    let content: string;
+
+    // Detect BOM
+    if (buffer.length >= 3 && buffer[0] === 0xEF && buffer[1] === 0xBB && buffer[2] === 0xBF) {
+      content = buffer.subarray(3).toString('utf-8');
+    } else if (buffer.length >= 2 && buffer[0] === 0xFF && buffer[1] === 0xFE) {
+      content = iconv.decode(buffer.subarray(2), 'utf16le');
+    } else if (buffer.length >= 2 && buffer[0] === 0xFE && buffer[1] === 0xFF) {
+      content = iconv.decode(buffer.subarray(2), 'utf16be');
+    } else {
+      // No BOM: detect encoding using jschardet
+      const detected = jschardet.detect(buffer);
+      if (detected && detected.confidence > 0.8 && detected.encoding && iconv.encodingExists(detected.encoding)) {
+        content = iconv.decode(buffer, detected.encoding);
+      } else {
+        content = buffer.toString('utf-8');
+      }
+    }
+
     return buildTextPayload(filePath, content);
   }
 }
@@ -66,8 +104,9 @@ if (!gotTheLock) {
         try {
           const payload = await readFilePayload(newFilePath);
           mainWindow.webContents.send('app:openFile', payload);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed to open file from second-instance:', err);
+          dialog.showErrorBox('打开文件失败', err?.message || String(err));
         }
       }
     }
@@ -78,7 +117,7 @@ if (!gotTheLock) {
 app.on('open-file', async (event, filePath) => {
   event.preventDefault();
   const ext = path.extname(filePath).toLowerCase();
-  if (!['.md', '.markdown', '.epub', '.txt'].includes(ext)) {
+  if (!ALLOWED_EXTENSIONS.includes(ext as any)) {
     return;
   }
   if (app.isReady() && mainWindow && !mainWindow.isDestroyed()) {
@@ -87,11 +126,12 @@ app.on('open-file', async (event, filePath) => {
     try {
       const payload = await readFilePayload(filePath);
       mainWindow.webContents.send('app:openFile', payload);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to open file via open-file event:', err);
+      dialog.showErrorBox('打开文件失败', err?.message || String(err));
     }
   } else {
-    pendingFileToOpen = filePath;
+    pendingFilesToOpen.push(filePath);
   }
 });
 
@@ -124,15 +164,17 @@ function createWindow() {
     mainWindow?.webContents.send('window:stateChange', false);
   });
 
-  // Send pending file once window DOM is ready
+  // Send pending files once window DOM is ready
   mainWindow.webContents.on('did-finish-load', async () => {
-    if (pendingFileToOpen) {
+    while (pendingFilesToOpen.length > 0) {
+      const fileToOpen = pendingFilesToOpen.shift();
+      if (!fileToOpen) continue;
       try {
-        const payload = await readFilePayload(pendingFileToOpen);
+        const payload = await readFilePayload(fileToOpen);
         mainWindow?.webContents.send('app:openFile', payload);
-        pendingFileToOpen = null;
-      } catch (err) {
+      } catch (err: any) {
         console.error('Failed to open initial pending file:', err);
+        dialog.showErrorBox('打开文件失败', err?.message || String(err));
       }
     }
   });
@@ -209,7 +251,7 @@ ipcMain.handle('shell:openExternal', async (_, url: string) => {
     try {
       const parsed = new URL(url);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        await shell.openExternal(url);
+        await shell.openExternal(parsed.href);
       }
     } catch {
       // Ignore invalid URLs
@@ -236,10 +278,20 @@ ipcMain.handle('dialog:openFile', async () => {
   }
 
   const selectedPath = result.filePaths[0];
+  const ext = path.extname(selectedPath).toLowerCase();
+  if (!ALLOWED_EXTENSIONS.includes(ext as any)) {
+    dialog.showErrorBox(
+      '不支持的文件格式',
+      `不支持打开扩展名为 "${ext || '无扩展名'}" 的文件，仅支持 ${ALLOWED_EXTENSIONS.join(', ')} 格式`
+    );
+    return null;
+  }
+
   try {
     return await readFilePayload(selectedPath);
-  } catch (err) {
+  } catch (err: any) {
     console.error('Failed to read file from dialog:', err);
+    dialog.showErrorBox('打开文件失败', err?.message || String(err));
     return null;
   }
 });
@@ -260,3 +312,4 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+

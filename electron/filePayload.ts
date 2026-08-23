@@ -1,15 +1,13 @@
-﻿import path from 'path';
+import path from 'path';
 
 export interface BinaryPayloadResult {
   name: string;
-  path: string;
   data: ArrayBuffer;
   isBinary: true;
 }
 
 export interface TextPayloadResult {
   name: string;
-  path: string;
   content: string;
   isBinary: false;
 }
@@ -24,7 +22,6 @@ export function buildBinaryPayload(filePath: string, buffer: Buffer): BinaryPayl
   const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
   return {
     name,
-    path: filePath,
     data: arrayBuffer,
     isBinary: true,
   };
@@ -37,7 +34,6 @@ export function buildTextPayload(filePath: string, content: string): TextPayload
   const name = path.basename(filePath);
   return {
     name,
-    path: filePath,
     content,
     isBinary: false,
   };
@@ -52,6 +48,7 @@ export function createFilePayload(filePath: string, rawData: Buffer | string): F
   if (isBinary && Buffer.isBuffer(rawData)) {
     return buildBinaryPayload(filePath, rawData);
   }
-  const content = typeof rawData === 'string' ? rawData : rawData.toString('utf-8');
+  const content = typeof rawData === 'string' ? rawData : (Buffer.isBuffer(rawData) ? rawData.toString('utf-8') : String(rawData));
   return buildTextPayload(filePath, content);
 }
+

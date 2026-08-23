@@ -59,6 +59,13 @@ test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMa
   assert.deepEqual(map[3], { start: 7, end: 14 });
   // 'C' at index 14
   assert.deepEqual(map[4], { start: 14, end: 15 });
+
+  // PROMPT-3: Emoji surrogate pair support (&#x1F600; -> 😀)
+  const rawEmoji = 'Hi &#x1F600;!';
+  const emojiResult = buildEntityMap(rawEmoji);
+  assert.equal(emojiResult.decoded.includes('😀'), true);
+  assert.equal(emojiResult.map.length, Array.from(emojiResult.decoded).length);
+  assert.deepEqual(emojiResult.map[3], { start: 3, end: 12 }); // &#x1F600; span is 3 to 12
 });
 
 test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', () => {
@@ -1357,7 +1364,7 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   const binaryPayload = buildBinaryPayload('/path/to/myBook.epub', epubBuffer);
 
   assert.equal(binaryPayload.name, 'myBook.epub');
-  assert.equal(binaryPayload.path, '/path/to/myBook.epub');
+  assert.equal('path' in binaryPayload, false, 'binaryPayload must NOT contain path key');
   assert.equal(binaryPayload.isBinary, true);
   assert.ok(binaryPayload.data instanceof ArrayBuffer, 'binaryPayload.data must be an ArrayBuffer');
   assert.equal(binaryPayload.data.byteLength, epubBuffer.length);
@@ -1375,7 +1382,7 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   const textPayload = buildTextPayload('/path/to/notes.md', textContent);
 
   assert.equal(textPayload.name, 'notes.md');
-  assert.equal(textPayload.path, '/path/to/notes.md');
+  assert.equal('path' in textPayload, false, 'textPayload must NOT contain path key');
   assert.equal(textPayload.isBinary, false);
   assert.equal(textPayload.content, textContent);
   assert.equal('data' in textPayload, false, 'textPayload must NOT contain data key');

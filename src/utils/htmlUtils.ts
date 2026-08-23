@@ -38,6 +38,16 @@ const entityCache = new Map<string, string>([
 
 let domParserInstance: DOMParser | null = null;
 
+const MAX_ENTITY_CACHE_SIZE = 1000;
+
+function setEntityCache(key: string, value: string): void {
+  if (entityCache.size >= MAX_ENTITY_CACHE_SIZE) {
+    const firstKey = entityCache.keys().next().value;
+    if (firstKey) entityCache.delete(firstKey);
+  }
+  entityCache.set(key, value);
+}
+
 /**
  * Decode a single entity (e.g. &amp;, &#123;, &#x1F600;) to its unicode character
  */
@@ -54,7 +64,7 @@ export function decodeSingleEntity(entity: string): string {
     if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
       try {
         const char = String.fromCodePoint(code);
-        entityCache.set(key, char);
+        setEntityCache(key, char);
         return char;
       } catch {
         return entity;
@@ -70,7 +80,7 @@ export function decodeSingleEntity(entity: string): string {
     if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
       try {
         const char = String.fromCodePoint(code);
-        entityCache.set(key, char);
+        setEntityCache(key, char);
         return char;
       } catch {
         return entity;
@@ -87,7 +97,7 @@ export function decodeSingleEntity(entity: string): string {
       }
       const doc = domParserInstance.parseFromString(entity, 'text/html');
       const decoded = doc.body.textContent || entity;
-      entityCache.set(key, decoded);
+      setEntityCache(key, decoded);
       return decoded;
     } catch {
       return entity;
@@ -126,9 +136,9 @@ export function buildEntityMap(raw: string): { decoded: string; map: { start: nu
 
     const decodedChar = decodeSingleEntity(match[0]);
 
-    for (let j = 0; j < decodedChar.length; j++) {
+    for (const char of Array.from(decodedChar)) {
       map.push({ start: match.index, end: match.index + match[0].length });
-      decoded += decodedChar[j];
+      decoded += char;
     }
 
     lastIndex = match.index + match[0].length;

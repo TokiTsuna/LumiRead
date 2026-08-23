@@ -61,7 +61,7 @@ export function pollUntil<T>(
       timerId = setTimeout(attempt, intervalMs);
     };
 
-    timerId = setTimeout(attempt, intervalMs);
+    attempt();
   });
 
   return {

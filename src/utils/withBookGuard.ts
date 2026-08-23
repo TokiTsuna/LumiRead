@@ -20,13 +20,21 @@ export function createBookGuard<T>(config: BookGuardConfig<T>): BookGuard {
       const bookId = config.getBookId();
       if (!bookId) return;
 
-      await mutateFn();
+      try {
+        await mutateFn();
+      } catch (err) {
+        console.error('BookGuard mutateFn error:', err);
+        return;
+      }
       if (config.getBookId() !== bookId) return;
 
-      const updated = await config.refetch(bookId);
-      if (config.getBookId() !== bookId) return;
-
-      config.setState(updated);
+      try {
+        const updated = await config.refetch(bookId);
+        if (config.getBookId() !== bookId) return;
+        config.setState(updated);
+      } catch (err) {
+        console.error('BookGuard refetch error:', err);
+      }
     },
   };
 }

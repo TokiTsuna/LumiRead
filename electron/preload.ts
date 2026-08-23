@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 export interface ElectronFilePayload {
   name: string;
-  path: string;
+  path?: string;
   content?: string;
   /** Primary zero-copy binary buffer for Electron IPC */
   data?: ArrayBuffer;
@@ -13,12 +13,16 @@ export interface ElectronFilePayload {
 
 let openFileHandler: ((payload: ElectronFilePayload) => void) | null = null;
 const pendingQueue: ElectronFilePayload[] = [];
+const MAX_PENDING_QUEUE = 3;
 
 // Top-level listener so initial app:openFile events are never dropped before React mounts
 ipcRenderer.on('app:openFile', (_event, payload: ElectronFilePayload) => {
   if (openFileHandler) {
     openFileHandler(payload);
   } else {
+    if (pendingQueue.length >= MAX_PENDING_QUEUE) {
+      pendingQueue.shift();
+    }
     pendingQueue.push(payload);
   }
 });

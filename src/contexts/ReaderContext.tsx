@@ -18,7 +18,7 @@ export interface ReaderContextType {
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
   loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => void;
   loadEpubBlob: (blob: Blob, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => Promise<BookMetadata | null>;
-  openFilePayload: (payload: { name: string; path: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+  openFilePayload: (payload: { name: string; path?: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
   handleOpenSampleMd: () => Promise<void>;
@@ -50,6 +50,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const activeBlobUrlsRef = useRef<string[]>([]);
   const loadSeqRef = useRef<number>(0);
+  const lastActualSaveAtRef = useRef<number>(0);
   
   // Pending progress throttle state
   const pendingProgressRef = useRef<{
@@ -57,7 +58,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     progress: number;
     currentLocation?: string;
     chapterIndex?: number;
-    lastSaveTime: number;
   } | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -77,6 +77,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         pending.currentLocation,
         pending.chapterIndex
       );
+      lastActualSaveAtRef.current = Date.now();
     } catch (err) {
       console.error('Failed to flush reading progress:', err);
     }
@@ -118,15 +119,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const roundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
       const now = Date.now();
 
-      const prevPending = pendingProgressRef.current;
-      const lastSaveTime = prevPending?.bookId === bookId ? prevPending.lastSaveTime : 0;
-
       pendingProgressRef.current = {
         bookId,
         progress: roundedProgress,
         currentLocation,
         chapterIndex,
-        lastSaveTime: lastSaveTime || now,
       };
 
       const doSave = async () => {
@@ -145,6 +142,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             pending.currentLocation,
             pending.chapterIndex
           );
+          lastActualSaveAtRef.current = Date.now();
           setCurrentBook((prev) =>
             prev && prev.id === pending.bookId
               ? {
@@ -175,7 +173,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       };
 
       // Throttling: if continuous scrolling lasts >= 1500ms, force flush
-      if (now - (lastSaveTime || now) >= 1500) {
+      if (now - lastActualSaveAtRef.current >= 1500) {
         doSave();
       } else {
         if (persistTimerRef.current) {
@@ -272,7 +270,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, []);
 
   const openFilePayload = useCallback(
-    async (payload: { name: string; path: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
+    async (payload: { name: string; path?: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -403,9 +401,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [openFilePayload]);
 
   const handleOpenSampleMd = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-lumi-markdown-guide';
     const existing = await StorageService.getBook(bookId);
+    if (seq !== loadSeqRef.current) return;
 
     const metadata: BookMetadata = existing
       ? {
@@ -423,17 +423,23 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           readingProgress: 0,
         };
 
-    loadMarkdownContent(SAMPLE_MARKDOWN, metadata);
+    loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
+    if (seq !== loadSeqRef.current) return;
     await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+    if (seq !== loadSeqRef.current) return;
     const updatedBooks = await StorageService.getAllBooks();
+    if (seq !== loadSeqRef.current) return;
     setBooks(updatedBooks);
   }, [loadMarkdownContent]);
 
   const handleOpenSampleEpub = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-suntzu-art-of-war';
     const existing = await StorageService.getBook(bookId);
+    if (seq !== loadSeqRef.current) return;
     const epubBlob = await createSampleEpubBlob();
+    if (seq !== loadSeqRef.current) return;
 
     const metadata: BookMetadata = existing
       ? {
@@ -453,11 +459,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           currentChapterIndex: 0,
         };
 
-    const savedMeta = await loadEpubBlob(epubBlob, metadata);
-    if (savedMeta) {
+    const savedMeta = await loadEpubBlob(epubBlob, metadata, seq);
+    if (savedMeta && seq === loadSeqRef.current) {
       await StorageService.saveBook({ ...savedMeta, epubBlob });
+    } else {
+      return;
     }
+    if (seq !== loadSeqRef.current) return;
     const updatedBooks = await StorageService.getAllBooks();
+    if (seq !== loadSeqRef.current) return;
     setBooks(updatedBooks);
   }, [loadEpubBlob]);
 
@@ -542,9 +552,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       let rawHash = item.hash || '';
 
       if (!rawHash && rawPath.includes('#')) {
-        const [p, h] = rawPath.split('#');
-        rawPath = p;
-        rawHash = h;
+        const hashIdx = rawPath.indexOf('#');
+        rawHash = rawPath.slice(hashIdx + 1);
+        rawPath = rawPath.slice(0, hashIdx);
       }
 
       const path = safeDecode(rawPath);

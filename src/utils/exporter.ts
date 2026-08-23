@@ -43,5 +43,5 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
     } catch {
       // Ignore
     }
-  }, 20000);
+  }, 120000);
 }

@@ -83,6 +83,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
   const prevChapterIndexRef = useRef(currentChapterIndex);
+  const scrollRafPendingRef = useRef<number | null>(null);
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
 
@@ -113,28 +114,42 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     return chapterLengths.reduce((sum, len) => sum + len, 0);
   }, [chapterLengths]);
 
-  // Handle scroll progress within current chapter and across the whole book
+  // Handle scroll progress within current chapter and across the whole book with rAF throttling
   const handleScroll = useCallback(() => {
-    if (!containerRef.current || chapters.length === 0) return;
+    if (scrollRafPendingRef.current !== null) return;
 
-    const container = containerRef.current;
-    const { scrollTop, scrollHeight, clientHeight } = container;
-    const maxScroll = scrollHeight - clientHeight;
-    const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
+    scrollRafPendingRef.current = requestAnimationFrame(() => {
+      scrollRafPendingRef.current = null;
+      if (!containerRef.current || chapters.length === 0) return;
 
-    let totalProgress = 0;
-    if (totalBookLength > 0) {
-      const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
-      const currentChapterChars = chapterLengths[currentChapterIndex] || 1;
-      totalProgress = ((accumulatedChars + chapterScrollRatio * currentChapterChars) / totalBookLength) * 100;
-    } else {
-      totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
-    }
+      const container = containerRef.current;
+      const { scrollTop, scrollHeight, clientHeight } = container;
+      const maxScroll = scrollHeight - clientHeight;
+      const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
 
-    const clampedProgress = Math.min(100, Math.max(0, totalProgress));
-    onScrollProgress(clampedProgress);
-    persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
+      let totalProgress = 0;
+      if (totalBookLength > 0) {
+        const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+        const currentChapterChars = chapterLengths[currentChapterIndex] || 1;
+        totalProgress = ((accumulatedChars + chapterScrollRatio * currentChapterChars) / totalBookLength) * 100;
+      } else {
+        totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
+      }
+
+      const clampedProgress = Math.min(100, Math.max(0, totalProgress));
+      onScrollProgress(clampedProgress);
+      persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
+    });
   }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress]);
+
+  // Clean up pending scroll rAF on unmount
+  useEffect(() => {
+    return () => {
+      if (scrollRafPendingRef.current !== null) {
+        cancelAnimationFrame(scrollRafPendingRef.current);
+      }
+    };
+  }, []);
 
   // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry
   const scrollToHashAfterRender = useCallback((rawHash: string, maxAttempts = 15) => {
@@ -275,7 +290,9 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       }
 
       e.preventDefault();
-      const [rawPath, rawHash] = rawHref.split('#');
+      const hashIdx = rawHref.indexOf('#');
+      const rawPath = hashIdx !== -1 ? rawHref.slice(0, hashIdx) : rawHref;
+      const rawHash = hashIdx !== -1 ? rawHref.slice(hashIdx + 1) : '';
       const hash = rawHash ? safeDecode(rawHash) : undefined;
 
       if (rawPath) {

@@ -141,6 +141,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isInitialScrollApplied = useRef(false);
+  const rafPendingRef = useRef<number | null>(null);
 
   const foldedSectionsRef = useRef<Map<string, boolean>>(new Map());
   const taskStateRef = useRef<Map<number, boolean>>(new Map());
@@ -653,47 +654,61 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     return () => el.removeEventListener('click', handleLinkClick);
   }, []);
 
-  // ScrollSpy & Progress Tracker
+  // ScrollSpy & Progress Tracker with requestAnimationFrame throttling
   const handleScroll = useCallback(() => {
-    if (!containerRef.current || !contentRef.current) return;
+    if (rafPendingRef.current !== null) return;
 
-    const container = containerRef.current;
-    const { scrollTop, scrollHeight, clientHeight } = container;
+    rafPendingRef.current = requestAnimationFrame(() => {
+      rafPendingRef.current = null;
+      if (!containerRef.current || !contentRef.current) return;
 
-    // 1. Calculate reading progress percentage
-    const maxScroll = scrollHeight - clientHeight;
-    const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
-    onScrollProgress(progress);
-    persistProgress(progress, progress.toFixed(2));
+      const container = containerRef.current;
+      const { scrollTop, scrollHeight, clientHeight } = container;
 
-    // 2. ScrollSpy for Active Heading
-    const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
-    if (headings.length === 0) return;
+      // 1. Calculate reading progress percentage
+      const maxScroll = scrollHeight - clientHeight;
+      const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
+      onScrollProgress(progress);
+      persistProgress(progress, progress.toFixed(2));
 
-    let currentHeadingId = headings[0].id;
-    const containerTop = container.getBoundingClientRect().top;
+      // 2. ScrollSpy for Active Heading
+      const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
+      if (headings.length === 0) return;
 
-    for (let i = 0; i < headings.length; i++) {
-      const heading = headings[i];
-      if (
-        heading.style.display === 'none' ||
-        heading.offsetParent === null ||
-        (heading.offsetWidth === 0 && heading.offsetHeight === 0)
-      ) {
-        continue;
+      let currentHeadingId = headings[0].id;
+      const containerTop = container.getBoundingClientRect().top;
+
+      for (let i = 0; i < headings.length; i++) {
+        const heading = headings[i];
+        if (
+          heading.style.display === 'none' ||
+          heading.offsetParent === null ||
+          (heading.offsetWidth === 0 && heading.offsetHeight === 0)
+        ) {
+          continue;
+        }
+        const rect = heading.getBoundingClientRect();
+        if (rect.top - containerTop <= 120) {
+          currentHeadingId = heading.id;
+        } else {
+          break;
+        }
       }
-      const rect = heading.getBoundingClientRect();
-      if (rect.top - containerTop <= 120) {
-        currentHeadingId = heading.id;
-      } else {
-        break;
-      }
-    }
 
-    if (currentHeadingId) {
-      onActiveHeadingChange(currentHeadingId);
-    }
+      if (currentHeadingId) {
+        onActiveHeadingChange(currentHeadingId);
+      }
+    });
   }, [onActiveHeadingChange, onScrollProgress, persistProgress]);
+
+  // Clean up pending animation frame on unmount
+  useEffect(() => {
+    return () => {
+      if (rafPendingRef.current !== null) {
+        cancelAnimationFrame(rafPendingRef.current);
+      }
+    };
+  }, []);
 
   // Restore initial scroll position
   useEffect(() => {

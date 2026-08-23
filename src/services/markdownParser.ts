@@ -162,7 +162,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<pre class="katex-error text-red-500 font-mono text-xs">${equation}</pre>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<pre class="katex-error text-red-500 font-mono text-xs">${escapeHtml(equation)}</pre>`)}<!--LUMI_KATEX_END-->`
       );
     }
     return placeholder;
@@ -184,7 +184,7 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<code class="katex-error text-red-500 text-xs">${equation}</code>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<code class="katex-error text-red-500 text-xs">${escapeHtml(equation)}</code>`)}<!--LUMI_KATEX_END-->`
       );
     }
     return placeholder;
@@ -580,7 +580,7 @@ function processObsidianCallouts(html: string): string {
           <summary class="callout-header flex items-center justify-between px-3.5 py-2 cursor-pointer select-none font-bold text-xs ${style.text} hover:opacity-90">
             <div class="flex items-center gap-2">
               ${style.icon}
-              <span class="callout-title-text font-bold">${displayTitle}</span>
+              <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
             </div>
             <span class="callout-fold-indicator text-[10px] opacity-60 font-mono transition-transform duration-200">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
@@ -597,7 +597,7 @@ function processObsidianCallouts(html: string): string {
       <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-xs transition-all">
         <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
           ${style.icon}
-          <span class="callout-title-text font-bold">${displayTitle}</span>
+          <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
         </div>
         <div class="callout-content text-xs leading-relaxed opacity-90">
           ${content}
@@ -709,7 +709,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const validLang = baseLang && hljs.getLanguage(baseLang) ? baseLang : '';
         const highlighted = validLang
           ? hljs.highlight(text, { language: validLang }).value
-          : hljs.highlightAuto(text).value;
+          : hljs.highlightAuto(text, ['javascript', 'typescript', 'python', 'bash', 'json', 'html', 'css', 'java', 'cpp']).value;
 
         const encodedCode = encodeURIComponent(text);
 
