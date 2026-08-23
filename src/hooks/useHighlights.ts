@@ -109,6 +109,11 @@ export function useHighlights({
         return false;
       }
 
+      // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
+      if (res.status === 'refetch_error') {
+        setHighlights((prev) => [...prev, newHighlight]);
+      }
+
       setTextSelection(null);
       return true;
     },
@@ -122,6 +127,8 @@ export function useHighlights({
       const res = await highlightGuard.run(() => StorageService.deleteHighlight(id));
       if (res.status === 'mutate_error') {
         alert('删除划线失败，请稍后重试');
+      } else if (res.status === 'refetch_error') {
+        setHighlights((prev) => prev.filter((h) => h.id !== id));
       }
     },
     [currentBook]

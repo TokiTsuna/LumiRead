@@ -84,6 +84,7 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
   const isInitialScrollApplied = useRef(false);
   const prevChapterIndexRef = useRef(currentChapterIndex);
   const scrollRafPendingRef = useRef<number | null>(null);
+  const pendingHashCancelRef = useRef<(() => void) | null>(null);
 
   const currentChapter = chapters[currentChapterIndex] || chapters[0];
 
@@ -142,11 +143,15 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
     });
   }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress]);
 
-  // Clean up pending scroll rAF on unmount
+  // Clean up pending scroll rAF and in-chapter hash polling on unmount
   useEffect(() => {
     return () => {
       if (scrollRafPendingRef.current !== null) {
         cancelAnimationFrame(scrollRafPendingRef.current);
+      }
+      if (pendingHashCancelRef.current) {
+        pendingHashCancelRef.current();
+        pendingHashCancelRef.current = null;
       }
     };
   }, []);
@@ -325,11 +330,17 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
               setPendingAnchor(hash);
             }
           } else if (hash) {
-            scrollToHashAfterRender(hash);
+            if (pendingHashCancelRef.current) {
+              pendingHashCancelRef.current();
+            }
+            pendingHashCancelRef.current = scrollToHashAfterRender(hash) ?? null;
           }
         }
       } else if (hash) {
-        scrollToHashAfterRender(hash);
+        if (pendingHashCancelRef.current) {
+          pendingHashCancelRef.current();
+        }
+        pendingHashCancelRef.current = scrollToHashAfterRender(hash) ?? null;
       }
     };
 
@@ -356,6 +367,23 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
         !selection.focusNode ||
         !contentRef.current.contains(selection.anchorNode) ||
         !contentRef.current.contains(selection.focusNode)
+      ) {
+        return;
+      }
+
+      // Protected verbatim blocks (code/pre/SVG/style) are excluded from highlight
+      // injection, so do not offer a highlight toolbar for selections inside them.
+      const anchorEl =
+        selection.anchorNode instanceof Element
+          ? selection.anchorNode
+          : (selection.anchorNode.parentElement ?? null);
+      const focusEl =
+        selection.focusNode instanceof Element
+          ? selection.focusNode
+          : (selection.focusNode.parentElement ?? null);
+      if (
+        anchorEl?.closest('pre, code, svg, style, script') ||
+        focusEl?.closest('pre, code, svg, style, script')
       ) {
         return;
       }

@@ -175,14 +175,16 @@ class TtsService {
   }
 
   public setVoiceByName(name: string) {
+    if (name === this.desiredVoiceName) return;
     this.desiredVoiceName = name || '';
     if (!this.desiredVoiceName) {
       this.voice = null;
-      return;
+    } else {
+      const voices = this.getVoices();
+      const match = voices.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
+      this.voice = match || null;
     }
-    const voices = this.getVoices();
-    const match = voices.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
-    this.voice = match || null;
+    this.schedulePlaybackRestart();
   }
 
   public getCurrentVoice(): SpeechSynthesisVoice | null {
@@ -264,24 +266,29 @@ class TtsService {
     this.synth.speak(utterance);
   }
 
+  private schedulePlaybackRestart() {
+    if (!this.state.isPlaying || this.state.isPaused) return;
+    if (this.rateDebounceTimer) clearTimeout(this.rateDebounceTimer);
+    this.rateDebounceTimer = setTimeout(() => {
+      if (this.isSampleMode) {
+        const sample = this.sentences[0] || '欢迎使用 LumiRead，这是一段语音朗读试听效果。';
+        this.speakSample(sample);
+      } else {
+        this.speakSentence(this.currentSentenceIndex);
+      }
+    }, 150);
+  }
+
   public setRate(rate: number) {
     if (this.rate === rate) return;
     this.rate = rate;
-    if (this.state.isPlaying && !this.state.isPaused) {
-      if (this.rateDebounceTimer) clearTimeout(this.rateDebounceTimer);
-      this.rateDebounceTimer = setTimeout(() => {
-        if (this.isSampleMode) {
-          const sample = this.sentences[0] || '欢迎使用 LumiRead，这是一段语音朗读试听效果。';
-          this.speakSample(sample);
-        } else {
-          this.speakSentence(this.currentSentenceIndex);
-        }
-      }, 150);
-    }
+    this.schedulePlaybackRestart();
   }
 
   public setPitch(pitch: number) {
+    if (this.pitch === pitch) return;
     this.pitch = pitch;
+    this.schedulePlaybackRestart();
   }
 
   public getRate(): number {

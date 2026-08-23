@@ -684,7 +684,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
     const contentEl = contentRef.current;
     contentEl.addEventListener('click', handleClick);
     return () => contentEl.removeEventListener('click', handleClick);
-  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, showToast]);
+  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, showToast]);
 
   // Intercept standard external and internal anchor links
   useEffect(() => {
@@ -881,6 +881,23 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         !selection.focusNode ||
         !contentRef.current.contains(selection.anchorNode) ||
         !contentRef.current.contains(selection.focusNode)
+      ) {
+        return;
+      }
+
+      // Protected verbatim blocks (code/pre/Mermaid) are excluded from highlight
+      // injection, so do not offer a highlight toolbar for selections inside them.
+      const anchorEl =
+        selection.anchorNode instanceof Element
+          ? selection.anchorNode
+          : (selection.anchorNode.parentElement ?? null);
+      const focusEl =
+        selection.focusNode instanceof Element
+          ? selection.focusNode
+          : (selection.focusNode.parentElement ?? null);
+      if (
+        anchorEl?.closest('pre, code, .lumi-mermaid-container') ||
+        focusEl?.closest('pre, code, .lumi-mermaid-container')
       ) {
         return;
       }

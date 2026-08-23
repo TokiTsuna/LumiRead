@@ -290,6 +290,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const openFilePayload = useCallback(
     async (payload: ElectronFilePayload) => {
+      await flushPendingProgress();
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -362,11 +363,12 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleFileLoaded = useCallback(
     async (file: File) => {
+      await flushPendingProgress();
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub';
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
@@ -435,7 +437,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleOpenFilePicker = useCallback(async () => {
@@ -455,6 +457,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [openFilePayload]);
 
   const handleOpenSampleMd = useCallback(async () => {
+    await flushPendingProgress();
     const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-lumi-markdown-guide';
@@ -493,9 +496,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [loadMarkdownContent]);
+  }, [flushPendingProgress, loadMarkdownContent]);
 
   const handleOpenSampleEpub = useCallback(async () => {
+    await flushPendingProgress();
     const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-suntzu-art-of-war';
@@ -541,10 +545,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [loadEpubBlob]);
+  }, [flushPendingProgress, loadEpubBlob]);
 
   const handleSelectBook = useCallback(
     async (bookId: string, opts?: { keepPendingAnchor?: boolean }) => {
+      await flushPendingProgress();
       const seq = ++loadSeqRef.current;
       if (!opts?.keepPendingAnchor) {
         setPendingAnchor(null);
@@ -558,6 +563,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
         await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
       }
+
+      // If a newer open/delete arrived during async parse, do not touch storage for the stale book
+      if (seq !== loadSeqRef.current) return;
 
       // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
       fullBook.lastReadAt = Date.now();
@@ -577,12 +585,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
+      // Invalidate any in-flight book open/parse so it cannot re-save a deleted book
+      loadSeqRef.current++;
       setPendingAnchor(null);
+      await flushPendingProgress();
       try {
         await StorageService.deleteBook(bookId);
       } catch (err) {
@@ -610,7 +621,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list after deletion:', err);
       }
     },
-    [currentBook?.id]
+    [flushPendingProgress, currentBook?.id]
   );
 
   const scrollToSection = useCallback((id: string) => {

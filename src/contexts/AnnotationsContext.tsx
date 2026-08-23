@@ -1,4 +1,4 @@
-import React, { createContext, useMemo, ReactNode } from 'react';
+import React, { createContext, useEffect, useMemo, ReactNode } from 'react';
 import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/reader';
 import { useReader } from '../hooks/useReader';
 import { useUI } from '../hooks/useUI';
@@ -37,6 +37,12 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   } = useReader();
   const setReadingProgress = useProgressSetter();
   const { textSelection, setTextSelection } = useUI();
+
+  // Clear stale text selection whenever the active book changes, preventing
+  // selections from a previous book being saved against the newly opened book.
+  useEffect(() => {
+    setTextSelection(null);
+  }, [currentBook?.id, setTextSelection]);
 
   // 1. Document Search Hook
   const {

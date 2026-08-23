@@ -26,9 +26,14 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   const [noteText, setNoteText] = useState('');
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
   const [isCopied, setIsCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Reset all internal state when selection changes or closes
   useEffect(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     setIsNoteInputOpen(false);
     setNoteText('');
     setSelectedColor('yellow');
@@ -48,8 +53,6 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
       window.removeEventListener('resize', handleScrollOrResize);
     };
   }, [selection, onClose]);
-
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {

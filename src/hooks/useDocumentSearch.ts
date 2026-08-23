@@ -41,6 +41,11 @@ export function useDocumentSearch({
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
+      // A new search invalidates any in-flight scroll poll or pending cross-chapter navigation
+      cancelPendingScroll();
+      pendingNavigationRef.current = null;
+      navIdCounterRef.current++;
+
       if (!currentBook || !query.trim()) {
         setSearchResults([]);
         return [];
@@ -54,7 +59,7 @@ export function useDocumentSearch({
       setSearchResults(results);
       return results;
     },
-    [currentBook, mdPlainText, epubChapters]
+    [currentBook, mdPlainText, epubChapters, cancelPendingScroll]
   );
 
   const handleSelectSearchResult = useCallback(

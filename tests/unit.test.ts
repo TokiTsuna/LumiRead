@@ -2277,6 +2277,59 @@ test('62. 标题折叠在展开父级时完整保留子标题独立折叠状态'
   assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
 });
 
+test('63. TTS 音调/音色修改会重启当前播放以实时生效', async () => {
+  const { ttsService } = await import('../src/services/tts.ts');
+
+  const origSynth = (ttsService as any).synth;
+  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
+  const origSpeakSample = ttsService.speakSample.bind(ttsService);
+
+  (globalThis as any).SpeechSynthesisUtterance = class {
+    text: string;
+    rate = 1;
+    pitch = 1;
+    voice = null;
+    onend: any = null;
+    onerror: any = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  };
+
+  (ttsService as any).synth = {
+    speak: () => {},
+    cancel: () => {},
+    pause: () => {},
+    resume: () => {},
+    getVoices: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  let restartCount = 0;
+  ttsService.speakSample = (text?: string) => {
+    restartCount++;
+    origSpeakSample(text);
+  };
+
+  try {
+    ttsService.stop();
+    ttsService.speakSample('live update test');
+    assert.equal(ttsService.getState().isPlaying, true);
+    assert.equal(restartCount, 1, 'initial sample should play once');
+
+    // Changing pitch while playing must schedule a restart of the active sample
+    ttsService.setPitch(1.5);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.ok(restartCount >= 2, 'pitch change must restart current playback');
+  } finally {
+    ttsService.stop();
+    ttsService.speakSample = origSpeakSample;
+    (ttsService as any).synth = origSynth;
+    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+  }
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

@@ -67,7 +67,10 @@ const ReaderLayout: React.FC = () => {
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            handleFileLoaded(e.target.files[0]);
+            handleFileLoaded(e.target.files[0]).catch((err) => {
+              console.error('Failed to load file:', err);
+              alert('文件读取失败，请重试');
+            });
           }
           e.target.value = '';
         }}

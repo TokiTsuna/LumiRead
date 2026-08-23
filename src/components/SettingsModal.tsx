@@ -101,8 +101,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
     }
   }, [isOpen, settings.ttsVoice, settings.ttsRate, settings.ttsPitch]);
 
-  if (!isOpen) return null;
-
   const fontFamilies: { id: FontFamily; name: string; enName: string; sample: string; cssClass: string; desc: string }[] = [
     {
       id: 'sans',
@@ -239,6 +237,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
       }
     };
   }, []);
+
+  if (!isOpen) return null;
 
   const handleReset = () => {
     onResetSettings();

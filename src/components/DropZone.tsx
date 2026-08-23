@@ -39,13 +39,19 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
     e.preventDefault();
     setIsDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onFileLoaded(e.dataTransfer.files[0]);
+      Promise.resolve(onFileLoaded(e.dataTransfer.files[0])).catch((err) => {
+        console.error('Failed to load dropped file:', err);
+        alert('文件读取失败，请重试');
+      });
     }
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      onFileLoaded(e.target.files[0]);
+      Promise.resolve(onFileLoaded(e.target.files[0])).catch((err) => {
+        console.error('Failed to load selected file:', err);
+        alert('文件读取失败，请重试');
+      });
     }
     e.target.value = '';
   };
