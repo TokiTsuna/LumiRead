@@ -226,3 +226,109 @@ test('62. 标题折叠在展开父级时完整保留子标题独立折叠状态'
   assert.equal(h2b.style.display, '', 'H2b heading must be visible');
   assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
 });
+
+test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题独立折叠状态 (Task 2)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMarkdownFolding } = await import('../../src/hooks/useMarkdownFolding.ts');
+
+    const html = `
+      <h1 id="h1" class="reader-heading">Heading 1</h1>
+      <p id="p1">P1 under H1</p>
+      <h2 id="h2a" class="reader-heading">Heading 2a</h2>
+      <p id="p2a">P2a under H2a</p>
+      <h3 id="h3a" class="reader-heading">Heading 3a</h3>
+      <p id="p3a">P3a under H3a</p>
+      <h2 id="h2b" class="reader-heading">Heading 2b</h2>
+      <p id="p2b">P2b under H2b</p>
+      <h1 id="h1_next" class="reader-heading">Next Chapter</h1>
+    `;
+
+    const contentRef: { current: HTMLElement | null } = { current: null };
+    let foldingApi!: ReturnType<typeof useMarkdownFolding>;
+
+    const Harness = () => {
+      foldingApi = useMarkdownFolding({ contentRef });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+
+    const doc = dom.window.document;
+    const h1 = doc.getElementById('h1')!;
+    const p1 = doc.getElementById('p1')!;
+    const h2a = doc.getElementById('h2a')!;
+    const p2a = doc.getElementById('p2a')!;
+    const h3a = doc.getElementById('h3a')!;
+    const p3a = doc.getElementById('p3a')!;
+    const h2b = doc.getElementById('h2b')!;
+    const p2b = doc.getElementById('p2b')!;
+
+    // 1. User independently folds sub-heading H2a
+    await act(async () => { foldingApi.toggleFold(h2a); });
+    assert.equal(p2a.style.display, 'none');
+    assert.equal(h3a.style.display, 'none');
+    assert.equal(p3a.style.display, 'none');
+    assert.equal(h2b.style.display, '');
+
+    // 2. User then folds parent H1
+    await act(async () => { foldingApi.toggleFold(h1); });
+    assert.equal(p1.style.display, 'none');
+    assert.equal(h2a.style.display, 'none');
+    assert.equal(h2b.style.display, 'none');
+
+    // 3. User unfolds parent H1: H1 and H2a, H2b, P1 reappear, but H2a descendants stay hidden
+    await act(async () => { foldingApi.toggleFold(h1); });
+    assert.equal(p1.style.display, '', 'P1 under H1 must be visible');
+    assert.equal(h2a.style.display, '', 'H2a heading itself must be visible');
+    assert.equal(p2a.style.display, 'none', 'P2a under folded H2a must REMAIN hidden');
+    assert.equal(h3a.style.display, 'none', 'H3a under folded H2a must REMAIN hidden');
+    assert.equal(p3a.style.display, 'none', 'P3a under folded H2a must REMAIN hidden');
+    assert.equal(h2b.style.display, '', 'H2b heading must be visible');
+    assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
+
+    // 4. Direct applyFoldToHeading still works independently
+    await act(async () => { foldingApi.applyFoldToHeading(h2b, true); });
+    assert.equal(p2b.style.display, 'none');
+    await act(async () => { foldingApi.applyFoldToHeading(h2b, false); });
+    assert.equal(p2b.style.display, '');
+
+    await act(async () => { root.unmount(); });
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});

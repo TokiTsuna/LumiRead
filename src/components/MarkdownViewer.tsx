@@ -10,6 +10,7 @@ import { useReader } from '../hooks/useReader';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useSafeTimeout } from '../hooks/useSafeTimeout';
 import { useToast } from '../hooks/useToast';
+import { useMarkdownFolding } from '../hooks/useMarkdownFolding';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
@@ -52,104 +53,26 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   const isInitialScrollApplied = useRef(false);
   const rafPendingRef = useRef<number | null>(null);
 
-  const foldedSectionsRef = useRef<Map<string, boolean>>(new Map());
   const taskStateRef = useRef<Map<number, boolean>>(new Map());
 
   const { safeSetTimeout } = useSafeTimeout();
 
-  // Clear fold and task states when changing book
+  // Clear task states when changing book (fold state is owned by useMarkdownFolding)
   useEffect(() => {
-    foldedSectionsRef.current.clear();
     taskStateRef.current.clear();
   }, [currentBook?.id]);
 
-  const applyFoldToHeading = useCallback((headingEl: HTMLElement, isFolded: boolean) => {
-    const levelMatch = headingEl.tagName.match(/^H([1-6])$/i);
-    const level = levelMatch ? parseInt(levelMatch[1], 10) : 1;
+  const {
+    restoreFoldAndTaskState: restoreFoldState,
+    toggleFold,
+  } = useMarkdownFolding({
+    contentRef,
+    resetKey: currentBook?.id,
+  });
 
-    if (isFolded) {
-      // When folding, hide all descendant content until the next heading of equal or higher level
-      let sibling = headingEl.nextElementSibling as HTMLElement | null;
-      while (sibling) {
-        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
-        if (sibLevelMatch) {
-          const sibLevel = parseInt(sibLevelMatch[1], 10);
-          if (sibLevel <= level) {
-            break; // Stop at next heading of equal or higher level
-          }
-        }
-        sibling.style.display = 'none';
-        sibling = sibling.nextElementSibling as HTMLElement | null;
-      }
-    } else {
-      // When unfolding, reveal siblings, but respect the independent fold state of nested sub-headings
-      let sibling = headingEl.nextElementSibling as HTMLElement | null;
-      let skipUntilLevel: number | null = null;
-
-      while (sibling) {
-        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
-        if (sibLevelMatch) {
-          const sibLevel = parseInt(sibLevelMatch[1], 10);
-          if (sibLevel <= level) {
-            break; // Stop at next heading of equal or higher level
-          }
-
-          // If we were skipping hidden children of a folded sub-heading, check if this heading exits that scope
-          if (skipUntilLevel !== null && sibLevel <= skipUntilLevel) {
-            skipUntilLevel = null;
-          }
-
-          if (skipUntilLevel === null) {
-            sibling.style.display = '';
-            const isSubFolded =
-              sibling.getAttribute('data-section-folded') === 'true' ||
-              foldedSectionsRef.current.get(sibling.id) === true;
-            if (isSubFolded) {
-              skipUntilLevel = sibLevel;
-            }
-          } else {
-            sibling.style.display = 'none';
-          }
-        } else {
-          if (skipUntilLevel === null) {
-            sibling.style.display = '';
-          } else {
-            sibling.style.display = 'none';
-          }
-        }
-
-        sibling = sibling.nextElementSibling as HTMLElement | null;
-      }
-    }
-
-    headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
-    const foldIndicator = headingEl.querySelector('.heading-fold-indicator');
-    if (foldIndicator) {
-      if (isFolded) {
-        foldIndicator.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.add('bg-swiss-red/5', 'rounded-sm');
-      } else {
-        foldIndicator.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
-      }
-    }
-  }, []);
-
-  // Restore Folded Sections & Task Checkboxes on Content Change
-  const restoreFoldAndTaskState = useCallback(() => {
+  const restoreTaskState = useCallback(() => {
     if (!contentRef.current) return;
 
-    // 1. Restore heading fold states in DOM document order
-    if (foldedSectionsRef.current.size > 0) {
-      const headings = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.reader-heading'));
-      headings.forEach(headingEl => {
-        if (foldedSectionsRef.current.get(headingEl.id) === true) {
-          applyFoldToHeading(headingEl, true);
-        }
-      });
-    }
-
-    // 2. Restore task checkbox states
     if (taskStateRef.current.size > 0) {
       const checkboxes = contentRef.current.querySelectorAll<HTMLInputElement>('.task-list-checkbox');
       checkboxes.forEach((cb, idx) => {
@@ -168,7 +91,13 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
         }
       });
     }
-  }, [applyFoldToHeading]);
+  }, []);
+
+  // Keep the existing combined restore name until Task 3 extracts task restoration.
+  const restoreFoldAndTaskState = useCallback(() => {
+    restoreFoldState();
+    restoreTaskState();
+  }, [restoreFoldState, restoreTaskState]);
 
   useLayoutEffect(() => {
     restoreFoldAndTaskState();
@@ -459,10 +388,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
         const headingEl = foldBtn.closest('.reader-heading') as HTMLElement | null;
         if (!headingEl) return;
 
-        const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
-        const nextFoldState = !isCurrentlyFolded;
-        foldedSectionsRef.current.set(headingEl.id, nextFoldState);
-        applyFoldToHeading(headingEl, nextFoldState);
+        toggleFold(headingEl);
         return;
       }
 
