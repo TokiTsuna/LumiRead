@@ -101,7 +101,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
   }, []);
 
   // Restore folded heading states after content changes. Task checkbox
-  // restoration remains in MarkdownViewer until Task 3 extracts it.
+  // restoration is owned by useMarkdownTaskList.
   const restoreFoldAndTaskState = useCallback(() => {
     if (!contentRef.current) return;
 

@@ -11,6 +11,7 @@ import { useProgressSetter } from '../hooks/useProgress';
 import { useSafeTimeout } from '../hooks/useSafeTimeout';
 import { useToast } from '../hooks/useToast';
 import { useMarkdownFolding } from '../hooks/useMarkdownFolding';
+import { useMarkdownTaskList } from '../hooks/useMarkdownTaskList';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
@@ -53,14 +54,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   const isInitialScrollApplied = useRef(false);
   const rafPendingRef = useRef<number | null>(null);
 
-  const taskStateRef = useRef<Map<number, boolean>>(new Map());
-
   const { safeSetTimeout } = useSafeTimeout();
-
-  // Clear task states when changing book (fold state is owned by useMarkdownFolding)
-  useEffect(() => {
-    taskStateRef.current.clear();
-  }, [currentBook?.id]);
 
   const {
     restoreFoldAndTaskState: restoreFoldState,
@@ -70,30 +64,15 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     resetKey: currentBook?.id,
   });
 
-  const restoreTaskState = useCallback(() => {
-    if (!contentRef.current) return;
+  const {
+    restoreTaskState,
+    handleTaskChange,
+  } = useMarkdownTaskList({
+    contentRef,
+    resetKey: currentBook?.id,
+  });
 
-    if (taskStateRef.current.size > 0) {
-      const checkboxes = contentRef.current.querySelectorAll<HTMLInputElement>('.task-list-checkbox');
-      checkboxes.forEach((cb, idx) => {
-        const isChecked = taskStateRef.current.get(idx);
-        if (isChecked !== undefined) {
-          cb.checked = isChecked;
-          const itemLi = cb.closest('.task-list-item');
-          const contentDiv = itemLi?.querySelector('.task-content');
-          if (contentDiv) {
-            if (isChecked) {
-              contentDiv.classList.add('line-through', 'opacity-60');
-            } else {
-              contentDiv.classList.remove('line-through', 'opacity-60');
-            }
-          }
-        }
-      });
-    }
-  }, []);
-
-  // Keep the existing combined restore name until Task 3 extracts task restoration.
+  // Combine fold and task restoration so content changes restore all viewer state.
   const restoreFoldAndTaskState = useCallback(() => {
     restoreFoldState();
     restoreTaskState();
@@ -484,28 +463,6 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
       }
     };
 
-    // Task list checkboxes: let the browser perform the native toggle, then sync
-    // strike-through state and persist the index in taskStateRef.
-    const handleTaskChange = (e: Event) => {
-      const target = e.target as HTMLInputElement;
-      if (!target.classList.contains('task-list-checkbox')) return;
-
-      const itemLi = target.closest('.task-list-item');
-      const contentDiv = itemLi?.querySelector('.task-content');
-      const allCheckboxes = Array.from(contentRef.current?.querySelectorAll('.task-list-checkbox') || []);
-      const taskIdx = allCheckboxes.indexOf(target);
-      if (taskIdx !== -1) {
-        taskStateRef.current.set(taskIdx, target.checked);
-      }
-      if (contentDiv) {
-        if (target.checked) {
-          contentDiv.classList.add('line-through', 'opacity-60');
-        } else {
-          contentDiv.classList.remove('line-through', 'opacity-60');
-        }
-      }
-    };
-
     const contentEl = contentRef.current;
     contentEl.addEventListener('click', handleClick);
     contentEl.addEventListener('change', handleTaskChange);
@@ -513,7 +470,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
       contentEl.removeEventListener('click', handleClick);
       contentEl.removeEventListener('change', handleTaskChange);
     };
-  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, showToast]);
+  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, showToast, handleTaskChange]);
 
   // Intercept standard external and internal anchor links
   useEffect(() => {

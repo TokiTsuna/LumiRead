@@ -332,3 +332,129 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
     }
   }
 });
+
+test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保持 (Task 3)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMarkdownTaskList } = await import('../../src/hooks/useMarkdownTaskList.ts');
+
+    const initialHtml = `
+      <ul>
+        <li class="task-list-item">
+          <input type="checkbox" class="task-list-checkbox">
+          <div class="task-content">Task Item 1</div>
+        </li>
+        <li class="task-list-item">
+          <input type="checkbox" checked class="task-list-checkbox">
+          <div class="task-content line-through opacity-60">Task Item 2</div>
+        </li>
+      </ul>
+    `;
+    const refreshedHtml = `
+      <ul>
+        <li class="task-list-item">
+          <input type="checkbox" class="task-list-checkbox">
+          <div class="task-content">Task Item 1</div>
+        </li>
+        <li class="task-list-item">
+          <input type="checkbox" class="task-list-checkbox">
+          <div class="task-content">Task Item 2</div>
+        </li>
+      </ul>
+    `;
+
+    const contentRef: { current: HTMLElement | null } = { current: null };
+    let taskApi!: ReturnType<typeof useMarkdownTaskList>;
+
+    const Harness = ({ html }: { html: string }) => {
+      taskApi = useMarkdownTaskList({ contentRef, resetKey: 'book-1' });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness, { html: initialHtml }));
+    });
+
+    const doc = dom.window.document;
+    let checkboxes = Array.from(doc.querySelectorAll<HTMLInputElement>('.task-list-checkbox'));
+    let contents = Array.from(doc.querySelectorAll<HTMLDivElement>('.task-content'));
+
+    // Reuse test 68's intent: checkboxes keep type/checked markers in the DOM.
+    assert.equal(checkboxes[0].getAttribute('type'), 'checkbox');
+    assert.equal(checkboxes[1].checked, true);
+    assert.ok(contents[1].classList.contains('line-through'));
+
+    // Attach the hook's handler the same way MarkdownViewer does via change delegation.
+    contentRef.current!.addEventListener('change', taskApi.handleTaskChange);
+
+    // Simulate the user toggling the first task; reuse test 55's assertions.
+    await act(async () => {
+      checkboxes[0].checked = true;
+      checkboxes[0].dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.equal(checkboxes[0].checked, true);
+    assert.ok(contents[0].classList.contains('line-through'));
+    assert.ok(contents[0].classList.contains('opacity-60'));
+
+    // Re-render with fresh DOM that lost the user's toggle; restoreTaskState must reapply it.
+    await act(async () => {
+      root.render(React.createElement(Harness, { html: refreshedHtml }));
+    });
+    checkboxes = Array.from(doc.querySelectorAll<HTMLInputElement>('.task-list-checkbox'));
+    contents = Array.from(doc.querySelectorAll<HTMLDivElement>('.task-content'));
+    assert.equal(checkboxes[0].checked, false, 'fresh DOM starts unchecked');
+    assert.equal(contents[0].classList.contains('line-through'), false, 'fresh DOM starts without strike-through');
+
+    await act(async () => {
+      taskApi.restoreTaskState();
+    });
+    assert.equal(checkboxes[0].checked, true, 'restoreTaskState re-checks the first task');
+    assert.ok(contents[0].classList.contains('line-through'), 'restoreTaskState reapplies strike-through');
+    assert.ok(contents[0].classList.contains('opacity-60'), 'restoreTaskState reapplies dimming');
+
+    // Unchecking updates the persisted state and removes the visual classes.
+    await act(async () => {
+      checkboxes[0].checked = false;
+      checkboxes[0].dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.equal(checkboxes[0].checked, false);
+    assert.equal(contents[0].classList.contains('line-through'), false);
+    assert.equal(contents[0].classList.contains('opacity-60'), false);
+
+    await act(async () => { root.unmount(); });
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});
