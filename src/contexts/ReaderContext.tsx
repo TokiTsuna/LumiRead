@@ -1,5 +1,6 @@
 import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
+import { ElectronFilePayload } from '../types/electron';
 import { StorageService } from '../services/storage';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
 import { parseEpub, EpubParseResult, cleanupEpubBlobUrls, matchEpubHref } from '../services/epubParser';
@@ -18,7 +19,7 @@ export interface ReaderContextType {
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
   loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => void;
   loadEpubBlob: (blob: Blob, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => Promise<BookMetadata | null>;
-  openFilePayload: (payload: { name: string; path?: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+  openFilePayload: (payload: ElectronFilePayload) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
   handleOpenSampleMd: () => Promise<void>;
@@ -270,7 +271,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, []);
 
   const openFilePayload = useCallback(
-    async (payload: { name: string; content?: string; data?: ArrayBuffer; dataBase64?: string; isBinary: boolean }) => {
+    async (payload: ElectronFilePayload) => {
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
       const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
