@@ -1,0 +1,46 @@
+# 0002. 分域阅读器架构：保留双 Viewer 并共享纯函数管线 (Domain-Segmented Reader Architecture)
+
+> **状态：已接受 (Accepted)**
+> **取代：ADR-0001**（已废弃，保留历史记录）
+
+## Context
+
+ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderViewer`，希望消除 `App.tsx` 中按 `format` 的条件分支并复用同一套滚动、划词、高亮逻辑。
+
+但该方案未在代码中落地。当前 LumiRead 的实际架构是：
+
+- **分域 Context**：`UIProvider`、`ReaderProvider`、`ProgressProvider`、`AnnotationsProvider`、`TTSProvider` 由 `AppProviders` 组合。
+- **双 Viewer**：`MarkdownViewer` 与 `EpubViewer` 分别承载格式特有的渲染与交互。
+- **共享纯函数管线**：搜索、高亮注入、安全净化、进度计算、滚动重试、存储、指纹等逻辑被抽到 `services` / `utils`，两个 Viewer 共同复用。
+
+强行合并成单一 `ReaderViewer` 的收益不足以覆盖其成本：Markdown 本质上是“单文档 + 富 HTML 特性（Frontmatter、Callout、脚注、任务列表、Mermaid、折叠）”，而 EPUB 是“多章节 + 资源 Blob 生命周期 + 分页/跨章节导航”。两者的渲染与状态模型差异较大，统一抽象会引入大量条件分支和间接层，反而降低可读性。
+
+## Decision
+
+1. **废弃 ADR-0001 的统一 `ReaderViewer` 方案**，不再把它作为当前或近期目标。
+2. **保留 `MarkdownViewer` 与 `EpubViewer` 两个独立 Viewer**，由 `App.tsx` 根据 `currentBook.format` 选择渲染。
+3. **统一发生在共享能力层，而不是 UI 层**：
+   - 高亮/搜索注入：`injectHighlightsSafely` / `injectEpubHighlightsSafely` / `buildMatchCorpus`
+   - 安全净化：`sanitizeFactory` / `sanitizeConfig` / `sanitizeEpubHtml`
+   - 导航与进度：`computeProgress` / `pollUntil` / `pollAndScrollToElement` / `pollAndScrollContainer`
+   - 存储与身份：`StorageService` / `fileFingerprint`
+   - 领域状态：`ReaderContext`、`AnnotationsContext`、`TTSContext` 等
+4. **继续演进分域 Context**，让 Viewer 只关注“当前格式的渲染与交互”，跨格式业务状态由 Context/Hooks 承担。
+5. **若未来要支持新格式（TXT/PDF/HTML）**，先新增该格式的解析器与 Viewer；只有出现第三个格式且共享逻辑重复到明显程度时，才重新评估是否引入轻量 `ReaderDocument` 抽象。该评估必须基于真实代码证据，而不是预先设计。
+
+## Consequences
+
+### 正面
+- 每个 Viewer 可以自由使用格式特有能力：Markdown 的 Mermaid/折叠/脚注，EPUB 的 Blob 资源、分页、章节切换。
+- 避免为“统一”而引入大量 `if format` 分支或类型体操。
+- 共享纯函数已经覆盖跨格式复用点，测试可以针对纯函数独立进行。
+- 当前架构与代码实际一致，降低文档误导。
+
+### 负面 / 代价
+- `MarkdownViewer` 与 `EpubViewer` 仍有部分重复交互代码（滚动监听、划词选择、进度上报）。
+- 新格式接入时不能“免费”复用 UI，需要写新 Viewer。
+- 需要自律地持续把可复用逻辑下沉到 `services` / `utils`，避免 Viewer 之间复制粘贴。
+
+## 后续建议
+- 将两个 Viewer 中重复的滚动/划词/进度逻辑进一步抽取为共享 hooks 或高阶组件，但保持 Viewer 本身独立。
+- 若 ADR-0001 的目标（消除 `format` 分支）仍被重视，应单独提出新 ADR 并给出具体收益与迁移计划，而不是恢复旧方案。

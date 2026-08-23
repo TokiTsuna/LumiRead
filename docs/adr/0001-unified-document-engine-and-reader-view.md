@@ -1,5 +1,12 @@
 # 0001. 统一文档引擎与通用阅读器视图 (Unified Document Engine and Reader View)
 
+> **状态：已废弃 (Deprecated / Superseded)**
+>
+> 本 ADR 提出的统一 `ReaderDocument` + `ReaderViewer` 方案未在当前代码中落地。
+> 实际架构为“分域 Context + 双 Viewer + 共享纯函数管线”，详见
+> [0002. 分域阅读器架构：保留双 Viewer 并共享纯函数管线](0002-domain-segmented-reader-architecture.md)。
+> 以下原始内容仅作历史记录保留。
+
 ## Context
 原本代码库中 Markdown 与 EPUB 的解析管道分别位于 `markdownParser.ts` 和 `epubParser.ts`，调用端 `App.tsx` 存在 15+ 处 `format === 'markdown'` 条件分支，且 `MarkdownViewer.tsx` 与 `EpubViewer.tsx` 重复实现了大量的滚动监听、划词选择与高亮注入逻辑。
 
