@@ -2545,6 +2545,32 @@ test('79. computeProgress 加权模式不因章节长度数组长度不匹配而
   assert.equal(result.currentProgress, ((2 + 0) / 3) * 100);
 });
 
+test('80. Frontmatter 完整 YAML 解析（多行字符串/嵌套/复杂类型）', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const md = `---
+title: 复杂文档
+description: |
+  第一行
+  第二行
+tags:
+  - a
+  - b
+meta:
+  author: Lumi
+  nested:
+    enabled: true
+---
+正文`;
+
+  const res = parseMarkdown(md);
+  assert.equal(res.frontmatter?.title, '复杂文档');
+  assert.equal(res.frontmatter?.description, '第一行\n第二行\n');
+  assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
+  assert.equal(res.frontmatter?.meta.author, 'Lumi');
+  assert.equal(res.frontmatter?.meta.nested.enabled, true);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

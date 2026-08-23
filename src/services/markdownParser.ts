@@ -1,6 +1,7 @@
 import { Marked } from 'marked';
 import hljs from 'highlight.js';
 import katex from 'katex';
+import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
 import { escapeHtml } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
@@ -82,96 +83,22 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
 
   const rawYaml = match[1];
   const content = markdown.slice(match[0].length);
-  const root: Record<string, any> = {};
 
-  const stripComment = (value: string): string => {
-    // Only treat ` #` as a YAML comment when it appears outside quoted strings.
-    // A `#` inside double/single quotes is literal content (e.g. "使用 # 标签").
-    let inSingle = false;
-    let inDouble = false;
-    for (let i = 0; i < value.length; i++) {
-      const ch = value[i];
-      if (ch === "'" && !inDouble) {
-        inSingle = !inSingle;
-      } else if (ch === '"' && !inSingle) {
-        inDouble = !inDouble;
-      } else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(value[i - 1]))) {
-        return value.slice(0, i).trim();
-      }
-    }
-    return value.trim();
-  };
-
-  const parseScalar = (raw: string): any => {
-    const value = stripComment(raw).replace(/^["']|["']$/g, '');
-    if (value.startsWith('[') && value.endsWith(']')) {
-      return value
-        .slice(1, -1)
-        .split(',')
-        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-        .filter(Boolean);
-    }
-    if (value === 'true' || value === 'false') return value === 'true';
-    if (value !== '' && !isNaN(Number(value))) return Number(value);
-    return value;
-  };
-
-  const lines = rawYaml.split(/\r?\n/);
-  const stack: { indent: number; obj: Record<string, any> }[] = [{ indent: -1, obj: root }];
-  let currentArray: { indent: number; arr: any[] } | null = null;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    const indent = line.length - line.trimStart().length;
-
-    // Multiline array item
-    if (currentArray && trimmed.startsWith('- ')) {
-      currentArray.arr.push(parseScalar(trimmed.slice(2)));
-      continue;
-    }
-    // A non-array line ends the current multiline array
-    currentArray = null;
-
-    const colonIdx = trimmed.indexOf(':');
-    if (colonIdx === -1) continue;
-
-    const key = trimmed.slice(0, colonIdx).trim();
-    const rawVal = trimmed.slice(colonIdx + 1).trim();
-
-    while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
-      stack.pop();
-    }
-    const parent = stack[stack.length - 1].obj;
-
-    if (!rawVal) {
-      // Look ahead: next non-empty content line decides array vs nested object
-      let nextContent = '';
-      for (let j = i + 1; j < lines.length; j++) {
-        const nextTrimmed = lines[j].trim();
-        if (!nextTrimmed || nextTrimmed.startsWith('#')) continue;
-        nextContent = nextTrimmed;
-        break;
-      }
-      if (nextContent.startsWith('- ')) {
-        const arr: any[] = [];
-        parent[key] = arr;
-        currentArray = { indent, arr };
-      } else {
-        const child: Record<string, any> = {};
-        parent[key] = child;
-        stack.push({ indent, obj: child });
-      }
-    } else {
-      parent[key] = parseScalar(rawVal);
-    }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(rawYaml);
+  } catch {
+    return { content, frontmatter: null };
   }
 
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { content, frontmatter: null };
+  }
+
+  const record = parsed as Record<string, any>;
   return {
     content,
-    frontmatter: Object.keys(root).length > 0 ? root : null,
+    frontmatter: Object.keys(record).length > 0 ? record : null,
   };
 }
 
