@@ -1861,6 +1861,58 @@ test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (
   assert.equal(pendingNav, null);
 });
 
+test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败 (New Bug 2.2)', async () => {
+  const { createBookGuard } = await import('../src/utils/withBookGuard.ts');
+
+  let currentBookId: string | undefined = 'book-test';
+  let savedHighlights: any[] = [];
+
+  const guard = createBookGuard({
+    getBookId: () => currentBookId,
+    refetch: async () => savedHighlights,
+    setState: (data) => {
+      savedHighlights = data;
+    },
+  });
+
+  // 1. 模拟底层存储抛错（如 IndexedDB 写入超限）
+  const result = await guard.run(async () => {
+    throw new Error('QuotaExceededError: storage is full');
+  });
+
+  assert.equal(result.ok, false, 'guard.run must return { ok: false } on error');
+  assert.ok(result.error instanceof Error);
+  assert.equal((result.error as Error).message, 'QuotaExceededError: storage is full');
+
+  // 2. 模拟正常存储
+  const successResult = await guard.run(async () => {
+    savedHighlights = [{ id: 'hl-1', text: 'Hello' }];
+  });
+
+  assert.equal(successResult.ok, true, 'guard.run must return { ok: true } on success');
+  assert.equal(savedHighlights.length, 1);
+});
+
+test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', async () => {
+  const { ttsService } = await import('../src/services/tts.ts');
+
+  // 1. 设置自定义语速与音调
+  ttsService.setRate(1.75);
+  ttsService.setPitch(1.2);
+  ttsService.setVoiceByName('Custom Voice Name');
+
+  // 2. 断言内部参数已立即同步
+  assert.equal(ttsService.getRate(), 1.75);
+  assert.equal(ttsService.getPitch(), 1.2);
+  assert.equal(ttsService.getDesiredVoiceName(), 'Custom Voice Name');
+
+  // 3. 再次切换参数
+  ttsService.setRate(0.8);
+  ttsService.setPitch(0.9);
+  assert.equal(ttsService.getRate(), 0.8);
+  assert.equal(ttsService.getPitch(), 0.9);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

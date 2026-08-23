@@ -89,6 +89,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
     }
   }, [isOpen]);
 
+  // Synchronize TTS settings to ttsService immediately whenever settings change
+  useEffect(() => {
+    if (!isOpen) return;
+    ttsService.setVoiceByName(settings.ttsVoice || '');
+    if (typeof settings.ttsRate === 'number') {
+      ttsService.setRate(settings.ttsRate);
+    }
+    if (typeof settings.ttsPitch === 'number') {
+      ttsService.setPitch(settings.ttsPitch);
+    }
+  }, [isOpen, settings.ttsVoice, settings.ttsRate, settings.ttsPitch]);
+
   if (!isOpen) return null;
 
   const fontFamilies: { id: FontFamily; name: string; enName: string; sample: string; cssClass: string; desc: string }[] = [
@@ -207,6 +219,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
     if (ttsState.isPlaying) {
       ttsService.stop();
     } else {
+      ttsService.setVoiceByName(settings.ttsVoice || '');
+      if (typeof settings.ttsRate === 'number') {
+        ttsService.setRate(settings.ttsRate);
+      }
+      if (typeof settings.ttsPitch === 'number') {
+        ttsService.setPitch(settings.ttsPitch);
+      }
       ttsService.speakSample('欢迎使用 LumiRead，瑞士极简风格双引擎桌面阅读器。');
     }
   };

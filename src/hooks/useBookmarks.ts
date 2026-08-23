@@ -103,14 +103,20 @@ export function useBookmarks({
       createdAt: Date.now(),
     };
 
-    await bookmarkGuard.run(() => StorageService.saveBookmark(newBookmark));
+    const res = await bookmarkGuard.run(() => StorageService.saveBookmark(newBookmark));
+    if (!res.ok) {
+      alert('保存书签失败，请稍后重试');
+    }
   }, [currentBook, epubParseResult, currentChapterIndex]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
       if (!currentBook) return;
 
-      await bookmarkGuard.run(() => StorageService.deleteBookmark(id));
+      const res = await bookmarkGuard.run(() => StorageService.deleteBookmark(id));
+      if (!res.ok) {
+        alert('删除书签失败，请稍后重试');
+      }
     },
     [currentBook]
   );

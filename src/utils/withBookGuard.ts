@@ -10,30 +10,37 @@ export interface BookGuardConfig<T> {
   setState: (data: T) => void;
 }
 
+export interface BookGuardResult {
+  ok: boolean;
+  error?: unknown;
+}
+
 export interface BookGuard {
-  run: (mutateFn: () => Promise<void>) => Promise<void>;
+  run: (mutateFn: () => Promise<void>) => Promise<BookGuardResult>;
 }
 
 export function createBookGuard<T>(config: BookGuardConfig<T>): BookGuard {
   return {
-    async run(mutateFn: () => Promise<void>): Promise<void> {
+    async run(mutateFn: () => Promise<void>): Promise<BookGuardResult> {
       const bookId = config.getBookId();
-      if (!bookId) return;
+      if (!bookId) return { ok: false, error: new Error('No active bookId') };
 
       try {
         await mutateFn();
       } catch (err) {
         console.error('BookGuard mutateFn error:', err);
-        return;
+        return { ok: false, error: err };
       }
-      if (config.getBookId() !== bookId) return;
+      if (config.getBookId() !== bookId) return { ok: false, error: new Error('Book changed during mutation') };
 
       try {
         const updated = await config.refetch(bookId);
-        if (config.getBookId() !== bookId) return;
+        if (config.getBookId() !== bookId) return { ok: false, error: new Error('Book changed during refetch') };
         config.setState(updated);
+        return { ok: true };
       } catch (err) {
         console.error('BookGuard refetch error:', err);
+        return { ok: false, error: err };
       }
     },
   };

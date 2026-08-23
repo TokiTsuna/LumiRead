@@ -284,6 +284,18 @@ class TtsService {
     this.pitch = pitch;
   }
 
+  public getRate(): number {
+    return this.rate;
+  }
+
+  public getPitch(): number {
+    return this.pitch;
+  }
+
+  public getDesiredVoiceName(): string {
+    return this.desiredVoiceName;
+  }
+
   public startReading(fullText: string, startIndex: number = 0) {
     if (!this.synth) return;
     this.stop();

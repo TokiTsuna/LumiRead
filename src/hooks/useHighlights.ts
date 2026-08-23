@@ -103,7 +103,11 @@ export function useHighlights({
         createdAt: Date.now(),
       };
 
-      await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
+      const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
+      if (!res.ok) {
+        alert('保存划线失败，请稍后重试');
+        return;
+      }
 
       setTextSelection(null);
     },
@@ -114,7 +118,10 @@ export function useHighlights({
     async (id: string) => {
       if (!currentBook) return;
 
-      await highlightGuard.run(() => StorageService.deleteHighlight(id));
+      const res = await highlightGuard.run(() => StorageService.deleteHighlight(id));
+      if (!res.ok) {
+        alert('删除划线失败，请稍后重试');
+      }
     },
     [currentBook]
   );

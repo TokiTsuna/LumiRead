@@ -24,9 +24,24 @@ function cjsPreloadPlugin() {
   };
 }
 
+function devCspPlugin() {
+  return {
+    name: 'dev-csp-plugin',
+    apply: 'serve' as const,
+    transformIndexHtml(html: string) {
+      // In development mode only, permit 'unsafe-inline' in script-src for Vite HMR / React Fast Refresh preamble
+      return html.replace(
+        /content="default-src 'self'; script-src 'self';/i,
+        "content=\"default-src 'self'; script-src 'self' 'unsafe-inline';"
+      );
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
+    devCspPlugin(),
     react(),
     electron([
       {
