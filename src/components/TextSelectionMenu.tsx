@@ -49,6 +49,16 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     };
   }, [selection, onClose]);
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!selection) return null;
 
   const { rect, text } = selection;
@@ -73,16 +83,6 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
       onClose();
     }
   };
-
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
 
   const handleSaveNote = async () => {
     const success = await onAddHighlight(selectedColor, noteText.trim(), selection);
