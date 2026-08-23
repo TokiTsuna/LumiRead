@@ -564,7 +564,14 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
       setPendingAnchor(null);
-      await StorageService.deleteBook(bookId);
+      try {
+        await StorageService.deleteBook(bookId);
+      } catch (err) {
+        console.error('Failed to delete book from storage:', err);
+        alert('删除书籍失败，请稍后重试');
+        return;
+      }
+
       if (currentBook?.id === bookId) {
         clearChapterSearchCache();
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
@@ -576,8 +583,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setActiveTocId(null);
         setCurrentChapterIndex(0);
       }
-      const updatedBooks = await StorageService.getAllBooks();
-      setBooks(updatedBooks);
+
+      try {
+        const updatedBooks = await StorageService.getAllBooks();
+        setBooks(updatedBooks);
+      } catch (err) {
+        console.error('Failed to refresh books list after deletion:', err);
+      }
     },
     [currentBook?.id]
   );
