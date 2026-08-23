@@ -8,6 +8,9 @@ import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '
 
 import { useReader } from '../hooks/useReader';
 import { useProgressSetter } from '../hooks/useProgress';
+import { useSafeTimeout } from '../hooks/useSafeTimeout';
+import { useToast } from '../hooks/useToast';
+import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
 interface MarkdownViewerProps {
@@ -21,93 +24,6 @@ interface MarkdownViewerProps {
   expectedMatchCount?: number;
   initialScrollPosition?: string;
 }
-
-/**
- * Obsidian-Style Frontmatter Properties Card View
- */
-const FrontmatterPropertiesCard: React.FC<{ frontmatter: Record<string, any> }> = ({ frontmatter }) => {
-  const [isOpen, setIsOpen] = useState(true);
-  const keys = Object.keys(frontmatter);
-
-  if (keys.length === 0) return null;
-
-  return (
-    <div className="obsidian-properties-card mb-8 border border-current/15 bg-current/3 rounded-lg overflow-hidden font-sans transition-all text-xs">
-      <button
-        type="button"
-        onClick={() => setIsOpen(prev => !prev)}
-        className="w-full flex items-center justify-between px-3.5 py-2 bg-current/5 hover:bg-current/10 transition-colors cursor-pointer select-none text-current/80"
-      >
-        <div className="flex items-center gap-2 font-bold tracking-wider uppercase text-[11px]">
-          <svg className="w-3.5 h-3.5 text-swiss-red" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-          </svg>
-          <span>PROPERTIES / 文档属性</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-current/10 font-mono opacity-70">
-            {keys.length}
-          </span>
-        </div>
-        <svg
-          className={`w-4 h-4 transform transition-transform duration-200 opacity-60 ${isOpen ? 'rotate-180' : ''}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
-
-      {isOpen && (
-        <div className="p-3.5 divide-y divide-current/10 space-y-2">
-          {keys.map(key => {
-            const val = frontmatter[key];
-            const isTag = key.toLowerCase() === 'tags' || key.toLowerCase() === 'tag';
-
-            return (
-              <div key={key} className="flex items-start justify-between gap-4 pt-2 first:pt-0">
-                <span className="font-mono text-[11px] uppercase tracking-wider opacity-60 min-w-[90px] select-none pt-0.5">
-                  {key}
-                </span>
-                <div className="flex-1 text-right flex flex-wrap justify-end gap-1.5">
-                  {isTag && Array.isArray(val) ? (
-                    val.map((t, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
-                      >
-                        <span className="opacity-60">#</span>
-                        {t}
-                      </span>
-                    ))
-                  ) : Array.isArray(val) ? (
-                    val.map((item, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
-                      >
-                        {String(item)}
-                      </span>
-                    ))
-                  ) : typeof val === 'boolean' ? (
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                        val ? 'bg-green-500/20 text-green-600 dark:text-green-400' : 'bg-red-500/20 text-red-600 dark:text-red-400'
-                      }`}
-                    >
-                      {val ? 'TRUE' : 'FALSE'}
-                    </span>
-                  ) : (
-                    <span className="font-medium text-current/90 break-all select-all">{String(val)}</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-};
 
 const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   const {
@@ -138,24 +54,8 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
 
   const foldedSectionsRef = useRef<Map<string, boolean>>(new Map());
   const taskStateRef = useRef<Map<number, boolean>>(new Map());
-  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
-  const safeSetTimeout = useCallback((fn: () => void, ms: number) => {
-    const id = setTimeout(() => {
-      timersRef.current.delete(id);
-      fn();
-    }, ms);
-    timersRef.current.add(id);
-    return id;
-  }, []);
-
-  // Cleanup all timers on unmount
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach(clearTimeout);
-      timersRef.current.clear();
-    };
-  }, []);
+  const { safeSetTimeout } = useSafeTimeout();
 
   // Clear fold and task states when changing book
   useEffect(() => {
@@ -275,20 +175,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   }, [restoreFoldAndTaskState]);
 
   // Floating Toast State for WikiLinks or feedback
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showToast = useCallback((msg: string) => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      timersRef.current.delete(toastTimerRef.current);
-    }
-    setToastMessage(msg);
-    toastTimerRef.current = safeSetTimeout(() => {
-      setToastMessage(null);
-      toastTimerRef.current = null;
-    }, 2500);
-  }, [safeSetTimeout]);
+  const { toastMessage, showToast } = useToast();
 
   // State for Fullscreen Zoom Modal
   const [modalDiagram, setModalDiagram] = useState<{
