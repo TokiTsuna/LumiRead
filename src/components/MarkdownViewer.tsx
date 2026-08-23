@@ -657,14 +657,23 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       const href = anchor.getAttribute('href');
       if (!href) return;
 
-      if (href.startsWith('http://') || href.startsWith('https://')) {
+      if (
+        href.startsWith('http://') ||
+        href.startsWith('https://') ||
+        href.startsWith('mailto:') ||
+        href.startsWith('tel:')
+      ) {
         e.preventDefault();
         e.stopPropagation();
         const w = window as any;
         if (w.electronAPI?.openExternal) {
           w.electronAPI.openExternal(href);
         } else {
-          window.open(href, '_blank', 'noopener');
+          if (href.startsWith('mailto:') || href.startsWith('tel:')) {
+            window.location.href = href;
+          } else {
+            window.open(href, '_blank', 'noopener,noreferrer');
+          }
         }
         return;
       }

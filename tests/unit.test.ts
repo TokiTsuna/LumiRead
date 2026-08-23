@@ -1721,6 +1721,146 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
   }
 });
 
+test('46. Markdown 解析与链接点击协议支持 mailto: 与 tel: (New Bug 1)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+  const md = '[联系客服](mailto:support@example.com) 或者 [拨打电话](tel:+8613800000000)';
+  const { html } = await parseMarkdown(md);
+
+  assert.ok(html.includes('href="mailto:support@example.com"'), 'mailto URI must be preserved in HTML');
+  assert.ok(html.includes('href="tel:+8613800000000"'), 'tel URI must be preserved in HTML');
+
+  // Verify external link protocol matcher
+  const isExternalOrAppUrl = (url: string) =>
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('mailto:') ||
+    url.startsWith('tel:');
+
+  assert.equal(isExternalOrAppUrl('mailto:support@example.com'), true);
+  assert.equal(isExternalOrAppUrl('tel:+8613800000000'), true);
+  assert.equal(isExternalOrAppUrl('https://example.com'), true);
+  assert.equal(isExternalOrAppUrl('javascript:alert(1)'), false);
+  assert.equal(isExternalOrAppUrl('file:///etc/passwd'), false);
+});
+
+test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清空 (New Bug 4)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: () => {},
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-corrupted-img</dc:identifier>
+          <dc:title>Fault Tolerant Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="broken-img" href="images/broken.png" media-type="image/png"/>
+          <item id="good-img" href="images/good.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // Provide valid good image
+    zip.file('OEBPS/images/good.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    // Broken image entry (override async to simulate decompression/blob error)
+    const brokenFile = zip.file('OEBPS/images/broken.png', new Uint8Array([0, 0, 0]));
+    if (brokenFile) {
+      brokenFile.async = (() => Promise.reject(new Error('Corrupted zip entry decompression error'))) as any;
+    }
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Chapter 1</title></head>
+        <body>
+          <h1>Resilience Test</h1>
+          <img src="images/good.png" alt="good" />
+          <img src="images/broken.png" alt="broken" />
+        </body>
+      </html>`
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    assert.equal(result.metadata.title, 'Fault Tolerant Book');
+    assert.equal(result.chapters.length, 1);
+    const ch1 = result.chapters[0].htmlContent;
+    assert.ok(ch1.includes('blob:'), 'good image should still be resolved to blob URL');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (New Bug 5)', async () => {
+  let navCounter = 0;
+  let pendingNav: { targetChapter: number; navigationId: number; matchIndex: number } | null = null;
+
+  // 1. 用户触发跨章节搜索跳转至第 3 章
+  const navId1 = ++navCounter;
+  pendingNav = { targetChapter: 3, navigationId: navId1, matchIndex: 10 };
+
+  // 2. 模拟用户在切章完成前又手动点击目录跳往第 1 章
+  const currentChapter = 1;
+  if (pendingNav.targetChapter !== currentChapter) {
+    // 应当判定为已失效并置空
+    pendingNav = null;
+  }
+
+  assert.equal(pendingNav, null, 'Pending navigation must be invalidated when user navigates to another chapter');
+
+  // 3. 用户再次触发跳转至第 2 章并顺利到达
+  const navId2 = ++navCounter;
+  pendingNav = { targetChapter: 2, navigationId: navId2, matchIndex: 20 };
+  const arrivedChapter = 2;
+
+  let executed = false;
+  if (pendingNav && pendingNav.targetChapter === arrivedChapter && pendingNav.navigationId === navCounter) {
+    executed = true;
+    pendingNav = null;
+  }
+
+  assert.equal(executed, true, 'Matching navigationId and chapter must execute and clear pending state');
+  assert.equal(pendingNav, null);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

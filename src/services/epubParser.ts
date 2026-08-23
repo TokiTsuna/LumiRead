@@ -214,9 +214,13 @@ export async function parseEpub(
       const fullCoverPath = resolvePath(opfDir, item.href);
       const coverZipFile = getZipFile(zip, fullCoverPath);
       if (coverZipFile) {
-        const coverBlob = await coverZipFile.async('blob');
-        coverBlobUrl = URL.createObjectURL(coverBlob);
-        blobUrls.push(coverBlobUrl);
+        try {
+          const coverBlob = await coverZipFile.async('blob');
+          coverBlobUrl = URL.createObjectURL(coverBlob);
+          blobUrls.push(coverBlobUrl);
+        } catch (err) {
+          console.warn(`Failed to decode cover image "${fullCoverPath}" from EPUB:`, err);
+        }
       }
     }
   }
@@ -237,14 +241,21 @@ export async function parseEpub(
 
   const loadedImages = await Promise.all(
     imageEntries.map(async (entry) => {
-      const blob = await entry.zipFile.async('blob');
-      const url = URL.createObjectURL(blob);
-      blobUrls.push(url);
-      return { ...entry, url };
+      try {
+        const blob = await entry.zipFile.async('blob');
+        const url = URL.createObjectURL(blob);
+        blobUrls.push(url);
+        return { ...entry, url };
+      } catch (err) {
+        console.warn(`Failed to decode image resource "${entry.fullPath}" from EPUB zip:`, err);
+        return null;
+      }
     })
   );
 
-  for (const { itemHref, fullPath, url } of loadedImages) {
+  for (const item of loadedImages) {
+    if (!item) continue;
+    const { itemHref, fullPath, url } = item;
     imageMap.set(fullPath, url);
     imageMap.set(itemHref, url);
     imageMap.set(safeDecodeURI(fullPath), url);
@@ -394,11 +405,15 @@ export async function parseEpub(
         if (!blobUrl) {
           const imgZipFile = getZipFile(zip, resolved) || getZipFile(zip, src);
           if (imgZipFile) {
-            const blob = await imgZipFile.async('blob');
-            blobUrl = URL.createObjectURL(blob);
-            blobUrls.push(blobUrl);
-            imageMap.set(resolved, blobUrl);
-            imageMap.set(src, blobUrl);
+            try {
+              const blob = await imgZipFile.async('blob');
+              blobUrl = URL.createObjectURL(blob);
+              blobUrls.push(blobUrl);
+              imageMap.set(resolved, blobUrl);
+              imageMap.set(src, blobUrl);
+            } catch (err) {
+              console.warn(`Failed to dynamically decode image "${resolved}" from EPUB zip:`, err);
+            }
           }
         }
 
@@ -448,11 +463,15 @@ export async function parseEpub(
         if (!blobUrl) {
           const svgZipFile = getZipFile(zip, resolvedFile) || getZipFile(zip, filePath);
           if (svgZipFile) {
-            const blob = await svgZipFile.async('blob');
-            blobUrl = URL.createObjectURL(blob);
-            blobUrls.push(blobUrl);
-            imageMap.set(resolvedFile, blobUrl);
-            imageMap.set(filePath, blobUrl);
+            try {
+              const blob = await svgZipFile.async('blob');
+              blobUrl = URL.createObjectURL(blob);
+              blobUrls.push(blobUrl);
+              imageMap.set(resolvedFile, blobUrl);
+              imageMap.set(filePath, blobUrl);
+            } catch (err) {
+              console.warn(`Failed to dynamically decode SVG resource "${resolvedFile}" from EPUB zip:`, err);
+            }
           }
         }
 

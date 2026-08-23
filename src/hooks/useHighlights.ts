@@ -32,10 +32,12 @@ export function useHighlights({
   }, [currentBook]);
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const navIdCounterRef = useRef<number>(0);
   const pendingNavigationRef = useRef<{
     targetChapter: number;
     highlightId: string;
     targetId?: string;
+    navigationId: number;
   } | null>(null);
 
   const highlightGuard = useMemo(
@@ -119,9 +121,13 @@ export function useHighlights({
 
   const handleSelectHighlight = useCallback(
     (hl: Highlight) => {
+      const navId = ++navIdCounterRef.current;
+      cancelPendingScroll();
+
       // 1. Search for mark[data-highlight-id="..."] first
       const markEl = queryHighlightElement(hl.id);
       if (markEl) {
+        pendingNavigationRef.current = null;
         markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
@@ -130,6 +136,7 @@ export function useHighlights({
       if (hl.targetId) {
         const el = typeof document !== 'undefined' ? document.getElementById(hl.targetId) : null;
         if (el) {
+          pendingNavigationRef.current = null;
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
@@ -145,6 +152,7 @@ export function useHighlights({
               targetChapter: idx,
               highlightId: hl.id,
               targetId: hl.targetId,
+              navigationId: navId,
             };
             setCurrentChapterIndex(idx);
           } else {
@@ -162,26 +170,31 @@ export function useHighlights({
         }
       }
     },
-    [epubParseResult, setCurrentChapterIndex, currentChapterIndex, setScrollCancel]
+    [epubParseResult, setCurrentChapterIndex, currentChapterIndex, setScrollCancel, cancelPendingScroll]
   );
 
-  // Execute pending cross-chapter navigation once chapter index changes and renders
+  // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
   useEffect(() => {
-    if (
-      pendingNavigationRef.current &&
-      pendingNavigationRef.current.targetChapter === currentChapterIndex
-    ) {
-      const { highlightId, targetId } = pendingNavigationRef.current;
-      pendingNavigationRef.current = null;
-      setScrollCancel(
-        pollAndScrollToElement(
-          () => queryHighlightElement(highlightId) || (targetId ? document.getElementById(targetId) : null),
-          {
-            maxRetries: 5,
-            intervalMs: 150,
-          }
-        )
-      );
+    if (pendingNavigationRef.current) {
+      if (
+        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
+        pendingNavigationRef.current.navigationId === navIdCounterRef.current
+      ) {
+        const { highlightId, targetId } = pendingNavigationRef.current;
+        pendingNavigationRef.current = null;
+        setScrollCancel(
+          pollAndScrollToElement(
+            () => queryHighlightElement(highlightId) || (targetId ? document.getElementById(targetId) : null),
+            {
+              maxRetries: 5,
+              intervalMs: 150,
+            }
+          )
+        );
+      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
+        // User switched to a different chapter manually, cancel outdated pending navigation
+        pendingNavigationRef.current = null;
+      }
     }
   }, [currentChapterIndex, setScrollCancel]);
 

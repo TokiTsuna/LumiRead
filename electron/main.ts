@@ -209,7 +209,12 @@ function createWindow() {
       event.preventDefault();
       try {
         const parsed = new URL(navigationUrl);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (
+          parsed.protocol === 'http:' ||
+          parsed.protocol === 'https:' ||
+          parsed.protocol === 'mailto:' ||
+          parsed.protocol === 'tel:'
+        ) {
           shell.openExternal(parsed.href).catch(() => {});
         }
       } catch {
@@ -220,9 +225,17 @@ function createWindow() {
 
   // Block new window creation; open external links in default browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      shell.openExternal(url).catch(() => {});
-    }
+    try {
+      const parsed = new URL(url);
+      if (
+        parsed.protocol === 'http:' ||
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'mailto:' ||
+        parsed.protocol === 'tel:'
+      ) {
+        shell.openExternal(parsed.href).catch(() => {});
+      }
+    } catch {}
     return { action: 'deny' };
   });
 
@@ -263,11 +276,16 @@ ipcMain.handle('window:isMaximized', (event) => {
 });
 
 ipcMain.handle('shell:openExternal', async (_, url: string) => {
-  // Only allow http/https URLs for security via strict URL parsing
+  // Only allow http/https/mailto/tel URLs for security via strict URL parsing
   if (typeof url === 'string') {
     try {
       const parsed = new URL(url);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      if (
+        parsed.protocol === 'http:' ||
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'mailto:' ||
+        parsed.protocol === 'tel:'
+      ) {
         await shell.openExternal(parsed.href);
       }
     } catch {

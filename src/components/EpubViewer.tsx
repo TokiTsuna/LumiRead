@@ -276,15 +276,24 @@ export const EpubViewer: React.FC<EpubViewerProps> = (props) => {
       const rawHref = anchor.getAttribute('href');
       if (!rawHref) return;
 
-      // External links: open in system browser
-      if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
+      // External links: open in system browser or default mail/phone app
+      if (
+        rawHref.startsWith('http://') ||
+        rawHref.startsWith('https://') ||
+        rawHref.startsWith('mailto:') ||
+        rawHref.startsWith('tel:')
+      ) {
         e.preventDefault();
         e.stopPropagation();
         const w = window as any;
         if (w.electronAPI?.openExternal) {
           w.electronAPI.openExternal(rawHref);
         } else {
-          window.open(rawHref, '_blank', 'noopener');
+          if (rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) {
+            window.location.href = rawHref;
+          } else {
+            window.open(rawHref, '_blank', 'noopener,noreferrer');
+          }
         }
         return;
       }

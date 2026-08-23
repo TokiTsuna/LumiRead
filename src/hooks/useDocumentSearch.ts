@@ -23,9 +23,11 @@ export function useDocumentSearch({
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const navIdCounterRef = useRef<number>(0);
   const pendingNavigationRef = useRef<{
     targetChapter: number;
     matchIndex: number;
+    navigationId: number;
   } | null>(null);
 
   // Clear cache and reset state on currentBook change
@@ -57,6 +59,8 @@ export function useDocumentSearch({
 
   const handleSelectSearchResult = useCallback(
     (match: SearchMatch) => {
+      const navId = ++navIdCounterRef.current;
+      cancelPendingScroll();
       if (
         match.chapterIndex !== undefined &&
         epubChapters &&
@@ -66,6 +70,7 @@ export function useDocumentSearch({
         pendingNavigationRef.current = {
           targetChapter: match.chapterIndex,
           matchIndex: match.matchIndex,
+          navigationId: navId,
         };
         setCurrentChapterIndex(match.chapterIndex);
       } else {
@@ -78,23 +83,28 @@ export function useDocumentSearch({
         );
       }
     },
-    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel]
+    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel, cancelPendingScroll]
   );
 
-  // Execute pending navigation once chapter changes and renders
+  // Execute pending navigation once chapter changes and renders, or cancel if superseded
   useEffect(() => {
-    if (
-      pendingNavigationRef.current &&
-      pendingNavigationRef.current.targetChapter === currentChapterIndex
-    ) {
-      const { matchIndex } = pendingNavigationRef.current;
-      pendingNavigationRef.current = null;
-      setScrollCancel(
-        pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
-          maxRetries: 5,
-          intervalMs: 150,
-        })
-      );
+    if (pendingNavigationRef.current) {
+      if (
+        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
+        pendingNavigationRef.current.navigationId === navIdCounterRef.current
+      ) {
+        const { matchIndex } = pendingNavigationRef.current;
+        pendingNavigationRef.current = null;
+        setScrollCancel(
+          pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
+            maxRetries: 5,
+            intervalMs: 150,
+          })
+        );
+      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
+        // User switched to a different chapter manually, cancel outdated pending navigation
+        pendingNavigationRef.current = null;
+      }
     }
   }, [currentChapterIndex, setScrollCancel]);
 

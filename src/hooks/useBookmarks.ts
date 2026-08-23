@@ -29,9 +29,11 @@ export function useBookmarks({
   }, [currentBook]);
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
+  const navIdCounterRef = useRef<number>(0);
   const pendingNavigationRef = useRef<{
     targetChapter: number;
     ratio: number;
+    navigationId: number;
   } | null>(null);
 
   const bookmarkGuard = useMemo(
@@ -115,6 +117,8 @@ export function useBookmarks({
 
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
+      const navId = ++navIdCounterRef.current;
+      cancelPendingScroll();
       const percent = parseFloat(bm.location);
       if (currentBook?.format === 'epub' && epubParseResult) {
         let targetChapter = -1;
@@ -154,6 +158,7 @@ export function useBookmarks({
             pendingNavigationRef.current = {
               targetChapter,
               ratio: localRatio,
+              navigationId: navId,
             };
             setCurrentChapterIndex(targetChapter);
           } else {
@@ -167,6 +172,7 @@ export function useBookmarks({
           }
         }
       } else if (!isNaN(percent)) {
+        pendingNavigationRef.current = null;
         if (setReadingProgress) {
           setReadingProgress(percent);
         }
@@ -178,23 +184,28 @@ export function useBookmarks({
         );
       }
     },
-    [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress, setScrollCancel]
+    [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress, setScrollCancel, cancelPendingScroll]
   );
 
-  // Execute pending cross-chapter navigation once chapter index changes and renders
+  // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
   useEffect(() => {
-    if (
-      pendingNavigationRef.current &&
-      pendingNavigationRef.current.targetChapter === currentChapterIndex
-    ) {
-      const { ratio } = pendingNavigationRef.current;
-      pendingNavigationRef.current = null;
-      setScrollCancel(
-        pollAndScrollContainer('reader-scroll-container', ratio, {
-          maxRetries: 5,
-          intervalMs: 50,
-        })
-      );
+    if (pendingNavigationRef.current) {
+      if (
+        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
+        pendingNavigationRef.current.navigationId === navIdCounterRef.current
+      ) {
+        const { ratio } = pendingNavigationRef.current;
+        pendingNavigationRef.current = null;
+        setScrollCancel(
+          pollAndScrollContainer('reader-scroll-container', ratio, {
+            maxRetries: 5,
+            intervalMs: 50,
+          })
+        );
+      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
+        // User switched to another chapter manually, cancel outdated pending navigation
+        pendingNavigationRef.current = null;
+      }
     }
   }, [currentChapterIndex, setScrollCancel]);
 

@@ -324,7 +324,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (blob) {
           const loadedMeta = await loadEpubBlob(blob, metadata, seq);
           if (loadedMeta && seq === loadSeqRef.current) {
-            await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+            try {
+              await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+            } catch (e) {
+              console.error('Failed to save EPUB to storage:', e);
+            }
           } else {
             return;
           }
@@ -332,14 +336,22 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       } else if (payload.content !== undefined) {
         loadMarkdownContent(payload.content, metadata, seq);
         if (seq === loadSeqRef.current) {
-          await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+          try {
+            await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+          } catch (e) {
+            console.error('Failed to save Markdown to storage:', e);
+          }
         }
       }
 
       if (seq !== loadSeqRef.current) return;
-      const updatedBooks = await StorageService.getAllBooks();
-      if (seq === loadSeqRef.current) {
-        setBooks(updatedBooks);
+      try {
+        const updatedBooks = await StorageService.getAllBooks();
+        if (seq === loadSeqRef.current) {
+          setBooks(updatedBooks);
+        }
+      } catch (e) {
+        console.error('Failed to refresh books list:', e);
       }
     },
     [loadEpubBlob, loadMarkdownContent]
@@ -375,21 +387,33 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (seq !== loadSeqRef.current) return;
         loadMarkdownContent(rawText, metadata, seq);
         if (seq === loadSeqRef.current) {
-          await StorageService.saveBook({ ...metadata, rawContent: rawText });
+          try {
+            await StorageService.saveBook({ ...metadata, rawContent: rawText });
+          } catch (e) {
+            console.error('Failed to save Markdown to storage:', e);
+          }
         }
       } else {
         const loadedMeta = await loadEpubBlob(file, metadata, seq);
         if (loadedMeta && seq === loadSeqRef.current) {
-          await StorageService.saveBook({ ...loadedMeta, epubBlob: file });
+          try {
+            await StorageService.saveBook({ ...loadedMeta, epubBlob: file });
+          } catch (e) {
+            console.error('Failed to save EPUB to storage:', e);
+          }
         } else {
           return;
         }
       }
 
       if (seq !== loadSeqRef.current) return;
-      const updatedBooks = await StorageService.getAllBooks();
-      if (seq === loadSeqRef.current) {
-        setBooks(updatedBooks);
+      try {
+        const updatedBooks = await StorageService.getAllBooks();
+        if (seq === loadSeqRef.current) {
+          setBooks(updatedBooks);
+        }
+      } catch (e) {
+        console.error('Failed to refresh books list:', e);
       }
     },
     [loadEpubBlob, loadMarkdownContent]
@@ -436,11 +460,20 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
     loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
     if (seq !== loadSeqRef.current) return;
-    await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+    try {
+      await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+    } catch (e) {
+      console.error('Failed to save sample Markdown to storage:', e);
+    }
     if (seq !== loadSeqRef.current) return;
-    const updatedBooks = await StorageService.getAllBooks();
-    if (seq !== loadSeqRef.current) return;
-    setBooks(updatedBooks);
+    try {
+      const updatedBooks = await StorageService.getAllBooks();
+      if (seq === loadSeqRef.current) {
+        setBooks(updatedBooks);
+      }
+    } catch (e) {
+      console.error('Failed to refresh books list:', e);
+    }
   }, [loadMarkdownContent]);
 
   const handleOpenSampleEpub = useCallback(async () => {
@@ -472,14 +505,23 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
     const savedMeta = await loadEpubBlob(epubBlob, metadata, seq);
     if (savedMeta && seq === loadSeqRef.current) {
-      await StorageService.saveBook({ ...savedMeta, epubBlob });
+      try {
+        await StorageService.saveBook({ ...savedMeta, epubBlob });
+      } catch (e) {
+        console.error('Failed to save sample EPUB to storage:', e);
+      }
     } else {
       return;
     }
     if (seq !== loadSeqRef.current) return;
-    const updatedBooks = await StorageService.getAllBooks();
-    if (seq !== loadSeqRef.current) return;
-    setBooks(updatedBooks);
+    try {
+      const updatedBooks = await StorageService.getAllBooks();
+      if (seq === loadSeqRef.current) {
+        setBooks(updatedBooks);
+      }
+    } catch (e) {
+      console.error('Failed to refresh books list:', e);
+    }
   }, [loadEpubBlob]);
 
   const handleSelectBook = useCallback(
@@ -491,20 +533,30 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const fullBook = await StorageService.getBook(bookId);
       if (seq !== loadSeqRef.current || !fullBook) return;
 
-      fullBook.lastReadAt = Date.now();
-      await StorageService.saveBook(fullBook);
-      if (seq !== loadSeqRef.current) return;
-
+      // 1. Load book content immediately so viewing is not blocked
       if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
         loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
         await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
       }
 
+      // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
+      fullBook.lastReadAt = Date.now();
+      try {
+        await StorageService.saveBook(fullBook);
+      } catch (e) {
+        console.error('Failed to update lastReadAt for book:', e);
+      }
+
       if (seq !== loadSeqRef.current) return;
-      const updatedBooks = await StorageService.getAllBooks();
-      if (seq !== loadSeqRef.current) return;
-      setBooks(updatedBooks);
+      try {
+        const updatedBooks = await StorageService.getAllBooks();
+        if (seq === loadSeqRef.current) {
+          setBooks(updatedBooks);
+        }
+      } catch (e) {
+        console.error('Failed to refresh books list:', e);
+      }
     },
     [loadEpubBlob, loadMarkdownContent]
   );

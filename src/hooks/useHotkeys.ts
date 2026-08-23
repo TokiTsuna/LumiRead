@@ -87,10 +87,15 @@ export function useHotkeys() {
           }
           break;
         case 'Escape':
-          e.preventDefault();
+          if (typeof document !== 'undefined' && document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+          if (isSettingsOpen || isHelpOpen) {
+            e.preventDefault();
+            if (isSettingsOpen) setIsSettingsOpen(false);
+            if (isHelpOpen) setIsHelpOpen(false);
+          }
           setTextSelection(null);
-          if (isSettingsOpen) setIsSettingsOpen(false);
-          if (isHelpOpen) setIsHelpOpen(false);
           break;
         case 'F11':
           e.preventDefault();
