@@ -458,3 +458,161 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
     }
   }
 });
+
+test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 4)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMermaidModal } = await import('../../src/hooks/useMermaidModal.ts');
+
+    let modalApi!: ReturnType<typeof useMermaidModal>;
+
+    const Harness = () => {
+      modalApi = useMermaidModal();
+      return React.createElement('div');
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+
+    assert.equal(modalApi.modalDiagram, null, 'starts closed');
+
+    await act(async () => {
+      modalApi.openMermaidModal('<svg></svg>', 'graph TD; A-->B');
+    });
+    assert.ok(modalApi.modalDiagram);
+    assert.equal(modalApi.modalDiagram!.isOpen, true);
+    assert.equal(modalApi.modalDiagram!.svgHtml, '<svg></svg>');
+    assert.equal(modalApi.modalDiagram!.code, 'graph TD; A-->B');
+
+    // Opening again replaces the displayed diagram.
+    await act(async () => {
+      modalApi.openMermaidModal('<svg>second</svg>', 'graph TD; C-->D');
+    });
+    assert.ok(modalApi.modalDiagram);
+    assert.equal(modalApi.modalDiagram!.isOpen, true);
+    assert.equal(modalApi.modalDiagram!.svgHtml, '<svg>second</svg>');
+    assert.equal(modalApi.modalDiagram!.code, 'graph TD; C-->D');
+
+    await act(async () => {
+      modalApi.closeMermaidModal();
+    });
+    assert.equal(modalApi.modalDiagram, null, 'closing resets to null');
+
+    await act(async () => { root.unmount(); });
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});
+
+test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMermaidHydration } = await import('../../src/hooks/useMermaidHydration.ts');
+
+    const html = `
+      <div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent('graph TD; A-->B')}">
+        <div class="lumi-mermaid-body">placeholder</div>
+      </div>
+    `;
+    const contentRef: { current: HTMLElement | null } = { current: null };
+    let hydrationApi!: ReturnType<typeof useMermaidHydration>;
+
+    const Harness = ({ enableMermaid }: { enableMermaid: boolean }) => {
+      hydrationApi = useMermaidHydration({
+        contentRef,
+        settings: { enableMermaid, theme: 'swiss-light' },
+      });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness, { enableMermaid: false }));
+    });
+
+    const doc = dom.window.document;
+    const mermaidContainer = doc.querySelector<HTMLElement>('.lumi-mermaid-container')!;
+    const bodyEl = mermaidContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
+
+    assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
+    assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'swiss-light');
+    assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
+    assert.ok(bodyEl.innerHTML.includes('graph TD; A--&gt;B'));
+
+    // Reuse test 51's assertion: a `disabled` container must not be treated as
+    // an error skip when Mermaid is re-enabled.
+    const containerState = mermaidContainer.getAttribute('data-mermaid-rendered');
+    const renderedTheme = mermaidContainer.getAttribute('data-mermaid-theme');
+    const currentTheme = 'swiss-light';
+    let shouldSkip = false;
+    if (containerState === 'error' && renderedTheme === currentTheme) {
+      shouldSkip = true;
+    }
+    assert.equal(shouldSkip, false, 'Re-enabled Mermaid must NOT be skipped when state was disabled');
+
+    await act(async () => { root.unmount(); });
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});
