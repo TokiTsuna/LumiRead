@@ -85,6 +85,20 @@ export function useHighlights({
       const textToHighlight = effectiveSelection.text.trim();
       if (!textToHighlight) return false;
 
+      // Avoid creating exact duplicate highlights for the same text/range/color.
+      const isDuplicate = highlights.some(
+        (h) =>
+          h.bookId === bookId &&
+          h.text === textToHighlight &&
+          h.targetId === effectiveSelection.targetId &&
+          h.occurrenceIndex === effectiveSelection.occurrenceIndex &&
+          h.color === color
+      );
+      if (isDuplicate) {
+        alert('该段文字已存在相同颜色的高亮');
+        return false;
+      }
+
       const currentChapterHref =
         currentBook.format === 'epub' && epubParseResult
           ? epubParseResult.chapters[currentChapterIndex]?.href
@@ -117,7 +131,7 @@ export function useHighlights({
       setTextSelection(null);
       return true;
     },
-    [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection]
+    [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection, highlights]
   );
 
   const handleDeleteHighlight = useCallback(
