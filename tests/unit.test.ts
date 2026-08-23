@@ -2372,6 +2372,14 @@ test('67. Markdown 大纲选择应延迟 activeToc 更新，避免滚动前定�
   assert.equal(shouldDeferTocActiveForFormat(undefined), false, 'unknown format must not defer');
 });
 
+test('68. Markdown 任务清单保留 checkbox type 标记 (选中/未选中不消失)', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const res = parseMarkdown('- [x] 已完成\n- [ ] 未完成');
+  assert.ok(res.html.includes('type="checkbox"'), 'task checkbox must keep type="checkbox"');
+  assert.ok(res.html.includes('checked'), 'checked task must keep checked state');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
