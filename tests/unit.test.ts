@@ -2430,6 +2430,19 @@ test('72. 导出文件名超长时截断并保留扩展名', async () => {
   assert.ok(safe.endsWith('.md'), 'extension must be preserved');
 });
 
+test('73. 嵌套 Obsidian Callout 能完整解析并保留内部内容', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const md = `> [!NOTE] Outer
+>
+> > [!WARNING] Inner
+> > inner content`;
+  const res = parseMarkdown(md);
+  assert.ok(res.html.includes('obsidian-callout'), 'should render callout');
+  assert.equal((res.html.match(/obsidian-callout/g) || []).length, 2, 'should render both outer and inner callouts');
+  assert.ok(res.html.includes('inner content'), 'inner callout content must be preserved');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

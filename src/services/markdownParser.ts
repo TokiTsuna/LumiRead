@@ -592,18 +592,80 @@ const OBSIDIAN_CALLOUT_STYLES: Record<string, CalloutStyle> = {
 };
 
 function processObsidianCallouts(html: string): string {
-  // Regex matching <blockquote><p>[!TYPE](+|-)? (Custom Title)?\n content</p></blockquote>
-  const calloutRegex = /<blockquote>\s*<p>\s*\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\r\n<]+))?(?:<br\s*\/?>|\r?\n)?([\s\S]*?)<\/p>\s*<\/blockquote>/gi;
+  const openTag = '<blockquote>';
+  const closeTag = '</blockquote>';
+  let result = '';
+  let searchFrom = 0;
 
-  return html.replace(calloutRegex, (_, type, foldSign, customTitle, content) => {
-    const key = type.toUpperCase();
-    const style = OBSIDIAN_CALLOUT_STYLES[key] || OBSIDIAN_CALLOUT_STYLES.NOTE;
+  while (searchFrom < html.length) {
+    const start = html.indexOf(openTag, searchFrom);
+    if (start === -1) {
+      result += html.slice(searchFrom);
+      break;
+    }
+    result += html.slice(searchFrom, start);
+
+    // Only treat this blockquote as a callout if its first <p> starts with [!TYPE]
+    const pOpen = html.indexOf('<p>', start);
+    const pClose = pOpen !== -1 ? html.indexOf('</p>', pOpen) : -1;
+    if (pOpen === -1 || pClose === -1) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
+    }
+
+    const firstPSource = html.slice(pOpen, pClose);
+    const markerMatch = firstPSource.match(/\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\r\n<]+))?/);
+    if (!markerMatch) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
+    }
+
+    // Find the matching </blockquote>, counting nested blockquotes.
+    let depth = 1;
+    let j = start + openTag.length;
+    let end = -1;
+    while (j < html.length) {
+      const nextOpen = html.indexOf(openTag, j);
+      const nextClose = html.indexOf(closeTag, j);
+      if (nextClose === -1) break;
+      if (nextOpen !== -1 && nextOpen < nextClose) {
+        depth++;
+        j = nextOpen + openTag.length;
+      } else {
+        depth--;
+        j = nextClose + closeTag.length;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+
+    if (end === -1) {
+      result += html.slice(start);
+      break;
+    }
+
+    const contentStart = pClose + '</p>'.length;
+    const contentEnd = end - closeTag.length;
+    const afterMarkerInFirstP = firstPSource.slice((markerMatch.index ?? 0) + markerMatch[0].length);
+    const content = afterMarkerInFirstP + html.slice(contentStart, contentEnd);
+    // Recursively process nested callouts inside the content.
+    const processedContent = processObsidianCallouts(content);
+
+    const typeRaw = markerMatch[1];
+    const foldSign = markerMatch[2];
+    const customTitle = markerMatch[3];
+    const type = typeRaw.toUpperCase();
+    const style = OBSIDIAN_CALLOUT_STYLES[type] || OBSIDIAN_CALLOUT_STYLES.NOTE;
     const isFoldable = foldSign === '+' || foldSign === '-';
     const isDefaultOpen = foldSign !== '-';
     const displayTitle = customTitle?.trim() || style.title;
 
     if (isFoldable) {
-      return `
+      result += `
         <details class="obsidian-callout my-5 border-l-4 rounded-r-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-xs transition-all" ${isDefaultOpen ? 'open' : ''}>
           <summary class="callout-header flex items-center justify-between px-3.5 py-2 cursor-pointer select-none font-bold text-xs ${style.text} hover:opacity-90">
             <div class="flex items-center gap-2">
@@ -615,24 +677,28 @@ function processObsidianCallouts(html: string): string {
             </span>
           </summary>
           <div class="callout-content px-4 pb-3.5 pt-1 text-xs leading-relaxed opacity-90 border-t border-current/10">
-            ${content}
+            ${processedContent}
           </div>
         </details>
       `;
+    } else {
+      result += `
+        <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-xs transition-all">
+          <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
+            ${style.icon}
+            <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
+          </div>
+          <div class="callout-content text-xs leading-relaxed opacity-90">
+            ${processedContent}
+          </div>
+        </div>
+      `;
     }
 
-    return `
-      <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-xs transition-all">
-        <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
-          ${style.icon}
-          <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
-        </div>
-        <div class="callout-content text-xs leading-relaxed opacity-90">
-          ${content}
-        </div>
-      </div>
-    `;
-  });
+    searchFrom = end;
+  }
+
+  return result;
 }
 
 /**
