@@ -12,7 +12,7 @@ import {
   SANITIZE_EXTRAS,
 } from '../utils/protectTokens';
 
-export const MARKDOWN_ALLOWED_URI_REGEXP = /^(?:(?:https?|data|blob):|#)/i;
+export const MARKDOWN_ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto|tel|data|blob):|#)/i;
 
 export function generateRandomPrefix(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {

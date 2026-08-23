@@ -1,7 +1,9 @@
 import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
-import { EPUB_ALLOWED_URI_REGEXP } from '../utils/sanitizeConfig';
+import { EPUB_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
+
+export { EPUB_DOMPURIFY_CONFIG };
 
 export interface EpubParseResult {
   metadata: BookMetadata;
@@ -104,31 +106,6 @@ export function pickTocNav(navDoc: Document): Element | null {
     null
   );
 }
-
-export const EPUB_DOMPURIFY_CONFIG = {
-  ADD_TAGS: [
-    'svg',
-    'image',
-    'path',
-    'g',
-    'rect',
-    'circle',
-    'ellipse',
-    'line',
-    'polyline',
-    'polygon',
-    'text',
-    'tspan',
-    'defs',
-    'use',
-    'clipPath',
-    'linearGradient',
-    'radialGradient',
-    'stop',
-  ],
-  ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
-  ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
-};
 
 export function sanitizeEpubHtml(html: string): string {
   return sanitizeSafe(html, EPUB_DOMPURIFY_CONFIG);
@@ -392,7 +369,12 @@ export async function parseEpub(
     // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
     const imgElements = chapterDoc.querySelectorAll('img, image');
     imgElements.forEach(img => {
-      const rawSrc = img.getAttribute('src') || img.getAttribute('href') || img.getAttribute('xlink:href') || '';
+      const isSvgImage = img.tagName.toLowerCase() === 'image';
+      const rawSrc =
+        img.getAttribute('src') ||
+        img.getAttribute('href') ||
+        img.getAttribute('xlink:href') ||
+        '';
       const src = safeDecodeURI(rawSrc);
       const isExternalOrBlob =
         src.startsWith('data:') ||
@@ -404,20 +386,42 @@ export async function parseEpub(
         const resolved = resolvePath(chapterDir, src);
         const blobUrl = imageMap.get(resolved) || imageMap.get(src) || imageMap.get(rawSrc);
         if (blobUrl) {
-          if (img.tagName.toLowerCase() === 'image') {
+          if (isSvgImage) {
             img.setAttribute('href', blobUrl);
             img.setAttribute('xlink:href', blobUrl);
+            if (img.hasAttribute('src')) img.removeAttribute('src');
           } else {
             img.setAttribute('src', blobUrl);
+            if (img.hasAttribute('href')) img.removeAttribute('href');
+            if (img.hasAttribute('xlink:href')) img.removeAttribute('xlink:href');
           }
         } else {
           // Block unresolved relative local paths to prevent local file reads
-          if (img.tagName.toLowerCase() === 'image') {
-            img.setAttribute('href', '');
-            img.setAttribute('xlink:href', '');
-          } else {
-            img.setAttribute('src', '');
-          }
+          img.setAttribute('src', '');
+          img.setAttribute('href', '');
+          img.setAttribute('xlink:href', '');
+        }
+      }
+    });
+
+    // Handle SVG <use> elements to prevent unauthorized local file inclusion
+    const useElements = chapterDoc.querySelectorAll('use');
+    useElements.forEach(useEl => {
+      const rawRef = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
+      const ref = safeDecodeURI(rawRef);
+      const isSafeProtocolOrAnchor =
+        ref.startsWith('#') ||
+        ref.startsWith('data:') ||
+        ref.startsWith('http://') ||
+        ref.startsWith('https://') ||
+        ref.startsWith('blob:');
+
+      if (ref && !isSafeProtocolOrAnchor) {
+        const [filePath] = ref.split('#');
+        const resolvedFile = resolvePath(chapterDir, filePath);
+        if (!imageMap.has(resolvedFile) && !getZipFile(zip, resolvedFile)) {
+          useEl.setAttribute('href', '');
+          useEl.setAttribute('xlink:href', '');
         }
       }
     });

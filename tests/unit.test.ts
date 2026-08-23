@@ -1477,6 +1477,8 @@ test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
 
   const dangerousMarkdown = `
 [Safe Link](https://example.com)
+[Mailto Link](mailto:test@example.com)
+[Tel Link](tel:+123456789)
 [Data Link](data:text/html,test)
 [Blob Link](blob:http://localhost/test)
 [Anchor Link](#section-1)
@@ -1492,6 +1494,8 @@ test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
 
   // Whitelisted URLs must be kept
   assert.ok(parsed.html.includes('href="https://example.com"'));
+  assert.ok(parsed.html.includes('href="mailto:test@example.com"'));
+  assert.ok(parsed.html.includes('href="tel:+123456789"'));
   assert.ok(parsed.html.includes('href="data:text/html,test"'));
   assert.ok(parsed.html.includes('href="blob:http://localhost/test"'));
   assert.ok(parsed.html.includes('href="#section-1"'));
@@ -1590,5 +1594,129 @@ test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
   assert.equal(resB2.length, 1);
   assert.ok(resB2[0].snippet.includes('Culinary Arts'));
 });
+
+test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安全清空防护 (Issue A)', async () => {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+
+  try {
+    const { JSDOM } = await import('jsdom');
+    const dom = new JSDOM('');
+    (globalThis as any).DOMParser = dom.window.DOMParser;
+    (globalThis as any).document = dom.window.document;
+    const revokedUrls: string[] = [];
+    (globalThis as any).URL = {
+      ...(globalThis as any).URL,
+      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+      revokeObjectURL: (url: string) => {
+        revokedUrls.push(url);
+      },
+    };
+
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub, cleanupEpubBlobUrls } = await import('../src/services/epubParser.ts');
+
+    // Build a test EPUB with SVG <image src="...">, <image href="...">, and <use href="...">
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-svg-security</dc:identifier>
+          <dc:title>SVG Security Test</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="local-img" href="images/valid.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    // Fake png content
+    zip.file('OEBPS/images/valid.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <!DOCTYPE html>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Chapter 1</title></head>
+        <body>
+          <h1>SVG & Image Security</h1>
+          <!-- 1. Valid local image in zip -->
+          <img src="images/valid.png" alt="valid" />
+          
+          <!-- 2. Unresolved image via src and href -->
+          <image src="../secret.png" width="100" height="100" />
+          <image href="../secret_href.png" width="100" height="100" />
+          <image xlink:href="../secret_xlink.png" width="100" height="100" />
+          <img src="../forbidden.jpg" alt="forbidden" />
+
+          <!-- 3. Safe anchor vs unresolvable external SVG reference -->
+          <svg viewBox="0 0 100 100">
+            <defs>
+              <g id="internal-icon"><circle cx="10" cy="10" r="5" /></g>
+            </defs>
+            <use href="#internal-icon" />
+            <use href="../external.svg#icon" />
+            <use xlink:href="../external_xlink.svg#icon" />
+          </svg>
+        </body>
+      </html>`
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    const ch1Html = result.chapters[0].htmlContent;
+
+    // 1. Valid image in zip is resolved to blob: URL
+    assert.ok(ch1Html.includes('blob:'), 'valid image must resolve to blob URL');
+
+    // 2. Unresolved image paths (src, href, xlink:href) must be stripped/cleared
+    assert.ok(!ch1Html.includes('../secret.png'), 'relative path in image src must be cleared');
+    assert.ok(!ch1Html.includes('../secret_href.png'), 'relative path in image href must be cleared');
+    assert.ok(!ch1Html.includes('../secret_xlink.png'), 'relative path in image xlink:href must be cleared');
+    assert.ok(!ch1Html.includes('../forbidden.jpg'), 'relative path in img src must be cleared');
+
+    // 3. Safe anchor #internal-icon is preserved
+    assert.ok(ch1Html.includes('href="#internal-icon"'), 'safe local SVG anchor must be preserved');
+
+    // 4. External unresolved SVG use href/xlink:href must be cleared
+    assert.ok(!ch1Html.includes('../external.svg#icon'), 'unresolved external SVG file in use href must be cleared');
+    assert.ok(!ch1Html.includes('../external_xlink.svg#icon'), 'unresolved external SVG file in use xlink:href must be cleared');
+
+    // Clean up blob URLs
+    cleanupEpubBlobUrls(result.blobUrls);
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test.after(() => {
+  // Ensure clean process termination for test runners
+  setTimeout(() => {
+    process.exit(0);
+  }, 100).unref();
+});
+
 
 
