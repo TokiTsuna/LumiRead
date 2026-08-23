@@ -130,6 +130,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
               onClick={() => handleColorClick(c.id)}
               className={`w-3.5 h-3.5 ${c.bg} border border-black/40 hover:scale-125 transition-transform cursor-pointer`}
               title={`Highlight with ${c.id}`}
+              aria-label={`Highlight with ${c.id}`}
             />
           ))}
         </div>
@@ -141,6 +142,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
             isNoteInputOpen ? 'bg-swiss-red text-white' : 'text-neutral-200'
           }`}
           title="写批注"
+          aria-label="写批注"
         >
           <Edit3 className="w-3.5 h-3.5" />
         </button>
@@ -150,6 +152,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           onClick={handleCopy}
           className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
           title="复制文本"
+          aria-label="复制文本"
         >
           {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
         </button>
@@ -162,6 +165,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           }}
           className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
           title="朗读选中文字"
+          aria-label="朗读选中文字"
         >
           <Volume2 className="w-3.5 h-3.5" />
         </button>
@@ -171,6 +175,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           onClick={onClose}
           className="p-1 hover:bg-white/20 transition-colors text-neutral-400 hover:text-white cursor-pointer ml-0.5"
           title="关闭"
+          aria-label="关闭"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -189,6 +194,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
                   className={`w-3 h-3 ${c.bg} border ${
                     selectedColor === c.id ? 'border-white scale-125 ring-1 ring-white' : 'border-black/40'
                   } transition-transform cursor-pointer`}
+                  aria-label={`选择 ${c.id} 颜色`}
                 />
               ))}
             </div>
