@@ -7,6 +7,11 @@ interface LumiReadDB extends DBSchema {
     value: BookData;
     indexes: { 'by-lastRead': number };
   };
+  bookMeta: {
+    key: string;
+    value: BookMetadata;
+    indexes: { 'by-lastRead': number };
+  };
   highlights: {
     key: string;
     value: Highlight;
@@ -24,7 +29,7 @@ interface LumiReadDB extends DBSchema {
 }
 
 const DB_NAME = 'lumiread_database';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
@@ -51,6 +56,10 @@ function getDB() {
           const bookStore = db.createObjectStore('books', { keyPath: 'id' });
           bookStore.createIndex('by-lastRead', 'lastReadAt');
         }
+        if (!db.objectStoreNames.contains('bookMeta')) {
+          const metaStore = db.createObjectStore('bookMeta', { keyPath: 'id' });
+          metaStore.createIndex('by-lastRead', 'lastReadAt');
+        }
         if (!db.objectStoreNames.contains('highlights')) {
           const hlStore = db.createObjectStore('highlights', { keyPath: 'id' });
           hlStore.createIndex('by-bookId', 'bookId');
@@ -75,10 +84,13 @@ export const StorageService = {
   async saveBook(book: BookData): Promise<void> {
     const db = await getDB();
     // Do not persist transient blob: URLs across application restarts
-    const { coverUrl, ...toSave } = book;
+    const { coverUrl, rawContent, epubBlob, ...meta } = book;
     const cleanBook: BookData =
-      coverUrl && !coverUrl.startsWith('blob:') ? { ...toSave, coverUrl } : toSave;
+      coverUrl && !coverUrl.startsWith('blob:')
+        ? { ...meta, coverUrl, rawContent, epubBlob }
+        : { ...meta, rawContent, epubBlob };
     await db.put('books', cleanBook);
+    await db.put('bookMeta', coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta);
   },
 
   async getBook(id: string): Promise<BookData | undefined> {
@@ -86,24 +98,36 @@ export const StorageService = {
     return db.get('books', id);
   },
 
+  async getBookMeta(id: string): Promise<BookMetadata | undefined> {
+    const db = await getDB();
+    return db.get('bookMeta', id);
+  },
+
   async getAllBooks(): Promise<BookMetadata[]> {
     const db = await getDB();
+    const metas = await db.getAllFromIndex('bookMeta', 'by-lastRead');
+    if (metas.length > 0) {
+      return metas.reverse();
+    }
+
+    // Lazy migration for databases created before the bookMeta store existed.
     const books = await db.getAllFromIndex('books', 'by-lastRead');
-    // Return newest read first, without large raw contents or expired blob URLs for shelf display
-    return books.reverse().map(({ rawContent, epubBlob, coverUrl, ...meta }) => {
-      if (coverUrl && !coverUrl.startsWith('blob:')) {
-        return { ...meta, coverUrl };
-      }
-      return meta;
-    });
+    const legacy = books.reverse().map(({ rawContent, epubBlob, coverUrl, ...meta }) =>
+      coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
+    );
+    for (const meta of legacy) {
+      await db.put('bookMeta', meta);
+    }
+    return legacy;
   },
 
   async deleteBook(id: string): Promise<void> {
     const db = await getDB();
-    const tx = db.transaction(['books', 'highlights', 'bookmarks'], 'readwrite');
+    const tx = db.transaction(['books', 'bookMeta', 'highlights', 'bookmarks'], 'readwrite');
     
-    // 1. Delete book record
+    // 1. Delete book record + lightweight metadata
     await tx.objectStore('books').delete(id);
+    await tx.objectStore('bookMeta').delete(id);
     
     // 2. Atomically delete all associated highlights via cursor
     const hlIndex = tx.objectStore('highlights').index('by-bookId');
@@ -142,7 +166,7 @@ export const StorageService = {
 
   async updateProgress(bookId: string, progress: number, currentLocation?: string, chapterIndex?: number): Promise<void> {
     const db = await getDB();
-    const tx = db.transaction('books', 'readwrite');
+    const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
     const store = tx.objectStore('books');
     const book = await store.get(bookId);
     if (book) {
@@ -151,6 +175,11 @@ export const StorageService = {
       if (currentLocation !== undefined) book.currentLocation = currentLocation;
       if (chapterIndex !== undefined) book.currentChapterIndex = chapterIndex;
       await store.put(book);
+
+      const { rawContent, epubBlob, coverUrl, ...meta } = book;
+      await tx.objectStore('bookMeta').put(
+        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
+      );
     }
     await tx.done;
   },

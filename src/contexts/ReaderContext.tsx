@@ -338,7 +338,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (seq !== loadSeqRef.current) return;
 
       const bookId = `book-${fingerprint}`;
-      const existing = await StorageService.getBook(bookId);
+      const existing = await StorageService.getBookMeta(bookId);
       if (seq !== loadSeqRef.current) return;
 
       const fileSize = isEpub
@@ -463,7 +463,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (seq !== loadSeqRef.current) return;
 
       const bookId = `book-${fingerprint}`;
-      const existing = await StorageService.getBook(bookId);
+      const existing = await StorageService.getBookMeta(bookId);
       if (seq !== loadSeqRef.current) return;
 
       const metadata: BookMetadata = existing
