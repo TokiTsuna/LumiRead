@@ -2176,6 +2176,107 @@ test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解
   assert.equal(decodedUtf8.hasBom, false);
 });
 
+test('62. 标题折叠在展开父级时完整保留子标题独立折叠状态', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`
+    <div id="content">
+      <h1 id="h1" class="reader-heading">Heading 1</h1>
+      <p id="p1">P1 under H1</p>
+      <h2 id="h2a" class="reader-heading">Heading 2a</h2>
+      <p id="p2a">P2a under H2a</p>
+      <h3 id="h3a" class="reader-heading">Heading 3a</h3>
+      <p id="p3a">P3a under H3a</p>
+      <h2 id="h2b" class="reader-heading">Heading 2b</h2>
+      <p id="p2b">P2b under H2b</p>
+      <h1 id="h1_next" class="reader-heading">Next Chapter</h1>
+    </div>
+  `);
+
+  const doc = dom.window.document;
+  const foldedSections = new Map<string, boolean>();
+
+  const applyFold = (headingEl: HTMLElement, isFolded: boolean) => {
+    const levelMatch = headingEl.tagName.match(/^H([1-6])$/i);
+    const level = levelMatch ? parseInt(levelMatch[1], 10) : 1;
+
+    if (isFolded) {
+      let sibling = headingEl.nextElementSibling as HTMLElement | null;
+      while (sibling) {
+        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
+        if (sibLevelMatch) {
+          const sibLevel = parseInt(sibLevelMatch[1], 10);
+          if (sibLevel <= level) break;
+        }
+        sibling.style.display = 'none';
+        sibling = sibling.nextElementSibling as HTMLElement | null;
+      }
+    } else {
+      let sibling = headingEl.nextElementSibling as HTMLElement | null;
+      let skipUntilLevel: number | null = null;
+      while (sibling) {
+        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
+        if (sibLevelMatch) {
+          const sibLevel = parseInt(sibLevelMatch[1], 10);
+          if (sibLevel <= level) break;
+          if (skipUntilLevel !== null && sibLevel <= skipUntilLevel) {
+            skipUntilLevel = null;
+          }
+          if (skipUntilLevel === null) {
+            sibling.style.display = '';
+            const isSubFolded = sibling.getAttribute('data-section-folded') === 'true' || foldedSections.get(sibling.id) === true;
+            if (isSubFolded) skipUntilLevel = sibLevel;
+          } else {
+            sibling.style.display = 'none';
+          }
+        } else {
+          if (skipUntilLevel === null) {
+            sibling.style.display = '';
+          } else {
+            sibling.style.display = 'none';
+          }
+        }
+        sibling = sibling.nextElementSibling as HTMLElement | null;
+      }
+    }
+    headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
+  };
+
+  const h1 = doc.getElementById('h1')!;
+  const p1 = doc.getElementById('p1')!;
+  const h2a = doc.getElementById('h2a')!;
+  const p2a = doc.getElementById('p2a')!;
+  const h3a = doc.getElementById('h3a')!;
+  const p3a = doc.getElementById('p3a')!;
+  const h2b = doc.getElementById('h2b')!;
+  const p2b = doc.getElementById('p2b')!;
+
+  // 1. 用户先独立折叠子标题 H2a
+  foldedSections.set('h2a', true);
+  applyFold(h2a, true);
+  assert.equal(p2a.style.display, 'none');
+  assert.equal(h3a.style.display, 'none');
+  assert.equal(p3a.style.display, 'none');
+  assert.equal(h2b.style.display, '');
+
+  // 2. 用户随后折叠父级 H1
+  foldedSections.set('h1', true);
+  applyFold(h1, true);
+  assert.equal(p1.style.display, 'none');
+  assert.equal(h2a.style.display, 'none');
+  assert.equal(h2b.style.display, 'none');
+
+  // 3. 用户展开父级 H1：H1 和 H2a, H2b, P1 应当重新显现，但 H2a 的子孙节点 (P2a, H3a, P3a) 必须继续保持 display: none!
+  foldedSections.set('h1', false);
+  applyFold(h1, false);
+  assert.equal(p1.style.display, '', 'P1 under H1 must be visible');
+  assert.equal(h2a.style.display, '', 'H2a heading itself must be visible');
+  assert.equal(p2a.style.display, 'none', 'P2a under folded H2a must REMAIN hidden');
+  assert.equal(h3a.style.display, 'none', 'H3a under folded H2a must REMAIN hidden');
+  assert.equal(p3a.style.display, 'none', 'P3a under folded H2a must REMAIN hidden');
+  assert.equal(h2b.style.display, '', 'H2b heading must be visible');
+  assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
