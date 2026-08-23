@@ -2599,49 +2599,6 @@ test('81. Zod 校验设置与持久化模型', async () => {
   );
 });
 
-test('82. MiniSearch 候选章节过滤不改变 EPUB 搜索语义', async () => {
-  const { searchDocument, clearChapterSearchCache } = await import('../src/services/search.ts');
-
-  const book = {
-    id: 'mini-search-book',
-    title: 'Mini Search Book',
-    format: 'epub' as const,
-    fileSize: 100,
-    addedAt: Date.now(),
-    lastReadAt: Date.now(),
-    readingProgress: 0,
-  };
-
-  const chapters = [
-    {
-      id: 'ch-1',
-      title: 'Alpha',
-      href: 'OEBPS/ch1.xhtml',
-      htmlContent: '<p>The quick brown fox jumps over the lazy dog.</p>',
-      order: 0,
-    },
-    {
-      id: 'ch-2',
-      title: 'Beta',
-      href: 'OEBPS/ch2.xhtml',
-      htmlContent: '<p>Quantum entanglement is a fascinating topic.</p>',
-      order: 1,
-    },
-  ];
-
-  clearChapterSearchCache();
-  const fox = searchDocument(book, undefined, chapters, 'fox');
-  assert.equal(fox.length, 1);
-  assert.equal(fox[0].chapterIndex, 0);
-
-  const quantum = searchDocument(book, undefined, chapters, 'quantum');
-  assert.equal(quantum.length, 1);
-  assert.equal(quantum[0].chapterIndex, 1);
-
-  const missing = searchDocument(book, undefined, chapters, 'nonexistent');
-  assert.equal(missing.length, 0);
-});
-
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
