@@ -2472,6 +2472,21 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
   assert.ok(injected2.includes('data-search-index'), 'newline query must inject search mark');
 });
 
+test('75. Frontmatter 支持行内注释剥离', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const md = `---
+title: Hello # 这是注释
+tags: [a, b] # tags
+count: 3
+---
+正文`;
+  const res = parseMarkdown(md);
+  assert.equal(res.frontmatter?.title, 'Hello');
+  assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
+  assert.equal(res.frontmatter?.count, 3);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

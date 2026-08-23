@@ -94,7 +94,9 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
 
     // Multiline array item (- value)
     if (trimmed.startsWith('- ') && currentKey && inArray) {
-      const itemVal = trimmed.substring(2).trim().replace(/^["']|["']$/g, '');
+      const rawItem = trimmed.substring(2).trim();
+      const commentIdx = rawItem.search(/\s+#/);
+      const itemVal = (commentIdx !== -1 ? rawItem.slice(0, commentIdx).trim() : rawItem).replace(/^["']|["']$/g, '');
       if (Array.isArray(frontmatter[currentKey])) {
         frontmatter[currentKey].push(itemVal);
       }
@@ -105,8 +107,10 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
     if (colonIdx !== -1) {
       const key = line.substring(0, colonIdx).trim();
       const rawVal = line.substring(colonIdx + 1).trim();
+      const commentIdx = rawVal.search(/\s+#/);
+      const rawValClean = commentIdx !== -1 ? rawVal.slice(0, commentIdx).trim() : rawVal;
 
-      if (!rawVal) {
+      if (!rawValClean) {
         // Could be start of multiline array
         currentKey = key;
         inArray = true;
@@ -116,18 +120,18 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
         inArray = false;
 
         // Inline array: [a, b, c]
-        if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-          frontmatter[key] = rawVal
+        if (rawValClean.startsWith('[') && rawValClean.endsWith(']')) {
+          frontmatter[key] = rawValClean
             .slice(1, -1)
             .split(',')
             .map(s => s.trim().replace(/^["']|["']$/g, ''))
             .filter(Boolean);
-        } else if (rawVal === 'true' || rawVal === 'false') {
-          frontmatter[key] = rawVal === 'true';
-        } else if (!isNaN(Number(rawVal)) && rawVal !== '') {
-          frontmatter[key] = Number(rawVal);
+        } else if (rawValClean === 'true' || rawValClean === 'false') {
+          frontmatter[key] = rawValClean === 'true';
+        } else if (!isNaN(Number(rawValClean)) && rawValClean !== '') {
+          frontmatter[key] = Number(rawValClean);
         } else {
-          frontmatter[key] = rawVal.replace(/^["']|["']$/g, '');
+          frontmatter[key] = rawValClean.replace(/^["']|["']$/g, '');
         }
       }
     }
