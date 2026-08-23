@@ -1,5 +1,6 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
+import { parseBookmark, parseBookMetadata, parseHighlight, parseSettings } from '../schemas/reader';
 
 interface LumiReadDB extends DBSchema {
   books: {
@@ -113,14 +114,21 @@ export const StorageService = {
     const db = await getDB();
     const metas = await db.getAllFromIndex('bookMeta', 'by-lastRead');
     if (metas.length > 0) {
-      return metas.reverse();
+      return metas
+        .reverse()
+        .map(parseBookMetadata)
+        .filter((b): b is BookMetadata => b !== null);
     }
 
     // Lazy migration for databases created before the bookMeta store existed.
     const books = await db.getAllFromIndex('books', 'by-lastRead');
-    const legacy = books.reverse().map(({ rawContent, epubBlob, coverUrl, ...meta }) =>
-      coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
-    );
+    const legacy = books
+      .reverse()
+      .map(({ rawContent, epubBlob, coverUrl, ...meta }) =>
+        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
+      )
+      .map(parseBookMetadata)
+      .filter((b): b is BookMetadata => b !== null);
     for (const meta of legacy) {
       await db.put('bookMeta', meta);
     }
@@ -201,7 +209,8 @@ export const StorageService = {
 
   async getHighlights(bookId: string): Promise<Highlight[]> {
     const db = await getDB();
-    return db.getAllFromIndex('highlights', 'by-bookId', bookId);
+    const rows = await db.getAllFromIndex('highlights', 'by-bookId', bookId);
+    return rows.map(parseHighlight).filter((h): h is Highlight => h !== null);
   },
 
   async deleteHighlight(id: string): Promise<void> {
@@ -217,7 +226,8 @@ export const StorageService = {
 
   async getBookmarks(bookId: string): Promise<Bookmark[]> {
     const db = await getDB();
-    return db.getAllFromIndex('bookmarks', 'by-bookId', bookId);
+    const rows = await db.getAllFromIndex('bookmarks', 'by-bookId', bookId);
+    return rows.map(parseBookmark).filter((b): b is Bookmark => b !== null);
   },
 
   async deleteBookmark(id: string): Promise<void> {
@@ -230,7 +240,7 @@ export const StorageService = {
     try {
       const db = await getDB();
       const saved = await db.get('settings', 'current');
-      return saved ? { ...DEFAULT_SETTINGS, ...saved } : DEFAULT_SETTINGS;
+      return saved ? { ...DEFAULT_SETTINGS, ...parseSettings(saved) } : DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
     }
