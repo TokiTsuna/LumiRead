@@ -333,6 +333,14 @@ ipcMain.handle('dialog:openFile', async () => {
 
 // App Lifecycle
 app.whenReady().then(() => {
+  // Windows / Linux cold start: double-clicking an associated file passes the
+  // path via process.argv. Queue it so did-finish-load sends it to the renderer
+  // and the reader opens directly instead of landing on the bookshelf.
+  const initialFile = extractFilePathFromArgv(process.argv);
+  if (initialFile) {
+    pendingFilesToOpen.push(initialFile);
+  }
+
   createWindow();
 
   app.on('activate', () => {
