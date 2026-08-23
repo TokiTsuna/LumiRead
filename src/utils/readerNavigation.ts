@@ -139,6 +139,19 @@ export function pollAndScrollContainer(
 }
 
 /**
+ * Whether a TOC selection should defer updating `activeTocId` until the
+ * reader's ScrollSpy actually reaches the target.
+ *
+ * Markdown has a heading-level ScrollSpy, so setting active immediately makes
+ * the sidebar locator flash at the clicked item before the smooth scroll even
+ * starts. EPUB has no heading-level ScrollSpy inside a chapter, so it keeps
+ * the immediate update to preserve sub-item highlighting.
+ */
+export function shouldDeferTocActiveForFormat(format?: string): boolean {
+  return format === 'markdown';
+}
+
+/**
  * Pure DOM math: derive overall reading progress and chapter-local percent.
  */
 export function computeProgress(

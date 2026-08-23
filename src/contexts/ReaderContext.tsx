@@ -8,6 +8,7 @@ import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 import { decodeTextBuffer } from '../utils/encodingUtils';
+import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -645,7 +646,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, []);
 
   const selectTocItem = useCallback((item: TocItem) => {
-    setActiveTocId(item.id);
+    // Markdown: defer activeTocId to ScrollSpy so the sidebar locator does not
+    // flash at the target before the smooth scroll reaches it.
+    if (!shouldDeferTocActiveForFormat(currentBook?.format)) {
+      setActiveTocId(item.id);
+    }
 
     // Markdown jump
     if (currentBook?.format === 'markdown' && item.targetId) {

@@ -2362,6 +2362,16 @@ test('66. EPUB data URI 图片在 sanitizeEpubHtml 后保留', async () => {
   assert.ok(out.includes('data:image/png;base64,abc'));
 });
 
+test('67. Markdown 大纲选择应延迟 activeToc 更新，避免滚动前定位条闪现', async () => {
+  const { shouldDeferTocActiveForFormat } = await import('../src/utils/readerNavigation.ts');
+
+  // Markdown 由 ScrollSpy 驱动 active 状态，选择时不应立即高亮目标
+  assert.equal(shouldDeferTocActiveForFormat('markdown'), true, 'Markdown must defer active TOC update');
+  // EPUB 没有 heading 级 ScrollSpy，保留立即高亮，避免回归
+  assert.equal(shouldDeferTocActiveForFormat('epub'), false, 'EPUB must keep immediate active TOC update');
+  assert.equal(shouldDeferTocActiveForFormat(undefined), false, 'unknown format must not defer');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
