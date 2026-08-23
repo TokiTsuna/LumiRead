@@ -27,6 +27,10 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
         setErrorMsg(result.error || '图表语法解析异常');
         setStatus('error');
       }
+    }).catch((err) => {
+      if (!isMounted || requestId !== requestIdRef.current) return;
+      setErrorMsg(err instanceof Error ? err.message : '图表渲染异常');
+      setStatus('error');
     });
 
     return () => {

@@ -91,6 +91,29 @@
    - 修复：只在单/双引号之外识别注释 `#`；引号内的 `#` 保留。
    - 测试：`test 77`
 
+## 第二轮审计修复
+
+1. **书架选中书籍时，EPUB 解析失败仍会被记为“最近阅读”**
+   - 位置：`src/contexts/ReaderContext.tsx`
+   - 修复：`handleSelectBook` 对 EPUB 捕获 `loadEpubBlob` 返回值，解析失败直接返回，不更新 `lastReadAt`；同时对 `StorageService.getBook` 增加异常兜底。
+   - 补充：损坏/缺失 `rawContent`/`epubBlob` 的旧记录不再假装打开成功。
+
+2. **Markdown 解析异常缺少用户可见兜底**
+   - 位置：`src/contexts/ReaderContext.tsx`
+   - 修复：`loadMarkdownContent` 捕获 `parseMarkdown` 异常，记录日志并 `alert` 提示，不再让异常从事件处理器静默逃逸。
+
+3. **示例书籍打开链路缺少存储/生成失败兜底**
+   - 位置：`src/contexts/ReaderContext.tsx`
+   - 修复：`handleOpenSampleMd` / `handleOpenSampleEpub` 对 `StorageService.getBook`、`createSampleEpubBlob` 增加 try/catch。
+
+4. **进度值缺少 NaN 防御，可能把 NaN 写入 IndexedDB**
+   - 位置：`src/contexts/ReaderContext.tsx` / `src/services/storage.ts`
+   - 修复：`persistProgress` 与 `StorageService.updateProgress` 在写入前校验 `Number.isFinite`，非法值回退为 `0`。
+
+5. **多处 UI 异步点击未捕获 Promise rejection**
+   - 位置：`Sidebar.tsx`、`DropZone.tsx`、`Header.tsx`、`MarkdownViewer.tsx`、`MermaidDiagram.tsx`
+   - 修复：书架选中/删除、最近阅读、添加书签、Mermaid 渲染 promise 均增加 `.catch`，避免 unhandled rejection。
+
 ## 验证证据
 
 - `npm test`：79/79 通过
@@ -100,4 +123,4 @@
 
 ## 结论
 
-核心模块已完成系统性审计，发现的问题均已给出解决方案，其中 9 项基础修复 + 6 项后续改进已落地并通过验证。剩余“完整 YAML 解析”等属于进一步增强，不阻塞当前版本。
+核心模块已完成系统性审计，发现的问题均已给出解决方案，其中 9 项基础修复 + 6 项后续改进 + 第二轮 5 项修复已落地并通过验证。剩余“完整 YAML 解析”等属于进一步增强，不阻塞当前版本。

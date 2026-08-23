@@ -101,7 +101,12 @@ const HeaderComponent: React.FC = () => {
         {currentBook && (
           <>
             <button
-              onClick={handleAddBookmark}
+              onClick={() => {
+                Promise.resolve(handleAddBookmark()).catch((err) => {
+                  console.error('Failed to add bookmark:', err);
+                  alert('保存书签失败，请重试');
+                });
+              }}
               title="添加书签"
               className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
               aria-label="Add Bookmark"

@@ -151,7 +151,12 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
               {recentBooks.slice(0, 4).map(b => (
                 <div
                   key={b.id}
-                  onClick={() => onSelectBook(b.id)}
+                  onClick={() => {
+                    Promise.resolve(onSelectBook(b.id)).catch((err) => {
+                      console.error('Failed to select recent book:', err);
+                      alert('打开书籍失败，请重试');
+                    });
+                  }}
                   className="p-2.5 border border-current/15 hover:border-current transition-all cursor-pointer flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0 flex-1">

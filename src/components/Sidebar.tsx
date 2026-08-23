@@ -368,7 +368,12 @@ const SidebarComponent: React.FC = () => {
                 {books.map((b) => (
                   <div
                     key={b.id}
-                    onClick={() => handleSelectBook(b.id)}
+                    onClick={() => {
+                      Promise.resolve(handleSelectBook(b.id)).catch((err) => {
+                        console.error('Failed to select book:', err);
+                        alert('打开书籍失败，请重试');
+                      });
+                    }}
                     className={`p-2.5 border transition-all cursor-pointer group flex items-start justify-between gap-2 ${
                       currentBook?.id === b.id
                         ? 'border-swiss-red bg-current/5'
@@ -397,7 +402,10 @@ const SidebarComponent: React.FC = () => {
                       onClick={(e) => {
                         e.stopPropagation();
                         if (confirm(`从书架删除《${b.title}》？`)) {
-                          handleDeleteBook(b.id);
+                          Promise.resolve(handleDeleteBook(b.id)).catch((err) => {
+                            console.error('Failed to delete book:', err);
+                            alert('删除书籍失败，请重试');
+                          });
                         }
                       }}
                       className="p-1 opacity-0 group-hover:opacity-100 hover:text-red-500 transition-opacity"

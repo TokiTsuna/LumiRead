@@ -168,7 +168,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     (progress: number, currentLocation?: string, chapterIndex?: number) => {
       if (!currentBook) return;
       const bookId = currentBook.id;
-      const roundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
+      const numericProgress = Number(progress);
+      const roundedProgress = Number.isFinite(numericProgress)
+        ? Math.max(0, Math.min(100, Math.round(numericProgress)))
+        : 0;
       const now = Date.now();
 
       pendingProgressRef.current = {
@@ -222,6 +225,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setCurrentChapterIndex(0);
       setCurrentBook(metadata);
       setOpenSequence(seq);
+    } catch (err) {
+      console.error('Markdown parse failed:', err);
+      if (seq === loadSeqRef.current) {
+        alert('Markdown 解析失败，请检查文件内容');
+      }
     } finally {
       if (seq === loadSeqRef.current) {
         setIsLoading(false);
@@ -567,7 +575,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-lumi-markdown-guide';
-    const existing = await StorageService.getBook(bookId);
+    let existing;
+    try {
+      existing = await StorageService.getBook(bookId);
+    } catch (err) {
+      console.error('Failed to load sample Markdown book:', err);
+      return;
+    }
     if (seq !== loadSeqRef.current) return;
 
     const metadata: BookMetadata = existing
@@ -610,9 +624,22 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const seq = ++loadSeqRef.current;
     setPendingAnchor(null);
     const bookId = 'sample-suntzu-art-of-war';
-    const existing = await StorageService.getBook(bookId);
+    let existing;
+    try {
+      existing = await StorageService.getBook(bookId);
+    } catch (err) {
+      console.error('Failed to load sample EPUB book:', err);
+      return;
+    }
     if (seq !== loadSeqRef.current) return;
-    const epubBlob = await createSampleEpubBlob();
+    let epubBlob;
+    try {
+      epubBlob = await createSampleEpubBlob();
+    } catch (err) {
+      console.error('Failed to create sample EPUB blob:', err);
+      alert('示例 EPUB 生成失败，请重试');
+      return;
+    }
     if (seq !== loadSeqRef.current) return;
 
     const metadata: BookMetadata = existing
@@ -662,7 +689,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (!opts?.keepPendingAnchor) {
         setPendingAnchor(null);
       }
-      const fullBook = await StorageService.getBook(bookId);
+
+      let fullBook;
+      try {
+        fullBook = await StorageService.getBook(bookId);
+      } catch (err) {
+        console.error('Failed to load book from storage:', err);
+        alert('打开书籍失败，请稍后重试');
+        return;
+      }
       if (seq !== loadSeqRef.current || !fullBook) return;
       if (deletedBookIdsRef.current.has(bookId)) return;
 
@@ -670,7 +705,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
         loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
-        await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
+        const loadedMeta = await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
+        // EPUB parse failure is already surfaced by loadEpubBlob; do not mark a
+        // failed open as the most recently read book.
+        if (!loadedMeta) return;
+      } else {
+        // Corrupt/legacy record: do not pretend it opened successfully.
+        return;
       }
 
       // If a newer open/delete arrived during async parse, do not touch storage for the stale book

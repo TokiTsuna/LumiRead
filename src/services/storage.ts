@@ -170,7 +170,10 @@ export const StorageService = {
     const store = tx.objectStore('books');
     const book = await store.get(bookId);
     if (book) {
-      book.readingProgress = Math.max(0, Math.min(100, Math.round(progress)));
+      const numericProgress = Number(progress);
+      book.readingProgress = Number.isFinite(numericProgress)
+        ? Math.max(0, Math.min(100, Math.round(numericProgress)))
+        : 0;
       book.lastReadAt = Date.now();
       if (currentLocation !== undefined) book.currentLocation = currentLocation;
       if (chapterIndex !== undefined) book.currentChapterIndex = chapterIndex;
