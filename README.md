@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📖 LumiRead — Lumen Mentis
+# 📖 LumiRead
 
 **轻量级现代化 Markdown & EPUB 双引擎桌面阅读器**
 
