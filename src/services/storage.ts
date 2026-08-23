@@ -113,12 +113,12 @@ export const StorageService = {
   async getAllBooks(): Promise<BookMetadata[]> {
     const db = await getDB();
     const metas = await db.getAllFromIndex('bookMeta', 'by-lastRead');
-    if (metas.length > 0) {
-      return metas
-        .reverse()
-        .map(parseBookMetadata)
-        .filter((b): b is BookMetadata => b !== null);
-    }
+    const validMetas = metas
+      .reverse()
+      .map(parseBookMetadata)
+      .filter((b): b is BookMetadata => b !== null);
+
+    if (validMetas.length > 0) return validMetas;
 
     // Lazy migration for databases created before the bookMeta store existed.
     const books = await db.getAllFromIndex('books', 'by-lastRead');

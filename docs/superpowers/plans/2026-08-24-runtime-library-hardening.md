@@ -2,20 +2,20 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add `yaml`, `zod`, and `minisearch` as runtime dependencies to make Frontmatter parsing robust, protect persisted IndexedDB data from invalid shapes, and speed up EPUB full-text search with candidate chapter filtering.
+**Goal:** Add `yaml` and `zod` as runtime dependencies to make Frontmatter parsing robust and protect persisted IndexedDB data from invalid shapes. EPUB full-text search candidate chapter filtering with MiniSearch is deferred (see Task 3).
 
 **Architecture:**
 - Replace the hand-rolled YAML subset in `extractFrontmatter` with the `yaml` package while keeping the existing public API.
 - Introduce a new `src/schemas/reader.ts` module containing Zod schemas and safe-parse helpers; use them in `StorageService` read paths so invalid persisted records degrade gracefully.
-- Add a per-book MiniSearch index for EPUB chapters and use it only as a candidate filter; the existing linear search still builds snippets and match indexes, so the `searchDocument` public API and result semantics remain unchanged.
+- MiniSearch per-book EPUB chapter candidate filtering — deferred; not part of this plan's active implementation (see Task 3).
 
-**Tech Stack:** TypeScript, Node Test Runner, `yaml`, `zod`, `minisearch`.
+**Tech Stack:** TypeScript, Node Test Runner, `yaml`, `zod` (`minisearch` deferred).
 
 **Spec:** This plan implements the runtime-library recommendations from the project audit discussion. No separate spec document exists yet; this plan is the executable spec.
 
 ## Global Constraints
 
-- Only add these new runtime dependencies: `yaml`, `zod`, `minisearch`.
+- Only add `yaml` and `zod` as new runtime dependencies; `minisearch` is deferred.
 - Must preserve existing public APIs: `extractFrontmatter`, `parseMarkdown`, `searchDocument`, `StorageService`, `getCachedChapterPlainText`, `clearChapterSearchCache`.
 - All existing tests must continue to pass (currently 79/79).
 - All new code must pass `npm test` and `npm run build`.
