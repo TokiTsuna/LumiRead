@@ -367,8 +367,8 @@ export async function parseEpub(
     const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
 
     // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
-    const imgElements = chapterDoc.querySelectorAll('img, image');
-    imgElements.forEach(img => {
+    const imgElements = Array.from(chapterDoc.querySelectorAll('img, image'));
+    for (const img of imgElements) {
       const isSvgImage = img.tagName.toLowerCase() === 'image';
       const rawSrc =
         img.getAttribute('src') ||
@@ -384,7 +384,24 @@ export async function parseEpub(
 
       if (src && !isExternalOrBlob) {
         const resolved = resolvePath(chapterDir, src);
-        const blobUrl = imageMap.get(resolved) || imageMap.get(src) || imageMap.get(rawSrc);
+        let blobUrl =
+          imageMap.get(resolved) ||
+          imageMap.get(src) ||
+          imageMap.get(rawSrc) ||
+          imageMap.get(safeDecodeURI(resolved)) ||
+          imageMap.get(safeDecodeURI(src));
+
+        if (!blobUrl) {
+          const imgZipFile = getZipFile(zip, resolved) || getZipFile(zip, src);
+          if (imgZipFile) {
+            const blob = await imgZipFile.async('blob');
+            blobUrl = URL.createObjectURL(blob);
+            blobUrls.push(blobUrl);
+            imageMap.set(resolved, blobUrl);
+            imageMap.set(src, blobUrl);
+          }
+        }
+
         if (blobUrl) {
           if (isSvgImage) {
             img.setAttribute('href', blobUrl);
@@ -402,11 +419,11 @@ export async function parseEpub(
           img.setAttribute('xlink:href', '');
         }
       }
-    });
+    }
 
-    // Handle SVG <use> elements to prevent unauthorized local file inclusion
-    const useElements = chapterDoc.querySelectorAll('use');
-    useElements.forEach(useEl => {
+    // Handle SVG <use> elements: rewrite zip-internal SVG references to Blob URLs or clear if unresolvable
+    const useElements = Array.from(chapterDoc.querySelectorAll('use'));
+    for (const useEl of useElements) {
       const rawRef = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
       const ref = safeDecodeURI(rawRef);
       const isSafeProtocolOrAnchor =
@@ -417,14 +434,37 @@ export async function parseEpub(
         ref.startsWith('blob:');
 
       if (ref && !isSafeProtocolOrAnchor) {
-        const [filePath] = ref.split('#');
+        const hashIdx = ref.indexOf('#');
+        const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
+        const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
+
         const resolvedFile = resolvePath(chapterDir, filePath);
-        if (!imageMap.has(resolvedFile) && !getZipFile(zip, resolvedFile)) {
+        let blobUrl =
+          imageMap.get(resolvedFile) ||
+          imageMap.get(filePath) ||
+          imageMap.get(safeDecodeURI(resolvedFile)) ||
+          imageMap.get(safeDecodeURI(filePath));
+
+        if (!blobUrl) {
+          const svgZipFile = getZipFile(zip, resolvedFile) || getZipFile(zip, filePath);
+          if (svgZipFile) {
+            const blob = await svgZipFile.async('blob');
+            blobUrl = URL.createObjectURL(blob);
+            blobUrls.push(blobUrl);
+            imageMap.set(resolvedFile, blobUrl);
+            imageMap.set(filePath, blobUrl);
+          }
+        }
+
+        if (blobUrl) {
+          useEl.setAttribute('href', `${blobUrl}${hashPart}`);
+          useEl.setAttribute('xlink:href', `${blobUrl}${hashPart}`);
+        } else {
           useEl.setAttribute('href', '');
           useEl.setAttribute('xlink:href', '');
         }
       }
-    });
+    }
 
     // Clean inline stylesheets or keep scoped body with robust fallback
     let bodyContent = '';

@@ -1641,6 +1641,7 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
         <manifest>
           <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
           <item id="local-img" href="images/valid.png" media-type="image/png"/>
+          <item id="local-svg" href="images/icons.svg" media-type="image/svg+xml"/>
         </manifest>
         <spine>
           <itemref idref="ch1"/>
@@ -1648,8 +1649,12 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
       </package>`
     );
 
-    // Fake png content
+    // Fake png and svg content
     zip.file('OEBPS/images/valid.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    zip.file(
+      'OEBPS/images/icons.svg',
+      `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`
+    );
 
     zip.file(
       'OEBPS/chapter1.xhtml',
@@ -1668,12 +1673,13 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
           <image xlink:href="../secret_xlink.png" width="100" height="100" />
           <img src="../forbidden.jpg" alt="forbidden" />
 
-          <!-- 3. Safe anchor vs unresolvable external SVG reference -->
+          <!-- 3. Safe anchor vs unresolvable external SVG reference vs valid zip SVG reference -->
           <svg viewBox="0 0 100 100">
             <defs>
               <g id="internal-icon"><circle cx="10" cy="10" r="5" /></g>
             </defs>
             <use href="#internal-icon" />
+            <use href="images/icons.svg#target-symbol" />
             <use href="../external.svg#icon" />
             <use xlink:href="../external_xlink.svg#icon" />
           </svg>
@@ -1698,7 +1704,11 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
     // 3. Safe anchor #internal-icon is preserved
     assert.ok(ch1Html.includes('href="#internal-icon"'), 'safe local SVG anchor must be preserved');
 
-    // 4. External unresolved SVG use href/xlink:href must be cleared
+    // 4. Valid SVG in zip referenced via use href is rewritten to blob URL with hash
+    assert.ok(/href="blob:[^"]+#target-symbol"/.test(ch1Html), 'valid zip SVG use reference must resolve to blob URL with symbol hash');
+    assert.ok(!ch1Html.includes('href="images/icons.svg#target-symbol"'), 'original relative path in use href must not remain');
+
+    // 5. External unresolved SVG use href/xlink:href must be cleared
     assert.ok(!ch1Html.includes('../external.svg#icon'), 'unresolved external SVG file in use href must be cleared');
     assert.ok(!ch1Html.includes('../external_xlink.svg#icon'), 'unresolved external SVG file in use xlink:href must be cleared');
 
