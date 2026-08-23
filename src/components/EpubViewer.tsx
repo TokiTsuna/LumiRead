@@ -135,6 +135,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
     return () => {
       if (scrollRafPendingRef.current !== null) {
         cancelAnimationFrame(scrollRafPendingRef.current);
+        scrollRafPendingRef.current = null;
       }
       if (pendingHashCancelRef.current) {
         pendingHashCancelRef.current();
@@ -142,6 +143,17 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
       }
     };
   }, []);
+
+  // Cancel a pending scroll rAF when the chapter changes so a stale callback
+  // cannot persist the previous chapter's progress into the newly opened chapter.
+  useEffect(() => {
+    return () => {
+      if (scrollRafPendingRef.current !== null) {
+        cancelAnimationFrame(scrollRafPendingRef.current);
+        scrollRafPendingRef.current = null;
+      }
+    };
+  }, [currentChapterIndex]);
 
   // Cancel in-chapter hash polling when the chapter changes so a stale poll
   // cannot scroll a newly rendered chapter to a same-named anchor.

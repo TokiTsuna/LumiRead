@@ -158,15 +158,32 @@ export function computeProgress(
   format: 'epub' | 'markdown',
   container: HTMLElement | null,
   epubChaptersLength: number,
-  currentChapterIndex: number
+  currentChapterIndex: number,
+  chapterLengths?: number[]
 ): { currentProgress: number; chapterLocalPercent: number } {
   const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
   const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
 
   if (format === 'epub' && epubChaptersLength > 0) {
     const chapterLocalPercent = containerPercent;
-    const currentProgress =
-      ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;
+    const hasWeights =
+      Array.isArray(chapterLengths) && chapterLengths.length === epubChaptersLength;
+
+    let currentProgress: number;
+    if (hasWeights) {
+      // Weight by chapter size so bookmark progress matches the reader's actual
+      // weighted progress calculation (long chapters count more than short ones).
+      const safeLengths = chapterLengths!.map((len) => Math.max(1, len || 1));
+      const totalBookLength = safeLengths.reduce((sum, len) => sum + len, 0);
+      const accumulatedChars = safeLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+      const currentChapterChars = safeLengths[currentChapterIndex] ?? 1;
+      currentProgress = totalBookLength > 0
+        ? ((accumulatedChars + (chapterLocalPercent / 100) * currentChapterChars) / totalBookLength) * 100
+        : 0;
+    } else {
+      currentProgress =
+        ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;
+    }
     return { currentProgress, chapterLocalPercent };
   }
 

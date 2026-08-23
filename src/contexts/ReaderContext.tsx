@@ -395,6 +395,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           if (loadedMeta && seq === loadSeqRef.current) {
             try {
               await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+              // A deleted book id is a tombstone only for stale in-flight selects.
+              // Once this same file has been re-opened and persisted successfully,
+              // the shelf entry is valid again and must be selectable.
+              deletedBookIdsRef.current.delete(bookId);
             } catch (e) {
               console.error('Failed to save EPUB to storage:', e);
             }
@@ -407,6 +411,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (seq === loadSeqRef.current) {
           try {
             await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+            deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
           }
@@ -509,6 +514,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (seq === loadSeqRef.current) {
           try {
             await StorageService.saveBook({ ...metadata, rawContent: rawText });
+            deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
           }
@@ -518,6 +524,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         if (loadedMeta && seq === loadSeqRef.current) {
           try {
             await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+            deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save EPUB to storage:', e);
           }
@@ -583,6 +590,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     if (seq !== loadSeqRef.current) return;
     try {
       await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+      deletedBookIdsRef.current.delete(bookId);
     } catch (e) {
       console.error('Failed to save sample Markdown to storage:', e);
     }
@@ -629,6 +637,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     if (savedMeta && seq === loadSeqRef.current) {
       try {
         await StorageService.saveBook({ ...savedMeta, epubBlob });
+        deletedBookIdsRef.current.delete(bookId);
       } catch (e) {
         console.error('Failed to save sample EPUB to storage:', e);
       }

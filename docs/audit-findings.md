@@ -67,9 +67,33 @@
 - **EPUB TTS 全书连读**：从当前章节朗读到末尾
 - **可访问性**：为文字选择工具栏、Header 打开按钮、BottomBar 回到顶部按钮补充 `aria-label`
 
+## 新一轮审计修复
+
+1. **删除书籍后同一会话重新打开同文件会被“墓碑”永久拦截**
+   - 位置：`src/contexts/ReaderContext.tsx`
+   - 根因：`deletedBookIdsRef` 删除后从不清理；相同内容指纹会生成相同 `bookId`，重开后书架条目存在但 `handleSelectBook` 仍因 tombstone 直接返回。
+   - 修复：文件/示例重新打开并成功持久化后清除该 `bookId` 墓碑；仍保留对“删除瞬间仍在途的旧 select”的拦截能力。
+
+2. **EPUB 章节切换时未取消挂起的滚动 rAF，旧章节进度可能写回新章节**
+   - 位置：`src/components/EpubViewer.tsx`
+   - 根因：滚动回调用 `requestAnimationFrame` 节流；章节切换只清理 hash 轮询，未取消 pending rAF，旧闭包可能在新章节渲染后执行 `persistProgress`。
+   - 修复：`currentChapterIndex` 变化时取消并清空 pending scroll rAF。
+
+3. **书签进度与阅读器实际进度算法不一致**
+   - 位置：`src/utils/readerNavigation.ts` / `src/hooks/useBookmarks.ts`
+   - 根因：阅读器按章节 HTML 长度加权计算 EPUB 进度，书签却按“章节数等权”计算，导致同一位置书签显示的进度与底部进度条不一致。
+   - 修复：`computeProgress` 支持可选 `chapterLengths`，书签保存时传入实际章节长度；未传长度时保持旧等权回退。
+   - 测试：`test 78 / 79`
+
+4. **Frontmatter 行内注释剥离会误删引号字符串中的 `#`**
+   - 位置：`src/services/markdownParser.ts`
+   - 根因：旧的 `stripComment` 直接按 `\s+#` 截断，`title: "使用 # 标签"` 会被错误截成 `"使用`。
+   - 修复：只在单/双引号之外识别注释 `#`；引号内的 `#` 保留。
+   - 测试：`test 77`
+
 ## 验证证据
 
-- `npm test`：76/76 通过
+- `npm test`：79/79 通过
 - `npx tsc --noEmit`：通过
 - `npm run build`：通过
 - 所有已落地修复均已提交并推送到 `origin/dev`

@@ -77,12 +77,14 @@ export function useBookmarks({
 
     const container = typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
     const chaptersCount = epubParseResult?.chapters.length || 0;
+    const chapterLengths = epubParseResult?.chapters.map((c) => Math.max(1, (c.htmlContent || '').length)) || undefined;
     const format = currentBook.format === 'epub' ? 'epub' : 'markdown';
     const { currentProgress, chapterLocalPercent } = computeProgress(
       format,
       container,
       chaptersCount,
-      currentChapterIndex
+      currentChapterIndex,
+      chapterLengths
     );
 
     const chapterTitle =

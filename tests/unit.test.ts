@@ -2504,6 +2504,47 @@ tags:
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
 });
 
+test('77. Frontmatter 引号内的 # 不应被当作注释剥离', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+
+  const md = `---
+title: "使用 # 标签"
+note: '保留 a # b'
+url: https://example.com/path#fragment
+---
+正文`;
+  const res = parseMarkdown(md);
+  assert.equal(res.frontmatter?.title, '使用 # 标签');
+  assert.equal(res.frontmatter?.note, '保留 a # b');
+  assert.equal(res.frontmatter?.url, 'https://example.com/path#fragment');
+});
+
+test('78. computeProgress 支持按章节长度加权（书签与阅读器进度一致）', async () => {
+  const { computeProgress } = await import('../src/utils/readerNavigation.ts');
+
+  // Container scroll: 50% through the current chapter
+  const container = { scrollHeight: 1000, clientHeight: 500, scrollTop: 250 } as any;
+
+  // Backward-compatible equal-chapter fallback: chapter 2 (index 1) at 50% => 50%
+  const equal = computeProgress('epub', container, 3, 1);
+  assert.equal(equal.chapterLocalPercent, 50);
+  assert.equal(equal.currentProgress, 50);
+
+  // Weighted: chapters [1000, 3000, 6000], chapter index 1 at 50%
+  // accumulated 1000 + 0.5 * 3000 = 2500 of 10000 => 25%
+  const weighted = computeProgress('epub', container, 3, 1, [1000, 3000, 6000]);
+  assert.equal(weighted.currentProgress, 25);
+});
+
+test('79. computeProgress 加权模式不因章节长度数组长度不匹配而崩溃', async () => {
+  const { computeProgress } = await import('../src/utils/readerNavigation.ts');
+  const container = { scrollHeight: 1000, clientHeight: 500, scrollTop: 0 } as any;
+
+  // Mismatched weights fall back to the equal-chapter formula instead of throwing.
+  const result = computeProgress('epub', container, 3, 2, [10, 20]);
+  assert.equal(result.currentProgress, ((2 + 0) / 3) * 100);
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {

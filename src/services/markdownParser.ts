@@ -85,8 +85,21 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
   const root: Record<string, any> = {};
 
   const stripComment = (value: string): string => {
-    const commentIdx = value.search(/\s+#/);
-    return commentIdx !== -1 ? value.slice(0, commentIdx).trim() : value.trim();
+    // Only treat ` #` as a YAML comment when it appears outside quoted strings.
+    // A `#` inside double/single quotes is literal content (e.g. "使用 # 标签").
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (ch === "'" && !inDouble) {
+        inSingle = !inSingle;
+      } else if (ch === '"' && !inSingle) {
+        inDouble = !inDouble;
+      } else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(value[i - 1]))) {
+        return value.slice(0, i).trim();
+      }
+    }
+    return value.trim();
   };
 
   const parseScalar = (raw: string): any => {
