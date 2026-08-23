@@ -376,6 +376,8 @@ git commit -m "feat: add Zod validation for persisted reader data"
 
 ### Task 3: MiniSearch Candidate Filtering for EPUB Search
 
+> **Execution ruling:** This task is **deferred**. The hard candidate filter changes existing substring search semantics (e.g. query `alpha` would miss a chapter containing `alphabetic`). Correctness wins over the planned performance gain; do not implement this task as written without a substring-safe index design.
+
 **Files:**
 - Modify: `src/services/search.ts`
 - Test: `tests/unit.test.ts`
@@ -554,6 +556,7 @@ git commit -m "feat: add MiniSearch candidate filtering for EPUB search"
 
 ## Out of Scope / Future Separate Plans
 
+- MiniSearch EPUB search indexing — deferred: hard candidate filtering breaks substring search semantics; needs a substring-safe index design before revisiting.
 - `electron-updater` automatic updates — deployment/ops concern, separate plan.
 - `electron-log` production logging — small standalone task, can be folded into a future release-hardening plan.
 - Splitting `tests/unit.test.ts` — test infrastructure refactor, separate plan.
