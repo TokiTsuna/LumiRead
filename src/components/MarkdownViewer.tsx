@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
-import { renderMermaidSvgSafe } from '../services/mermaidService';
 import { MermaidModal } from './MermaidModal';
 import { injectHighlightsSafely, buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
 
@@ -13,6 +12,7 @@ import { useMarkdownFolding } from '../hooks/useMarkdownFolding';
 import { useMarkdownTaskList } from '../hooks/useMarkdownTaskList';
 import { useMermaidHydration } from '../hooks/useMermaidHydration';
 import { useMermaidModal } from '../hooks/useMermaidModal';
+import { useMarkdownContentEvents } from '../hooks/useMarkdownContentEvents';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
@@ -111,282 +111,24 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     restoreFoldAndTaskState();
   }, [processedHtml, settings.theme, settings.enableMermaid, hydrateMermaidContainers, restoreFoldAndTaskState]);
 
-  // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
-  useEffect(() => {
-    if (!contentRef.current) return;
+  // Delegate click/change event handling to the extracted hook.
+  useMarkdownContentEvents({
+    contentRef,
+    books,
+    currentBook,
+    onSelectBook: handleSelectBook,
+    setPendingAnchor,
+    settings: {
+      theme: settings.theme,
+      enableMermaid: settings.enableMermaid,
+    },
+    hydrateMermaidContainers,
+    openMermaidModal,
+    showToast,
+    toggleFold,
+    handleTaskChange,
+  });
 
-    const handleClick = async (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-
-      // 1. Copy Code button in standard code blocks
-      const copyCodeBtn = target.closest('.copy-code-btn') as HTMLButtonElement | null;
-      if (copyCodeBtn) {
-        const code = decodeURIComponent(copyCodeBtn.getAttribute('data-code') || '');
-        if (code) {
-          try {
-            await navigator.clipboard.writeText(code);
-            if (!copyCodeBtn.dataset.originalHtml) {
-              copyCodeBtn.dataset.originalHtml = copyCodeBtn.innerHTML;
-            }
-            const originalHtml = copyCodeBtn.dataset.originalHtml;
-            copyCodeBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            safeSetTimeout(() => {
-              copyCodeBtn.innerHTML = originalHtml;
-            }, 1800);
-          } catch {
-            // Ignore
-          }
-        }
-        return;
-      }
-
-      // 2. Copy Code button in Mermaid header
-      const mermaidCopyBtn = target.closest('.lumi-mermaid-copy-btn') as HTMLButtonElement | null;
-      if (mermaidCopyBtn) {
-        const code = decodeURIComponent(mermaidCopyBtn.getAttribute('data-code') || '');
-        if (code) {
-          try {
-            await navigator.clipboard.writeText(code);
-            if (!mermaidCopyBtn.dataset.originalHtml) {
-              mermaidCopyBtn.dataset.originalHtml = mermaidCopyBtn.innerHTML;
-            }
-            const originalHtml = mermaidCopyBtn.dataset.originalHtml;
-            mermaidCopyBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            safeSetTimeout(() => {
-              mermaidCopyBtn.innerHTML = originalHtml;
-            }, 1800);
-          } catch {
-            // Ignore
-          }
-        }
-        return;
-      }
-
-      // 3. Zoom / Fullscreen button in Mermaid header
-      const mermaidZoomBtn = target.closest('.lumi-mermaid-zoom-btn') as HTMLButtonElement | null;
-      if (mermaidZoomBtn) {
-        const container = mermaidZoomBtn.closest('.lumi-mermaid-container');
-        if (container) {
-          const bodyEl = container.querySelector('.lumi-mermaid-body');
-          const rawEncoded = container.getAttribute('data-mermaid-code') || '';
-          let code = '';
-          try {
-            code = decodeURIComponent(rawEncoded);
-          } catch {
-            code = rawEncoded;
-          }
-
-          const svgEl = bodyEl?.querySelector('svg');
-          if (svgEl) {
-            openMermaidModal(svgEl.outerHTML, code);
-          } else {
-            renderMermaidSvgSafe(code, settings.theme).then(res => {
-              if (res.success && res.svg) {
-                openMermaidModal(res.svg, code);
-              }
-            }).catch((err) => {
-              console.error('Failed to render Mermaid for zoom:', err);
-              showToast('图表渲染失败，请重试');
-            });
-          }
-        }
-        return;
-      }
-
-      // 4. Retry button for failed Mermaid diagrams
-      const mermaidRetryBtn = target.closest('.lumi-mermaid-retry-btn') as HTMLButtonElement | null;
-      if (mermaidRetryBtn) {
-        const container = mermaidRetryBtn.closest('.lumi-mermaid-container');
-        if (container) {
-          container.removeAttribute('data-mermaid-rendered');
-          container.removeAttribute('data-mermaid-theme');
-          hydrateMermaidContainers();
-        }
-        return;
-      }
-
-      // 5. Section Folding Button on Headings (Obsidian-Style)
-      const foldBtn = target.closest('.heading-fold-btn') as HTMLButtonElement | null;
-      if (foldBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        const headingEl = foldBtn.closest('.reader-heading') as HTMLElement | null;
-        if (!headingEl) return;
-
-        toggleFold(headingEl);
-        return;
-      }
-
-      // 5. Obsidian WikiLinks [[Doc#Heading|Alias]] Click Resolution
-      const wikiLink = target.closest('.obsidian-wikilink') as HTMLAnchorElement | null;
-      if (wikiLink) {
-        e.preventDefault();
-        e.stopPropagation();
-        const rawDoc = wikiLink.getAttribute('data-wikilink-doc') || '';
-        const rawHeading = wikiLink.getAttribute('data-wikilink-heading') || '';
-
-        const targetDoc = decodeURIComponent(rawDoc).trim();
-        const targetHeading = decodeURIComponent(rawHeading).trim();
-
-        // A. Same document heading jump
-        if (targetHeading && (!targetDoc || targetDoc === currentBook?.title)) {
-          const headings = contentRef.current?.querySelectorAll<HTMLElement>('.reader-heading');
-          let matchedEl: HTMLElement | null = null;
-          if (headings) {
-            for (const h of Array.from(headings)) {
-              const plain = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
-              if (plain.toLowerCase() === targetHeading.toLowerCase() || h.id === `heading-${targetHeading}`) {
-                matchedEl = h;
-                break;
-              }
-            }
-          }
-          if (matchedEl) {
-            matchedEl.scrollIntoView({ behavior: 'smooth' });
-            matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
-            safeSetTimeout(() => {
-              matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
-            }, 1600);
-          } else {
-            showToast(`本篇未找到对应章节: "${targetHeading}"`);
-          }
-          return;
-        }
-
-        // B. Cross-document Link: Search in Bookshelf
-        if (targetDoc) {
-          const matchedBook = books.find(
-            b => b.title.toLowerCase() === targetDoc.toLowerCase() || b.title.toLowerCase().includes(targetDoc.toLowerCase())
-          );
-
-          if (matchedBook) {
-            showToast(`正在跳转至书架笔记: "${matchedBook.title}"...`);
-            if (targetHeading) {
-              setPendingAnchor(`heading-${encodeURIComponent(targetHeading)}`);
-            }
-            await handleSelectBook(matchedBook.id, { keepPendingAnchor: true });
-          } else {
-            showToast(`未在本地书架找到文档: "${targetDoc}"`);
-          }
-          return;
-        }
-      }
-
-      // 6. Task list checkboxes are handled by a native `change` listener below;
-      // native toggling is left intact so the checkbox always stays interactive.
-
-      // 7. Footnotes References & Backreferences
-      const fnRef = target.closest('.footnote-ref') as HTMLAnchorElement | null;
-      if (fnRef) {
-        e.preventDefault();
-        e.stopPropagation();
-        const id = fnRef.getAttribute('data-footnote-ref');
-        const targetEl = document.getElementById(`fn-${id}`);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/15', 'rounded', 'px-1', 'transition-colors');
-          safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'px-1');
-          }, 1800);
-        }
-        return;
-      }
-
-      const fnBackref = target.closest('.footnote-backref') as HTMLAnchorElement | null;
-      if (fnBackref) {
-        e.preventDefault();
-        e.stopPropagation();
-        const id = fnBackref.getAttribute('data-footnote-backref');
-        const targetEl = document.getElementById(`fnref-${id}`);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/25', 'rounded', 'px-1', 'transition-colors');
-          safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'px-1');
-          }, 1800);
-        }
-        return;
-      }
-    };
-
-    const contentEl = contentRef.current;
-    contentEl.addEventListener('click', handleClick);
-    contentEl.addEventListener('change', handleTaskChange);
-    return () => {
-      contentEl.removeEventListener('click', handleClick);
-      contentEl.removeEventListener('change', handleTaskChange);
-    };
-  }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, openMermaidModal, showToast, handleTaskChange]);
-
-  // Intercept standard external and internal anchor links
-  useEffect(() => {
-    if (!contentRef.current) return;
-
-    const handleLinkClick = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest('a');
-      if (!anchor) return;
-
-      // Skip custom-handled links
-      if (
-        anchor.classList.contains('obsidian-wikilink') ||
-        anchor.classList.contains('footnote-ref') ||
-        anchor.classList.contains('footnote-backref')
-      ) {
-        return;
-      }
-
-      const href = anchor.getAttribute('href');
-      if (!href) return;
-
-      if (
-        href.startsWith('http://') ||
-        href.startsWith('https://') ||
-        href.startsWith('mailto:') ||
-        href.startsWith('tel:')
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        const w = window as any;
-        if (w.electronAPI?.openExternal) {
-          w.electronAPI.openExternal(href);
-        } else {
-          if (href.startsWith('mailto:') || href.startsWith('tel:')) {
-            window.location.href = href;
-          } else {
-            window.open(href, '_blank', 'noopener,noreferrer');
-          }
-        }
-        return;
-      }
-
-      if (href.startsWith('#')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const targetId = href.slice(1);
-        const targetEl = document.getElementById(targetId);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth' });
-        }
-        return;
-      }
-
-      // Block data: and blob: links with user notification
-      if (href.startsWith('data:') || href.startsWith('blob:')) {
-        e.preventDefault();
-        e.stopPropagation();
-        showToast('该链接类型不支持打开');
-        return;
-      }
-
-      // Block relative and file:// links to prevent in-app navigation away
-      e.preventDefault();
-      e.stopPropagation();
-    };
-
-    const el = contentRef.current;
-    el.addEventListener('click', handleLinkClick);
-    return () => el.removeEventListener('click', handleLinkClick);
-  }, [showToast]);
 
   // ScrollSpy & Progress Tracker with requestAnimationFrame throttling
   const handleScroll = useCallback(() => {
