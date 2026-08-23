@@ -4,10 +4,7 @@ import {
   Sun,
   Moon,
   Volume2,
-  Maximize2,
-  Minimize2,
   FolderOpen,
-  HelpCircle,
   BookmarkPlus,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -24,8 +21,6 @@ const HeaderComponent: React.FC = () => {
     isSidebarOpen,
     setIsSidebarOpen,
     setIsSettingsOpen,
-    setIsHelpOpen,
-    isFullscreen,
     toggleFullscreen,
   } = useUI();
 
@@ -153,25 +148,6 @@ const HeaderComponent: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {/* Fullscreen toggle */}
-        <button
-          onClick={toggleFullscreen}
-          title={isFullscreen ? '退出全屏 (Esc)' : '全屏阅读 (F11)'}
-          className="hidden sm:flex p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
-          aria-label="Toggle Fullscreen"
-        >
-          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-        </button>
-
-        {/* Help button */}
-        <button
-          onClick={() => setIsHelpOpen(true)}
-          title="快捷键与帮助"
-          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
-          aria-label="Help"
-        >
-          <HelpCircle className="w-3.5 h-3.5" />
-        </button>
 
         {/* MacOS Style Window Controls (Close, Minimize, Maximize) */}
         <div
