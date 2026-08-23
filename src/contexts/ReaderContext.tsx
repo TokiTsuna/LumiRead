@@ -7,6 +7,7 @@ import { parseEpub, EpubParseResult, cleanupEpubBlobUrls, matchEpubHref } from '
 import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
+import { decodeTextBuffer } from '../utils/encodingUtils';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -399,8 +400,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       };
 
       if (isMd) {
-        const rawText = await file.text();
+        const arrayBuf = await file.arrayBuffer();
         if (seq !== loadSeqRef.current) return;
+        const decoded = decodeTextBuffer(arrayBuf);
+        const rawText = decoded.text;
         loadMarkdownContent(rawText, metadata, seq);
         if (seq === loadSeqRef.current) {
           try {
