@@ -104,7 +104,7 @@ export function useHighlights({
       };
 
       const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
-      if (!res.ok) {
+      if (res.status === 'mutate_error') {
         alert('保存划线失败，请稍后重试');
         return;
       }
@@ -119,7 +119,7 @@ export function useHighlights({
       if (!currentBook) return;
 
       const res = await highlightGuard.run(() => StorageService.deleteHighlight(id));
-      if (!res.ok) {
+      if (res.status === 'mutate_error') {
         alert('删除划线失败，请稍后重试');
       }
     },

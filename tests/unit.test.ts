@@ -1881,6 +1881,7 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
   });
 
   assert.equal(result.ok, false, 'guard.run must return { ok: false } on error');
+  assert.equal(result.status, 'mutate_error', 'guard.run status must be mutate_error');
   assert.ok(result.error instanceof Error);
   assert.equal((result.error as Error).message, 'QuotaExceededError: storage is full');
 
@@ -1890,7 +1891,17 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
   });
 
   assert.equal(successResult.ok, true, 'guard.run must return { ok: true } on success');
+  assert.equal(successResult.status, 'success', 'guard.run status must be success');
   assert.equal(savedHighlights.length, 1);
+
+  // 3. 模拟写入过程中用户切换书籍（写入成功，但对新书状态安全抑制写回）
+  let bookSwitchResult: any;
+  await guard.run(async () => {
+    currentBookId = 'another-book-id';
+  }).then(r => { bookSwitchResult = r; });
+
+  assert.equal(bookSwitchResult.ok, true, 'ok is true because mutation succeeded');
+  assert.equal(bookSwitchResult.status, 'book_switched', 'status must indicate book_switched without triggering error alert');
 });
 
 test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', async () => {

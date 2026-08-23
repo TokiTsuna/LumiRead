@@ -104,7 +104,7 @@ export function useBookmarks({
     };
 
     const res = await bookmarkGuard.run(() => StorageService.saveBookmark(newBookmark));
-    if (!res.ok) {
+    if (res.status === 'mutate_error') {
       alert('保存书签失败，请稍后重试');
     }
   }, [currentBook, epubParseResult, currentChapterIndex]);
@@ -114,7 +114,7 @@ export function useBookmarks({
       if (!currentBook) return;
 
       const res = await bookmarkGuard.run(() => StorageService.deleteBookmark(id));
-      if (!res.ok) {
+      if (res.status === 'mutate_error') {
         alert('删除书签失败，请稍后重试');
       }
     },
