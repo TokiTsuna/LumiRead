@@ -2443,6 +2443,35 @@ test('73. 嵌套 Obsidian Callout 能完整解析并保留内部内容', async (
   assert.ok(res.html.includes('inner content'), 'inner callout content must be preserved');
 });
 
+test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
+  const { parseMarkdown } = await import('../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../src/services/search.ts');
+  const { injectHighlightsSafely } = await import('../src/utils/documentStream.ts');
+
+  const book = {
+    id: 'b-whitespace',
+    title: 'Whitespace Test',
+    format: 'markdown' as const,
+    addedAt: 0,
+    lastReadAt: 0,
+    readingProgress: 0,
+  };
+
+  // Multiple spaces inside one paragraph
+  const multiSpace = parseMarkdown('foo   bar');
+  const results1 = searchDocument(book, multiSpace.plainText, undefined, 'foo bar');
+  assert.equal(results1.length, 1, 'multi-space text must match normalized query');
+  const injected1 = injectHighlightsSafely(multiSpace.html, [], 'foo bar', 'markdown', results1.length);
+  assert.ok(injected1.includes('data-search-index'), 'multi-space query must inject search mark');
+
+  // Newline between words
+  const newline = parseMarkdown('foo\nbar');
+  const results2 = searchDocument(book, newline.plainText, undefined, 'foo bar');
+  assert.equal(results2.length, 1, 'newline-separated text must match normalized query');
+  const injected2 = injectHighlightsSafely(newline.html, [], 'foo bar', 'markdown', results2.length);
+  assert.ok(injected2.includes('data-search-index'), 'newline query must inject search mark');
+});
+
 test.after(() => {
   // Ensure clean process termination for test runners
   setTimeout(() => {
