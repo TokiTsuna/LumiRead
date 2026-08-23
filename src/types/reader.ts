@@ -40,6 +40,8 @@ export interface BookMetadata {
   title: string;
   author?: string;
   description?: string;
+  /** Optional absolute file path from the OS, used as a stable shelf identity (Electron only). */
+  sourcePath?: string;
   format: BookFormat;
   fileSize: number;
   coverUrl?: string;

@@ -337,8 +337,18 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
       if (seq !== loadSeqRef.current) return;
 
-      const bookId = `book-${fingerprint}`;
-      const existing = await StorageService.getBookMeta(bookId);
+      let bookId = `book-${fingerprint}`;
+      let existing = await StorageService.getBookMeta(bookId);
+      if (payload.path) {
+        // If we already have a shelf entry for this absolute path, reuse its id
+        // so the same file does not create a duplicate after content changes.
+        const allMetas = await StorageService.getAllBooks();
+        const byPath = allMetas.find((m) => m.sourcePath === payload.path);
+        if (byPath) {
+          bookId = byPath.id;
+          existing = byPath;
+        }
+      }
       if (seq !== loadSeqRef.current) return;
 
       const fileSize = isEpub
@@ -366,6 +376,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             wordCount: existing.wordCount,
             author: existing.author,
             description: existing.description,
+            sourcePath: existing.sourcePath || payload.path,
           }
         : {
             id: bookId,
@@ -375,6 +386,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
             addedAt: Date.now(),
             lastReadAt: Date.now(),
             readingProgress: 0,
+            sourcePath: payload.path,
           };
 
       if (isEpub) {

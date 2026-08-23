@@ -1371,7 +1371,7 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   const binaryPayload = buildBinaryPayload('/path/to/myBook.epub', epubBuffer);
 
   assert.equal(binaryPayload.name, 'myBook.epub');
-  assert.equal('path' in binaryPayload, false, 'binaryPayload must NOT contain path key');
+  assert.equal(binaryPayload.path, '/path/to/myBook.epub');
   assert.equal(binaryPayload.isBinary, true);
   assert.ok(binaryPayload.data instanceof ArrayBuffer, 'binaryPayload.data must be an ArrayBuffer');
   assert.equal(binaryPayload.data.byteLength, epubBuffer.length);
@@ -1389,7 +1389,7 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   const textPayload = buildTextPayload('/path/to/notes.md', textContent);
 
   assert.equal(textPayload.name, 'notes.md');
-  assert.equal('path' in textPayload, false, 'textPayload must NOT contain path key');
+  assert.equal(textPayload.path, '/path/to/notes.md');
   assert.equal(textPayload.isBinary, false);
   assert.equal(textPayload.content, textContent);
   assert.equal('data' in textPayload, false, 'textPayload must NOT contain data key');

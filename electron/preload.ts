@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 export interface ElectronFilePayload {
   name: string;
+  /** Optional absolute file path from the OS (Electron only). Used for stable shelf identity. */
+  path?: string;
   content?: string;
   /** Primary zero-copy binary buffer for Electron IPC */
   data?: ArrayBuffer;
