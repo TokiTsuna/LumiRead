@@ -624,28 +624,8 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
         }
       }
 
-      // 6. Interactive Task List Checkbox Toggling
-      const taskCheckbox = target.closest('.task-list-checkbox') as HTMLInputElement | null;
-      if (taskCheckbox) {
-        e.preventDefault();
-        const itemLi = taskCheckbox.closest('.task-list-item');
-        const contentDiv = itemLi?.querySelector('.task-content');
-        const allCheckboxes = Array.from(contentRef.current?.querySelectorAll('.task-list-checkbox') || []);
-        const taskIdx = allCheckboxes.indexOf(taskCheckbox);
-        const nextChecked = !taskCheckbox.checked;
-        taskCheckbox.checked = nextChecked;
-        if (taskIdx !== -1) {
-          taskStateRef.current.set(taskIdx, nextChecked);
-        }
-        if (contentDiv) {
-          if (nextChecked) {
-            contentDiv.classList.add('line-through', 'opacity-60');
-          } else {
-            contentDiv.classList.remove('line-through', 'opacity-60');
-          }
-        }
-        return;
-      }
+      // 6. Task list checkboxes are handled by a native `change` listener below;
+      // native toggling is left intact so the checkbox always stays interactive.
 
       // 7. Footnotes References & Backreferences
       const fnRef = target.closest('.footnote-ref') as HTMLAnchorElement | null;
@@ -681,9 +661,35 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = (props) => {
       }
     };
 
+    // Task list checkboxes: let the browser perform the native toggle, then sync
+    // strike-through state and persist the index in taskStateRef.
+    const handleTaskChange = (e: Event) => {
+      const target = e.target as HTMLInputElement;
+      if (!target.classList.contains('task-list-checkbox')) return;
+
+      const itemLi = target.closest('.task-list-item');
+      const contentDiv = itemLi?.querySelector('.task-content');
+      const allCheckboxes = Array.from(contentRef.current?.querySelectorAll('.task-list-checkbox') || []);
+      const taskIdx = allCheckboxes.indexOf(target);
+      if (taskIdx !== -1) {
+        taskStateRef.current.set(taskIdx, target.checked);
+      }
+      if (contentDiv) {
+        if (target.checked) {
+          contentDiv.classList.add('line-through', 'opacity-60');
+        } else {
+          contentDiv.classList.remove('line-through', 'opacity-60');
+        }
+      }
+    };
+
     const contentEl = contentRef.current;
     contentEl.addEventListener('click', handleClick);
-    return () => contentEl.removeEventListener('click', handleClick);
+    contentEl.addEventListener('change', handleTaskChange);
+    return () => {
+      contentEl.removeEventListener('click', handleClick);
+      contentEl.removeEventListener('change', handleTaskChange);
+    };
   }, [books, currentBook, handleSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, showToast]);
 
   // Intercept standard external and internal anchor links
