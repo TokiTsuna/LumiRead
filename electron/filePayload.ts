@@ -21,7 +21,10 @@ export type FilePayloadResult = BinaryPayloadResult | TextPayloadResult;
  */
 export function buildBinaryPayload(filePath: string, buffer: Buffer): BinaryPayloadResult {
   const name = path.basename(filePath);
-  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const arrayBuffer = buffer.buffer.slice(
+    buffer.byteOffset,
+    buffer.byteOffset + buffer.byteLength,
+  ) as ArrayBuffer;
   return {
     name,
     path: filePath,
@@ -52,7 +55,11 @@ export function createFilePayload(filePath: string, rawData: Buffer | string): F
   if (isBinary && Buffer.isBuffer(rawData)) {
     return buildBinaryPayload(filePath, rawData);
   }
-  const content = typeof rawData === 'string' ? rawData : (Buffer.isBuffer(rawData) ? rawData.toString('utf-8') : String(rawData));
+  const content =
+    typeof rawData === 'string'
+      ? rawData
+      : Buffer.isBuffer(rawData)
+        ? rawData.toString('utf-8')
+        : String(rawData);
   return buildTextPayload(filePath, content);
 }
-

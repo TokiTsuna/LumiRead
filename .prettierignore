@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-electron
+release
+build
+*.log
+package-lock.json
+*.tsbuildinfo
+.superpowers
+.worktrees

@@ -17,6 +17,12 @@ release
 # Temporary test scripts
 test*.mjs
 
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Husky generated hook internals
+.husky/_
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
