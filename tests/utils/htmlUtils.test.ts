@@ -136,5 +136,5 @@ test('72. 导出文件名超长时截断并保留扩展名', async () => {
 test('84. getEpubPlainText 内联标签不应产生幽灵空格，块级标签保留分隔', () => {
   assert.equal(getEpubPlainText('<p>Hello<em>World</em></p>'), 'HelloWorld');
   assert.equal(getEpubPlainText('<p>Hello</p><p>World</p>'), 'Hello World');
-  assert.equal(getEpubPlainText('<span>foo</span><pre>code</pre><span>bar</span>'), 'foo bar');
+  assert.equal(getEpubPlainText('<span>foo</span><pre>code</pre><span>bar</span>'), 'foobar');
 });

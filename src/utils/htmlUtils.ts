@@ -186,7 +186,7 @@ export function getEpubPlainText(html: string): string {
   if (!html) return '';
   const withoutProtected = html.replace(
     /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
-    ' '
+    ''
   );
 
   const segments = withoutProtected.split(HTML_TAG_SPLIT_REGEX);

@@ -36,7 +36,9 @@ export function searchDocument(
   const lower = cleanQuery.toLowerCase();
 
   if (book.format === 'markdown' && plainText) {
-    const text = decodeHtmlEntities(plainText).replace(/\s+/g, ' ');
+    // parseMarkdown already decodes entities into plainText; decoding again
+    // turns literal entity sequences like "&amp;lt;" into phantom "<" matches.
+    const text = plainText.replace(/\s+/g, ' ');
     const lowerText = text.toLowerCase();
     let pos = 0;
     let matchIdx = 0;

@@ -173,6 +173,38 @@
    - 位置：`electron/main.ts` / `src/hooks/useMarkdownContentEvents.ts` / `src/hooks/useEpubNavigation.ts`
    - 修复：主进程 try/catch 记录日志；渲染侧 `.catch(() => {})` 防止 unhandled rejection。
 
+
+## 第四轮审计修复
+
+1. **保护块不再产生跨块搜索幽灵匹配**
+   - 位置：`src/utils/htmlUtils.ts`（`getEpubPlainText`）
+   - 根因：`getEpubPlainText` 把 `<pre>` 等保护块替换为空格，而高亮语料 `buildMatchCorpus` 不插入分隔，导致搜索报告 `foo bar` 但 DOM 无法注入高亮。
+   - 修复：保护块替换为空串，纯文本与高亮语料一致；搜索不再跨保护块匹配。
+   - 测试：`test 84` 更新 + `test 86`。
+
+2. **Markdown plainText 链式解码造成二次实体解码**
+   - 位置：`src/services/markdownParser.ts` / `src/services/search.ts`
+   - 根因：plainText 手工依次替换 `&amp;`→`&`、`&lt;`→`<`，`&amp;lt;` 被解成 `<` 而非渲染后的 `&lt;`；`searchDocument` 又 decode 一次，产生无法注入的幽灵搜索命中。
+   - 修复：plainText 使用 `decodeHtmlEntities` 单次解码；`searchDocument` 不再对 Markdown plainText 二次解码。
+   - 测试：`test 87`；同步修正 `test 4` 的人工输入为已解码文本。
+
+3. **EPUB 单个损坏章节不再导致整书解析失败**
+   - 位置：`src/services/epubParser.ts`
+   - 根因：spine 循环中 `chapterFile.async('text')` 无 try/catch，任一章节解压失败会让 `parseEpub` 抛错并丢弃整本书。
+   - 修复：读取失败时 `console.warn` 并跳过该章节，保留其他有效章节。
+   - 测试：`test 88`（通过 JSZip.loadAsync 钩子真实模拟解压失败）。
+
+4. **EPUB 换书但章节索引相同时滚动位置未重置**
+   - 位置：`src/hooks/useEpubScrollProgress.ts`
+   - 根因：`isInitialScrollApplied`/`prevChapterIndexRef` 跨书保留；第二本书也停在 chapter 0 时章节变化 effect 不触发，旧书滚动位置残留。
+   - 修复：检测 `chapters` 数组身份变化时重置初始滚动状态并重新 `restoreInitialScroll()`。
+   - 测试：新增 `tests/hooks/useEpubScrollProgress.test.ts`。
+
+5. **高亮快速重复添加存在 check-then-act 竞态**
+   - 位置：`src/hooks/useHighlights.ts`
+   - 根因：重复判断只读 `highlights` state，首次保存完成前 state 未刷新，快速二次点击可写入两条相同高亮。
+   - 修复：新增 `pendingHighlightKeysRef` 在保存期间拦截相同键，finally 中释放。
+
 ## 验证证据
 
 - `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）

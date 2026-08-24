@@ -40,6 +40,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
 
   const isInitialScrollApplied = useRef(false);
   const prevChapterIndexRef = useRef(currentChapterIndex);
+  const prevChaptersRef = useRef(chapters);
   const scrollRafPendingRef = useRef<number | null>(null);
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -143,6 +144,22 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       }
     }
   }, [containerRef, initialLocation]);
+
+  // When a completely different book is loaded, the chapters array identity
+  // changes. Even if currentChapterIndex stays the same (e.g. both books open
+  // at chapter 0), the old book's "initial scroll applied" state must be reset
+  // so the new book's saved location is restored instead of keeping old scroll.
+  useEffect(() => {
+    if (prevChaptersRef.current !== chapters) {
+      prevChaptersRef.current = chapters;
+      prevChapterIndexRef.current = currentChapterIndex;
+      isInitialScrollApplied.current = false;
+      if (containerRef.current) {
+        containerRef.current.scrollTop = 0;
+      }
+      restoreInitialScroll();
+    }
+  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef]);
 
   useEffect(() => {
     restoreInitialScroll();

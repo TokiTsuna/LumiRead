@@ -3,7 +3,7 @@ import hljs from 'highlight.js';
 import katex from 'katex';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
-import { escapeHtml } from '../utils/htmlUtils';
+import { decodeHtmlEntities, escapeHtml } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import {
   makeProtectSpan,
@@ -831,31 +831,10 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     ALLOW_DATA_ATTR: true,
   });
 
-  // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities)
-  const plainText = rawHtml
-    .replace(PLAIN_TEXT_STRIP_REGEX, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      const code = parseInt(hex, 16);
-      try {
-        return !isNaN(code) ? String.fromCodePoint(code) : _;
-      } catch {
-        return _;
-      }
-    })
-    .replace(/&#([0-9]+);/g, (_, dec) => {
-      const code = parseInt(dec, 10);
-      try {
-        return !isNaN(code) ? String.fromCodePoint(code) : _;
-      } catch {
-        return _;
-      }
-    })
+  // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities).
+  // Decode entities exactly once: a sequential chain would turn "&amp;lt;" into
+  // "<" instead of the rendered "&lt;", creating search results that cannot be highlighted.
+  const plainText = decodeHtmlEntities(rawHtml.replace(PLAIN_TEXT_STRIP_REGEX, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 

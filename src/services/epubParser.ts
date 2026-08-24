@@ -370,7 +370,13 @@ export async function parseEpub(
 
     if (!chapterFile) continue;
 
-    const rawHtml = await chapterFile.async('text');
+    let rawHtml: string;
+    try {
+      rawHtml = await chapterFile.async('text');
+    } catch (err) {
+      console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
+      continue;
+    }
     const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
 
     // Extract title from chapter H1/H2/title tag

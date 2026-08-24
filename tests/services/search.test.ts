@@ -46,7 +46,7 @@ test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', ()
 
   // Markdown search
   const mdBook: BookMetadata = { ...dummyBook, format: 'markdown' };
-  const mdPlain = 'Special Markdown guide featuring &rsquo;quotes&rsquo; and code samples.';
+  const mdPlain = 'Special Markdown guide featuring ’quotes’ and code samples.';
   const results3 = searchDocument(mdBook, mdPlain, undefined, '’quotes’');
   assert.equal(results3.length, 1);
 });
@@ -211,4 +211,48 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
   assert.equal(results2.length, 1, 'newline-separated text must match normalized query');
   const injected2 = injectHighlightsSafely(newline.html, [], 'foo bar', 'markdown', results2.length);
   assert.ok(injected2.includes('data-search-index'), 'newline query must inject search mark');
+});
+
+test('86. 保护块不参与搜索文本边界，不产生跨块幽灵匹配', async () => {
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const book: BookMetadata = {
+    id: 'epub-prot',
+    title: 'Protected Blocks',
+    format: 'epub',
+    fileSize: 100,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+  const chapter = {
+    id: 'ch-1',
+    title: 'Chapter One',
+    href: 'OEBPS/ch1.xhtml',
+    htmlContent: '<span>foo</span><pre>code</pre><span>bar</span>',
+    order: 0,
+  };
+
+  const results = searchDocument(book, undefined, [chapter], 'foo bar');
+  assert.equal(results.length, 0, 'search must not match text across a protected block');
+});
+
+test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解码实体', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+
+  const parsed = parseMarkdown('&amp;lt;');
+  const book: BookMetadata = {
+    id: 'md-entity',
+    title: 'Entity',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  // Rendered text is "&lt;" (one level), not "<" (second decode).
+  const results = searchDocument(book, parsed.plainText, undefined, '<');
+  assert.equal(results.length, 0, 'double-decoded phantom match must not be reported');
+  assert.equal(parsed.plainText, '&lt;');
 });

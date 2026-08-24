@@ -50,6 +50,10 @@ export function useHighlights({
     []
   );
 
+  // In-flight duplicate guard: the `highlights` state is only refreshed after a
+  // save completes, so rapid repeated adds could otherwise both pass the check.
+  const pendingHighlightKeysRef = useRef<Set<string>>(new Set());
+
   // Sync highlights on currentBook change with race condition protection
   useEffect(() => {
     pendingNavigationRef.current = null;
@@ -85,15 +89,24 @@ export function useHighlights({
       const textToHighlight = effectiveSelection.text.trim();
       if (!textToHighlight) return false;
 
-      // Avoid creating exact duplicate highlights for the same text/range/color.
-      const isDuplicate = highlights.some(
-        (h) =>
-          h.bookId === bookId &&
-          h.text === textToHighlight &&
-          h.targetId === effectiveSelection.targetId &&
-          h.occurrenceIndex === effectiveSelection.occurrenceIndex &&
-          h.color === color
-      );
+      // Avoid creating exact duplicate highlights for the same text/range/color,
+      // including adds that are still in flight before the state refetch lands.
+      const duplicateKey = [
+        bookId,
+        textToHighlight,
+        effectiveSelection.targetId ?? '',
+        effectiveSelection.occurrenceIndex ?? '',
+        color,
+      ].join('|');
+      const isDuplicate =
+        highlights.some(
+          (h) =>
+            h.bookId === bookId &&
+            h.text === textToHighlight &&
+            h.targetId === effectiveSelection.targetId &&
+            h.occurrenceIndex === effectiveSelection.occurrenceIndex &&
+            h.color === color
+        ) || pendingHighlightKeysRef.current.has(duplicateKey);
       if (isDuplicate) {
         alert('该段文字已存在相同颜色的高亮');
         return false;
@@ -117,19 +130,24 @@ export function useHighlights({
         createdAt: Date.now(),
       };
 
-      const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
-      if (res.status === 'mutate_error') {
-        alert('保存划线失败，请稍后重试');
-        return false;
-      }
+      pendingHighlightKeysRef.current.add(duplicateKey);
+      try {
+        const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
+        if (res.status === 'mutate_error') {
+          alert('保存划线失败，请稍后重试');
+          return false;
+        }
 
-      // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
-      if (res.status === 'refetch_error') {
-        setHighlights((prev) => [...prev, newHighlight]);
-      }
+        // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
+        if (res.status === 'refetch_error') {
+          setHighlights((prev) => [...prev, newHighlight]);
+        }
 
-      setTextSelection(null);
-      return true;
+        setTextSelection(null);
+        return true;
+      } finally {
+        pendingHighlightKeysRef.current.delete(duplicateKey);
+      }
     },
     [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection, highlights]
   );

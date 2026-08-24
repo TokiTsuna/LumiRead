@@ -552,3 +552,90 @@ test('66. EPUB data URI 图片在 sanitizeEpubHtml 后保留', async () => {
   const out = sanitizeEpubHtml('<img src="data:image/png;base64,abc">');
   assert.ok(out.includes('data:image/png;base64,abc'));
 });
+
+test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origDoc = (globalThis as any).document;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-corrupted-chapter</dc:identifier>
+          <dc:title>Corrupt Chapter Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+          <itemref idref="ch2"/>
+        </spine>
+      </package>`
+    );
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Good</title></head><body><h1>Good Chapter</h1></body></html>`
+    );
+
+    zip.file('OEBPS/chapter2.xhtml', new Uint8Array([0, 0, 0]));
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+
+    // Simulate a real decompression failure inside the zip that parseEpub loads:
+    // patch JSZip.loadAsync to make the chapter2 entry's async() reject.
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      const broken = loaded.file('OEBPS/chapter2.xhtml');
+      if (broken) {
+        broken.async = (() => Promise.reject(new Error('Corrupted chapter decompression error'))) as any;
+      }
+      return loaded;
+    }) as any;
+
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      result = await parseEpub(epubUint8);
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+    }
+
+    assert.equal(result.metadata.title, 'Corrupt Chapter Book');
+    assert.equal(result.chapters.length, 1, 'valid chapters must survive a corrupt sibling');
+    assert.ok(result.chapters[0].htmlContent.includes('Good Chapter'));
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
