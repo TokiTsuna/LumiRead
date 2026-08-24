@@ -21,8 +21,18 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
         className="w-full flex items-center justify-between px-3.5 py-2 bg-current/5 hover:bg-current/10 transition-colors cursor-pointer select-none text-current/80"
       >
         <div className="flex items-center gap-2 font-bold tracking-wider uppercase text-[11px]">
-          <svg className="w-3.5 h-3.5 text-swiss-red" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+          <svg
+            className="w-3.5 h-3.5 text-swiss-red"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"
+            />
           </svg>
           <span>PROPERTIES / 文档属性</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-current/10 font-mono opacity-70">
@@ -73,13 +83,17 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                   ) : typeof val === 'boolean' ? (
                     <span
                       className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                        val ? 'bg-green-500/20 text-green-600 dark:text-green-400' : 'bg-red-500/20 text-red-600 dark:text-red-400'
+                        val
+                          ? 'bg-green-500/20 text-green-600 dark:text-green-400'
+                          : 'bg-red-500/20 text-red-600 dark:text-red-400'
                       }`}
                     >
                       {val ? 'TRUE' : 'FALSE'}
                     </span>
                   ) : (
-                    <span className="font-medium text-current/90 break-all select-all">{String(val)}</span>
+                    <span className="font-medium text-current/90 break-all select-all">
+                      {String(val)}
+                    </span>
                   )}
                 </div>
               </div>

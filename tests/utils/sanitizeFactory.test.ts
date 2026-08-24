@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护 (提示词 A)', async () => {
   const { createPurifier, sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
 

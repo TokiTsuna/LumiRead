@@ -1,7 +1,6 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch Guard & Truncation / 要求 ①)', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
@@ -15,8 +14,10 @@ test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch 
     assert.equal(warnMock.mock.callCount(), 1);
     const warnMsg = warnMock.mock.calls[0].arguments[0];
     assert.equal(
-      warnMsg.includes('[LumiRead search] Injected mark count (3) does not match searchDocument result count (2)'),
-      true
+      warnMsg.includes(
+        '[LumiRead search] Injected mark count (3) does not match searchDocument result count (2)',
+      ),
+      true,
     );
 
     // 2. Marks must be truncated to min(3, 2) = 2
@@ -43,19 +44,23 @@ test('25. 高亮与搜索流边界安全检查 (injectHighlightsSafely bounds ch
 
   // Test HTML with multiple tags and search query at boundaries
   const html = '<p>Start <strong>Middle</strong> End</p>';
-  const result = injectHighlightsSafely(html, [
-    { id: 'hl-1', text: 'Middle', color: 'yellow', createdAt: Date.now() }
-  ], 'Start');
+  const result = injectHighlightsSafely(
+    html,
+    [{ id: 'hl-1', text: 'Middle', color: 'yellow', createdAt: Date.now() }],
+    'Start',
+  );
 
   assert.equal(result.includes('hl-yellow'), true);
   assert.equal(result.includes('data-search-index="0"'), true);
 });
 
 test('34. [M2 & M3] 语料对齐与跨行内标签高亮 (buildMatchCorpus, countMatchesInCorpus & injectHighlightsSafely)', async () => {
-  const { buildMatchCorpus, countMatchesInCorpus, injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { buildMatchCorpus, countMatchesInCorpus, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
 
   // M3: Inline tags should not insert newlines, block tags should insert newlines
-  const inlineHtml = '<p>Hello <em>World</em> of <strong>Reading</strong>!</p><p>Next paragraph.</p>';
+  const inlineHtml =
+    '<p>Hello <em>World</em> of <strong>Reading</strong>!</p><p>Next paragraph.</p>';
   const corpus = buildMatchCorpus(inlineHtml, 'markdown');
   assert.equal(corpus, 'Hello World of Reading!\nNext paragraph.');
 
@@ -76,7 +81,11 @@ test('34. [M2 & M3] 语料对齐与跨行内标签高亮 (buildMatchCorpus, coun
   ];
   const injected = injectHighlightsSafely(inlineHtml, highlights);
   assert.ok(injected.includes('<mark class="hl-yellow'), 'Should inject mark element');
-  assert.ok(injected.includes('<em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">World</mark></em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记"> of </mark><strong><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">Reading</mark></strong>'));
+  assert.ok(
+    injected.includes(
+      '<em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">World</mark></em><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记"> of </mark><strong><mark class="hl-yellow cursor-pointer transition-all" data-highlight-id="hl-1" title="高亮标记">Reading</mark></strong>',
+    ),
+  );
 });
 
 test('40. Emoji 与 HTML 实体组合文本高亮及搜索精准对齐 (Item 9)', async () => {
@@ -133,7 +142,7 @@ test('43. EPUB 高亮注入与搜索流 SVG 完整子结构保留 (Item 3)', asy
     epubHtmlWithSvg,
     [{ id: 'hl-svg-1', text: 'Overview', color: 'yellow' as const, createdAt: Date.now() }],
     'paragraph',
-    'epub'
+    'epub',
   );
 
   // Assert highlight and search marks are injected
@@ -151,7 +160,8 @@ test('43. EPUB 高亮注入与搜索流 SVG 完整子结构保留 (Item 3)', asy
 });
 
 test('53. HTML 属性值包含 > 时语料提取、搜索与高亮精准防护 (New Bug 3.7)', async () => {
-  const { buildMatchCorpus, injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { buildMatchCorpus, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
   const { getEpubPlainText } = await import('../../src/utils/htmlUtils.ts');
   const { searchDocument } = await import('../../src/services/search.ts');
 
@@ -167,13 +177,21 @@ test('53. HTML 属性值包含 > 时语料提取、搜索与高亮精准防护 (
   assert.equal(corpus.trim(), 'Hello World');
 
   // 3. 搜索匹配与高亮注入
-  const searchResults = searchDocument({ id: 'b1', title: 'Test', format: 'markdown' }, plainText, undefined, 'Hello');
+  const searchResults = searchDocument(
+    { id: 'b1', title: 'Test', format: 'markdown' },
+    plainText,
+    undefined,
+    'Hello',
+  );
   assert.equal(searchResults.length, 1);
   assert.equal(searchResults[0].rawText, 'Hello');
 
   const injected = injectHighlightsSafely(html, [], 'Hello', 'markdown', 1);
   assert.ok(injected.includes('title="a > b"'), 'title attribute must remain intact');
-  assert.ok(injected.includes('data-search-index="0"'), 'search mark must have data-search-index="0"');
+  assert.ok(
+    injected.includes('data-search-index="0"'),
+    'search mark must have data-search-index="0"',
+  );
   assert.ok(injected.includes('Hello</mark></span> World'));
 });
 
@@ -183,7 +201,10 @@ test('58. Markdown 搜索 0 结果时不应注入任何搜索高亮标记 (New B
   const html = '<p>Hello world this is a test document.</p>';
   // 当预期匹配数为 0 时，即使文档中存在该词，也不应注入 mark
   const injected = injectHighlightsSafely(html, [], 'world', 'markdown', 0);
-  assert.ok(!injected.includes('data-search-index'), 'Expected 0 matches must inject zero data-search-index marks');
+  assert.ok(
+    !injected.includes('data-search-index'),
+    'Expected 0 matches must inject zero data-search-index marks',
+  );
   assert.ok(!injected.includes('<mark class="search-highlight'));
 });
 
@@ -191,12 +212,14 @@ test('64. 搜索命中高亮内部时搜索 mark 仍注入 (search priority over
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   const html = '<p>foo bar</p>';
-  const highlights = [{
-    id: 'hl-overlap',
-    text: 'foo bar',
-    color: 'yellow' as const,
-    createdAt: Date.now(),
-  }];
+  const highlights = [
+    {
+      id: 'hl-overlap',
+      text: 'foo bar',
+      color: 'yellow' as const,
+      createdAt: Date.now(),
+    },
+  ];
 
   const injected = injectHighlightsSafely(html, highlights, 'bar', 'markdown', 1);
   assert.equal(injected.includes('data-search-index="0"'), true);
@@ -220,7 +243,10 @@ test('70. 高亮/搜索注入二次净化后任务清单仍保留 checkbox type'
   assert.ok(res.html.includes('type="checkbox"'), 'base markdown must keep type="checkbox"');
 
   const injected = injectHighlightsSafely(res.html, [], '完成', 'markdown', 2);
-  assert.ok(injected.includes('type="checkbox"'), 'search injection must not strip type="checkbox"');
+  assert.ok(
+    injected.includes('type="checkbox"'),
+    'search injection must not strip type="checkbox"',
+  );
   assert.ok(injected.includes('checked'), 'checked task must keep checked state');
 });
 
@@ -228,27 +254,51 @@ test('83. 搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀', 
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   const html = '<p>Hello World Example</p>';
-  const highlights = [{
-    id: 'hl-partial',
-    text: 'Hello World',
-    color: 'yellow' as const,
-    createdAt: Date.now(),
-  }];
+  const highlights = [
+    {
+      id: 'hl-partial',
+      text: 'Hello World',
+      color: 'yellow' as const,
+      createdAt: Date.now(),
+    },
+  ];
 
   const injected = injectHighlightsSafely(html, highlights, 'World', 'markdown', 1);
-  assert.equal(injected.includes('data-highlight-id="hl-partial"'), true, 'non-overlapped part of highlight must remain');
-  assert.ok(injected.includes('>Hello </mark><mark class="search-highlight'), 'highlight prefix before search mark must be preserved');
+  assert.equal(
+    injected.includes('data-highlight-id="hl-partial"'),
+    true,
+    'non-overlapped part of highlight must remain',
+  );
+  assert.ok(
+    injected.includes('>Hello </mark><mark class="search-highlight'),
+    'highlight prefix before search mark must be preserved',
+  );
   assert.equal(injected.includes('data-search-index="0"'), true);
 
   // Suffix case: highlight "World Example", search "World"
-  const suffixInjected = injectHighlightsSafely('<p>Hello World Example</p>', [{
-    id: 'hl-suffix',
-    text: 'World Example',
-    color: 'green' as const,
-    createdAt: Date.now(),
-  }], 'World', 'markdown', 1);
-  assert.equal(suffixInjected.includes('data-highlight-id="hl-suffix"'), true, 'non-overlapped suffix of highlight must remain');
-  assert.ok(suffixInjected.includes('> Example</mark></p>'), 'highlight suffix after search mark must be preserved');
+  const suffixInjected = injectHighlightsSafely(
+    '<p>Hello World Example</p>',
+    [
+      {
+        id: 'hl-suffix',
+        text: 'World Example',
+        color: 'green' as const,
+        createdAt: Date.now(),
+      },
+    ],
+    'World',
+    'markdown',
+    1,
+  );
+  assert.equal(
+    suffixInjected.includes('data-highlight-id="hl-suffix"'),
+    true,
+    'non-overlapped suffix of highlight must remain',
+  );
+  assert.ok(
+    suffixInjected.includes('> Example</mark></p>'),
+    'highlight suffix after search mark must be preserved',
+  );
 });
 
 test('92. 保护块搜索分隔符不会泄漏到渲染 HTML，跨块查询不注入碎片 mark', async () => {
@@ -257,7 +307,14 @@ test('92. 保护块搜索分隔符不会泄漏到渲染 HTML，跨块查询不�
   const html = '<span>foo</span><pre>code</pre><span>bar</span>';
   const injected = injectHighlightsSafely(html, [], 'foobar', 'epub', 0);
 
-  assert.ok(!injected.includes('\uE000'), 'search block separator must not appear in rendered HTML');
-  assert.equal(injected.includes('search-highlight'), false, 'cross-protected query with 0 expected matches must inject nothing');
+  assert.ok(
+    !injected.includes('\uE000'),
+    'search block separator must not appear in rendered HTML',
+  );
+  assert.equal(
+    injected.includes('search-highlight'),
+    false,
+    'cross-protected query with 0 expected matches must inject nothing',
+  );
   assert.equal(injected.includes('<pre>code</pre>'), true, 'protected block must be preserved');
 });

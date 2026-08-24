@@ -12,7 +12,7 @@ export class SerializedWriteQueue {
     const result = this.chain.catch(() => {}).then(task);
     this.chain = result.then(
       () => undefined,
-      () => undefined
+      () => undefined,
     );
     return result;
   }

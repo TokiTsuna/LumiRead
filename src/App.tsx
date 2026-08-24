@@ -34,9 +34,11 @@ const ReaderLayout: React.FC = () => {
   const annotations = useAnnotations();
 
   const activeSearchQuery = annotations.searchQuery;
-  const markdownExpectedMatchCount = activeSearchQuery ? annotations.searchResults.length : undefined;
+  const markdownExpectedMatchCount = activeSearchQuery
+    ? annotations.searchResults.length
+    : undefined;
   const epubExpectedMatchCount = activeSearchQuery
-    ? annotations.searchResults.filter((m) => m.chapterIndex === currentChapterIndex).length
+    ? annotations.searchResults.filter(m => m.chapterIndex === currentChapterIndex).length
     : undefined;
 
   return (
@@ -84,9 +86,9 @@ const ReaderLayout: React.FC = () => {
         type="file"
         accept=".md,.markdown,.epub,.txt"
         className="hidden"
-        onChange={(e) => {
+        onChange={e => {
           if (e.target.files && e.target.files.length > 0) {
-            handleFileLoaded(e.target.files[0]).catch((err) => {
+            handleFileLoaded(e.target.files[0]).catch(err => {
               console.error('Failed to load file:', err);
               alert('文件读取失败，请重试');
             });

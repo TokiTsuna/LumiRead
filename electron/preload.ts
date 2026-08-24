@@ -20,7 +20,7 @@ const pendingQueue: ElectronFilePayload[] = [];
 // and dropping them loses user intent, so prefer retaining them until a handler mounts.
 ipcRenderer.on('app:openFile', (_event, payload: ElectronFilePayload) => {
   if (openFileHandlers.size > 0) {
-    openFileHandlers.forEach((handler) => handler(payload));
+    openFileHandlers.forEach(handler => handler(payload));
   } else {
     pendingQueue.push(payload);
   }

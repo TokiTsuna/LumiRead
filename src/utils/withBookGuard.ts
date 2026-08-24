@@ -10,7 +10,8 @@ export interface BookGuardConfig<T> {
   setState: (data: T) => void;
 }
 
-export type BookGuardStatus = 'success' | 'mutate_error' | 'refetch_error' | 'book_switched' | 'no_book';
+export type BookGuardStatus =
+  'success' | 'mutate_error' | 'refetch_error' | 'book_switched' | 'no_book';
 
 export interface BookGuardResult {
   ok: boolean;

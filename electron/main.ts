@@ -15,7 +15,7 @@ function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
-const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024;  // 50 MB
+const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 // Suppress security warnings only in development
 if (process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVER_URL)) {
@@ -29,11 +29,7 @@ const pendingFilesToOpen: string[] = [];
 function extractFilePathFromArgv(argv: string[]): string | null {
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
-    if (
-      !arg.startsWith('--') &&
-      !arg.startsWith('-') &&
-      fs.existsSync(arg)
-    ) {
+    if (!arg.startsWith('--') && !arg.startsWith('-') && fs.existsSync(arg)) {
       try {
         if (fs.statSync(arg).isFile()) {
           const ext = path.extname(arg).toLowerCase();
@@ -73,16 +69,21 @@ async function readFilePayload(filePath: string) {
     let content: string;
 
     // Detect BOM
-    if (buffer.length >= 3 && buffer[0] === 0xEF && buffer[1] === 0xBB && buffer[2] === 0xBF) {
+    if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
       content = buffer.subarray(3).toString('utf-8');
-    } else if (buffer.length >= 2 && buffer[0] === 0xFF && buffer[1] === 0xFE) {
+    } else if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
       content = iconv.decode(buffer.subarray(2), 'utf16le');
-    } else if (buffer.length >= 2 && buffer[0] === 0xFE && buffer[1] === 0xFF) {
+    } else if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
       content = iconv.decode(buffer.subarray(2), 'utf16be');
     } else {
       // No BOM: detect encoding using jschardet
       const detected = jschardet.detect(buffer);
-      if (detected && detected.confidence > 0.8 && detected.encoding && iconv.encodingExists(detected.encoding)) {
+      if (
+        detected &&
+        detected.confidence > 0.8 &&
+        detected.encoding &&
+        iconv.encodingExists(detected.encoding)
+      ) {
         content = iconv.decode(buffer, detected.encoding);
       } else {
         content = buffer.toString('utf-8');
@@ -249,14 +250,14 @@ function createWindow() {
 }
 
 // Register IPC Handlers
-ipcMain.on('window:minimize', (event) => {
+ipcMain.on('window:minimize', event => {
   const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (targetWin && !targetWin.isDestroyed()) {
     targetWin.minimize();
   }
 });
 
-ipcMain.on('window:maximize', (event) => {
+ipcMain.on('window:maximize', event => {
   const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (targetWin && !targetWin.isDestroyed()) {
     if (targetWin.isMaximized()) {
@@ -267,14 +268,14 @@ ipcMain.on('window:maximize', (event) => {
   }
 });
 
-ipcMain.on('window:close', (event) => {
+ipcMain.on('window:close', event => {
   const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (targetWin && !targetWin.isDestroyed()) {
     targetWin.close();
   }
 });
 
-ipcMain.handle('window:isMaximized', (event) => {
+ipcMain.handle('window:isMaximized', event => {
   const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   return targetWin ? targetWin.isMaximized() : false;
 });
@@ -325,7 +326,7 @@ ipcMain.handle('dialog:openFile', async () => {
   if (!ALLOWED_EXTENSIONS.includes(ext)) {
     dialog.showErrorBox(
       '不支持的文件格式',
-      `不支持打开扩展名为 "${ext || '无扩展名'}" 的文件，仅支持 ${ALLOWED_EXTENSIONS.join(', ')} 格式`
+      `不支持打开扩展名为 "${ext || '无扩展名'}" 的文件，仅支持 ${ALLOWED_EXTENSIONS.join(', ')} 格式`,
     );
     return null;
   }
@@ -363,4 +364,3 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-

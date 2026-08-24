@@ -1,4 +1,12 @@
-import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
+import React, {
+  createContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  ReactNode,
+} from 'react';
 import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 
@@ -41,13 +49,13 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Initial load from IndexedDB
   useEffect(() => {
     StorageService.getSettings()
-      .then((loaded) => {
+      .then(loaded => {
         const merged = pendingRef.current ? { ...loaded, ...pendingRef.current } : loaded;
         pendingRef.current = null;
         setSettings(merged);
         isLoadedRef.current = true;
       })
-      .catch((err) => {
+      .catch(err => {
         console.error('Failed to load settings:', err);
         isLoadedRef.current = true;
       });
@@ -56,8 +64,8 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Persist settings whenever settings change after initial load
   useEffect(() => {
     if (!isLoadedRef.current) return;
-    StorageService.saveSettings(settings).catch((err) =>
-      console.error('Failed to save settings:', err)
+    StorageService.saveSettings(settings).catch(err =>
+      console.error('Failed to save settings:', err),
     );
   }, [settings]);
 
@@ -65,7 +73,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     if (!isLoadedRef.current) {
       pendingRef.current = { ...pendingRef.current, ...partial };
     }
-    setSettings((prev) => ({ ...prev, ...partial }));
+    setSettings(prev => ({ ...prev, ...partial }));
   }, []);
 
   const resetSettings = useCallback(async () => {
@@ -77,7 +85,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   const cycleTheme = useCallback(() => {
     const modes: ThemeMode[] = ['paper', 'sepia', 'dark', 'forest', 'amber'];
-    setSettings((prev) => {
+    setSettings(prev => {
       const currentIndex = modes.indexOf(prev.theme);
       const nextIndex = (currentIndex + 1) % modes.length;
       const nextTheme = modes[nextIndex];
@@ -120,7 +128,8 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       amber: 'theme-amber',
     };
 
-    const isDarkMode = settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
+    const isDarkMode =
+      settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber';
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
       document.body.classList.add('dark');
@@ -131,7 +140,12 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
 
     const allThemes = ['theme-paper', 'theme-sepia', 'theme-dark', 'theme-forest', 'theme-amber'];
     allThemes.forEach(t => document.body.classList.remove(t));
-    document.body.classList.add(themeClasses[settings.theme], 'antialiased', 'transition-colors', 'duration-150');
+    document.body.classList.add(
+      themeClasses[settings.theme],
+      'antialiased',
+      'transition-colors',
+      'duration-150',
+    );
   }, [settings.theme]);
 
   const contextValue = useMemo<UIContextType>(
@@ -175,12 +189,8 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       toggleFullscreen,
       textSelection,
       setTextSelection,
-    ]
+    ],
   );
 
-  return (
-    <UIContext.Provider value={contextValue}>
-      {children}
-    </UIContext.Provider>
-  );
+  return <UIContext.Provider value={contextValue}>{children}</UIContext.Provider>;
 };

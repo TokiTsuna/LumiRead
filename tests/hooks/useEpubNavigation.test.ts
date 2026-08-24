@@ -48,23 +48,31 @@ test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapt
         chapters,
         currentChapter: chapters[0],
         currentChapterIndex: 0,
-        onChapterChange: (index) => { changedTo = index; },
+        onChapterChange: index => {
+          changedTo = index;
+        },
         pendingAnchor,
         setPendingAnchor,
       });
 
-      return React.createElement('div', { ref: containerRef },
-        React.createElement('div', { ref: contentRef },
+      return React.createElement(
+        'div',
+        { ref: containerRef },
+        React.createElement(
+          'div',
+          { ref: contentRef },
           React.createElement('a', { href: 'OEBPS/ch1.xhtml' }, 'next chapter'),
-          React.createElement('span', { 'data-testid': 'anchor-state' }, pendingAnchor ?? 'NULL')
-        )
+          React.createElement('span', { 'data-testid': 'anchor-state' }, pendingAnchor ?? 'NULL'),
+        ),
       );
     };
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
     const root = createRoot(container);
-    await act(async () => { root.render(React.createElement(Harness)); });
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
 
     const anchor = container.querySelector('a')!;
     await act(async () => {
@@ -72,9 +80,15 @@ test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapt
     });
 
     assert.equal(changedTo, 1, 'cross-chapter navigation must fire onChapterChange');
-    assert.equal(container.querySelector('[data-testid="anchor-state"]')!.textContent, 'NULL', 'stale pending anchor must be cleared when navigating without a hash');
+    assert.equal(
+      container.querySelector('[data-testid="anchor-state"]')!.textContent,
+      'NULL',
+      'stale pending anchor must be cleared when navigating without a hash',
+    );
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {
@@ -106,7 +120,8 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
   (globalThis as any).Node = dom.window.Node;
   (globalThis as any).MutationObserver = dom.window.MutationObserver;
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number;
+  (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) =>
+    setTimeout(() => cb(Date.now()), 0) as unknown as number;
   (globalThis as any).cancelAnimationFrame = (id: number) => clearTimeout(id);
 
   const originalScrollIntoView = dom.window.HTMLElement.prototype.scrollIntoView;
@@ -122,7 +137,13 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
     const { useEpubNavigation } = await import('../../src/hooks/useEpubNavigation.ts');
 
     const chapters = [
-      { id: 'ch0', title: 'Ch0', href: 'OEBPS/ch0.xhtml', htmlContent: '<div id="100%25">target</div>', order: 0 },
+      {
+        id: 'ch0',
+        title: 'Ch0',
+        href: 'OEBPS/ch0.xhtml',
+        htmlContent: '<div id="100%25">target</div>',
+        order: 0,
+      },
     ];
 
     const Harness = () => {
@@ -141,20 +162,31 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
         setPendingAnchor,
       });
 
-      return React.createElement('div', { ref: containerRef },
-        React.createElement('div', { ref: contentRef, dangerouslySetInnerHTML: { __html: chapters[0].htmlContent } })
+      return React.createElement(
+        'div',
+        { ref: containerRef },
+        React.createElement('div', {
+          ref: contentRef,
+          dangerouslySetInnerHTML: { __html: chapters[0].htmlContent },
+        }),
       );
     };
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
     const root = createRoot(container);
-    await act(async () => { root.render(React.createElement(Harness)); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
 
     assert.deepEqual(scrolledIds, ['100%25'], 'anchor must be decoded exactly once');
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     dom.window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     for (const [key, value] of Object.entries(previousGlobals)) {

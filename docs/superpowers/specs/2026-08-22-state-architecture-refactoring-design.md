@@ -11,6 +11,7 @@
 LumiRead 当前将几乎所有的业务状态、异步文件加载、EPUB / Markdown 解析、高亮笔记 CRUD、TTS 语音朗读控制、主题排版配置以及 Electron IPC 通信均集中在 `src/App.tsx`（860+ 行）中。
 
 ### 存在的主要问题：
+
 1. **上帝组件 (God Component)**：`App.tsx` 承担过多职责，状态过于集中。
 2. **严重的 Props 穿透 (Prop Drilling)**：`Header`、`Sidebar`、`BottomBar` 等子组件通过 Props 层层传递多达 20+ 个回调函数。
 3. **渲染隔离较弱**：高频变动的状态（如 TTS 逐句朗读进度）容易引起大面积组件级重渲染。
@@ -79,6 +80,7 @@ src/
 ## 4. 详细接口规范
 
 ### 4.1 `UIContext` & `useUI`
+
 - **状态 (State)**：
   - `settings: ReaderSettings`：字号、行距、字族、最大阅读宽度、主题模式、对齐方式、TTS 配置
   - `sidebarTab: SidebarTab` (`'toc' | 'bookmarks' | 'highlights' | 'search' | 'books'`)
@@ -99,6 +101,7 @@ src/
   - `setTextSelection(selection: TextSelectionData | null): void`
 
 ### 4.2 `ReaderContext` & `useReader`
+
 - **状态 (State)**：
   - `books: BookMetadata[]`
   - `currentBook: BookMetadata | null`
@@ -121,6 +124,7 @@ src/
   - `scrollToSection(id: string): void`
 
 ### 4.3 `AnnotationsContext` & `useAnnotations`
+
 - **状态 (State)**：
   - `highlights: Highlight[]`
   - `bookmarks: Bookmark[]`
@@ -139,6 +143,7 @@ src/
   - `prevSearchMatch(): void`
 
 ### 4.4 `TTSContext` & `useTTS`
+
 - **状态 (State)**：
   - `ttsState: TtsState` (`isPlaying`, `isPaused`, `currentText`, `progress`, `currentSentence`)
   - `voices: SpeechSynthesisVoice[]`
@@ -154,6 +159,7 @@ src/
   - `setVoice(voiceName: string): void`
 
 ### 4.5 `useHotkeys` & `useElectronBridge`
+
 - **`useHotkeys`**：捕获全局按键（`M` 打开/关闭大纲、`T` 换肤、`F11` 全屏、`Esc` 取消选区与弹窗），支持按键在 Input/Textarea 中自动禁用避免冲突。
 - **`useElectronBridge`**：监听 `app:openFile` 与 `window:stateChange` IPC 事件，并在组件卸载时安全解绑。
 

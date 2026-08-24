@@ -24,11 +24,48 @@ interface TextSegInfo {
 }
 
 const BLOCK_TAGS = new Set([
-  'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol',
-  'blockquote', 'section', 'article', 'header', 'footer', 'nav', 'aside',
-  'main', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-  'dt', 'dd', 'figure', 'figcaption', 'hr', 'pre', 'address', 'br',
-  'fieldset', 'form', 'legend', 'details', 'summary', 'canvas', 'video', 'audio'
+  'p',
+  'div',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'li',
+  'ul',
+  'ol',
+  'blockquote',
+  'section',
+  'article',
+  'header',
+  'footer',
+  'nav',
+  'aside',
+  'main',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'dt',
+  'dd',
+  'figure',
+  'figcaption',
+  'hr',
+  'pre',
+  'address',
+  'br',
+  'fieldset',
+  'form',
+  'legend',
+  'details',
+  'summary',
+  'canvas',
+  'video',
+  'audio',
 ]);
 
 function containsBlockTag(tags: string[]): boolean {
@@ -48,15 +85,15 @@ const EPUB_PROTECT_REGEX =
  * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
  * while keeping inline tags contiguous, and stripping protected verbatim blocks.
  */
-export function buildMatchCorpus(
-  html: string,
-  format: 'markdown' | 'epub' = 'markdown'
-): string {
+export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'markdown'): string {
   if (!html) return '';
 
   const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
   let protCounter = 0;
-  const protectedHtml = html.replace(protectRegex, () => `${SEARCH_BLOCK_SEPARATOR}<!--__LUMI_PROT_${protCounter++}__-->`);
+  const protectedHtml = html.replace(
+    protectRegex,
+    () => `${SEARCH_BLOCK_SEPARATOR}<!--__LUMI_PROT_${protCounter++}__-->`,
+  );
 
   const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   let corpus = '';
@@ -89,7 +126,9 @@ export function buildMatchCorpus(
 export function countMatchesInCorpus(corpus: string, targetText: string): number {
   const decodedTarget = decodeHtmlEntities(targetText.trim());
   if (!decodedTarget) return 0;
-  const escapedTarget = decodedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const escapedTarget = decodedTarget
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\s+/g, '\\s+');
   const targetRegex = new RegExp(escapedTarget, 'gi');
   let count = 0;
   let m: RegExpExecArray | null;
@@ -103,10 +142,33 @@ export function countMatchesInCorpus(corpus: string, targetText: string): number
 const MARKDOWN_SANITIZE_CONFIG = {
   ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
   ADD_ATTR: [
-    'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line',
-    'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
-    'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
-    'data-footnote-ref', 'data-footnote-backref',
+    'id',
+    'class',
+    'style',
+    'data-code',
+    'data-mermaid-code',
+    'data-mermaid-rendered',
+    'data-line',
+    'fill',
+    'viewBox',
+    'stroke',
+    'stroke-width',
+    'stroke-linecap',
+    'stroke-linejoin',
+    'd',
+    'align',
+    'colspan',
+    'rowspan',
+    'title',
+    'open',
+    'type',
+    'checked',
+    'data-wikilink-doc',
+    'data-wikilink-heading',
+    'data-heading-level',
+    'data-heading-id',
+    'data-footnote-ref',
+    'data-footnote-backref',
     ...SANITIZE_EXTRAS.ADD_ATTR,
   ],
   FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
@@ -121,12 +183,7 @@ const MARKDOWN_SANITIZE_CONFIG = {
 const EPUB_SANITIZE_CONFIG = {
   ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
   ADD_ATTR: Array.from(
-    new Set([
-      ...EPUB_DOMPURIFY_CONFIG.ADD_ATTR,
-      'data-highlight-id',
-      'data-search-index',
-      'title',
-    ])
+    new Set([...EPUB_DOMPURIFY_CONFIG.ADD_ATTR, 'data-highlight-id', 'data-search-index', 'title']),
   ),
   ALLOWED_URI_REGEXP: EPUB_DOMPURIFY_CONFIG.ALLOWED_URI_REGEXP,
 };
@@ -140,7 +197,7 @@ export function injectHighlightsSafely(
   highlights: Highlight[],
   activeSearchQuery?: string,
   format: 'markdown' | 'epub' = 'markdown',
-  expectedMatchCount?: number
+  expectedMatchCount?: number,
 ): string {
   if (!html) return '';
 
@@ -156,7 +213,7 @@ export function injectHighlightsSafely(
   const endMatches = html.match(/data-lumi-protect-end=/g);
   if ((startMatches?.length || 0) !== (endMatches?.length || 0)) {
     console.warn(
-      `[LumiRead protect] Unbalanced protection tokens detected: start=${startMatches?.length || 0}, end=${endMatches?.length || 0}`
+      `[LumiRead protect] Unbalanced protection tokens detected: start=${startMatches?.length || 0}, end=${endMatches?.length || 0}`,
     );
   }
 
@@ -215,7 +272,7 @@ export function injectHighlightsSafely(
     matchDocEnd: number,
     tagOpen: string,
     tagClose: string,
-    priority: number
+    priority: number,
   ) => {
     for (const segInfo of textSegInfos) {
       if (segInfo.docEnd <= matchDocStart || segInfo.docStart >= matchDocEnd) {
@@ -250,7 +307,9 @@ export function injectHighlightsSafely(
   for (const h of validHighlights) {
     const decodedTarget = decodeHtmlEntities(h.text.trim());
     if (decodedTarget) {
-      const escapedTarget = decodedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      const escapedTarget = decodedTarget
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\s+/g, '\\s+');
       const targetRegex = new RegExp(escapedTarget, 'gi');
       let m: RegExpExecArray | null;
 
@@ -260,7 +319,8 @@ export function injectHighlightsSafely(
         const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
         highlightOccurrenceTracker.set(h.id, currentOccur + 1);
 
-        const shouldInject = h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
+        const shouldInject =
+          h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
 
         if (shouldInject) {
           const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
@@ -271,7 +331,7 @@ export function injectHighlightsSafely(
             matchDocEnd,
             `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${safeId}" title="${safeNote}">`,
             '</mark>',
-            1
+            1,
           );
         }
         if (m[0].length === 0) break;
@@ -284,7 +344,9 @@ export function injectHighlightsSafely(
   if (cleanSearchQuery.length >= 1) {
     const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
     if (decodedSearch) {
-      const escapedQuery = decodedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      const escapedQuery = decodedSearch
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\s+/g, '\\s+');
       const searchRegex = new RegExp(escapedQuery, 'gi');
       let m: RegExpExecArray | null;
 
@@ -309,7 +371,7 @@ export function injectHighlightsSafely(
       // Requirement 2: Fallback check & truncation (宁缺勿错位)
       if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
         console.warn(
-          `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`
+          `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
         );
       }
 
@@ -322,7 +384,7 @@ export function injectHighlightsSafely(
           match.end,
           `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${match.idx}">`,
           '</mark>',
-          2
+          2,
         );
       }
     }

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('81. Zod 校验设置与持久化模型', async () => {
-  const { parseSettings, parseBookMetadata, parseHighlight, parseBookmark } = await import('../../src/schemas/reader.ts');
+  const { parseSettings, parseBookMetadata, parseHighlight, parseBookmark } =
+    await import('../../src/schemas/reader.ts');
 
   assert.deepEqual(parseSettings({ theme: 'dark' }), { theme: 'dark' });
   assert.deepEqual(parseSettings({ theme: 'neon' }), {});
@@ -22,10 +22,11 @@ test('81. Zod 校验设置与持久化模型', async () => {
 
   assert.equal(
     parseHighlight({ id: 'h-1', bookId: 'b-1', text: 'x', color: 'red', createdAt: 1 }),
-    null
+    null,
   );
   assert.equal(
-    parseBookmark({ id: 'bm-1', bookId: 'b-1', title: 't', location: '10', createdAt: 1 })?.location,
-    '10'
+    parseBookmark({ id: 'bm-1', bookId: 'b-1', title: 't', location: '10', createdAt: 1 })
+      ?.location,
+    '10',
   );
 });

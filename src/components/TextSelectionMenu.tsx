@@ -8,11 +8,15 @@ import { useTTS } from '../hooks/useTTS';
 interface TextSelectionMenuProps {
   selection?: TextSelectionData | null;
   onClose?: () => void;
-  onAddHighlight?: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<boolean | void> | boolean | void;
+  onAddHighlight?: (
+    color: Highlight['color'],
+    note?: string,
+    selectionOverride?: TextSelectionData | null,
+  ) => Promise<boolean | void> | boolean | void;
   onSpeakText?: (text: string) => void;
 }
 
-export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
+export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const ui = useUI();
   const annotations = useAnnotations();
   const tts = useTTS();
@@ -96,7 +100,10 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   // Smart vertical flipping: if selection is too close to top of viewport (< 60px), flip below selection
   const toolbarWidth = 260;
   const top = rect.top < 60 ? rect.bottom + 8 : Math.max(12, rect.top - 46);
-  const left = Math.max(16, Math.min(window.innerWidth - toolbarWidth - 16, rect.left + rect.width / 2 - toolbarWidth / 2));
+  const left = Math.max(
+    16,
+    Math.min(window.innerWidth - toolbarWidth - 16, rect.left + rect.width / 2 - toolbarWidth / 2),
+  );
 
   const colors: { id: Highlight['color']; bg: string }[] = [
     { id: 'yellow', bg: 'bg-yellow-400' },
@@ -141,13 +148,13 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
       ref={menuRef}
       className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
+      onMouseDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
     >
       <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
         {/* Colors */}
         <div className="flex items-center gap-1 pr-1.5 border-r border-white/30">
-          {colors.map((c) => (
+          {colors.map(c => (
             <button
               key={c.id}
               onClick={() => handleColorClick(c.id)}
@@ -177,7 +184,11 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           title="复制文本"
           aria-label="复制文本"
         >
-          {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+          {isCopied ? (
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
         </button>
 
         {/* TTS speak button */}
@@ -210,12 +221,14 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-white/20">
             <span className="text-[10px] uppercase font-bold text-neutral-400">选择高亮颜色：</span>
             <div className="flex items-center gap-1">
-              {colors.map((c) => (
+              {colors.map(c => (
                 <button
                   key={c.id}
                   onClick={() => setSelectedColor(c.id)}
                   className={`w-3 h-3 ${c.bg} border ${
-                    selectedColor === c.id ? 'border-white scale-125 ring-1 ring-white' : 'border-black/40'
+                    selectedColor === c.id
+                      ? 'border-white scale-125 ring-1 ring-white'
+                      : 'border-black/40'
                   } transition-transform cursor-pointer`}
                   aria-label={`选择 ${c.id} 颜色`}
                 />
@@ -224,7 +237,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
           </div>
           <textarea
             value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
+            onChange={e => setNoteText(e.target.value)}
             placeholder="输入阅读批注与灵感..."
             className="w-full h-16 bg-neutral-900 border border-white/30 text-white text-xs p-1.5 outline-none focus:border-white font-sans resize-none"
             autoFocus

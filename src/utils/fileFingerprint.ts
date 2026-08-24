@@ -48,11 +48,9 @@ export async function computeTextFingerprint(text: string): Promise<string> {
 export async function computeTextFingerprintForFile(
   text: string,
   name: string,
-  size: number
+  size: number,
 ): Promise<string> {
-  return text.trim()
-    ? computeTextFingerprint(text)
-    : computeTextFingerprint(`${name}:${size}`);
+  return text.trim() ? computeTextFingerprint(text) : computeTextFingerprint(`${name}:${size}`);
 }
 
 /**

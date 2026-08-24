@@ -30,7 +30,7 @@ export function searchDocument(
   plainText: string | undefined,
   chapters: EpubChapter[] | undefined,
   query: string,
-  mdSearchText?: string
+  mdSearchText?: string,
 ): SearchMatch[] {
   const cleanQuery = query.trim().replace(/\s+/g, ' ');
   if (!cleanQuery) return [];
@@ -50,7 +50,10 @@ export function searchDocument(
     while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
       const start = Math.max(0, pos - 40);
       const end = Math.min(text.length, pos + cleanQuery.length + 40);
-      const snippet = (start > 0 ? '...' : '') + snippetSource.slice(start, end) + (end < text.length ? '...' : '');
+      const snippet =
+        (start > 0 ? '...' : '') +
+        snippetSource.slice(start, end) +
+        (end < text.length ? '...' : '');
       const idx = matchIdx++;
       results.push({
         id: `search-md-${idx}`,
@@ -72,7 +75,10 @@ export function searchDocument(
       while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
         const start = Math.max(0, pos - 40);
         const end = Math.min(text.length, pos + cleanQuery.length + 40);
-        const snippet = (start > 0 ? '...' : '') + snippetSource.slice(start, end) + (end < text.length ? '...' : '');
+        const snippet =
+          (start > 0 ? '...' : '') +
+          snippetSource.slice(start, end) +
+          (end < text.length ? '...' : '');
         const idx = chMatchIdx++;
         results.push({
           id: `search-epub-${chIdx}-${idx}`,

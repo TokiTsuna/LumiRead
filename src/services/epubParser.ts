@@ -45,7 +45,11 @@ export function resolvePath(baseDir: string, relativePath: string): string {
 // Helper: Get file from JSZip with encoded and decoded fallback
 export function getZipFile(zip: JSZip, filePath: string) {
   const decoded = safeDecodeURI(filePath);
-  return zip.file(filePath) || zip.file(decoded) || (decoded !== filePath ? zip.file(encodeURI(decoded)) : null);
+  return (
+    zip.file(filePath) ||
+    zip.file(decoded) ||
+    (decoded !== filePath ? zip.file(encodeURI(decoded)) : null)
+  );
 }
 
 // Get directory name of a file path
@@ -67,7 +71,7 @@ export function normalizeEpubHref(href: string): string {
 // Strictly compare two EPUB hrefs with path boundary protection (avoids ch1 matching ch11)
 export function matchEpubHref(
   hrefA: string | null | undefined,
-  hrefB: string | null | undefined
+  hrefB: string | null | undefined,
 ): boolean {
   if (!hrefA || !hrefB) return false;
   const normA = normalizeEpubHref(hrefA);
@@ -112,7 +116,7 @@ export function sanitizeEpubHtml(html: string): string {
 }
 
 export async function parseEpub(
-  fileOrBlob: File | Blob | ArrayBuffer | Uint8Array
+  fileOrBlob: File | Blob | ArrayBuffer | Uint8Array,
 ): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {
@@ -121,465 +125,493 @@ export async function parseEpub(
     // 1. Read META-INF/container.xml to find OPF path
     const containerFile = getZipFile(zip, 'META-INF/container.xml');
     const containerXmlStr = await containerFile?.async('text');
-  if (!containerXmlStr) {
-    throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
-  }
-
-  const parser = new DOMParser();
-  const containerDoc = parser.parseFromString(containerXmlStr, 'application/xml');
-  const rootfileEl = containerDoc.querySelector('rootfile') || containerDoc.getElementsByTagName('rootfile')[0];
-  const rawOpfPath = rootfileEl?.getAttribute('full-path');
-  if (!rawOpfPath) {
-    throw new Error('无效的 EPUB 文件：未找到 rootfile full-path');
-  }
-
-  const opfPath = resolvePath('', rawOpfPath);
-  const opfDir = getDir(opfPath);
-
-  // 2. Read OPF file
-  const opfFile = getZipFile(zip, opfPath);
-  const opfXmlStr = await opfFile?.async('text');
-  if (!opfXmlStr) {
-    throw new Error(`无法读取 OPF 文件: ${opfPath}`);
-  }
-
-  const opfDoc = parser.parseFromString(opfXmlStr, 'application/xml');
-
-  // Extract Metadata
-  const titleEl = opfDoc.querySelector('metadata > title, metadata > dc\\:title') || opfDoc.getElementsByTagName('title')[0] || opfDoc.getElementsByTagName('dc:title')[0];
-  const authorEl = opfDoc.querySelector('metadata > creator, metadata > dc\\:creator') || opfDoc.getElementsByTagName('creator')[0] || opfDoc.getElementsByTagName('dc:creator')[0];
-  const descEl = opfDoc.querySelector('metadata > description, metadata > dc\\:description') || opfDoc.getElementsByTagName('description')[0] || opfDoc.getElementsByTagName('dc:description')[0];
-
-  const title = titleEl?.textContent?.trim() || '未知书名';
-  const author = authorEl?.textContent?.trim() || '未知作者';
-  const description = descEl?.textContent?.trim();
-
-  // 3. Extract Manifest (id -> { href, mediaType, properties })
-  const manifestItems = new Map<string, { id: string; href: string; mediaType: string; properties?: string }>();
-  const manifestItemEls = Array.from(
-    opfDoc.querySelectorAll('manifest > item').length > 0
-      ? opfDoc.querySelectorAll('manifest > item')
-      : opfDoc.getElementsByTagName('item')
-  );
-
-  let coverId: string | null = null;
-  let navHref: string | null = null;
-  let ncxHref: string | null = null;
-
-  for (const item of manifestItemEls) {
-    const id = item.getAttribute('id') || '';
-    const href = item.getAttribute('href') || '';
-    const mediaType = item.getAttribute('media-type') || '';
-    const properties = item.getAttribute('properties') || '';
-
-    if (id && href) {
-      manifestItems.set(id, { id, href, mediaType, properties });
-
-      // EPUB 3 cover-image property (Highest priority)
-      if (properties.split(/\s+/).includes('cover-image') && mediaType.startsWith('image/')) {
-        coverId = id;
-      }
-      if (properties.split(/\s+/).includes('nav')) {
-        navHref = href;
-      }
-      if (mediaType === 'application/x-dtbncx+xml' || id === 'ncx') {
-        ncxHref = href;
-      }
+    if (!containerXmlStr) {
+      throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
     }
-  }
 
-  // Check meta tag for cover (EPUB 2 convention)
-  if (!coverId) {
-    const metaCover = opfDoc.querySelector('metadata > meta[name="cover"]');
-    if (metaCover) {
-      coverId = metaCover.getAttribute('content');
+    const parser = new DOMParser();
+    const containerDoc = parser.parseFromString(containerXmlStr, 'application/xml');
+    const rootfileEl =
+      containerDoc.querySelector('rootfile') || containerDoc.getElementsByTagName('rootfile')[0];
+    const rawOpfPath = rootfileEl?.getAttribute('full-path');
+    if (!rawOpfPath) {
+      throw new Error('无效的 EPUB 文件：未找到 rootfile full-path');
     }
-  }
 
-  // Heuristic fallback: image item with id containing 'cover'
-  if (!coverId) {
-    for (const [, item] of manifestItems.entries()) {
-      if (item.mediaType.startsWith('image/') && item.id.toLowerCase().includes('cover')) {
-        coverId = item.id;
-        break;
-      }
+    const opfPath = resolvePath('', rawOpfPath);
+    const opfDir = getDir(opfPath);
+
+    // 2. Read OPF file
+    const opfFile = getZipFile(zip, opfPath);
+    const opfXmlStr = await opfFile?.async('text');
+    if (!opfXmlStr) {
+      throw new Error(`无法读取 OPF 文件: ${opfPath}`);
     }
-  }
 
-  // Extract cover image
-  let coverBlobUrl: string | undefined;
-  if (coverId && manifestItems.has(coverId)) {
-    const item = manifestItems.get(coverId)!;
-    if (item.mediaType.startsWith('image/')) {
-      const fullCoverPath = resolvePath(opfDir, item.href);
-      const coverZipFile = getZipFile(zip, fullCoverPath);
-      if (coverZipFile) {
-        try {
-          const coverBlob = await coverZipFile.async('blob');
-          coverBlobUrl = URL.createObjectURL(coverBlob);
-          blobUrls.push(coverBlobUrl);
-        } catch (err) {
-          console.warn(`Failed to decode cover image "${fullCoverPath}" from EPUB:`, err);
+    const opfDoc = parser.parseFromString(opfXmlStr, 'application/xml');
+
+    // Extract Metadata
+    const titleEl =
+      opfDoc.querySelector('metadata > title, metadata > dc\\:title') ||
+      opfDoc.getElementsByTagName('title')[0] ||
+      opfDoc.getElementsByTagName('dc:title')[0];
+    const authorEl =
+      opfDoc.querySelector('metadata > creator, metadata > dc\\:creator') ||
+      opfDoc.getElementsByTagName('creator')[0] ||
+      opfDoc.getElementsByTagName('dc:creator')[0];
+    const descEl =
+      opfDoc.querySelector('metadata > description, metadata > dc\\:description') ||
+      opfDoc.getElementsByTagName('description')[0] ||
+      opfDoc.getElementsByTagName('dc:description')[0];
+
+    const title = titleEl?.textContent?.trim() || '未知书名';
+    const author = authorEl?.textContent?.trim() || '未知作者';
+    const description = descEl?.textContent?.trim();
+
+    // 3. Extract Manifest (id -> { href, mediaType, properties })
+    const manifestItems = new Map<
+      string,
+      { id: string; href: string; mediaType: string; properties?: string }
+    >();
+    const manifestItemEls = Array.from(
+      opfDoc.querySelectorAll('manifest > item').length > 0
+        ? opfDoc.querySelectorAll('manifest > item')
+        : opfDoc.getElementsByTagName('item'),
+    );
+
+    let coverId: string | null = null;
+    let navHref: string | null = null;
+    let ncxHref: string | null = null;
+
+    for (const item of manifestItemEls) {
+      const id = item.getAttribute('id') || '';
+      const href = item.getAttribute('href') || '';
+      const mediaType = item.getAttribute('media-type') || '';
+      const properties = item.getAttribute('properties') || '';
+
+      if (id && href) {
+        manifestItems.set(id, { id, href, mediaType, properties });
+
+        // EPUB 3 cover-image property (Highest priority)
+        if (properties.split(/\s+/).includes('cover-image') && mediaType.startsWith('image/')) {
+          coverId = id;
+        }
+        if (properties.split(/\s+/).includes('nav')) {
+          navHref = href;
+        }
+        if (mediaType === 'application/x-dtbncx+xml' || id === 'ncx') {
+          ncxHref = href;
         }
       }
     }
-  }
 
-  // 4. Preload all image assets into Object URLs map concurrently with Promise.all
-  const imageMap = new Map<string, string>(); // relative/full path -> blob URL
-  const imageEntries: { itemHref: string; fullPath: string; zipFile: JSZip.JSZipObject }[] = [];
-
-  for (const [, item] of manifestItems.entries()) {
-    if (item.mediaType.startsWith('image/')) {
-      const fullPath = resolvePath(opfDir, item.href);
-      const imgFile = getZipFile(zip, fullPath);
-      if (imgFile) {
-        imageEntries.push({ itemHref: item.href, fullPath, zipFile: imgFile });
+    // Check meta tag for cover (EPUB 2 convention)
+    if (!coverId) {
+      const metaCover = opfDoc.querySelector('metadata > meta[name="cover"]');
+      if (metaCover) {
+        coverId = metaCover.getAttribute('content');
       }
     }
-  }
 
-  const loadedImages = await Promise.all(
-    imageEntries.map(async (entry) => {
-      try {
-        const blob = await entry.zipFile.async('blob');
-        const url = URL.createObjectURL(blob);
-        blobUrls.push(url);
-        return { ...entry, url };
-      } catch (err) {
-        console.warn(`Failed to decode image resource "${entry.fullPath}" from EPUB zip:`, err);
-        return null;
+    // Heuristic fallback: image item with id containing 'cover'
+    if (!coverId) {
+      for (const [, item] of manifestItems.entries()) {
+        if (item.mediaType.startsWith('image/') && item.id.toLowerCase().includes('cover')) {
+          coverId = item.id;
+          break;
+        }
       }
-    })
-  );
+    }
 
-  for (const item of loadedImages) {
-    if (!item) continue;
-    const { itemHref, fullPath, url } = item;
-    imageMap.set(fullPath, url);
-    imageMap.set(itemHref, url);
-    imageMap.set(safeDecodeURI(fullPath), url);
-    imageMap.set(safeDecodeURI(itemHref), url);
-  }
+    // Extract cover image
+    let coverBlobUrl: string | undefined;
+    if (coverId && manifestItems.has(coverId)) {
+      const item = manifestItems.get(coverId)!;
+      if (item.mediaType.startsWith('image/')) {
+        const fullCoverPath = resolvePath(opfDir, item.href);
+        const coverZipFile = getZipFile(zip, fullCoverPath);
+        if (coverZipFile) {
+          try {
+            const coverBlob = await coverZipFile.async('blob');
+            coverBlobUrl = URL.createObjectURL(coverBlob);
+            blobUrls.push(coverBlobUrl);
+          } catch (err) {
+            console.warn(`Failed to decode cover image "${fullCoverPath}" from EPUB:`, err);
+          }
+        }
+      }
+    }
 
-  // 5. Parse TOC (EPUB 3 NAV or EPUB 2 NCX)
-  let toc: TocItem[] = [];
+    // 4. Preload all image assets into Object URLs map concurrently with Promise.all
+    const imageMap = new Map<string, string>(); // relative/full path -> blob URL
+    const imageEntries: { itemHref: string; fullPath: string; zipFile: JSZip.JSZipObject }[] = [];
 
-  // Try EPUB 3 NAV
-  if (navHref) {
-    const fullNavPath = resolvePath(opfDir, navHref);
-    const navFile = getZipFile(zip, fullNavPath);
-    const navXml = await navFile?.async('text');
-    if (navXml) {
-      const navDoc = parser.parseFromString(navXml, 'text/html');
-      const tocNav = pickTocNav(navDoc);
+    for (const [, item] of manifestItems.entries()) {
+      if (item.mediaType.startsWith('image/')) {
+        const fullPath = resolvePath(opfDir, item.href);
+        const imgFile = getZipFile(zip, fullPath);
+        if (imgFile) {
+          imageEntries.push({ itemHref: item.href, fullPath, zipFile: imgFile });
+        }
+      }
+    }
 
-      if (tocNav) {
-        const parseNavList = (olEl: Element, level = 1): TocItem[] => {
-          const items: TocItem[] = [];
-          const liEls = Array.from(olEl.children).filter(c => c.tagName.toLowerCase() === 'li');
-          
-          liEls.forEach((li, idx) => {
-            const a = li.querySelector(':scope > a, :scope > span > a');
-            const title = a?.textContent?.trim() || li.textContent?.trim() || `Chapter ${idx + 1}`;
-            const rawHref = a?.getAttribute('href') || '';
-            const hashIdx = rawHref.indexOf('#');
-            const rawPath = hashIdx !== -1 ? rawHref.slice(0, hashIdx) : rawHref;
-            const rawHash = hashIdx !== -1 ? rawHref.slice(hashIdx + 1) : '';
-            const normalizedHref = rawPath ? resolvePath(getDir(fullNavPath), rawPath) : '';
-            
-            const nestedOl = li.querySelector(':scope > ol, :scope > ul');
-            const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
+    const loadedImages = await Promise.all(
+      imageEntries.map(async entry => {
+        try {
+          const blob = await entry.zipFile.async('blob');
+          const url = URL.createObjectURL(blob);
+          blobUrls.push(url);
+          return { ...entry, url };
+        } catch (err) {
+          console.warn(`Failed to decode image resource "${entry.fullPath}" from EPUB zip:`, err);
+          return null;
+        }
+      }),
+    );
 
-            items.push({
-              id: `toc-nav-${level}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    for (const item of loadedImages) {
+      if (!item) continue;
+      const { itemHref, fullPath, url } = item;
+      imageMap.set(fullPath, url);
+      imageMap.set(itemHref, url);
+      imageMap.set(safeDecodeURI(fullPath), url);
+      imageMap.set(safeDecodeURI(itemHref), url);
+    }
+
+    // 5. Parse TOC (EPUB 3 NAV or EPUB 2 NCX)
+    let toc: TocItem[] = [];
+
+    // Try EPUB 3 NAV
+    if (navHref) {
+      const fullNavPath = resolvePath(opfDir, navHref);
+      const navFile = getZipFile(zip, fullNavPath);
+      const navXml = await navFile?.async('text');
+      if (navXml) {
+        const navDoc = parser.parseFromString(navXml, 'text/html');
+        const tocNav = pickTocNav(navDoc);
+
+        if (tocNav) {
+          const parseNavList = (olEl: Element, level = 1): TocItem[] => {
+            const items: TocItem[] = [];
+            const liEls = Array.from(olEl.children).filter(c => c.tagName.toLowerCase() === 'li');
+
+            liEls.forEach((li, idx) => {
+              const a = li.querySelector(':scope > a, :scope > span > a');
+              const title =
+                a?.textContent?.trim() || li.textContent?.trim() || `Chapter ${idx + 1}`;
+              const rawHref = a?.getAttribute('href') || '';
+              const hashIdx = rawHref.indexOf('#');
+              const rawPath = hashIdx !== -1 ? rawHref.slice(0, hashIdx) : rawHref;
+              const rawHash = hashIdx !== -1 ? rawHref.slice(hashIdx + 1) : '';
+              const normalizedHref = rawPath ? resolvePath(getDir(fullNavPath), rawPath) : '';
+
+              const nestedOl = li.querySelector(':scope > ol, :scope > ul');
+              const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
+
+              items.push({
+                id: `toc-nav-${level}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                title,
+                level,
+                href: normalizedHref,
+                hash: rawHash || undefined,
+                children,
+              });
+            });
+            return items;
+          };
+
+          const rootOl = tocNav.querySelector('ol, ul');
+          if (rootOl) {
+            toc = parseNavList(rootOl);
+          }
+        }
+      }
+    }
+
+    // Fallback to EPUB 2 NCX
+    if (toc.length === 0 && ncxHref) {
+      const fullNcxPath = resolvePath(opfDir, ncxHref);
+      const ncxFile = getZipFile(zip, fullNcxPath);
+      const ncxXml = await ncxFile?.async('text');
+      if (ncxXml) {
+        const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
+        const navMap = ncxDoc.querySelector('navMap');
+
+        if (navMap) {
+          const parseNcxPoint = (pointEl: Element, level = 1): TocItem => {
+            const textEl = pointEl.querySelector(':scope > navLabel > text');
+            const title = textEl?.textContent?.trim() || 'Untitled';
+            const contentEl = pointEl.querySelector(':scope > content');
+            const rawSrc = contentEl?.getAttribute('src') || '';
+            const hashIdx = rawSrc.indexOf('#');
+            const rawPath = hashIdx !== -1 ? rawSrc.slice(0, hashIdx) : rawSrc;
+            const rawHash = hashIdx !== -1 ? rawSrc.slice(hashIdx + 1) : '';
+            const normalizedHref = rawPath ? resolvePath(getDir(fullNcxPath), rawPath) : '';
+
+            const childPoints = Array.from(pointEl.querySelectorAll(':scope > navPoint'));
+            const children =
+              childPoints.length > 0
+                ? childPoints.map(p => parseNcxPoint(p, level + 1))
+                : undefined;
+
+            return {
+              id:
+                pointEl.getAttribute('id') ||
+                `ncx-${level}-${Math.random().toString(36).slice(2, 6)}`,
               title,
               level,
               href: normalizedHref,
               hash: rawHash || undefined,
               children,
-            });
-          });
-          return items;
-        };
-
-        const rootOl = tocNav.querySelector('ol, ul');
-        if (rootOl) {
-          toc = parseNavList(rootOl);
-        }
-      }
-    }
-  }
-
-  // Fallback to EPUB 2 NCX
-  if (toc.length === 0 && ncxHref) {
-    const fullNcxPath = resolvePath(opfDir, ncxHref);
-    const ncxFile = getZipFile(zip, fullNcxPath);
-    const ncxXml = await ncxFile?.async('text');
-    if (ncxXml) {
-      const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
-      const navMap = ncxDoc.querySelector('navMap');
-      
-      if (navMap) {
-        const parseNcxPoint = (pointEl: Element, level = 1): TocItem => {
-          const textEl = pointEl.querySelector(':scope > navLabel > text');
-          const title = textEl?.textContent?.trim() || 'Untitled';
-          const contentEl = pointEl.querySelector(':scope > content');
-          const rawSrc = contentEl?.getAttribute('src') || '';
-          const hashIdx = rawSrc.indexOf('#');
-          const rawPath = hashIdx !== -1 ? rawSrc.slice(0, hashIdx) : rawSrc;
-          const rawHash = hashIdx !== -1 ? rawSrc.slice(hashIdx + 1) : '';
-          const normalizedHref = rawPath ? resolvePath(getDir(fullNcxPath), rawPath) : '';
-
-          const childPoints = Array.from(pointEl.querySelectorAll(':scope > navPoint'));
-          const children = childPoints.length > 0 ? childPoints.map(p => parseNcxPoint(p, level + 1)) : undefined;
-
-          return {
-            id: pointEl.getAttribute('id') || `ncx-${level}-${Math.random().toString(36).slice(2, 6)}`,
-            title,
-            level,
-            href: normalizedHref,
-            hash: rawHash || undefined,
-            children,
+            };
           };
-        };
 
-        const rootPoints = Array.from(navMap.querySelectorAll(':scope > navPoint'));
-        toc = rootPoints.map(p => parseNcxPoint(p, 1));
+          const rootPoints = Array.from(navMap.querySelectorAll(':scope > navPoint'));
+          toc = rootPoints.map(p => parseNcxPoint(p, 1));
+        }
       }
     }
-  }
 
-  // 6. Parse Spine to extract chapters in order
-  const spineEls = Array.from(
-    opfDoc.querySelectorAll('spine > itemref').length > 0
-      ? opfDoc.querySelectorAll('spine > itemref')
-      : opfDoc.getElementsByTagName('itemref')
-  );
-  const chapters: EpubChapter[] = [];
-  let order = 0;
+    // 6. Parse Spine to extract chapters in order
+    const spineEls = Array.from(
+      opfDoc.querySelectorAll('spine > itemref').length > 0
+        ? opfDoc.querySelectorAll('spine > itemref')
+        : opfDoc.getElementsByTagName('itemref'),
+    );
+    const chapters: EpubChapter[] = [];
+    let order = 0;
 
-  for (const itemref of spineEls) {
-    const idref = itemref.getAttribute('idref');
-    if (!idref || !manifestItems.has(idref)) continue;
+    for (const itemref of spineEls) {
+      const idref = itemref.getAttribute('idref');
+      if (!idref || !manifestItems.has(idref)) continue;
 
-    const manifestItem = manifestItems.get(idref)!;
-    const fullChapterPath = resolvePath(opfDir, manifestItem.href);
-    const chapterDir = getDir(fullChapterPath);
-    const chapterFile = getZipFile(zip, fullChapterPath);
+      const manifestItem = manifestItems.get(idref)!;
+      const fullChapterPath = resolvePath(opfDir, manifestItem.href);
+      const chapterDir = getDir(fullChapterPath);
+      const chapterFile = getZipFile(zip, fullChapterPath);
 
-    if (!chapterFile) continue;
+      if (!chapterFile) continue;
 
-    let rawHtml: string;
-    try {
-      rawHtml = await chapterFile.async('text');
-    } catch (err) {
-      console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
-      continue;
-    }
-    const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
+      let rawHtml: string;
+      try {
+        rawHtml = await chapterFile.async('text');
+      } catch (err) {
+        console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
+        continue;
+      }
+      const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
 
-    // Extract title from chapter H1/H2/title tag
-    const chapterTitleEl = chapterDoc.querySelector('h1, h2, h3, title');
-    const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
+      // Extract title from chapter H1/H2/title tag
+      const chapterTitleEl = chapterDoc.querySelector('h1, h2, h3, title');
+      const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
 
-    // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
-    const imgElements = Array.from(chapterDoc.querySelectorAll('img, image'));
-    for (const img of imgElements) {
-      const isSvgImage = img.tagName.toLowerCase() === 'image';
-      const rawSrc =
-        img.getAttribute('src') ||
-        img.getAttribute('href') ||
-        img.getAttribute('xlink:href') ||
-        '';
-      const src = safeDecodeURI(rawSrc);
-      const isExternalOrBlob =
-        src.startsWith('data:') ||
-        src.startsWith('http://') ||
-        src.startsWith('https://') ||
-        src.startsWith('blob:');
+      // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
+      const imgElements = Array.from(chapterDoc.querySelectorAll('img, image'));
+      for (const img of imgElements) {
+        const isSvgImage = img.tagName.toLowerCase() === 'image';
+        const rawSrc =
+          img.getAttribute('src') ||
+          img.getAttribute('href') ||
+          img.getAttribute('xlink:href') ||
+          '';
+        const src = safeDecodeURI(rawSrc);
+        const isExternalOrBlob =
+          src.startsWith('data:') ||
+          src.startsWith('http://') ||
+          src.startsWith('https://') ||
+          src.startsWith('blob:');
 
-      if (src && !isExternalOrBlob) {
-        const resolved = resolvePath(chapterDir, src);
-        let blobUrl =
-          imageMap.get(resolved) ||
-          imageMap.get(src) ||
-          imageMap.get(rawSrc) ||
-          imageMap.get(safeDecodeURI(resolved)) ||
-          imageMap.get(safeDecodeURI(src));
+        if (src && !isExternalOrBlob) {
+          const resolved = resolvePath(chapterDir, src);
+          let blobUrl =
+            imageMap.get(resolved) ||
+            imageMap.get(src) ||
+            imageMap.get(rawSrc) ||
+            imageMap.get(safeDecodeURI(resolved)) ||
+            imageMap.get(safeDecodeURI(src));
 
-        if (!blobUrl) {
-          const imgZipFile = getZipFile(zip, resolved) || getZipFile(zip, src);
-          if (imgZipFile) {
-            try {
-              const blob = await imgZipFile.async('blob');
-              blobUrl = URL.createObjectURL(blob);
-              blobUrls.push(blobUrl);
-              imageMap.set(resolved, blobUrl);
-              imageMap.set(src, blobUrl);
-            } catch (err) {
-              console.warn(`Failed to dynamically decode image "${resolved}" from EPUB zip:`, err);
+          if (!blobUrl) {
+            const imgZipFile = getZipFile(zip, resolved) || getZipFile(zip, src);
+            if (imgZipFile) {
+              try {
+                const blob = await imgZipFile.async('blob');
+                blobUrl = URL.createObjectURL(blob);
+                blobUrls.push(blobUrl);
+                imageMap.set(resolved, blobUrl);
+                imageMap.set(src, blobUrl);
+              } catch (err) {
+                console.warn(
+                  `Failed to dynamically decode image "${resolved}" from EPUB zip:`,
+                  err,
+                );
+              }
             }
           }
-        }
 
-        if (blobUrl) {
-          if (isSvgImage) {
-            img.setAttribute('href', blobUrl);
-            img.setAttribute('xlink:href', blobUrl);
-            if (img.hasAttribute('src')) img.removeAttribute('src');
+          if (blobUrl) {
+            if (isSvgImage) {
+              img.setAttribute('href', blobUrl);
+              img.setAttribute('xlink:href', blobUrl);
+              if (img.hasAttribute('src')) img.removeAttribute('src');
+            } else {
+              img.setAttribute('src', blobUrl);
+              if (img.hasAttribute('href')) img.removeAttribute('href');
+              if (img.hasAttribute('xlink:href')) img.removeAttribute('xlink:href');
+            }
           } else {
-            img.setAttribute('src', blobUrl);
-            if (img.hasAttribute('href')) img.removeAttribute('href');
-            if (img.hasAttribute('xlink:href')) img.removeAttribute('xlink:href');
+            // Block unresolved relative local paths to prevent local file reads
+            img.setAttribute('src', '');
+            img.setAttribute('href', '');
+            img.setAttribute('xlink:href', '');
           }
-        } else {
-          // Block unresolved relative local paths to prevent local file reads
-          img.setAttribute('src', '');
-          img.setAttribute('href', '');
-          img.setAttribute('xlink:href', '');
         }
       }
-    }
 
-    // Handle SVG <use> elements: rewrite zip-internal SVG references to Blob URLs or clear if unresolvable
-    const useElements = Array.from(chapterDoc.querySelectorAll('use'));
-    for (const useEl of useElements) {
-      const rawRef = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
-      const ref = safeDecodeURI(rawRef);
-      const isSafeProtocolOrAnchor =
-        ref.startsWith('#') ||
-        ref.startsWith('data:') ||
-        ref.startsWith('http://') ||
-        ref.startsWith('https://') ||
-        ref.startsWith('blob:');
+      // Handle SVG <use> elements: rewrite zip-internal SVG references to Blob URLs or clear if unresolvable
+      const useElements = Array.from(chapterDoc.querySelectorAll('use'));
+      for (const useEl of useElements) {
+        const rawRef = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
+        const ref = safeDecodeURI(rawRef);
+        const isSafeProtocolOrAnchor =
+          ref.startsWith('#') ||
+          ref.startsWith('data:') ||
+          ref.startsWith('http://') ||
+          ref.startsWith('https://') ||
+          ref.startsWith('blob:');
 
-      if (ref && !isSafeProtocolOrAnchor) {
-        const hashIdx = ref.indexOf('#');
-        const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
-        const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
+        if (ref && !isSafeProtocolOrAnchor) {
+          const hashIdx = ref.indexOf('#');
+          const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
+          const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
 
-        const resolvedFile = resolvePath(chapterDir, filePath);
-        let blobUrl =
-          imageMap.get(resolvedFile) ||
-          imageMap.get(filePath) ||
-          imageMap.get(safeDecodeURI(resolvedFile)) ||
-          imageMap.get(safeDecodeURI(filePath));
+          const resolvedFile = resolvePath(chapterDir, filePath);
+          let blobUrl =
+            imageMap.get(resolvedFile) ||
+            imageMap.get(filePath) ||
+            imageMap.get(safeDecodeURI(resolvedFile)) ||
+            imageMap.get(safeDecodeURI(filePath));
 
-        if (!blobUrl) {
-          const svgZipFile = getZipFile(zip, resolvedFile) || getZipFile(zip, filePath);
-          if (svgZipFile) {
-            try {
-              const blob = await svgZipFile.async('blob');
-              blobUrl = URL.createObjectURL(blob);
-              blobUrls.push(blobUrl);
-              imageMap.set(resolvedFile, blobUrl);
-              imageMap.set(filePath, blobUrl);
-            } catch (err) {
-              console.warn(`Failed to dynamically decode SVG resource "${resolvedFile}" from EPUB zip:`, err);
+          if (!blobUrl) {
+            const svgZipFile = getZipFile(zip, resolvedFile) || getZipFile(zip, filePath);
+            if (svgZipFile) {
+              try {
+                const blob = await svgZipFile.async('blob');
+                blobUrl = URL.createObjectURL(blob);
+                blobUrls.push(blobUrl);
+                imageMap.set(resolvedFile, blobUrl);
+                imageMap.set(filePath, blobUrl);
+              } catch (err) {
+                console.warn(
+                  `Failed to dynamically decode SVG resource "${resolvedFile}" from EPUB zip:`,
+                  err,
+                );
+              }
             }
           }
-        }
 
-        if (blobUrl) {
-          useEl.setAttribute('href', `${blobUrl}${hashPart}`);
-          useEl.setAttribute('xlink:href', `${blobUrl}${hashPart}`);
-        } else {
-          useEl.setAttribute('href', '');
-          useEl.setAttribute('xlink:href', '');
+          if (blobUrl) {
+            useEl.setAttribute('href', `${blobUrl}${hashPart}`);
+            useEl.setAttribute('xlink:href', `${blobUrl}${hashPart}`);
+          } else {
+            useEl.setAttribute('href', '');
+            useEl.setAttribute('xlink:href', '');
+          }
         }
       }
-    }
 
-    // Rewrite inline style url() references to zip images. Resolved images
-    // become blob URLs; unresolved relative paths are neutralized so they do
-    // not resolve against the app origin.
-    const styledElements = Array.from(chapterDoc.querySelectorAll('[style]'));
-    for (const el of styledElements) {
-      const style = el.getAttribute('style') || '';
-      const rewrittenStyle = style.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (match, _quote, ref) => {
-        const trimmed = (ref || '').trim();
-        if (!trimmed) return match;
-        if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
+      // Rewrite inline style url() references to zip images. Resolved images
+      // become blob URLs; unresolved relative paths are neutralized so they do
+      // not resolve against the app origin.
+      const styledElements = Array.from(chapterDoc.querySelectorAll('[style]'));
+      for (const el of styledElements) {
+        const style = el.getAttribute('style') || '';
+        const rewrittenStyle = style.replace(
+          /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
+          (match, _quote, ref) => {
+            const trimmed = (ref || '').trim();
+            if (!trimmed) return match;
+            if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
 
-        const resolved = resolvePath(chapterDir, trimmed);
-        const blobUrl =
-          imageMap.get(resolved) ||
-          imageMap.get(trimmed) ||
-          imageMap.get(safeDecodeURI(resolved)) ||
-          imageMap.get(safeDecodeURI(trimmed));
+            const resolved = resolvePath(chapterDir, trimmed);
+            const blobUrl =
+              imageMap.get(resolved) ||
+              imageMap.get(trimmed) ||
+              imageMap.get(safeDecodeURI(resolved)) ||
+              imageMap.get(safeDecodeURI(trimmed));
 
-        if (blobUrl) return `url("${blobUrl}")`;
-        return 'url("")';
-      });
-      if (rewrittenStyle !== style) {
-        el.setAttribute('style', rewrittenStyle);
-      }
-    }
-
-    // Clean inline stylesheets or keep scoped body with robust fallback
-    let bodyContent = '';
-    if (chapterDoc.body) {
-      bodyContent = chapterDoc.body.innerHTML;
-    } else {
-      const docBody = chapterDoc.documentElement?.querySelector('body');
-      if (docBody) {
-        bodyContent = docBody.innerHTML;
-      } else if (chapterDoc.documentElement) {
-        bodyContent = chapterDoc.documentElement.innerHTML.replace(
-          /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi,
-          ''
+            if (blobUrl) return `url("${blobUrl}")`;
+            return 'url("")';
+          },
         );
+        if (rewrittenStyle !== style) {
+          el.setAttribute('style', rewrittenStyle);
+        }
       }
-      if (!bodyContent.trim()) {
-        console.warn(`EPUB chapter body parsing failed for href: ${fullChapterPath}`);
-        bodyContent = '<p class="opacity-60 text-center my-8">（本章内容解析失败）</p>';
+
+      // Clean inline stylesheets or keep scoped body with robust fallback
+      let bodyContent = '';
+      if (chapterDoc.body) {
+        bodyContent = chapterDoc.body.innerHTML;
+      } else {
+        const docBody = chapterDoc.documentElement?.querySelector('body');
+        if (docBody) {
+          bodyContent = docBody.innerHTML;
+        } else if (chapterDoc.documentElement) {
+          bodyContent = chapterDoc.documentElement.innerHTML.replace(
+            /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi,
+            '',
+          );
+        }
+        if (!bodyContent.trim()) {
+          console.warn(`EPUB chapter body parsing failed for href: ${fullChapterPath}`);
+          bodyContent = '<p class="opacity-60 text-center my-8">（本章内容解析失败）</p>';
+        }
       }
+
+      // Sanitize chapter body HTML using URI whitelist with blob: protocol support
+      const sanitizedHtml = sanitizeEpubHtml(bodyContent);
+
+      chapters.push({
+        id: idref,
+        title: chapterTitle,
+        href: fullChapterPath,
+        htmlContent: sanitizedHtml,
+        order: order++,
+      });
     }
 
-    // Sanitize chapter body HTML using URI whitelist with blob: protocol support
-    const sanitizedHtml = sanitizeEpubHtml(bodyContent);
+    // If no TOC was found from NAV/NCX, build default TOC from spine chapters
+    if (toc.length === 0) {
+      toc = chapters.map((ch, idx) => ({
+        id: `spine-toc-${idx}`,
+        title: ch.title,
+        level: 1,
+        href: ch.href,
+      }));
+    }
 
-    chapters.push({
-      id: idref,
-      title: chapterTitle,
-      href: fullChapterPath,
-      htmlContent: sanitizedHtml,
-      order: order++,
-    });
-  }
+    const fileSize =
+      'size' in fileOrBlob
+        ? fileOrBlob.size
+        : 'byteLength' in fileOrBlob
+          ? fileOrBlob.byteLength
+          : 0;
 
-  // If no TOC was found from NAV/NCX, build default TOC from spine chapters
-  if (toc.length === 0) {
-    toc = chapters.map((ch, idx) => ({
-      id: `spine-toc-${idx}`,
-      title: ch.title,
-      level: 1,
-      href: ch.href,
-    }));
-  }
-
-  const fileSize =
-    'size' in fileOrBlob
-      ? fileOrBlob.size
-      : 'byteLength' in fileOrBlob
-      ? fileOrBlob.byteLength
-      : 0;
-
-  const metadata: BookMetadata = {
-    id: `epub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    title,
-    author,
-    description,
-    format: 'epub',
-    fileSize,
-    coverUrl: coverBlobUrl,
-    addedAt: Date.now(),
-    lastReadAt: Date.now(),
-    readingProgress: 0,
-    totalChapters: chapters.length,
-    currentChapterIndex: 0,
-  };
+    const metadata: BookMetadata = {
+      id: `epub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      author,
+      description,
+      format: 'epub',
+      fileSize,
+      coverUrl: coverBlobUrl,
+      addedAt: Date.now(),
+      lastReadAt: Date.now(),
+      readingProgress: 0,
+      totalChapters: chapters.length,
+      currentChapterIndex: 0,
+    };
 
     return {
       metadata,

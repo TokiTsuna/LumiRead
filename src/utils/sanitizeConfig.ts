@@ -27,7 +27,17 @@ export const EPUB_DOMPURIFY_CONFIG = {
     'radialGradient',
     'stop',
   ],
-  ADD_ATTR: ['src', 'href', 'xlink:href', 'class', 'id', 'style', 'viewBox', 'width', 'height', 'xmlns'],
+  ADD_ATTR: [
+    'src',
+    'href',
+    'xlink:href',
+    'class',
+    'id',
+    'style',
+    'viewBox',
+    'width',
+    'height',
+    'xmlns',
+  ],
   ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
 };
-

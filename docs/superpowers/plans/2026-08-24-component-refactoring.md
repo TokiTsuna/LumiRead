@@ -5,6 +5,7 @@
 **Goal:** Refactor `MarkdownViewer.tsx` (~1047 lines), `EpubViewer.tsx` (~550 lines), and `SettingsModal.tsx` (~1064 lines) by extracting event delegation, Mermaid rendering, section folding, task list, footnotes, scroll/progress, text selection, and settings-tab logic into focused custom hooks and subcomponents, with no behavior change.
 
 **Architecture:**
+
 - Create `src/hooks/` hooks for cross-cutting interactive behavior (timers, toast, text selection, scroll/progress, folding, task list, Mermaid hydration, EPUB navigation, settings voice/playback).
 - Create `src/components/markdown/`, `src/components/epub/`, and `src/components/settings/` subcomponent directories for presentational pieces.
 - Each extraction keeps the component’s public props identical; the parent components become composition layers that wire hooks + subcomponents together.
@@ -27,12 +28,14 @@
 ### Task 1: Extract shared timer/toast utilities and `FrontmatterPropertiesCard`
 
 **Files:**
+
 - Create: `src/hooks/useSafeTimeout.ts`
 - Create: `src/hooks/useToast.ts`
 - Create: `src/components/markdown/FrontmatterPropertiesCard.tsx`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 - `useSafeTimeout(): { safeSetTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> }`
   - Auto-clears all pending timers on unmount.
 - `useToast(): { toastMessage: string | null; showToast(msg: string): void }`
@@ -56,10 +59,12 @@ git commit -m "refactor: extract safe timeout, toast, and frontmatter card"
 ### Task 2: Extract Markdown section folding hook
 
 **Files:**
+
 - Create: `src/hooks/useMarkdownFolding.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMarkdownFoldingOptions {
   contentRef: React.RefObject<HTMLElement | null>;
@@ -70,8 +75,9 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): {
   applyFoldToHeading(headingEl: HTMLElement, isFolded: boolean): void;
   restoreFoldAndTaskState(): void;
   toggleFold(headingEl: HTMLElement): void;
-}
+};
 ```
+
 - Internal state: `foldedSectionsRef: Map<string, boolean>`.
 - `resetKey` clears the map when the active book changes.
 - `toggleFold` reads `data-section-folded`, flips it, stores it, and calls `applyFoldToHeading`.
@@ -92,10 +98,12 @@ git commit -m "refactor: extract markdown section folding hook"
 ### Task 3: Extract Markdown task list hook
 
 **Files:**
+
 - Create: `src/hooks/useMarkdownTaskList.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMarkdownTaskListOptions {
   contentRef: React.RefObject<HTMLElement | null>;
@@ -105,8 +113,9 @@ export interface UseMarkdownTaskListOptions {
 export function useMarkdownTaskList(options: UseMarkdownTaskListOptions): {
   restoreTaskState(): void;
   handleTaskChange(e: Event): void;
-}
+};
 ```
+
 - Internal state: `taskStateRef: Map<number, boolean>` keyed by checkbox index in DOM order.
 - `restoreTaskState` reapplies checked state + line-through classes.
 - `handleTaskChange` updates the map and toggles the `.task-content` classes.
@@ -126,11 +135,13 @@ git commit -m "refactor: extract markdown task list hook"
 ### Task 4: Extract Mermaid hydration and modal hooks
 
 **Files:**
+
 - Create: `src/hooks/useMermaidHydration.ts`
 - Create: `src/hooks/useMermaidModal.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMermaidHydrationOptions {
   contentRef: React.RefObject<HTMLElement | null>;
@@ -139,7 +150,7 @@ export interface UseMermaidHydrationOptions {
 
 export function useMermaidHydration(options: UseMermaidHydrationOptions): {
   hydrateMermaidContainers(): Promise<void>;
-}
+};
 
 export interface MermaidModalState {
   isOpen: boolean;
@@ -151,8 +162,9 @@ export function useMermaidModal(): {
   modalDiagram: MermaidModalState | null;
   openMermaidModal(svgHtml: string, code: string): void;
   closeMermaidModal(): void;
-}
+};
 ```
+
 - `useMermaidHydration` owns `hydrateMermaidContainers`, cache/theme checks, error fallback, MutationObserver lifecycle.
 - `useMermaidModal` owns `modalDiagram` state and passes `svgHtml`/`code` to `<MermaidModal>`.
 
@@ -172,10 +184,12 @@ git commit -m "refactor: extract mermaid hydration and modal hooks"
 ### Task 5: Extract Markdown content event delegation hook
 
 **Files:**
+
 - Create: `src/hooks/useMarkdownContentEvents.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMarkdownContentEventsOptions {
   contentRef: React.RefObject<HTMLElement | null>;
@@ -193,6 +207,7 @@ export interface UseMarkdownContentEventsOptions {
 
 export function useMarkdownContentEvents(options: UseMarkdownContentEventsOptions): void;
 ```
+
 - Attaches one `click` listener and one `change` listener to `contentRef.current`.
 - Handles: copy-code buttons, Mermaid copy/zoom/retry, fold buttons, WikiLinks, footnotes/backrefs, task checkbox changes.
 - The existing standard anchor-link effect is also moved here (`handleLinkClick`).
@@ -212,10 +227,12 @@ git commit -m "refactor: extract markdown content event delegation hook"
 ### Task 6: Extract Markdown scroll/progress/ScrollSpy hook
 
 **Files:**
+
 - Create: `src/hooks/useMarkdownScrollProgress.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMarkdownScrollProgressOptions {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -227,6 +244,7 @@ export interface UseMarkdownScrollProgressOptions {
 
 export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOptions): void;
 ```
+
 - Owns `rafPendingRef`, `handleScroll`, scroll event binding, ScrollSpy heading detection, and initial scroll restore.
 - Accepts `initialScrollPosition?: string` and `isInitialScrollAppliedRef`? To keep interface simple, the hook can own `isInitialScrollApplied` internally and expose `restoreInitialScroll(initialScrollPosition: string | undefined)`.
 
@@ -245,10 +263,12 @@ git commit -m "refactor: extract markdown scroll progress and scrollspy hook"
 ### Task 7: Extract Markdown text selection hook
 
 **Files:**
+
 - Create: `src/hooks/useMarkdownTextSelection.ts`
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseMarkdownTextSelectionOptions {
   contentRef: React.RefObject<HTMLElement | null>;
@@ -257,6 +277,7 @@ export interface UseMarkdownTextSelectionOptions {
 
 export function useMarkdownTextSelection(options: UseMarkdownTextSelectionOptions): void;
 ```
+
 - Moves the `mouseup` listener, container boundary check, protected-block exclusion, occurrence index calculation, and native selection re-assertion.
 
 - [ ] **Step 1:** Create `useMarkdownTextSelection.ts` by moving the `handleMouseUp` effect.
@@ -274,10 +295,12 @@ git commit -m "refactor: extract markdown text selection hook"
 ### Task 8: Compose slim `MarkdownViewer` from hooks and subcomponents
 
 **Files:**
+
 - Modify: `src/components/MarkdownViewer.tsx`
 - Maybe create: `src/components/markdown/MarkdownViewerContent.tsx` (optional)
 
 **Interfaces:**
+
 - `MarkdownViewerProps` unchanged.
 - The component now only:
   - resolves props/context defaults
@@ -300,6 +323,7 @@ git commit -m "refactor: compose slim MarkdownViewer from hooks"
 ### Task 9: Extract EPUB viewer hooks and subcomponents
 
 **Files:**
+
 - Create: `src/hooks/useEpubScrollProgress.ts`
 - Create: `src/hooks/useEpubNavigation.ts`
 - Create: `src/hooks/useEpubTextSelection.ts`
@@ -308,6 +332,7 @@ git commit -m "refactor: compose slim MarkdownViewer from hooks"
 - Modify: `src/components/EpubViewer.tsx`
 
 **Interfaces:**
+
 ```ts
 export interface UseEpubScrollProgressOptions {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -322,7 +347,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
   chapterLengths: number[];
   totalBookLength: number;
   restoreInitialScroll(): void;
-}
+};
 
 export interface UseEpubNavigationOptions {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -343,6 +368,7 @@ export function useEpubTextSelection(options: {
   onTextSelected(selection: TextSelectionData): void;
 }): void;
 ```
+
 - `EpubChapterHeader` renders the chapter title + `current / total` meta.
 - `EpubChapterPagination` renders prev/next buttons with disabled states.
 - `EpubViewer` composes the three hooks and two subcomponents, keeping its public props unchanged.
@@ -365,6 +391,7 @@ git commit -m "refactor: extract epub hooks and subcomponents"
 ### Task 10: Refactor `SettingsModal` into tab subcomponents and hooks
 
 **Files:**
+
 - Create: `src/hooks/useSettingsTts.ts`
 - Create: `src/hooks/useSettingsReset.ts`
 - Create: `src/components/settings/SettingsTypographyTab.tsx`
@@ -374,17 +401,19 @@ git commit -m "refactor: extract epub hooks and subcomponents"
 - Modify: `src/components/SettingsModal.tsx`
 
 **Interfaces:**
+
 ```ts
 export function useSettingsTts(): {
   voices: SpeechSynthesisVoice[];
   ttsState: TtsState;
   loadVoices(): void;
-}
+};
 export function useSettingsReset(): {
   resetToast: boolean;
   handleReset(): void;
-}
+};
 ```
+
 - Each tab subcomponent receives explicit props:
   - `SettingsTypographyTab({ settings, onUpdateSettings })`
   - `SettingsAppearanceTab({ settings, onUpdateSettings })`
@@ -411,6 +440,7 @@ git commit -m "refactor: split settings modal into tab components and hooks"
 ### Task 11: Final verification and cleanup
 
 **Files:**
+
 - Whole repo (no production behavior changes).
 
 - [ ] **Step 1:** Run `npm test` and confirm 81/81.

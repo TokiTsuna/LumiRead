@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('69. 内容指纹稳定且不同内容不碰撞 (书架去重依据)', async () => {
-  const { computeTextFingerprint, computeBufferFingerprint } = await import('../../src/utils/fileFingerprint.ts');
+  const { computeTextFingerprint, computeBufferFingerprint } =
+    await import('../../src/utils/fileFingerprint.ts');
 
   const a1 = await computeTextFingerprint('同一份 Markdown 内容');
   const a2 = await computeTextFingerprint('同一份 Markdown 内容');

@@ -1,17 +1,14 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   darkMode: 'class',
   theme: {
     extend: {
       colors: {
         swiss: {
-          red: '#E11D48',      // Iconic Swiss International Red / Crimson
+          red: '#E11D48', // Iconic Swiss International Red / Crimson
           darkred: '#9F1239',
-          black: '#09090B',    // Matte Studio Black
+          black: '#09090B', // Matte Studio Black
           surface: '#18181B',
           gray: {
             50: '#FAFAFA',
@@ -68,10 +65,17 @@ export default {
             border: '#3D3126',
             accent: '#F59E0B',
           },
-        }
+        },
       },
       fontFamily: {
-        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        sans: [
+          'Inter',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          '"Segoe UI"',
+          'Roboto',
+          'sans-serif',
+        ],
         serif: ['"Source Serif 4"', '"Playfair Display"', 'Georgia', '"Songti SC"', 'serif'],
         mono: ['"JetBrains Mono"', 'Consolas', 'Monaco', 'monospace'],
         kaiti: ['"KaiTi"', '"STKaiti"', '"Source Han Serif SC"', 'serif'],
@@ -83,9 +87,9 @@ export default {
         ultra: '0.25em',
       },
       borderWidth: {
-        'hairline': '0.5px',
+        hairline: '0.5px',
       },
     },
   },
   plugins: [],
-}
+};

@@ -35,11 +35,10 @@ for (let y = 0; y < height; y++) {
     }
 
     // Border (Matte Dark)
-    const isBorder =
-      x <= 3 || x >= width - 4 || y <= 3 || y >= height - 4;
+    const isBorder = x <= 3 || x >= width - 4 || y <= 3 || y >= height - 4;
 
     if (isBorder) {
-      rawBuffer[pixelOffset] = 39;     // #27272a
+      rawBuffer[pixelOffset] = 39; // #27272a
       rawBuffer[pixelOffset + 1] = 39;
       rawBuffer[pixelOffset + 2] = 42;
       rawBuffer[pixelOffset + 3] = 255;
@@ -61,10 +60,7 @@ for (let y = 0; y < height; y++) {
 
     // Swiss Red Flag / Accent Bookmark: x in [150..186], y in [36..110]
     const inBookmark =
-      x >= 152 &&
-      x <= 186 &&
-      y >= 36 &&
-      (y <= 92 || (y <= 112 && Math.abs(x - 169) > y - 92));
+      x >= 152 && x <= 186 && y >= 36 && (y <= 92 || (y <= 112 && Math.abs(x - 169) > y - 92));
 
     if (inBookmark) {
       // Swiss Red (#E11D48)

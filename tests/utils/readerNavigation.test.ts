@@ -1,7 +1,6 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () => {
   // 3 chapters with lengths 1000, 3000, 6000 (total: 10000)
   const chapterLengths = [1000, 3000, 6000];
@@ -25,14 +24,17 @@ test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () =>
 test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => {
   const { pollUntil } = await import('../../src/utils/readerNavigation.ts');
 
-  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
 
   // a. Target appears within 3 attempts → resolves with value, correct attempt count
   let attemptsA = 0;
-  const handleA = pollUntil(() => {
-    attemptsA++;
-    return attemptsA >= 3 ? 'found' : null;
-  }, { attempts: 5, intervalMs: 5 });
+  const handleA = pollUntil(
+    () => {
+      attemptsA++;
+      return attemptsA >= 3 ? 'found' : null;
+    },
+    { attempts: 5, intervalMs: 5 },
+  );
   assert.equal(await handleA.promise, 'found');
   assert.equal(attemptsA, 3);
 
@@ -41,10 +43,13 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
   const warnMock = mock.method(console, 'warn', () => {});
   try {
     let attemptsB = 0;
-    const handleB = pollUntil(() => {
-      attemptsB++;
-      return null;
-    }, { attempts: 4, intervalMs: 5 });
+    const handleB = pollUntil(
+      () => {
+        attemptsB++;
+        return null;
+      },
+      { attempts: 4, intervalMs: 5 },
+    );
     assert.equal(await handleB.promise, null);
     assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
     assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
@@ -55,10 +60,13 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
 
   // c. Cancel mid-poll → queryFn stops being called
   let attemptsC = 0;
-  const handleC = pollUntil(() => {
-    attemptsC++;
-    return null;
-  }, { attempts: 10, intervalMs: 5 });
+  const handleC = pollUntil(
+    () => {
+      attemptsC++;
+      return null;
+    },
+    { attempts: 10, intervalMs: 5 },
+  );
   await sleep(12); // a couple of attempts fire
   handleC.cancel();
   const attemptsAtCancel = attemptsC;
@@ -78,9 +86,17 @@ test('67. Markdown 大纲选择应延迟 activeToc 更新，避免滚动前定�
   const { shouldDeferTocActiveForFormat } = await import('../../src/utils/readerNavigation.ts');
 
   // Markdown 由 ScrollSpy 驱动 active 状态，选择时不应立即高亮目标
-  assert.equal(shouldDeferTocActiveForFormat('markdown'), true, 'Markdown must defer active TOC update');
+  assert.equal(
+    shouldDeferTocActiveForFormat('markdown'),
+    true,
+    'Markdown must defer active TOC update',
+  );
   // EPUB 没有 heading 级 ScrollSpy，保留立即高亮，避免回归
-  assert.equal(shouldDeferTocActiveForFormat('epub'), false, 'EPUB must keep immediate active TOC update');
+  assert.equal(
+    shouldDeferTocActiveForFormat('epub'),
+    false,
+    'EPUB must keep immediate active TOC update',
+  );
   assert.equal(shouldDeferTocActiveForFormat(undefined), false, 'unknown format must not defer');
 });
 

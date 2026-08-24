@@ -12,7 +12,7 @@ interface DropZoneProps {
   onSelectBook?: (id: string) => void;
 }
 
-export const DropZone: React.FC<DropZoneProps> = (props) => {
+export const DropZone: React.FC<DropZoneProps> = props => {
   const reader = useReader();
   const onFileLoaded = props.onFileLoaded || reader.handleFileLoaded;
   const onOpenSampleMd = props.onOpenSampleMd || reader.handleOpenSampleMd;
@@ -43,7 +43,7 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
     if (files.length > 1) {
       alert('一次仅支持打开一个文件，已打开第一个');
     }
-    Promise.resolve(onFileLoaded(files[0])).catch((err) => {
+    Promise.resolve(onFileLoaded(files[0])).catch(err => {
       console.error('Failed to load dropped file:', err);
       alert('文件读取失败，请重试');
     });
@@ -51,7 +51,7 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      Promise.resolve(onFileLoaded(e.target.files[0])).catch((err) => {
+      Promise.resolve(onFileLoaded(e.target.files[0])).catch(err => {
         console.error('Failed to load selected file:', err);
         alert('文件读取失败，请重试');
       });
@@ -81,7 +81,7 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onClick={() => fileInputRef.current?.click()}
-          onKeyDown={(e) => {
+          onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               fileInputRef.current?.click();
@@ -108,16 +108,14 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
           <h3 className="text-sm font-bold uppercase tracking-tight mb-1">
             拖拽文件至此处，或 <span className="underline underline-offset-4">点击选取文件</span>
           </h3>
-          <p className="text-[11px] font-mono opacity-40">
-            支持 .md · .epub · .txt 格式
-          </p>
+          <p className="text-[11px] font-mono opacity-40">支持 .md · .epub · .txt 格式</p>
         </div>
 
         {/* Quick Sample Launchers */}
         <div className="flex gap-3 font-mono text-xs">
           <button
             onClick={() => {
-              Promise.resolve(onOpenSampleMd()).catch((err) => {
+              Promise.resolve(onOpenSampleMd()).catch(err => {
                 console.error('Failed to open sample markdown:', err);
                 alert('打开 MD 示例失败，请重试');
               });
@@ -129,7 +127,7 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
           </button>
           <button
             onClick={() => {
-              Promise.resolve(onOpenSampleEpub()).catch((err) => {
+              Promise.resolve(onOpenSampleEpub()).catch(err => {
                 console.error('Failed to open sample EPUB:', err);
                 alert('打开 EPUB 示例失败，请重试');
               });
@@ -152,7 +150,7 @@ export const DropZone: React.FC<DropZoneProps> = (props) => {
                 <div
                   key={b.id}
                   onClick={() => {
-                    Promise.resolve(onSelectBook(b.id)).catch((err) => {
+                    Promise.resolve(onSelectBook(b.id)).catch(err => {
                       console.error('Failed to select recent book:', err);
                       alert('打开书籍失败，请重试');
                     });

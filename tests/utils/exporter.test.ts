@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('24. 笔记导出 DOM 挂载与立即移除 (exportHighlightsToMarkdown DOM body lifecycle)', async () => {
   const origDoc = (globalThis as any).document;
   const origBlob = (globalThis as any).Blob;
@@ -50,25 +49,39 @@ test('24. 笔记导出 DOM 挂载与立即移除 (exportHighlightsToMarkdown DOM
       readingProgress: 0,
     };
 
-    const highlights = [{
-      id: 'hl-exp-1',
-      text: 'Exported quote text',
-      color: 'yellow' as const,
-      createdAt: Date.now(),
-    }];
+    const highlights = [
+      {
+        id: 'hl-exp-1',
+        text: 'Exported quote text',
+        color: 'yellow' as const,
+        createdAt: Date.now(),
+      },
+    ];
 
     const resSuccess = exportHighlightsToMarkdown(book, highlights);
     const resEmpty = exportHighlightsToMarkdown(book, []);
     const resNoBook = exportHighlightsToMarkdown(null as any, highlights);
 
     assert.equal(resSuccess, true, 'exportHighlightsToMarkdown must return true on success');
-    assert.equal(resEmpty, false, 'exportHighlightsToMarkdown must return false when highlights are empty');
-    assert.equal(resNoBook, false, 'exportHighlightsToMarkdown must return false when book is null');
+    assert.equal(
+      resEmpty,
+      false,
+      'exportHighlightsToMarkdown must return false when highlights are empty',
+    );
+    assert.equal(
+      resNoBook,
+      false,
+      'exportHighlightsToMarkdown must return false when book is null',
+    );
 
     assert.equal(appendCalled, true, 'document.body.appendChild should be called');
     assert.equal(clickCalled, true, 'a.click() should be called');
     assert.equal(removeCalled, true, 'document.body.removeChild should be called');
-    assert.equal(dom.window.document.body.children.length, 0, 'body should have no remaining children');
+    assert.equal(
+      dom.window.document.body.children.length,
+      0,
+      'body should have no remaining children',
+    );
   } finally {
     (globalThis as any).document = origDoc;
     (globalThis as any).Blob = origBlob;

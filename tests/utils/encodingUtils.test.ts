@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解码', async () => {
   const { decodeTextBuffer } = await import('../../src/utils/encodingUtils.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));

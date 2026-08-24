@@ -73,7 +73,7 @@ function getDB() {
           db.createObjectStore('settings');
         }
       },
-    }).catch((err) => {
+    }).catch(err => {
       dbPromise = null;
       throw err;
     });
@@ -125,7 +125,7 @@ export const StorageService = {
     const legacy = books
       .reverse()
       .map(({ rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta }) =>
-        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
+        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta,
       )
       .map(parseBookMetadata)
       .filter((b): b is BookMetadata => b !== null);
@@ -138,11 +138,11 @@ export const StorageService = {
   async deleteBook(id: string): Promise<void> {
     const db = await getDB();
     const tx = db.transaction(['books', 'bookMeta', 'highlights', 'bookmarks'], 'readwrite');
-    
+
     // 1. Delete book record + lightweight metadata
     await tx.objectStore('books').delete(id);
     await tx.objectStore('bookMeta').delete(id);
-    
+
     // 2. Atomically delete all associated highlights via cursor
     const hlIndex = tx.objectStore('highlights').index('by-bookId');
     let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
@@ -150,7 +150,7 @@ export const StorageService = {
       await tx.objectStore('highlights').delete(hlCursor.primaryKey);
       hlCursor = await hlCursor.continue();
     }
-    
+
     // 3. Atomically delete all associated bookmarks via cursor
     const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
     let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
@@ -158,11 +158,15 @@ export const StorageService = {
       await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
       bmCursor = await bmCursor.continue();
     }
-    
+
     await tx.done;
   },
 
-  async getStorageUsage(): Promise<{ usedBytes: number; quotaBytes: number; percentage: number } | null> {
+  async getStorageUsage(): Promise<{
+    usedBytes: number;
+    quotaBytes: number;
+    percentage: number;
+  } | null> {
     if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.estimate) {
       try {
         const { usage = 0, quota = 0 } = await navigator.storage.estimate();
@@ -178,7 +182,12 @@ export const StorageService = {
     return null;
   },
 
-  async updateProgress(bookId: string, progress: number, currentLocation?: string, chapterIndex?: number): Promise<void> {
+  async updateProgress(
+    bookId: string,
+    progress: number,
+    currentLocation?: string,
+    chapterIndex?: number,
+  ): Promise<void> {
     const db = await getDB();
     const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
     const store = tx.objectStore('books');
@@ -194,9 +203,9 @@ export const StorageService = {
       await store.put(book);
 
       const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
-      await tx.objectStore('bookMeta').put(
-        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
-      );
+      await tx
+        .objectStore('bookMeta')
+        .put(coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta);
     }
     await tx.done;
   },

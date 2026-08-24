@@ -1,21 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', async () => {
   const { splitTextIntoSentences } = await import('../../src/services/tts.ts');
 
   // Case 1: Decimal number protection
   const res1 = splitTextIntoSentences('商品价格是3.14元，请确认后支付。');
-  assert.equal(res1.some(s => s.includes('3.14元') && s.includes('商品价格是')), true);
+  assert.equal(
+    res1.some(s => s.includes('3.14元') && s.includes('商品价格是')),
+    true,
+  );
 
   // Case 2: Version number protection
   const res2 = splitTextIntoSentences('请参考 v2.5 说明文档获取最新特性。');
-  assert.equal(res2.some(s => s.includes('v2.5')), true);
+  assert.equal(
+    res2.some(s => s.includes('v2.5')),
+    true,
+  );
 
   // Case 3: Chapter numbering protection
   const res3 = splitTextIntoSentences('请翻到第1.2节阅读。');
-  assert.equal(res3.some(s => s.includes('第1.2节')), true);
+  assert.equal(
+    res3.some(s => s.includes('第1.2节')),
+    true,
+  );
 
   // Case 4: Long text splitting
   const longText = '这是一个非常长的段落，'.repeat(25) + '结束。';
@@ -24,7 +32,8 @@ test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', as
   assert.ok(res4.every(s => s.length <= 200));
 
   // Case 5: Multiline long text splitting (with \n across lines)
-  const multilineLongText = '第一行未结束长文本内容，'.repeat(12) + '\n' + '第二行继续超长文本内容，'.repeat(12);
+  const multilineLongText =
+    '第一行未结束长文本内容，'.repeat(12) + '\n' + '第二行继续超长文本内容，'.repeat(12);
   const res5 = splitTextIntoSentences(multilineLongText);
   assert.ok(res5.length > 1);
   assert.ok(res5.every(s => s.length <= 200));
@@ -82,8 +91,14 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
 
     exportHighlightsToMarkdown(book, highlights);
     assert.ok(capturedMarkdown.includes('> 重点摘录内容'), 'quoted text must be blockquoted');
-    assert.ok(capturedMarkdown.includes('> ✍️ 这是一条深入思考的批注内容'), 'notes must be formatted with note blockquote');
-    assert.ok(capturedMarkdown.includes('> ✍️ 第二行思考'), 'multiline notes must each be prefixed with note blockquote');
+    assert.ok(
+      capturedMarkdown.includes('> ✍️ 这是一条深入思考的批注内容'),
+      'notes must be formatted with note blockquote',
+    );
+    assert.ok(
+      capturedMarkdown.includes('> ✍️ 第二行思考'),
+      'multiline notes must each be prefixed with note blockquote',
+    );
   } finally {
     (globalThis as any).document = origDoc;
     (globalThis as any).Blob = origBlob;
@@ -91,8 +106,16 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
   }
 
   // 2. TTS Voice Language Preference
-  const zhVoice = { name: 'Chinese Voice', lang: 'zh-CN', voiceURI: 'zh-voice' } as SpeechSynthesisVoice;
-  const enVoice = { name: 'English Voice', lang: 'en-US', voiceURI: 'en-voice' } as SpeechSynthesisVoice;
+  const zhVoice = {
+    name: 'Chinese Voice',
+    lang: 'zh-CN',
+    voiceURI: 'zh-voice',
+  } as SpeechSynthesisVoice;
+  const enVoice = {
+    name: 'English Voice',
+    lang: 'en-US',
+    voiceURI: 'en-voice',
+  } as SpeechSynthesisVoice;
 
   (ttsService as any).synth = {
     getVoices: () => [zhVoice, enVoice],
@@ -103,7 +126,9 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
   const detectedZh = (ttsService as any).getPreferredVoiceForText('你好，这是中文测试内容。');
   assert.equal(detectedZh?.lang, 'zh-CN', 'Chinese text must select Chinese voice');
 
-  const detectedEn = (ttsService as any).getPreferredVoiceForText('Hello, this is pure English text without any CJK.');
+  const detectedEn = (ttsService as any).getPreferredVoiceForText(
+    'Hello, this is pure English text without any CJK.',
+  );
   assert.equal(detectedEn?.lang, 'en-US', 'English text must select English voice');
 });
 
@@ -220,7 +245,7 @@ test('63. TTS 音调/音色修改会重启当前播放以实时生效', async ()
 
     // Changing pitch while playing must schedule a restart of the active sample
     ttsService.setPitch(1.5);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise(resolve => setTimeout(resolve, 200));
     assert.ok(restartCount >= 2, 'pitch change must restart current playback');
   } finally {
     ttsService.stop();

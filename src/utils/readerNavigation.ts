@@ -35,14 +35,14 @@ function reportPollExhaustion(attempts: number, intervalMs: number): void {
  */
 export function pollUntil<T>(
   queryFn: () => T | null | undefined,
-  opts: PollUntilOptions = {}
+  opts: PollUntilOptions = {},
 ): PollHandle<T> {
   const { attempts = 5, intervalMs = 200 } = opts;
 
   let cancelled = false;
   let timerId: ReturnType<typeof setTimeout> | null = null;
 
-  const promise = new Promise<T | null>((resolve) => {
+  const promise = new Promise<T | null>(resolve => {
     let tried = 0;
 
     const attempt = () => {
@@ -99,13 +99,16 @@ export function querySearchHighlightElement(searchIndex: number): Element | null
  */
 export function pollAndScrollToElement(
   queryFn: () => Element | null,
-  options: ScrollRetryOptions = {}
+  options: ScrollRetryOptions = {},
 ): () => void {
-  const { maxRetries = 5, intervalMs = 200, scrollOptions = { behavior: 'smooth', block: 'center' } } =
-    options;
+  const {
+    maxRetries = 5,
+    intervalMs = 200,
+    scrollOptions = { behavior: 'smooth', block: 'center' },
+  } = options;
 
   const handle = pollUntil(queryFn, { attempts: maxRetries, intervalMs });
-  void handle.promise.then((el) => {
+  void handle.promise.then(el => {
     if (el) el.scrollIntoView(scrollOptions);
   });
   return handle.cancel;
@@ -118,7 +121,7 @@ export function pollAndScrollToElement(
 export function pollAndScrollContainer(
   containerId: string,
   ratio: number,
-  options: { maxRetries?: number; intervalMs?: number } = {}
+  options: { maxRetries?: number; intervalMs?: number } = {},
 ): () => void {
   const { maxRetries = 5, intervalMs = 200 } = options;
 
@@ -129,7 +132,7 @@ export function pollAndScrollContainer(
   };
 
   const handle = pollUntil(queryContainer, { attempts: maxRetries, intervalMs });
-  void handle.promise.then((container) => {
+  void handle.promise.then(container => {
     if (container) {
       const { scrollHeight, clientHeight } = container;
       container.scrollTop = (scrollHeight - clientHeight) * ratio;
@@ -159,7 +162,7 @@ export function computeProgress(
   container: HTMLElement | null,
   epubChaptersLength: number,
   currentChapterIndex: number,
-  chapterLengths?: number[]
+  chapterLengths?: number[],
 ): { currentProgress: number; chapterLocalPercent: number } {
   const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
   const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
@@ -173,13 +176,18 @@ export function computeProgress(
     if (hasWeights) {
       // Weight by chapter size so bookmark progress matches the reader's actual
       // weighted progress calculation (long chapters count more than short ones).
-      const safeLengths = chapterLengths!.map((len) => Math.max(1, len || 1));
+      const safeLengths = chapterLengths!.map(len => Math.max(1, len || 1));
       const totalBookLength = safeLengths.reduce((sum, len) => sum + len, 0);
-      const accumulatedChars = safeLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+      const accumulatedChars = safeLengths
+        .slice(0, currentChapterIndex)
+        .reduce((sum, len) => sum + len, 0);
       const currentChapterChars = safeLengths[currentChapterIndex] ?? 1;
-      currentProgress = totalBookLength > 0
-        ? ((accumulatedChars + (chapterLocalPercent / 100) * currentChapterChars) / totalBookLength) * 100
-        : 0;
+      currentProgress =
+        totalBookLength > 0
+          ? ((accumulatedChars + (chapterLocalPercent / 100) * currentChapterChars) /
+              totalBookLength) *
+            100
+          : 0;
     } else {
       currentProgress =
         ((currentChapterIndex + chapterLocalPercent / 100) / epubChaptersLength) * 100;

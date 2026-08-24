@@ -8,7 +8,7 @@ export const injectEpubHighlightsSafely = (
   html: string,
   chapterHighlights: Highlight[],
   activeSearchQuery?: string,
-  expectedMatchCount?: number
+  expectedMatchCount?: number,
 ) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub', expectedMatchCount);
 
 import { useReader } from '../hooks/useReader';
@@ -36,7 +36,7 @@ interface EpubViewerProps {
   onPendingAnchorChange?: (anchor: string | null) => void;
 }
 
-const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
+const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const {
     epubParseResult,
     currentChapterIndex: readerChapterIndex,
@@ -49,7 +49,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
   const setReadingProgress = useProgressSetter();
 
   const chapters = props.chapters || epubParseResult?.chapters || [];
-  const currentChapterIndex = props.currentChapterIndex !== undefined ? props.currentChapterIndex : readerChapterIndex;
+  const currentChapterIndex =
+    props.currentChapterIndex !== undefined ? props.currentChapterIndex : readerChapterIndex;
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || DEFAULT_SETTINGS;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
@@ -60,7 +61,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
   const expectedMatchCount = props.expectedMatchCount;
 
   const initialLocation = props.initialLocation;
-  const pendingAnchor = props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
+  const pendingAnchor =
+    props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
   const setPendingAnchor = props.onPendingAnchorChange || contextSetPendingAnchor;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -72,10 +74,15 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = (props) => {
     if (!currentChapter) return '';
 
     const chapterHighlights = highlights.filter(
-      h => !h.chapterHref || matchEpubHref(currentChapter.href, h.chapterHref)
+      h => !h.chapterHref || matchEpubHref(currentChapter.href, h.chapterHref),
     );
 
-    return injectEpubHighlightsSafely(currentChapter.htmlContent, chapterHighlights, activeSearchQuery, expectedMatchCount);
+    return injectEpubHighlightsSafely(
+      currentChapter.htmlContent,
+      chapterHighlights,
+      activeSearchQuery,
+      expectedMatchCount,
+    );
   }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount]);
 
   // Extracted viewer concerns: scroll progress, in-content navigation, and text selection

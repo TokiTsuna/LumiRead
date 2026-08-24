@@ -82,7 +82,15 @@ export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextR
     candidateEncodings.push(detectedEncoding);
   }
   // Standard non-UTF8 CJK fallbacks supported by modern TextDecoder
-  candidateEncodings.push('gb18030', 'gbk', 'big5', 'shift-jis', 'euc-jp', 'euc-kr', 'windows-1252');
+  candidateEncodings.push(
+    'gb18030',
+    'gbk',
+    'big5',
+    'shift-jis',
+    'euc-jp',
+    'euc-kr',
+    'windows-1252',
+  );
 
   for (const enc of candidateEncodings) {
     try {

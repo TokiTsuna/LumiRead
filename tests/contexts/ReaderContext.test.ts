@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (New Bug 5)', async () => {
   let navCounter = 0;
   let pendingNav: { targetChapter: number; navigationId: number; matchIndex: number } | null = null;
@@ -17,7 +16,11 @@ test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (
     pendingNav = null;
   }
 
-  assert.equal(pendingNav, null, 'Pending navigation must be invalidated when user navigates to another chapter');
+  assert.equal(
+    pendingNav,
+    null,
+    'Pending navigation must be invalidated when user navigates to another chapter',
+  );
 
   // 3. 用户再次触发跳转至第 2 章并顺利到达
   const navId2 = ++navCounter;
@@ -25,17 +28,26 @@ test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (
   const arrivedChapter = 2;
 
   let executed = false;
-  if (pendingNav && pendingNav.targetChapter === arrivedChapter && pendingNav.navigationId === navCounter) {
+  if (
+    pendingNav &&
+    pendingNav.targetChapter === arrivedChapter &&
+    pendingNav.navigationId === navCounter
+  ) {
     executed = true;
     pendingNav = null;
   }
 
-  assert.equal(executed, true, 'Matching navigationId and chapter must execute and clear pending state');
+  assert.equal(
+    executed,
+    true,
+    'Matching navigationId and chapter must execute and clear pending state',
+  );
   assert.equal(pendingNav, null);
 });
 
 test('57. Web 回退模式超大文件拦截防护 (New Bug 4.5)', async () => {
-  const { MAX_WEB_EPUB_SIZE_BYTES, MAX_WEB_TEXT_SIZE_BYTES } = await import('../../src/contexts/ReaderContext.tsx');
+  const { MAX_WEB_EPUB_SIZE_BYTES, MAX_WEB_TEXT_SIZE_BYTES } =
+    await import('../../src/contexts/ReaderContext.tsx');
 
   assert.equal(MAX_WEB_EPUB_SIZE_BYTES, 500 * 1024 * 1024);
   assert.equal(MAX_WEB_TEXT_SIZE_BYTES, 50 * 1024 * 1024);

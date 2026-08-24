@@ -55,57 +55,60 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
   // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry.
   // Callers already decode the hash (ReaderContext and the click handler both call
   // safeDecode), so decoding again here corrupts ids that contain literal "%25".
-  const scrollToHashAfterRender = useCallback((rawHash: string, maxAttempts = 15) => {
-    const hash = rawHash.replace(/^#/, '');
-    let attempts = 0;
-    let rafId: number | null = null;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
+  const scrollToHashAfterRender = useCallback(
+    (rawHash: string, maxAttempts = 15) => {
+      const hash = rawHash.replace(/^#/, '');
+      let attempts = 0;
+      let rafId: number | null = null;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
 
-    const tryScroll = () => {
-      if (!contentRef.current || !containerRef.current) return;
-      try {
-        let targetEl: HTMLElement | null = null;
-        if (contentRef.current) {
-          try {
-            targetEl =
-              contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
-              contentRef.current.querySelector(`[id="${CSS.escape(hash)}"]`) ||
-              contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
-          } catch {
-            // Fallback ignore
+      const tryScroll = () => {
+        if (!contentRef.current || !containerRef.current) return;
+        try {
+          let targetEl: HTMLElement | null = null;
+          if (contentRef.current) {
+            try {
+              targetEl =
+                contentRef.current.querySelector(`#${CSS.escape(hash)}`) ||
+                contentRef.current.querySelector(`[id="${CSS.escape(hash)}"]`) ||
+                contentRef.current.querySelector(`[name="${CSS.escape(hash)}"]`);
+            } catch {
+              // Fallback ignore
+            }
           }
-        }
-        if (!targetEl) {
-          const globalEl = document.getElementById(hash);
-          if (globalEl && contentRef.current.contains(globalEl)) {
-            targetEl = globalEl;
+          if (!targetEl) {
+            const globalEl = document.getElementById(hash);
+            if (globalEl && contentRef.current.contains(globalEl)) {
+              targetEl = globalEl;
+            }
           }
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            if (setPendingAnchor) setPendingAnchor(null);
+            return;
+          }
+        } catch (err) {
+          console.warn('EPUB anchor jump failed:', err);
         }
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+        attempts++;
+        if (attempts < maxAttempts) {
+          timerId = setTimeout(() => {
+            rafId = requestAnimationFrame(tryScroll);
+          }, 50);
+        } else {
           if (setPendingAnchor) setPendingAnchor(null);
-          return;
         }
-      } catch (err) {
-        console.warn('EPUB anchor jump failed:', err);
-      }
+      };
 
-      attempts++;
-      if (attempts < maxAttempts) {
-        timerId = setTimeout(() => {
-          rafId = requestAnimationFrame(tryScroll);
-        }, 50);
-      } else {
-        if (setPendingAnchor) setPendingAnchor(null);
-      }
-    };
-
-    rafId = requestAnimationFrame(tryScroll);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      if (timerId) clearTimeout(timerId);
-    };
-  }, [setPendingAnchor]);
+      rafId = requestAnimationFrame(tryScroll);
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        if (timerId) clearTimeout(timerId);
+      };
+    },
+    [setPendingAnchor],
+  );
 
   // Clean up pending in-chapter hash polling on unmount
   useEffect(() => {
@@ -188,7 +191,12 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
         // Resolve relative paths (../, ./, etc.) against the current chapter directory
         const resolvedPath = resolvePath(getDir(currentChapter.href), path);
         const targetChapterIdx = chapters.findIndex(
-          c => matchEpubHref(c.href, resolvedPath) || matchEpubHref(c.href, path) || matchEpubHref(c.href, rawPath) || c.id === path || c.id === rawPath
+          c =>
+            matchEpubHref(c.href, resolvedPath) ||
+            matchEpubHref(c.href, path) ||
+            matchEpubHref(c.href, rawPath) ||
+            c.id === path ||
+            c.id === rawPath,
         );
         if (targetChapterIdx !== -1) {
           if (targetChapterIdx !== currentChapterIndex) {
@@ -217,5 +225,13 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
     const el = contentRef.current;
     el.addEventListener('click', handleLinkClick);
     return () => el.removeEventListener('click', handleLinkClick);
-  }, [chapters, currentChapter, currentChapterIndex, onChapterChange, setPendingAnchor, scrollToHashAfterRender, contentRef]);
+  }, [
+    chapters,
+    currentChapter,
+    currentChapterIndex,
+    onChapterChange,
+    setPendingAnchor,
+    scrollToHashAfterRender,
+    contentRef,
+  ]);
 }

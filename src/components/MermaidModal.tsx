@@ -9,12 +9,7 @@ interface MermaidModalProps {
   code: string;
 }
 
-export const MermaidModal: React.FC<MermaidModalProps> = ({
-  isOpen,
-  onClose,
-  svgHtml,
-  code,
-}) => {
+export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svgHtml, code }) => {
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -220,8 +215,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
           style={{
-            backgroundImage:
-              'radial-gradient(circle, rgba(255,255,255,0.06) 1px, transparent 1px)',
+            backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.06) 1px, transparent 1px)',
             backgroundSize: '24px 24px',
           }}
         >

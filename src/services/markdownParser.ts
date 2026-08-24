@@ -16,7 +16,8 @@ import {
   SEARCH_BLOCK_SEPARATOR,
 } from '../utils/protectTokens';
 
-export const MARKDOWN_ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+export const MARKDOWN_ALLOWED_URI_REGEXP =
+  /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 export function generateRandomPrefix(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -78,7 +79,10 @@ function buildHeadingTree(flatHeadings: { id: string; title: string; level: numb
  * 1. YAML Frontmatter parser & cleaner
  * Extracts metadata block from top of document (--- ... ---)
  */
-export function extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, unknown> | null } {
+export function extractFrontmatter(markdown: string): {
+  content: string;
+  frontmatter: Record<string, unknown> | null;
+} {
   const frontmatterRegex = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
   const match = markdown.match(frontmatterRegex);
 
@@ -117,14 +121,11 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
 
   // Protect fenced code blocks (``` or ~~~) and inline code (`...`) from math regex
   const protectedCodeBlocks: string[] = [];
-  let processed = markdown.replace(
-    /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g,
-    match => {
-      const token = `%%LUMI_CODE_PROT_${randPrefix}_${protectedCodeBlocks.length}%%`;
-      protectedCodeBlocks.push(match);
-      return token;
-    }
-  );
+  let processed = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+    const token = `%%LUMI_CODE_PROT_${randPrefix}_${protectedCodeBlocks.length}%%`;
+    protectedCodeBlocks.push(match);
+    return token;
+  });
 
   // 1. Display math: $$...$$
   processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
@@ -136,12 +137,12 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
       });
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<div class="katex-display-wrapper my-4 overflow-x-auto py-2 text-center">${rendered}</div>`)}<!--LUMI_KATEX_END-->`,
       );
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<pre class="katex-error text-red-500 font-mono text-xs">${escapeHtml(equation)}</pre>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<pre class="katex-error text-red-500 font-mono text-xs">${escapeHtml(equation)}</pre>`)}<!--LUMI_KATEX_END-->`,
       );
     }
     return placeholder;
@@ -158,12 +159,12 @@ function processMath(markdown: string): { processed: string; mathMap: Map<string
       });
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<span class="katex-inline-wrapper">${rendered}</span>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<span class="katex-inline-wrapper">${rendered}</span>`)}<!--LUMI_KATEX_END-->`,
       );
     } catch {
       mathMap.set(
         placeholder,
-        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<code class="katex-error text-red-500 text-xs">${escapeHtml(equation)}</code>`)}<!--LUMI_KATEX_END-->`
+        `<!--LUMI_KATEX_START-->${makeProtectSpan('katex', `<code class="katex-error text-red-500 text-xs">${escapeHtml(equation)}</code>`)}<!--LUMI_KATEX_END-->`,
       );
     }
     return placeholder;
@@ -216,28 +217,35 @@ function processWikiLinks(markdown: string): string {
   });
 
   // Regex matching [[targetDoc#heading|alias]], [[targetDoc|alias]], [[#heading]], [[targetDoc]]
-  temp = temp.replace(/\[\[([^\]|#\r\n]+)?(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]/g, (_, doc, heading, alias) => {
-    const targetDoc = (doc || '').trim();
-    const targetHeading = (heading || '').trim();
-    const targetAlias = (alias || '').trim();
+  temp = temp.replace(
+    /\[\[([^\]|#\r\n]+)?(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]/g,
+    (_, doc, heading, alias) => {
+      const targetDoc = (doc || '').trim();
+      const targetHeading = (heading || '').trim();
+      const targetAlias = (alias || '').trim();
 
-    let displayLabel = targetAlias;
-    if (!displayLabel) {
-      if (targetDoc && targetHeading) {
-        displayLabel = `${targetDoc} > ${targetHeading}`;
-      } else if (targetDoc) {
-        displayLabel = targetDoc;
-      } else {
-        displayLabel = `#${targetHeading}`;
+      let displayLabel = targetAlias;
+      if (!displayLabel) {
+        if (targetDoc && targetHeading) {
+          displayLabel = `${targetDoc} > ${targetHeading}`;
+        } else if (targetDoc) {
+          displayLabel = targetDoc;
+        } else {
+          displayLabel = `#${targetHeading}`;
+        }
       }
-    }
 
-    const titleAttr = targetDoc ? (targetHeading ? `${targetDoc} #${targetHeading}` : targetDoc) : `#${targetHeading}`;
-    const safeTitleAttr = escapeHtml(titleAttr);
-    const safeDisplayLabel = escapeHtml(displayLabel);
+      const titleAttr = targetDoc
+        ? targetHeading
+          ? `${targetDoc} #${targetHeading}`
+          : targetDoc
+        : `#${targetHeading}`;
+      const safeTitleAttr = escapeHtml(titleAttr);
+      const safeDisplayLabel = escapeHtml(displayLabel);
 
-    return `<a class="obsidian-wikilink text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 underline decoration-dotted underline-offset-4 cursor-pointer font-medium inline-flex items-center gap-0.5 group/wikilink" data-wikilink-doc="${encodeURIComponent(targetDoc)}" data-wikilink-heading="${encodeURIComponent(targetHeading)}" title="${safeTitleAttr}"><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">[[</span><span>${safeDisplayLabel}</span><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">]]</span></a>`;
-  });
+      return `<a class="obsidian-wikilink text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 underline decoration-dotted underline-offset-4 cursor-pointer font-medium inline-flex items-center gap-0.5 group/wikilink" data-wikilink-doc="${encodeURIComponent(targetDoc)}" data-wikilink-heading="${encodeURIComponent(targetHeading)}" title="${safeTitleAttr}"><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">[[</span><span>${safeDisplayLabel}</span><span class="opacity-40 text-[10px] select-none font-mono group-hover/wikilink:opacity-80">]]</span></a>`;
+    },
+  );
 
   codeBlocks.forEach((code, idx) => {
     temp = temp.replace(`%%LUMI_WL_CODE_${randPrefix}_${idx}%%`, () => code);
@@ -264,13 +272,16 @@ function processFootnotes(markdown: string): string {
   const noteIndexMap = new Map<string, number>();
 
   // Extract footnote definitions: [^1]: definition text
-  let cleaned = temp.replace(/(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g, (_, id, text) => {
-    const safeId = id.replace(/[^\w-]/g, '');
-    if (safeId) {
-      footnoteDefs.set(safeId, text.trim());
-    }
-    return '';
-  });
+  let cleaned = temp.replace(
+    /(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g,
+    (_, id, text) => {
+      const safeId = id.replace(/[^\w-]/g, '');
+      if (safeId) {
+        footnoteDefs.set(safeId, text.trim());
+      }
+      return '';
+    },
+  );
 
   if (footnoteDefs.size === 0) {
     codeBlocks.forEach((code, idx) => {
@@ -306,7 +317,10 @@ function processFootnotes(markdown: string): string {
       const escapedId = escapeHtml(id);
       let textWithCode = rawDefText;
       codeBlocks.forEach((code, codeIdx) => {
-        textWithCode = textWithCode.replace(`%%LUMI_FN_CODE_${randPrefix}_${codeIdx}%%`, () => code);
+        textWithCode = textWithCode.replace(
+          `%%LUMI_FN_CODE_${randPrefix}_${codeIdx}%%`,
+          () => code,
+        );
       });
       let parsedText = '';
       try {
@@ -618,7 +632,9 @@ function processObsidianCallouts(html: string): string {
 
     const contentStart = pClose + '</p>'.length;
     const contentEnd = end - closeTag.length;
-    const afterMarkerInFirstP = firstPSource.slice((markerMatch.index ?? 0) + markerMatch[0].length);
+    const afterMarkerInFirstP = firstPSource.slice(
+      (markerMatch.index ?? 0) + markerMatch[0].length,
+    );
     const content = afterMarkerInFirstP + html.slice(contentStart, contentEnd);
     // Recursively process nested callouts inside the content.
     const processedContent = processObsidianCallouts(content);
@@ -769,7 +785,17 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const validLang = baseLang && hljs.getLanguage(baseLang) ? baseLang : '';
         const highlighted = validLang
           ? hljs.highlight(text, { language: validLang }).value
-          : hljs.highlightAuto(text, ['javascript', 'typescript', 'python', 'bash', 'json', 'html', 'css', 'java', 'cpp']).value;
+          : hljs.highlightAuto(text, [
+              'javascript',
+              'typescript',
+              'python',
+              'bash',
+              'json',
+              'html',
+              'css',
+              'java',
+              'cpp',
+            ]).value;
 
         const encodedCode = encodeURIComponent(text);
 
@@ -791,8 +817,18 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         `;
       },
       table(token) {
-        const headerRows = token.header.map((cell: any) => `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`).join('');
-        const bodyRows = token.rows.map((row: any) => `<tr>${row.map((cell: any) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`).join('');
+        const headerRows = token.header
+          .map(
+            (cell: any) =>
+              `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`,
+          )
+          .join('');
+        const bodyRows = token.rows
+          .map(
+            (row: any) =>
+              `<tr>${row.map((cell: any) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
+          )
+          .join('');
 
         return `
           <div class="table-wrapper my-6 overflow-x-auto border border-current/15 rounded-md">
@@ -820,10 +856,33 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   const cleanHtml = sanitizeHtml(rawHtml, {
     ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
     ADD_ATTR: [
-      'id', 'class', 'style', 'data-code', 'data-mermaid-code', 'data-mermaid-rendered', 'data-line',
-      'fill', 'viewBox', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'align', 'colspan', 'rowspan',
-      'title', 'open', 'type', 'checked', 'data-wikilink-doc', 'data-wikilink-heading', 'data-heading-level', 'data-heading-id',
-      'data-footnote-ref', 'data-footnote-backref',
+      'id',
+      'class',
+      'style',
+      'data-code',
+      'data-mermaid-code',
+      'data-mermaid-rendered',
+      'data-line',
+      'fill',
+      'viewBox',
+      'stroke',
+      'stroke-width',
+      'stroke-linecap',
+      'stroke-linejoin',
+      'd',
+      'align',
+      'colspan',
+      'rowspan',
+      'title',
+      'open',
+      'type',
+      'checked',
+      'data-wikilink-doc',
+      'data-wikilink-heading',
+      'data-heading-level',
+      'data-heading-id',
+      'data-footnote-ref',
+      'data-footnote-backref',
       ...SANITIZE_EXTRAS.ADD_ATTR,
     ],
     ALLOWED_URI_REGEXP: MARKDOWN_ALLOWED_URI_REGEXP,
@@ -843,14 +902,15 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // queries cannot match across code/math/Mermaid blocks. Display/TTS still uses
   // plainText above.
   const searchText = decodeHtmlEntities(
-    rawHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' ')
+    rawHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' '),
   )
     .replace(/\s+/g, ' ')
     .trim();
 
   // Calculate statistics
   const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;
-  const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || []).length;
+  const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || [])
+    .length;
   const wordCount = cjkCount + englishWords;
   const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 300));
 

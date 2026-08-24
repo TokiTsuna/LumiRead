@@ -22,11 +22,14 @@
 ### Task 1: Implement UIContext and useUI Hook
 
 **Files:**
+
 - Create: `src/contexts/UIContext.tsx`
 - Create: `src/hooks/useUI.ts`
 
 **Interfaces:**
+
 - Produces: `UIContext`, `UIProvider`, `useUI()`
+
   ```typescript
   interface UIContextType {
     settings: ReaderSettings;
@@ -53,7 +56,13 @@
 
 ```tsx
 import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode, THEME_CONFIGS } from '../types/reader';
+import {
+  ReaderSettings,
+  SidebarTab,
+  TextSelectionData,
+  ThemeMode,
+  THEME_CONFIGS,
+} from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 
 export interface UIContextType {
@@ -90,14 +99,14 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   useEffect(() => {
     StorageService.getSettings()
       .then(setSettings)
-      .catch((err) => console.error('Failed to load settings:', err));
+      .catch(err => console.error('Failed to load settings:', err));
   }, []);
 
   const updateSettings = useCallback(async (partial: Partial<ReaderSettings>) => {
-    setSettings((prev) => {
+    setSettings(prev => {
       const updated = { ...prev, ...partial };
-      StorageService.saveSettings(updated).catch((err) =>
-        console.error('Failed to save settings:', err)
+      StorageService.saveSettings(updated).catch(err =>
+        console.error('Failed to save settings:', err),
       );
       return updated;
     });
@@ -110,12 +119,12 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   const cycleTheme = useCallback(() => {
     const modes: ThemeMode[] = ['paper-white', 'sepia', 'dark', 'forest', 'twilight'];
-    setSettings((prev) => {
+    setSettings(prev => {
       const currentIndex = modes.indexOf(prev.themeMode);
       const nextIndex = (currentIndex + 1) % modes.length;
       const updated: ReaderSettings = { ...prev, themeMode: modes[nextIndex] };
-      StorageService.saveSettings(updated).catch((err) =>
-        console.error('Failed to save theme setting:', err)
+      StorageService.saveSettings(updated).catch(err =>
+        console.error('Failed to save theme setting:', err),
       );
       return updated;
     });
@@ -195,12 +204,15 @@ git commit -m "feat(arch): implement UIContext and useUI hook"
 ### Task 2: Implement ReaderContext and useReader Hook
 
 **Files:**
+
 - Create: `src/contexts/ReaderContext.tsx`
 - Create: `src/hooks/useReader.ts`
 
 **Interfaces:**
+
 - Consumes: `UIContext` (settings)
 - Produces: `ReaderContext`, `ReaderProvider`, `useReader()`
+
   ```typescript
   interface ReaderContextType {
     books: BookMetadata[];
@@ -215,7 +227,13 @@ git commit -m "feat(arch): implement UIContext and useUI hook"
     loadBook: (book: BookMetadata) => Promise<void>;
     deleteBook: (id: string) => Promise<void>;
     openFile: (file: File) => Promise<void>;
-    openFilePayload: (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+    openFilePayload: (payload: {
+      name: string;
+      path: string;
+      content?: string;
+      dataBase64?: string;
+      isBinary: boolean;
+    }) => Promise<void>;
     loadSample: (type: 'markdown' | 'epub') => Promise<void>;
     setCurrentChapterIndex: (index: number) => void;
     setActiveTocId: (id: string | null) => void;
@@ -248,7 +266,13 @@ export interface ReaderContextType {
   loadBook: (book: BookMetadata) => Promise<void>;
   deleteBook: (id: string) => Promise<void>;
   openFile: (file: File) => Promise<void>;
-  openFilePayload: (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => Promise<void>;
+  openFilePayload: (payload: {
+    name: string;
+    path: string;
+    content?: string;
+    dataBase64?: string;
+    isBinary: boolean;
+  }) => Promise<void>;
   loadSample: (type: 'markdown' | 'epub') => Promise<void>;
   setCurrentChapterIndex: (index: number) => void;
   setActiveTocId: (id: string | null) => void;
@@ -312,7 +336,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setReadingProgress(book.readingProgress || 0);
 
       if (book.format === 'markdown' || book.format === 'txt') {
-        const text = typeof fileData === 'string' ? fileData : new TextDecoder().decode(fileData as ArrayBuffer);
+        const text =
+          typeof fileData === 'string'
+            ? fileData
+            : new TextDecoder().decode(fileData as ArrayBuffer);
         const parsed = await parseMarkdown(text);
         setMdParseResult(parsed);
         setEpubParseResult(null);
@@ -327,7 +354,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setCurrentChapterIndex(book.currentChapter || 0);
       }
 
-      await StorageService.updateBookProgress(book.id, book.readingProgress || 0, book.currentChapter || 0);
+      await StorageService.updateBookProgress(
+        book.id,
+        book.readingProgress || 0,
+        book.currentChapter || 0,
+      );
       const updatedBooks = await StorageService.getAllBooks();
       setBooks(updatedBooks);
     } catch (err) {
@@ -337,110 +368,125 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  const deleteBook = useCallback(async (id: string) => {
-    await StorageService.deleteBook(id);
-    setBooks((prev) => prev.filter((b) => b.id !== id));
-    if (currentBook?.id === id) {
-      setCurrentBook(null);
-      setMdParseResult(null);
-      setEpubParseResult(null);
-      setToc([]);
-    }
-  }, [currentBook]);
-
-  const openFile = useCallback(async (file: File) => {
-    setIsLoading(true);
-    try {
-      const ext = file.name.split('.').pop()?.toLowerCase();
-      const format = ext === 'epub' ? 'epub' : ext === 'txt' ? 'txt' : 'markdown';
-      const fileId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-      let fileData: string | ArrayBuffer;
-      let title = file.name.replace(/\.[^/.]+$/, '');
-      let author = '未知作者';
-      let coverImage: string | undefined;
-
-      if (format === 'epub') {
-        fileData = await file.arrayBuffer();
-        const parsed = await parseEpub(fileData);
-        title = parsed.metadata.title || title;
-        author = parsed.metadata.creator || author;
-        coverImage = parsed.metadata.coverImage;
-      } else {
-        fileData = await file.text();
+  const deleteBook = useCallback(
+    async (id: string) => {
+      await StorageService.deleteBook(id);
+      setBooks(prev => prev.filter(b => b.id !== id));
+      if (currentBook?.id === id) {
+        setCurrentBook(null);
+        setMdParseResult(null);
+        setEpubParseResult(null);
+        setToc([]);
       }
+    },
+    [currentBook],
+  );
 
-      const newBook: BookMetadata = {
-        id: fileId,
-        title,
-        author,
-        format,
-        fileSize: file.size,
-        coverImage,
-        addedTime: Date.now(),
-        lastReadTime: Date.now(),
-        readingProgress: 0,
-        totalChapters: format === 'epub' ? 1 : undefined,
-        currentChapter: 0,
-      };
+  const openFile = useCallback(
+    async (file: File) => {
+      setIsLoading(true);
+      try {
+        const ext = file.name.split('.').pop()?.toLowerCase();
+        const format = ext === 'epub' ? 'epub' : ext === 'txt' ? 'txt' : 'markdown';
+        const fileId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-      await StorageService.saveBook(newBook, fileData);
-      await loadBook(newBook);
-    } catch (err) {
-      console.error('Failed to open file:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadBook]);
+        let fileData: string | ArrayBuffer;
+        let title = file.name.replace(/\.[^/.]+$/, '');
+        let author = '未知作者';
+        let coverImage: string | undefined;
 
-  const openFilePayload = useCallback(async (payload: { name: string; path: string; content?: string; dataBase64?: string; isBinary: boolean }) => {
-    setIsLoading(true);
-    try {
-      const ext = payload.name.split('.').pop()?.toLowerCase();
-      const format = ext === 'epub' ? 'epub' : ext === 'txt' ? 'txt' : 'markdown';
-      const fileId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-      let fileData: string | ArrayBuffer;
-      let title = payload.name.replace(/\.[^/.]+$/, '');
-      let author = '本地文件';
-      let coverImage: string | undefined;
-
-      if (payload.isBinary && payload.dataBase64) {
-        const binaryString = atob(payload.dataBase64);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
+        if (format === 'epub') {
+          fileData = await file.arrayBuffer();
+          const parsed = await parseEpub(fileData);
+          title = parsed.metadata.title || title;
+          author = parsed.metadata.creator || author;
+          coverImage = parsed.metadata.coverImage;
+        } else {
+          fileData = await file.text();
         }
-        fileData = bytes.buffer;
-        const parsed = await parseEpub(fileData);
-        title = parsed.metadata.title || title;
-        author = parsed.metadata.creator || author;
-        coverImage = parsed.metadata.coverImage;
-      } else {
-        fileData = payload.content || '';
+
+        const newBook: BookMetadata = {
+          id: fileId,
+          title,
+          author,
+          format,
+          fileSize: file.size,
+          coverImage,
+          addedTime: Date.now(),
+          lastReadTime: Date.now(),
+          readingProgress: 0,
+          totalChapters: format === 'epub' ? 1 : undefined,
+          currentChapter: 0,
+        };
+
+        await StorageService.saveBook(newBook, fileData);
+        await loadBook(newBook);
+      } catch (err) {
+        console.error('Failed to open file:', err);
+      } finally {
+        setIsLoading(false);
       }
+    },
+    [loadBook],
+  );
 
-      const newBook: BookMetadata = {
-        id: fileId,
-        title,
-        author,
-        format,
-        fileSize: typeof fileData === 'string' ? fileData.length : fileData.byteLength,
-        coverImage,
-        addedTime: Date.now(),
-        lastReadTime: Date.now(),
-        readingProgress: 0,
-        currentChapter: 0,
-      };
+  const openFilePayload = useCallback(
+    async (payload: {
+      name: string;
+      path: string;
+      content?: string;
+      dataBase64?: string;
+      isBinary: boolean;
+    }) => {
+      setIsLoading(true);
+      try {
+        const ext = payload.name.split('.').pop()?.toLowerCase();
+        const format = ext === 'epub' ? 'epub' : ext === 'txt' ? 'txt' : 'markdown';
+        const fileId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-      await StorageService.saveBook(newBook, fileData);
-      await loadBook(newBook);
-    } catch (err) {
-      console.error('Failed to open file payload:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadBook]);
+        let fileData: string | ArrayBuffer;
+        let title = payload.name.replace(/\.[^/.]+$/, '');
+        let author = '本地文件';
+        let coverImage: string | undefined;
+
+        if (payload.isBinary && payload.dataBase64) {
+          const binaryString = atob(payload.dataBase64);
+          const bytes = new Uint8Array(binaryString.length);
+          for (let i = 0; i < binaryString.length; i++) {
+            bytes[i] = binaryString.charCodeAt(i);
+          }
+          fileData = bytes.buffer;
+          const parsed = await parseEpub(fileData);
+          title = parsed.metadata.title || title;
+          author = parsed.metadata.creator || author;
+          coverImage = parsed.metadata.coverImage;
+        } else {
+          fileData = payload.content || '';
+        }
+
+        const newBook: BookMetadata = {
+          id: fileId,
+          title,
+          author,
+          format,
+          fileSize: typeof fileData === 'string' ? fileData.length : fileData.byteLength,
+          coverImage,
+          addedTime: Date.now(),
+          lastReadTime: Date.now(),
+          readingProgress: 0,
+          currentChapter: 0,
+        };
+
+        await StorageService.saveBook(newBook, fileData);
+        await loadBook(newBook);
+      } catch (err) {
+        console.error('Failed to open file payload:', err);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [loadBook],
+  );
 
   const loadSample = useCallback(async (type: 'markdown' | 'epub') => {
     setIsLoading(true);
@@ -555,12 +601,15 @@ git commit -m "feat(arch): implement ReaderContext and useReader hook"
 ### Task 3: Implement AnnotationsContext and useAnnotations Hook
 
 **Files:**
+
 - Create: `src/contexts/AnnotationsContext.tsx`
 - Create: `src/hooks/useAnnotations.ts`
 
 **Interfaces:**
+
 - Consumes: `useReader` (for currentBook.id and content searching)
 - Produces: `AnnotationsContext`, `AnnotationsProvider`, `useAnnotations()`
+
   ```typescript
   interface AnnotationsContextType {
     highlights: Highlight[];
@@ -652,7 +701,10 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       const currentChapter = epubParseResult.chapters[currentChapterIndex];
       textToSearch = currentChapter ? currentChapter.htmlContent.replace(/<[^>]*>/g, ' ') : '';
     } else if (mdParseResult) {
-      textToSearch = mdParseResult.headings.map((h) => h.text).join('\n') + '\n' + (mdParseResult.html.replace(/<[^>]*>/g, ' '));
+      textToSearch =
+        mdParseResult.headings.map(h => h.text).join('\n') +
+        '\n' +
+        mdParseResult.html.replace(/<[^>]*>/g, ' ');
     }
 
     const matches = searchDocument(textToSearch, searchQuery);
@@ -668,26 +720,26 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         createdAt: Date.now(),
       };
       await StorageService.saveHighlight(newHighlight);
-      setHighlights((prev) => [...prev, newHighlight]);
+      setHighlights(prev => [...prev, newHighlight]);
       return newHighlight;
     },
-    []
+    [],
   );
 
   const updateHighlight = useCallback(
     async (id: string, updates: Partial<Highlight>): Promise<void> => {
-      const existing = highlights.find((h) => h.id === id);
+      const existing = highlights.find(h => h.id === id);
       if (!existing) return;
       const updated = { ...existing, ...updates };
       await StorageService.saveHighlight(updated);
-      setHighlights((prev) => prev.map((h) => (h.id === id ? updated : h)));
+      setHighlights(prev => prev.map(h => (h.id === id ? updated : h)));
     },
-    [highlights]
+    [highlights],
   );
 
   const deleteHighlight = useCallback(async (id: string): Promise<void> => {
     await StorageService.deleteHighlight(id);
-    setHighlights((prev) => prev.filter((h) => h.id !== id));
+    setHighlights(prev => prev.filter(h => h.id !== id));
   }, []);
 
   const addBookmark = useCallback(
@@ -698,15 +750,15 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
         createdAt: Date.now(),
       };
       await StorageService.saveBookmark(newBookmark);
-      setBookmarks((prev) => [...prev, newBookmark]);
+      setBookmarks(prev => [...prev, newBookmark]);
       return newBookmark;
     },
-    []
+    [],
   );
 
   const deleteBookmark = useCallback(async (id: string): Promise<void> => {
     await StorageService.deleteBookmark(id);
-    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    setBookmarks(prev => prev.filter(b => b.id !== id));
   }, []);
 
   const exportNotes = useCallback(() => {
@@ -716,12 +768,12 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 
   const nextSearchMatch = useCallback(() => {
     if (searchResults.length === 0) return;
-    setCurrentSearchMatchIndex((prev) => (prev + 1) % searchResults.length);
+    setCurrentSearchMatchIndex(prev => (prev + 1) % searchResults.length);
   }, [searchResults.length]);
 
   const prevSearchMatch = useCallback(() => {
     if (searchResults.length === 0) return;
-    setCurrentSearchMatchIndex((prev) => (prev - 1 + searchResults.length) % searchResults.length);
+    setCurrentSearchMatchIndex(prev => (prev - 1 + searchResults.length) % searchResults.length);
   }, [searchResults.length]);
 
   return (
@@ -777,12 +829,15 @@ git commit -m "feat(arch): implement AnnotationsContext and useAnnotations hook"
 ### Task 4: Implement TTSContext and useTTS Hook
 
 **Files:**
+
 - Create: `src/contexts/TTSContext.tsx`
 - Create: `src/hooks/useTTS.ts`
 
 **Interfaces:**
+
 - Consumes: `useUI` (settings.ttsRate, settings.ttsPitch, settings.ttsVoice)
 - Produces: `TTSContext`, `TTSProvider`, `useTTS()`
+
   ```typescript
   interface TTSContextType {
     ttsState: TtsState;
@@ -835,7 +890,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Subscribe to TTS service state updates
   useEffect(() => {
-    const unsubscribe = ttsService.subscribe((state) => {
+    const unsubscribe = ttsService.subscribe(state => {
       setTtsState(state);
     });
     return unsubscribe;
@@ -893,20 +948,29 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     ttsService.prev();
   }, []);
 
-  const setRate = useCallback((rate: number) => {
-    updateSettings({ ttsRate: rate });
-    ttsService.setRate(rate);
-  }, [updateSettings]);
+  const setRate = useCallback(
+    (rate: number) => {
+      updateSettings({ ttsRate: rate });
+      ttsService.setRate(rate);
+    },
+    [updateSettings],
+  );
 
-  const setPitch = useCallback((pitch: number) => {
-    updateSettings({ ttsPitch: pitch });
-    ttsService.setPitch(pitch);
-  }, [updateSettings]);
+  const setPitch = useCallback(
+    (pitch: number) => {
+      updateSettings({ ttsPitch: pitch });
+      ttsService.setPitch(pitch);
+    },
+    [updateSettings],
+  );
 
-  const setVoice = useCallback((voiceName: string) => {
-    updateSettings({ ttsVoice: voiceName });
-    ttsService.setVoiceByName(voiceName);
-  }, [updateSettings]);
+  const setVoice = useCallback(
+    (voiceName: string) => {
+      updateSettings({ ttsVoice: voiceName });
+      ttsService.setVoiceByName(voiceName);
+    },
+    [updateSettings],
+  );
 
   return (
     <TTSContext.Provider
@@ -958,11 +1022,13 @@ git commit -m "feat(arch): implement TTSContext and useTTS hook"
 ### Task 5: Implement AppProviders, useHotkeys, and useElectronBridge
 
 **Files:**
+
 - Create: `src/contexts/AppProviders.tsx`
 - Create: `src/hooks/useHotkeys.ts`
 - Create: `src/hooks/useElectronBridge.ts`
 
 **Interfaces:**
+
 - Produces: `<AppProviders>`, `useHotkeys()`, `useElectronBridge()`
 
 - [ ] **Step 1: Create `src/contexts/AppProviders.tsx`**
@@ -1011,11 +1077,7 @@ export function useHotkeys() {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore shortcut when active in input, textarea or contenteditable
       const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
         if (e.key === 'Escape') {
           target.blur();
         }
@@ -1026,7 +1088,7 @@ export function useHotkeys() {
         case 'm':
         case 'M':
           e.preventDefault();
-          setSidebarOpen((prev) => !prev);
+          setSidebarOpen(prev => !prev);
           break;
         case 't':
         case 'T':
@@ -1093,13 +1155,13 @@ export function useElectronBridge() {
       return;
     }
 
-    const unlistenFile = window.electronAPI.onOpenFile((payload) => {
-      openFilePayload(payload).catch((err) =>
-        console.error('Failed to handle electron onOpenFile payload:', err)
+    const unlistenFile = window.electronAPI.onOpenFile(payload => {
+      openFilePayload(payload).catch(err =>
+        console.error('Failed to handle electron onOpenFile payload:', err),
       );
     });
 
-    const unlistenState = window.electronAPI.onWindowStateChange((isMaximized) => {
+    const unlistenState = window.electronAPI.onWindowStateChange(isMaximized => {
       // Sync electron window maximize if needed
     });
 
@@ -1124,6 +1186,7 @@ git commit -m "feat(arch): implement AppProviders and system bridge hooks"
 ### Task 6: Refactor UI Components to Consume Modular Context Hooks
 
 **Files:**
+
 - Modify: `src/components/Header.tsx`
 - Modify: `src/components/Sidebar.tsx`
 - Modify: `src/components/BottomBar.tsx`
@@ -1135,19 +1198,19 @@ git commit -m "feat(arch): implement AppProviders and system bridge hooks"
 - Modify: `src/components/DropZone.tsx`
 
 - [ ] **Step 1: Refactor `Header.tsx`**
-Update `Header.tsx` to read `useUI()` and `useReader()` internally or support concise optional props, eliminating 10+ forwarded callbacks.
+      Update `Header.tsx` to read `useUI()` and `useReader()` internally or support concise optional props, eliminating 10+ forwarded callbacks.
 
 - [ ] **Step 2: Refactor `Sidebar.tsx`**
-Update `Sidebar.tsx` and its tab panels to directly consume `useReader()`, `useAnnotations()`, and `useUI()`.
+      Update `Sidebar.tsx` and its tab panels to directly consume `useReader()`, `useAnnotations()`, and `useUI()`.
 
 - [ ] **Step 3: Refactor `BottomBar.tsx` & `SettingsModal.tsx`**
-Connect `BottomBar` to `useReader()`, `useUI()`, and `useTTS()`. Connect `SettingsModal` directly to `useUI()`.
+      Connect `BottomBar` to `useReader()`, `useUI()`, and `useTTS()`. Connect `SettingsModal` directly to `useUI()`.
 
 - [ ] **Step 4: Refactor `TextSelectionMenu.tsx` & `TtsPlayer.tsx`**
-Connect `TextSelectionMenu` to `useAnnotations()`, `useTTS()`, and `useUI()`. Connect `TtsPlayer` directly to `useTTS()` and `useUI()`.
+      Connect `TextSelectionMenu` to `useAnnotations()`, `useTTS()`, and `useUI()`. Connect `TtsPlayer` directly to `useTTS()` and `useUI()`.
 
 - [ ] **Step 5: Refactor `MarkdownViewer.tsx` & `EpubViewer.tsx`**
-Ensure viewers receive clean, minimal props and interact with `useUI()`, `useReader()`, and `useAnnotations()`.
+      Ensure viewers receive clean, minimal props and interact with `useUI()`, `useReader()`, and `useAnnotations()`.
 
 - [ ] **Step 6: Compile check & Commit**
 
@@ -1162,16 +1225,18 @@ git commit -m "refactor(components): decouple UI components with context hooks"
 ### Task 7: Refactor App.tsx, Run Production Build & Verify
 
 **Files:**
+
 - Modify: `src/App.tsx`
 
 - [ ] **Step 1: Rewrite `src/App.tsx`**
-Turn `App.tsx` into a lightweight, high-level layout shell wrapped by `<AppProviders>`.
+      Turn `App.tsx` into a lightweight, high-level layout shell wrapped by `<AppProviders>`.
 
 - [ ] **Step 2: Run Full TypeScript Check & Production Build**
 
 ```bash
 npm run build
 ```
+
 Expected: Build succeeds with 0 errors.
 
 - [ ] **Step 3: Commit and Verify**

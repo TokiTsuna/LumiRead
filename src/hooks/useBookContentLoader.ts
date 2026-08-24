@@ -23,13 +23,13 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     rawText: string,
     metadata: BookMetadata,
     explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean }
+    opts?: { keepPendingAnchor?: boolean },
   ): boolean;
   loadEpubBlob(
     blob: Blob,
     metadata: BookMetadata,
     explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean }
+    opts?: { keepPendingAnchor?: boolean },
   ): Promise<BookMetadata | null>;
 } {
   const {
@@ -47,7 +47,12 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
   } = options;
 
   const loadMarkdownContent = useCallback(
-    (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }): boolean => {
+    (
+      rawText: string,
+      metadata: BookMetadata,
+      explicitSeq?: number,
+      opts?: { keepPendingAnchor?: boolean },
+    ): boolean => {
       const seq = explicitSeq ?? ++loadSeqRef.current;
       if (!opts?.keepPendingAnchor) {
         setPendingAnchor(null);
@@ -95,7 +100,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       setCurrentChapterIndex,
       setCurrentBook,
       setOpenSequence,
-    ]
+    ],
   );
 
   const loadEpubBlob = useCallback(
@@ -103,7 +108,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       blob: Blob,
       metadata: BookMetadata,
       explicitSeq?: number,
-      opts?: { keepPendingAnchor?: boolean }
+      opts?: { keepPendingAnchor?: boolean },
     ): Promise<BookMetadata | null> => {
       const seq = explicitSeq ?? ++loadSeqRef.current;
       if (!opts?.keepPendingAnchor) {
@@ -125,7 +130,10 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         activeBlobUrlsRef.current = result.blobUrls || [];
 
         const rawChapter = metadata.currentChapterIndex ?? 0;
-        const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
+        const initialChapter = Math.max(
+          0,
+          Math.min(rawChapter, Math.max(0, result.chapters.length - 1)),
+        );
 
         // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
         const mergedMetadata: BookMetadata = {
@@ -175,7 +183,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       setCurrentChapterIndex,
       setCurrentBook,
       setOpenSequence,
-    ]
+    ],
   );
 
   return { loadMarkdownContent, loadEpubBlob };

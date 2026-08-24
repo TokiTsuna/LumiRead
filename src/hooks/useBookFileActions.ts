@@ -20,13 +20,13 @@ export interface UseBookFileActionsOptions {
     rawText: string,
     metadata: BookMetadata,
     explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean }
+    opts?: { keepPendingAnchor?: boolean },
   ): boolean;
   loadEpubBlob(
     blob: Blob,
     metadata: BookMetadata,
     explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean }
+    opts?: { keepPendingAnchor?: boolean },
   ): Promise<BookMetadata | null>;
   loadSeqRef: { current: number };
   deletedBookIdsRef: { current: Set<string> };
@@ -117,7 +117,11 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             alert('无法读取文本文件内容');
             return;
           }
-          fingerprint = await computeTextFingerprintForFile(payload.content, payload.name, payload.content.length);
+          fingerprint = await computeTextFingerprintForFile(
+            payload.content,
+            payload.name,
+            payload.content.length,
+          );
         }
       } catch (e) {
         console.error('Failed to compute file fingerprint:', e);
@@ -133,7 +137,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         // If we already have a shelf entry for this absolute path, reuse its id
         // so the same file does not create a duplicate after content changes.
         const allMetas = await StorageService.getAllBooks();
-        const byPath = allMetas.find((m) => m.sourcePath === payload.path);
+        const byPath = allMetas.find(m => m.sourcePath === payload.path);
         if (byPath) {
           bookId = byPath.id;
           existing = byPath;
@@ -145,11 +149,11 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         ? payload.data
           ? payload.data.byteLength
           : payload.dataBase64
-          ? Math.round(payload.dataBase64.length * 0.75)
-          : 0
+            ? Math.round(payload.dataBase64.length * 0.75)
+            : 0
         : payload.content
-        ? payload.content.length
-        : 0;
+          ? payload.content.length
+          : 0;
 
       const metadata: BookMetadata = buildBookMetadata({
         id: bookId,
@@ -165,7 +169,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           const loadedMeta = await loadEpubBlob(blob, metadata, seq);
           if (loadedMeta && seq === loadSeqRef.current) {
             try {
-              await enqueueBookSave(() => StorageService.saveBook({ ...loadedMeta, epubBlob: blob }));
+              await enqueueBookSave(() =>
+                StorageService.saveBook({ ...loadedMeta, epubBlob: blob }),
+              );
               // A deleted book id is a tombstone only for stale in-flight selects.
               // Once this same file has been re-opened and persisted successfully,
               // the shelf entry is valid again and must be selectable.
@@ -181,7 +187,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
         if (seq === loadSeqRef.current && mdLoaded) {
           try {
-            await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: payload.content }));
+            await enqueueBookSave(() =>
+              StorageService.saveBook({ ...metadata, rawContent: payload.content }),
+            );
             deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
@@ -208,7 +216,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       deletedBookIdsRef,
       setPendingAnchor,
       setBooks,
-    ]
+    ],
   );
 
   const handleFileLoaded = useCallback(
@@ -275,7 +283,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
         if (seq === loadSeqRef.current && mdLoaded) {
           try {
-            await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: rawText }));
+            await enqueueBookSave(() =>
+              StorageService.saveBook({ ...metadata, rawContent: rawText }),
+            );
             deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
@@ -316,7 +326,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setBooks,
       maxWebEpubSizeBytes,
       maxWebTextSizeBytes,
-    ]
+    ],
   );
 
   const handleOpenFilePicker = useCallback(async () => {
@@ -368,7 +378,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     const mdLoaded = loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
     if (seq !== loadSeqRef.current || !mdLoaded) return;
     try {
-      await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN }));
+      await enqueueBookSave(() =>
+        StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN }),
+      );
       deletedBookIdsRef.current.delete(bookId);
     } catch (e) {
       console.error('Failed to save sample Markdown to storage:', e);
@@ -382,7 +394,15 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [flushPendingProgress, enqueueBookSave, loadMarkdownContent, loadSeqRef, deletedBookIdsRef, setPendingAnchor, setBooks]);
+  }, [
+    flushPendingProgress,
+    enqueueBookSave,
+    loadMarkdownContent,
+    loadSeqRef,
+    deletedBookIdsRef,
+    setPendingAnchor,
+    setBooks,
+  ]);
 
   const handleOpenSampleEpub = useCallback(async () => {
     await flushPendingProgress();
@@ -445,7 +465,15 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [flushPendingProgress, enqueueBookSave, loadEpubBlob, loadSeqRef, deletedBookIdsRef, setPendingAnchor, setBooks]);
+  }, [
+    flushPendingProgress,
+    enqueueBookSave,
+    loadEpubBlob,
+    loadSeqRef,
+    deletedBookIdsRef,
+    setPendingAnchor,
+    setBooks,
+  ]);
 
   const handleSelectBook = useCallback(
     async (bookId: string, opts?: { keepPendingAnchor?: boolean }) => {
@@ -493,13 +521,16 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       const liveBook = currentBookRef.current;
       if (liveBook?.id === bookId) {
         fullBook.readingProgress = liveBook.readingProgress ?? fullBook.readingProgress;
-        if (liveBook.currentLocation !== undefined) fullBook.currentLocation = liveBook.currentLocation;
-        if (liveBook.currentChapterIndex !== undefined) fullBook.currentChapterIndex = liveBook.currentChapterIndex;
+        if (liveBook.currentLocation !== undefined)
+          fullBook.currentLocation = liveBook.currentLocation;
+        if (liveBook.currentChapterIndex !== undefined)
+          fullBook.currentChapterIndex = liveBook.currentChapterIndex;
       }
       const pending = pendingProgressRef.current;
       if (pending?.bookId === bookId) {
         fullBook.readingProgress = pending.progress;
-        if (pending.currentLocation !== undefined) fullBook.currentLocation = pending.currentLocation;
+        if (pending.currentLocation !== undefined)
+          fullBook.currentLocation = pending.currentLocation;
         if (pending.chapterIndex !== undefined) fullBook.currentChapterIndex = pending.chapterIndex;
       }
 
@@ -532,7 +563,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       pendingProgressRef,
       setPendingAnchor,
       setBooks,
-    ]
+    ],
   );
 
   const handleDeleteBook = useCallback(
@@ -591,7 +622,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setActiveTocId,
       setCurrentChapterIndex,
       setBooks,
-    ]
+    ],
   );
 
   return {

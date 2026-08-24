@@ -100,10 +100,34 @@ export const MERMAID_DOMPURIFY_CONFIG = {
   USE_PROFILES: { svg: true, svgFilters: true },
   ADD_TAGS: ['foreignObject', 'style'],
   ADD_ATTR: [
-    'class', 'viewBox', 'transform', 'x', 'y', 'width', 'height', 'rx', 'ry',
-    'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
-    'font-size', 'font-family', 'font-weight', 'text-anchor', 'dominant-baseline',
-    'marker-end', 'marker-start', 'd', 'cx', 'cy', 'r', 'points', 'xmlns',
+    'class',
+    'viewBox',
+    'transform',
+    'x',
+    'y',
+    'width',
+    'height',
+    'rx',
+    'ry',
+    'fill',
+    'stroke',
+    'stroke-width',
+    'stroke-dasharray',
+    'stroke-linecap',
+    'stroke-linejoin',
+    'font-size',
+    'font-family',
+    'font-weight',
+    'text-anchor',
+    'dominant-baseline',
+    'marker-end',
+    'marker-start',
+    'd',
+    'cx',
+    'cy',
+    'r',
+    'points',
+    'xmlns',
   ],
 };
 
@@ -120,7 +144,7 @@ export async function renderMermaidSvgSafe(
   rawCode: string,
   theme: string,
   hardLimitTimeoutMs: number = 60000,
-  customRenderFn?: (id: string, code: string) => Promise<{ svg: string }>
+  customRenderFn?: (id: string, code: string) => Promise<{ svg: string }>,
 ): Promise<MermaidRenderResult> {
   initMermaidOnce();
 
@@ -196,9 +220,12 @@ export async function renderMermaidSvgSafe(
 
     let callerTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const callerTimeoutPromise = new Promise<string>((_, reject) => {
-      callerTimeoutId = setTimeout(() => {
-        reject(new Error('render timed out'));
-      }, Math.min(4000, hardLimitTimeoutMs));
+      callerTimeoutId = setTimeout(
+        () => {
+          reject(new Error('render timed out'));
+        },
+        Math.min(4000, hardLimitTimeoutMs),
+      );
     });
 
     // Caller result: race between underlying render and timeout
@@ -229,13 +256,15 @@ export async function renderMermaidSvgSafe(
     const renderSettled = Promise.race([
       Promise.allSettled([underlyingRenderPromise]),
       hardLimitPromise,
-    ]).then(() => {
-      cleanupDom();
-    }).finally(() => {
-      if (hardTimeoutId) {
-        clearTimeout(hardTimeoutId);
-      }
-    });
+    ])
+      .then(() => {
+        cleanupDom();
+      })
+      .finally(() => {
+        if (hardTimeoutId) {
+          clearTimeout(hardTimeoutId);
+        }
+      });
 
     return {
       callerResult,

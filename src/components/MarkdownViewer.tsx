@@ -30,7 +30,7 @@ interface MarkdownViewerProps {
   initialScrollPosition?: string;
 }
 
-const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
+const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   const {
     books,
     currentBook,
@@ -43,7 +43,8 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   } = useReader();
   const setReadingProgress = useProgressSetter();
 
-  const htmlContent = props.htmlContent !== undefined ? props.htmlContent : (mdParseResult?.html || '');
+  const htmlContent =
+    props.htmlContent !== undefined ? props.htmlContent : mdParseResult?.html || '';
   const settings = props.settings || DEFAULT_SETTINGS;
   const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
@@ -57,18 +58,12 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
 
   const { safeSetTimeout } = useSafeTimeout();
 
-  const {
-    restoreFoldAndTaskState: restoreFoldState,
-    toggleFold,
-  } = useMarkdownFolding({
+  const { restoreFoldAndTaskState: restoreFoldState, toggleFold } = useMarkdownFolding({
     contentRef,
     resetKey: currentBook?.id,
   });
 
-  const {
-    restoreTaskState,
-    handleTaskChange,
-  } = useMarkdownTaskList({
+  const { restoreTaskState, handleTaskChange } = useMarkdownTaskList({
     contentRef,
     resetKey: currentBook?.id,
   });
@@ -93,7 +88,13 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
 
   // Process highlights safely
   const processedHtml = useMemo(() => {
-    return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery, 'markdown', expectedMatchCount);
+    return injectHighlightsSafely(
+      htmlContent,
+      highlights,
+      activeSearchQuery,
+      'markdown',
+      expectedMatchCount,
+    );
   }, [htmlContent, highlights, activeSearchQuery, expectedMatchCount]);
 
   // Scroll progress, ScrollSpy, and initial scroll restoration are owned by the extracted hook.
@@ -115,7 +116,14 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     hydrateMermaidContainers();
     restoreFoldState();
     restoreTaskState();
-  }, [processedHtml, settings.theme, settings.enableMermaid, hydrateMermaidContainers, restoreFoldState, restoreTaskState]);
+  }, [
+    processedHtml,
+    settings.theme,
+    settings.enableMermaid,
+    hydrateMermaidContainers,
+    restoreFoldState,
+    restoreTaskState,
+  ]);
 
   // Delegate click/change event handling to the extracted hook.
   useMarkdownContentEvents({
@@ -152,8 +160,18 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
-          <svg className="w-3.5 h-3.5 text-swiss-red shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          <svg
+            className="w-3.5 h-3.5 text-swiss-red shrink-0"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
           </svg>
           <span>{toastMessage}</span>
         </div>

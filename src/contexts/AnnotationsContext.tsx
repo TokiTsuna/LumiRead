@@ -14,7 +14,11 @@ export interface AnnotationsContextType {
   setSearchQuery: (query: string) => void;
   searchResults: SearchMatch[];
   setSearchResults: React.Dispatch<React.SetStateAction<SearchMatch[]>>;
-  handleAddHighlight: (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null) => Promise<boolean>;
+  handleAddHighlight: (
+    color: Highlight['color'],
+    note?: string,
+    selectionOverride?: TextSelectionData | null,
+  ) => Promise<boolean>;
   handleDeleteHighlight: (id: string) => Promise<void>;
   handleSelectHighlight: (hl: Highlight) => void;
   handleAddBookmark: () => Promise<void>;
@@ -78,18 +82,15 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   });
 
   // 3. Bookmarks CRUD Hook
-  const {
-    bookmarks,
-    handleAddBookmark,
-    handleDeleteBookmark,
-    handleSelectBookmark,
-  } = useBookmarks({
-    currentBook,
-    epubParseResult,
-    currentChapterIndex,
-    setCurrentChapterIndex,
-    setReadingProgress,
-  });
+  const { bookmarks, handleAddBookmark, handleDeleteBookmark, handleSelectBookmark } = useBookmarks(
+    {
+      currentBook,
+      epubParseResult,
+      currentChapterIndex,
+      setCurrentChapterIndex,
+      setReadingProgress,
+    },
+  );
 
   const contextValue = useMemo<AnnotationsContextType>(
     () => ({
@@ -125,12 +126,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       handleSearch,
       handleSelectSearchResult,
       handleExportHighlights,
-    ]
+    ],
   );
 
-  return (
-    <AnnotationsContext.Provider value={contextValue}>
-      {children}
-    </AnnotationsContext.Provider>
-  );
+  return <AnnotationsContext.Provider value={contextValue}>{children}</AnnotationsContext.Provider>;
 };

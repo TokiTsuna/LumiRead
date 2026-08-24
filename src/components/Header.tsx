@@ -33,13 +33,16 @@ const HeaderComponent: React.FC = () => {
 
   useEffect(() => {
     if (isElectron && window.electronAPI?.onWindowStateChange) {
-      const unsub = window.electronAPI.onWindowStateChange((max) => setIsMaximized(max));
-      window.electronAPI.isWindowMaximized().then(setIsMaximized).catch(() => {});
+      const unsub = window.electronAPI.onWindowStateChange(max => setIsMaximized(max));
+      window.electronAPI
+        .isWindowMaximized()
+        .then(setIsMaximized)
+        .catch(() => {});
       return () => unsub();
     }
   }, [isElectron]);
 
-  const currentTheme = THEME_CONFIGS.find((t) => t.id === settings.theme);
+  const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
 
   return (
     <header
@@ -47,9 +50,12 @@ const HeaderComponent: React.FC = () => {
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Left section: Logo & File Action */}
-      <div className="flex items-center gap-3" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      <div
+        className="flex items-center gap-3"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+      >
         <button
-          onClick={() => setIsSidebarOpen((prev) => !prev)}
+          onClick={() => setIsSidebarOpen(prev => !prev)}
           title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center justify-center cursor-pointer text-current"
           aria-label="Toggle sidebar"
@@ -90,19 +96,20 @@ const HeaderComponent: React.FC = () => {
       {/* Center mobile title */}
       {currentBook && (
         <div className="md:hidden flex-1 px-2 text-center truncate">
-          <span className="text-xs font-semibold truncate block">
-            {currentBook.title}
-          </span>
+          <span className="text-xs font-semibold truncate block">{currentBook.title}</span>
         </div>
       )}
 
       {/* Right controls */}
-      <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      <div
+        className="flex items-center gap-1.5"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+      >
         {currentBook && (
           <>
             <button
               onClick={() => {
-                Promise.resolve(handleAddBookmark()).catch((err) => {
+                Promise.resolve(handleAddBookmark()).catch(err => {
                   console.error('Failed to add bookmark:', err);
                   alert('保存书签失败，请重试');
                 });
@@ -136,7 +143,9 @@ const HeaderComponent: React.FC = () => {
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[10px]"
           aria-label="Switch Theme"
         >
-          {settings.theme === 'dark' || settings.theme === 'forest' || settings.theme === 'amber' ? (
+          {settings.theme === 'dark' ||
+          settings.theme === 'forest' ||
+          settings.theme === 'amber' ? (
             <Moon className="w-3.5 h-3.5" />
           ) : (
             <Sun className="w-3.5 h-3.5" />
@@ -153,7 +162,6 @@ const HeaderComponent: React.FC = () => {
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
-
 
         {/* MacOS Style Window Controls (Close, Minimize, Maximize) */}
         <div

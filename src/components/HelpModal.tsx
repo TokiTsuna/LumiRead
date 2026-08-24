@@ -7,7 +7,10 @@ export const HelpModal: React.FC = () => {
   if (!isHelpOpen) return null;
 
   return (
-    <div data-modal="help" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none">
+    <div
+      data-modal="help"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none"
+    >
       <div className="w-full max-w-sm bg-inherit border-2 border-current shadow-2xl p-5 space-y-4 font-sans text-current">
         <div className="flex items-center justify-between border-b border-current/20 pb-3">
           <h3 className="font-bold text-xs">快捷键指南</h3>

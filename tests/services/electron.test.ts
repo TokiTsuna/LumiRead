@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('38. [M9 & LOW 2] Electron 二进制 Payload 与 Preload 启动队列', () => {
   // Test ArrayBuffer data extraction and TypedArray creation
   const buffer = Buffer.from('PK\x03\x04test-epub-binary-data');
@@ -31,17 +30,20 @@ test('38. [M9 & LOW 2] Electron 二进制 Payload 与 Preload 启动队列', () 
 });
 
 test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份传输', async () => {
-  const { buildMatchCorpus, injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
-  const { buildBinaryPayload, buildTextPayload, createFilePayload } = await import('../../electron/filePayload.ts');
+  const { buildMatchCorpus, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { buildBinaryPayload, buildTextPayload, createFilePayload } =
+    await import('../../electron/filePayload.ts');
 
   // 1. Structural isomorphism between buildMatchCorpus and injectHighlightsSafely
-  const complexHtml = '<p>Paragraph 1 with <em>formatted</em> text.</p><!--LUMI_CODE_START--><pre><code>const a = 1;</code></pre><!--LUMI_CODE_END--><p>Paragraph 2 after code.</p>';
+  const complexHtml =
+    '<p>Paragraph 1 with <em>formatted</em> text.</p><!--LUMI_CODE_START--><pre><code>const a = 1;</code></pre><!--LUMI_CODE_END--><p>Paragraph 2 after code.</p>';
   const corpus = buildMatchCorpus(complexHtml, 'markdown');
   // The search-only separator is internal; strip it and normalize the block
   // boundary newlines for this structural assertion.
   assert.equal(
     corpus.replace(/\uE000/g, '').replace(/\n+/g, '\n'),
-    'Paragraph 1 with formatted text.\nParagraph 2 after code.'
+    'Paragraph 1 with formatted text.\nParagraph 2 after code.',
   );
 
   // Highlight across segments in complexHtml
@@ -67,7 +69,11 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   assert.equal(binaryPayload.isBinary, true);
   assert.ok(binaryPayload.data instanceof ArrayBuffer, 'binaryPayload.data must be an ArrayBuffer');
   assert.equal(binaryPayload.data.byteLength, epubBuffer.length);
-  assert.equal('dataBase64' in binaryPayload, false, 'binaryPayload must NOT contain dataBase64 key');
+  assert.equal(
+    'dataBase64' in binaryPayload,
+    false,
+    'binaryPayload must NOT contain dataBase64 key',
+  );
   assert.equal('content' in binaryPayload, false, 'binaryPayload must NOT contain content key');
 
   // Verify via createFilePayload dispatcher

@@ -10,10 +10,7 @@ import {
   Check,
   Sparkles,
 } from 'lucide-react';
-import {
-  ReaderSettings,
-  THEME_CONFIGS,
-} from '../types/reader';
+import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { ttsService } from '../services/tts';
 
@@ -36,7 +33,7 @@ interface SettingsModalProps {
 
 type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts';
 
-export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
+export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const ui = useUI();
   const isOpen = props.isOpen !== undefined ? props.isOpen : ui.isSettingsOpen;
   const onClose = props.onClose || (() => ui.setIsSettingsOpen(false));
@@ -163,9 +160,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
             <div
               className={`p-3.5 rounded-none border transition-all duration-200  relative overflow-hidden ${
                 THEME_CONFIGS.find(t => t.id === settings.theme)?.bg || 'bg-inherit'
-              } ${
-                THEME_CONFIGS.find(t => t.id === settings.theme)?.text || 'text-current'
-              } ${
+              } ${THEME_CONFIGS.find(t => t.id === settings.theme)?.text || 'text-current'} ${
                 THEME_CONFIGS.find(t => t.id === settings.theme)?.border || 'border-current/20'
               }`}
             >
@@ -175,7 +170,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   <span>实时排版效果预览 (LIVE PREVIEW)</span>
                 </span>
                 <span className="truncate max-w-[280px]">
-                  {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}px · {settings.lineHeight}x · {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'}
+                  {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}
+                  px · {settings.lineHeight}x ·{' '}
+                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'}
                 </span>
               </div>
 
@@ -188,7 +185,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
                   textAlign: settings.textAlign,
                 }}
               >
-                瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB 双引擎，为您呈现专注克制的沉浸阅读美学。
+                瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
+                双引擎，为您呈现专注克制的沉浸阅读美学。
               </p>
             </div>
           </div>
@@ -214,9 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
             />
           )}
 
-          {activeTab === 'shortcuts' && (
-            <SettingsShortcutsTab />
-          )}
+          {activeTab === 'shortcuts' && <SettingsShortcutsTab />}
         </div>
 
         {/* Modal Bottom Footer Actions */}

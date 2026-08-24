@@ -43,7 +43,8 @@ export function splitTextIntoSentences(fullText: string): string[] {
       const trimmed = line.trim();
       if (!trimmed) continue;
       // Protected sentence regex: treats numbers with decimals/versions (e.g. 3.14, v2.5, 1.2) as atomic chunks
-      const sentenceRegex = /(?:[0-9]+\.[0-9]+|v[0-9]+(?:\.[0-9]+)*|[^。！？；\n!?]+)(?:[。！？；…]+[”’"』」）)]?|(?:[\.!]+(?:\s+|$))|$)/g;
+      const sentenceRegex =
+        /(?:[0-9]+\.[0-9]+|v[0-9]+(?:\.[0-9]+)*|[^。！？；\n!?]+)(?:[。！？；…]+[”’"』」）)]?|(?:[\.!]+(?:\s+|$))|$)/g;
       const matches = trimmed.match(sentenceRegex);
       if (matches && matches.length > 0) {
         for (const m of matches) {
@@ -64,7 +65,9 @@ export function splitTextIntoSentences(fullText: string): string[] {
     if (sentence.length <= MAX_LEN) {
       result.push(sentence);
     } else {
-      const subParts = sentence.match(new RegExp(`[\\s\\S]{1,${MAX_LEN}}(?:[，,、；;：:]|$)|[\\s\\S]{1,${MAX_LEN}}`, 'g'));
+      const subParts = sentence.match(
+        new RegExp(`[\\s\\S]{1,${MAX_LEN}}(?:[，,、；;：:]|$)|[\\s\\S]{1,${MAX_LEN}}`, 'g'),
+      );
       if (subParts) {
         for (const p of subParts) {
           const tp = p.trim();
@@ -161,7 +164,9 @@ class TtsService {
     const list = this.synth.getVoices();
     // If a desired voice was requested earlier before voices were loaded, re-attempt matching
     if (this.desiredVoiceName && list.length > 0) {
-      const match = list.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
+      const match = list.find(
+        v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName,
+      );
       if (match) {
         this.voice = match;
       }
@@ -181,7 +186,9 @@ class TtsService {
       this.voice = null;
     } else {
       const voices = this.getVoices();
-      const match = voices.find(v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName);
+      const match = voices.find(
+        v => v.name === this.desiredVoiceName || v.voiceURI === this.desiredVoiceName,
+      );
       this.voice = match || null;
     }
     this.schedulePlaybackRestart();
@@ -205,7 +212,9 @@ class TtsService {
       if (enVoice) return enVoice;
     }
 
-    return voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en')) || voices[0] || null;
+    return (
+      voices.find(v => v.lang.startsWith('zh') || v.lang.startsWith('en')) || voices[0] || null
+    );
   }
 
   private isSampleMode: boolean = false;
@@ -248,7 +257,7 @@ class TtsService {
       });
     };
 
-    utterance.onerror = (e) => {
+    utterance.onerror = e => {
       if (this.currentRequestId !== reqId) return;
       this.activeUtterance = null;
       if (e.error === 'canceled' || e.error === 'interrupted') return;
@@ -367,7 +376,7 @@ class TtsService {
       }
     };
 
-    utterance.onerror = (e) => {
+    utterance.onerror = e => {
       if (this.currentRequestId !== requestId) return;
       this.activeUtterance = null;
       // Speech cancellation creates 'interrupted' or 'canceled' errors; do not stop on intentional cancel

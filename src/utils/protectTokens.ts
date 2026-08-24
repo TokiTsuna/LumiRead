@@ -49,15 +49,44 @@ export const PROTECT_PATTERNS = new RegExp('(' + PROTECT_SOURCE + ')', 'gi');
 /**
  * PlainText strip pattern (matches PROTECT_PATTERNS or any HTML tag with quoted attributes).
  */
-export const PLAIN_TEXT_STRIP_REGEX = new RegExp('(' + PROTECT_SOURCE + '|<(?:"[^"]*"|\'[^\']*\'|[^\'">])*>)', 'gi');
+export const PLAIN_TEXT_STRIP_REGEX = new RegExp(
+  '(' + PROTECT_SOURCE + '|<(?:"[^"]*"|\'[^\']*\'|[^\'">])*>)',
+  'gi',
+);
 
 /**
  * Extra tags and attributes to whitelist in DOMPurify for protected tokens.
  */
 export const SANITIZE_EXTRAS = {
   ADD_TAGS: [
-    'svg', 'path', 'span', 'div', 'button', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    'math', 'annotation', 'mark', 'details', 'summary', 'sup', 'input', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'
+    'svg',
+    'path',
+    'span',
+    'div',
+    'button',
+    'pre',
+    'code',
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'th',
+    'td',
+    'math',
+    'annotation',
+    'mark',
+    'details',
+    'summary',
+    'sup',
+    'input',
+    'ol',
+    'li',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
   ] as string[],
   ADD_ATTR: [
     'data-lumi-protect',

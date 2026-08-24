@@ -31,16 +31,19 @@ ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderView
 ## Consequences
 
 ### 正面
+
 - 每个 Viewer 可以自由使用格式特有能力：Markdown 的 Mermaid/折叠/脚注，EPUB 的 Blob 资源、分页、章节切换。
 - 避免为“统一”而引入大量 `if format` 分支或类型体操。
 - 共享纯函数已经覆盖跨格式复用点，测试可以针对纯函数独立进行。
 - 当前架构与代码实际一致，降低文档误导。
 
 ### 负面 / 代价
+
 - `MarkdownViewer` 与 `EpubViewer` 仍有部分重复交互代码（滚动监听、划词选择、进度上报）。
 - 新格式接入时不能“免费”复用 UI，需要写新 Viewer。
 - 需要自律地持续把可复用逻辑下沉到 `services` / `utils`，避免 Viewer 之间复制粘贴。
 
 ## 后续建议
+
 - 将两个 Viewer 中重复的滚动/划词/进度逻辑进一步抽取为共享 hooks 或高阶组件，但保持 Viewer 本身独立。
 - 若 ADR-0001 的目标（消除 `format` 分支）仍被重视，应单独提出新 ADR 并给出具体收益与迁移计划，而不是恢复旧方案。

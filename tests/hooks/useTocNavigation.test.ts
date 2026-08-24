@@ -24,7 +24,12 @@ const epubParseResult: EpubParseResult = {
 };
 
 test('resolveEpubTocJump returns target chapter and decoded hash', () => {
-  const item: TocItem = { id: 'toc-2', title: 'Chapter 2', href: 'OEBPS/ch2.xhtml#sec%20tion', level: 1 };
+  const item: TocItem = {
+    id: 'toc-2',
+    title: 'Chapter 2',
+    href: 'OEBPS/ch2.xhtml#sec%20tion',
+    level: 1,
+  };
   const jump = resolveEpubTocJump(item, epubParseResult, 0);
 
   assert.deepEqual(jump, { chapterIndex: 1, hash: 'sec tion' });
@@ -38,6 +43,11 @@ test('resolveEpubTocJump returns pure in-chapter hash without changing chapter',
 });
 
 test('resolveEpubTocJump returns null for unknown chapter paths', () => {
-  const item: TocItem = { id: 'toc-missing', title: 'Missing', href: 'OEBPS/missing.xhtml', level: 1 };
+  const item: TocItem = {
+    id: 'toc-missing',
+    title: 'Missing',
+    href: 'OEBPS/missing.xhtml',
+    level: 1,
+  };
   assert.equal(resolveEpubTocJump(item, epubParseResult, 0), null);
 });

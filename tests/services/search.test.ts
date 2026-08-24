@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { searchDocument } from '../../src/services/search.ts';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
 
-
 test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', () => {
   const dummyBook: BookMetadata = {
     id: 'book-1',
@@ -30,7 +29,7 @@ test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', ()
       href: 'OEBPS/ch2.xhtml',
       htmlContent: '<p>Nothing interesting here, move along.</p>',
       order: 1,
-    }
+    },
   ];
 
   // Search for "author’s" (decoded form of author&rsquo;s)
@@ -62,7 +61,8 @@ test('12. 全文搜索 (searchDocument) 大小写与连续匹配稳定性', () =
     readingProgress: 0,
   };
 
-  const mdContent = 'Hello WORLD, this is a world test with multiple WORLD occurrences in World context.';
+  const mdContent =
+    'Hello WORLD, this is a world test with multiple WORLD occurrences in World context.';
   const results = searchDocument(mdBook, mdContent, undefined, 'world');
   assert.equal(results.length, 4);
   assert.equal(results[0].snippet.toLowerCase().includes('world'), true);
@@ -137,7 +137,8 @@ $$
 });
 
 test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
-  const { getCachedChapterPlainText, clearChapterSearchCache, searchDocument } = await import('../../src/services/search.ts');
+  const { getCachedChapterPlainText, clearChapterSearchCache, searchDocument } =
+    await import('../../src/services/search.ts');
 
   clearChapterSearchCache();
 
@@ -202,14 +203,26 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
   const multiSpace = parseMarkdown('foo   bar');
   const results1 = searchDocument(book, multiSpace.plainText, undefined, 'foo bar');
   assert.equal(results1.length, 1, 'multi-space text must match normalized query');
-  const injected1 = injectHighlightsSafely(multiSpace.html, [], 'foo bar', 'markdown', results1.length);
+  const injected1 = injectHighlightsSafely(
+    multiSpace.html,
+    [],
+    'foo bar',
+    'markdown',
+    results1.length,
+  );
   assert.ok(injected1.includes('data-search-index'), 'multi-space query must inject search mark');
 
   // Newline between words
   const newline = parseMarkdown('foo\nbar');
   const results2 = searchDocument(book, newline.plainText, undefined, 'foo bar');
   assert.equal(results2.length, 1, 'newline-separated text must match normalized query');
-  const injected2 = injectHighlightsSafely(newline.html, [], 'foo bar', 'markdown', results2.length);
+  const injected2 = injectHighlightsSafely(
+    newline.html,
+    [],
+    'foo bar',
+    'markdown',
+    results2.length,
+  );
   assert.ok(injected2.includes('data-search-index'), 'newline query must inject search mark');
 });
 

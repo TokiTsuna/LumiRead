@@ -14,7 +14,7 @@ export async function createSampleEpubBlob(): Promise<Blob> {
   <rootfiles>
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
-</container>`
+</container>`,
   );
 
   // 3. CSS

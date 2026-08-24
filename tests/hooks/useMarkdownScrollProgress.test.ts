@@ -24,7 +24,11 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
   let restoreTimerScheduledCount = 0;
 
   try {
-    (globalThis as any).setTimeout = (fn: (...args: any[]) => void, ms?: number, ...args: any[]) => {
+    (globalThis as any).setTimeout = (
+      fn: (...args: any[]) => void,
+      ms?: number,
+      ...args: any[]
+    ) => {
       if (ms === 100) {
         restoreTimerScheduledCount++;
       }
@@ -34,7 +38,8 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
-    const { useMarkdownScrollProgress } = await import('../../src/hooks/useMarkdownScrollProgress.ts');
+    const { useMarkdownScrollProgress } =
+      await import('../../src/hooks/useMarkdownScrollProgress.ts');
 
     const containerRef: { current: HTMLElement | null } = { current: null };
     const contentRef: { current: HTMLElement | null } = { current: null };
@@ -51,7 +56,9 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
         contentVersion,
       });
       return React.createElement('div', {
-        ref: (el: HTMLElement | null) => { containerRef.current = el; },
+        ref: (el: HTMLElement | null) => {
+          containerRef.current = el;
+        },
       });
     };
 
@@ -77,14 +84,24 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
       root.render(React.createElement(Harness));
     });
 
-    assert.equal(restoreTimerScheduledCount, 2, 'content change before the timer fires must schedule a fresh restore attempt');
+    assert.equal(
+      restoreTimerScheduledCount,
+      2,
+      'content change before the timer fires must schedule a fresh restore attempt',
+    );
 
     await new Promise(resolve => originalSetTimeout(resolve, 150));
 
     // The fresh attempt uses the updated scrollHeight: (1000 - 100) * 50% = 450.
-    assert.equal(el.scrollTop, 450, 'restore should use the updated scrollHeight after content changes');
+    assert.equal(
+      el.scrollTop,
+      450,
+      'restore should use the updated scrollHeight after content changes',
+    );
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     (globalThis as any).setTimeout = originalSetTimeout;
     for (const [key, value] of Object.entries(previousGlobals)) {

@@ -20,7 +20,9 @@ export interface UseMermaidHydrationResult {
  * Mermaid mutex queue, graceful error fallback, and a MutationObserver that
  * re-hydrates containers added by later content updates.
  */
-export function useMermaidHydration(options: UseMermaidHydrationOptions): UseMermaidHydrationResult {
+export function useMermaidHydration(
+  options: UseMermaidHydrationOptions,
+): UseMermaidHydrationResult {
   const { contentRef, settings } = options;
 
   /**
@@ -115,17 +117,18 @@ export function useMermaidHydration(options: UseMermaidHydrationOptions): UseMer
         </div>
       `;
 
-      renderMermaidSvgSafe(rawCode, settings.theme).then(result => {
-        if (!container.isConnected) return;
+      renderMermaidSvgSafe(rawCode, settings.theme)
+        .then(result => {
+          if (!container.isConnected) return;
 
-        if (result.success && result.svg) {
-          bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
-          container.setAttribute('data-mermaid-rendered', 'rendered');
-          container.setAttribute('data-mermaid-theme', settings.theme);
-        } else {
-          // 3. Graceful Error Fallback with XSS escaping & manual retry button
-          const errorMsg = result.error || '图表语法解析异常';
-          bodyEl.innerHTML = `
+          if (result.success && result.svg) {
+            bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
+            container.setAttribute('data-mermaid-rendered', 'rendered');
+            container.setAttribute('data-mermaid-theme', settings.theme);
+          } else {
+            // 3. Graceful Error Fallback with XSS escaping & manual retry button
+            const errorMsg = result.error || '图表语法解析异常';
+            bodyEl.innerHTML = `
             <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
               <div class="flex items-center gap-1.5 text-red-500 font-bold text-xs">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
@@ -143,13 +146,14 @@ export function useMermaidHydration(options: UseMermaidHydrationOptions): UseMer
               </details>
             </div>
           `;
-          container.setAttribute('data-mermaid-rendered', 'error');
-          container.setAttribute('data-mermaid-theme', settings.theme);
-        }
-      }).catch((err) => {
-        if (!container.isConnected) return;
-        const errorMsg = err instanceof Error ? err.message : '图表渲染异常';
-        bodyEl.innerHTML = `
+            container.setAttribute('data-mermaid-rendered', 'error');
+            container.setAttribute('data-mermaid-theme', settings.theme);
+          }
+        })
+        .catch(err => {
+          if (!container.isConnected) return;
+          const errorMsg = err instanceof Error ? err.message : '图表渲染异常';
+          bodyEl.innerHTML = `
           <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
             <div class="flex items-center gap-1.5 text-red-500 font-bold text-xs">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
@@ -158,9 +162,9 @@ export function useMermaidHydration(options: UseMermaidHydrationOptions): UseMer
             <p class="text-[11px] text-red-500/80 font-mono break-all max-w-xl">${escapeHtml(errorMsg)}</p>
           </div>
         `;
-        container.setAttribute('data-mermaid-rendered', 'error');
-        container.setAttribute('data-mermaid-theme', settings.theme);
-      });
+          container.setAttribute('data-mermaid-rendered', 'error');
+          container.setAttribute('data-mermaid-theme', settings.theme);
+        });
     }
   }, [settings.theme, settings.enableMermaid]);
 

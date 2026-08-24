@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('7. Obsidian Markdown 解析与扩展能力 (Frontmatter, Highlights, WikiLinks, Callouts, Footnotes)', async () => {
-  const { parseMarkdown, extractFrontmatter } = await import('../../src/services/markdownParser.ts');
+  const { parseMarkdown, extractFrontmatter } =
+    await import('../../src/services/markdownParser.ts');
 
   const testDoc = `---
 title: 测试 Obsidian 笔记
@@ -48,8 +48,16 @@ rating: 5
 
   // Check WikiLinks
   assert.equal(result.html.includes('class="obsidian-wikilink'), true);
-  assert.equal(result.html.includes('data-wikilink-heading="%E7%AC%AC%E4%BA%8C%E7%AB%A0%20%E6%B7%B1%E5%85%A5"'), true);
-  assert.equal(result.html.includes('data-wikilink-doc="%E5%A4%96%E9%83%A8%E4%B9%A6%E7%B1%8D"'), true);
+  assert.equal(
+    result.html.includes(
+      'data-wikilink-heading="%E7%AC%AC%E4%BA%8C%E7%AB%A0%20%E6%B7%B1%E5%85%A5"',
+    ),
+    true,
+  );
+  assert.equal(
+    result.html.includes('data-wikilink-doc="%E5%A4%96%E9%83%A8%E4%B9%A6%E7%B1%8D"'),
+    true,
+  );
 
   // Check Callouts
   assert.equal(result.html.includes('<details class="obsidian-callout'), true);
@@ -151,7 +159,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
   // Case 1: Nested list in task item
-  const nestedTaskMd = "- [ ] 父任务\n  - 子步骤";
+  const nestedTaskMd = '- [ ] 父任务\n  - 子步骤';
   assert.doesNotThrow(() => {
     const res = parseMarkdown(nestedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
@@ -161,7 +169,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   });
 
   // Case 2: Loose list separated by blank line
-  const looseTaskMd = "- [ ] a\n\n- [ ] b";
+  const looseTaskMd = '- [ ] a\n\n- [ ] b';
   assert.doesNotThrow(() => {
     const res = parseMarkdown(looseTaskMd);
     assert.ok(res.html.includes('task-list-item'));
@@ -171,7 +179,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   });
 
   // Case 3: Regular task item
-  const normalTaskMd = "- [ ] 普通";
+  const normalTaskMd = '- [ ] 普通';
   assert.doesNotThrow(() => {
     const res = parseMarkdown(normalTaskMd);
     assert.ok(res.html.includes('task-list-item'));
@@ -180,7 +188,7 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   });
 
   // Case 4: Checked task item with line-through
-  const checkedTaskMd = "- [x] 已完成";
+  const checkedTaskMd = '- [x] 已完成';
   assert.doesNotThrow(() => {
     const res = parseMarkdown(checkedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
@@ -195,15 +203,23 @@ test('31. 代码块单次高亮与 Mermaid 原始文本保留 (Code block single
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
   // Case 1: JavaScript code block single highlight
-  const jsDoc = "```js\nconst x = 1;\n```";
+  const jsDoc = '```js\nconst x = 1;\n```';
   const jsParsed = parseMarkdown(jsDoc);
 
   // <code> should contain actual <span class="..."> tags, NOT literal &lt;span
-  assert.ok(jsParsed.html.includes('<span class="hljs-keyword">const</span>') || jsParsed.html.includes('<span class="hljs-'), 'code should contain hljs span tags');
-  assert.equal(jsParsed.html.includes('&lt;span'), false, 'code should NOT contain escaped &lt;span literal text');
+  assert.ok(
+    jsParsed.html.includes('<span class="hljs-keyword">const</span>') ||
+      jsParsed.html.includes('<span class="hljs-'),
+    'code should contain hljs span tags',
+  );
+  assert.equal(
+    jsParsed.html.includes('&lt;span'),
+    false,
+    'code should NOT contain escaped &lt;span literal text',
+  );
 
   // Case 2: Mermaid diagram code preservation
-  const mermaidDoc = "```mermaid\ngraph TD;\nA-->B;\n```";
+  const mermaidDoc = '```mermaid\ngraph TD;\nA-->B;\n```';
   const mermaidParsed = parseMarkdown(mermaidDoc);
   assert.ok(mermaidParsed.html.includes('lumi-mermaid-container'));
   const encodedMatch = mermaidParsed.html.match(/data-mermaid-code="([^"]+)"/);
@@ -218,14 +234,20 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
   // M1: Currency amounts should NOT be rendered as math
   const currencyText = '价格是 $5,成本 $3,净利润 $2。';
   const parsedCurrency = parseMarkdown(currencyText);
-  assert.ok(!parsedCurrency.html.includes('katex'), 'Currency text should not contain katex elements');
+  assert.ok(
+    !parsedCurrency.html.includes('katex'),
+    'Currency text should not contain katex elements',
+  );
   assert.ok(parsedCurrency.html.includes('$5'), 'Should preserve $5 text');
   assert.ok(parsedCurrency.html.includes('$3'), 'Should preserve $3 text');
 
   // M1: Real math equations should be rendered as math
   const mathText = '质能方程为 $E=mc^2$。加法公式为 $a+b=c$。';
   const parsedMath = parseMarkdown(mathText);
-  assert.ok(parsedMath.html.includes('katex-inline-wrapper'), 'Math text should contain katex-inline-wrapper');
+  assert.ok(
+    parsedMath.html.includes('katex-inline-wrapper'),
+    'Math text should contain katex-inline-wrapper',
+  );
 
   // LOW 3: Footnote definitions without in-text reference should get sequential indices
   const footnoteText = '正文内容\n\n[^first]: 第一个未引用脚注\n[^second]: 第二个未引用脚注';
@@ -238,7 +260,10 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
   const parsedWl = parseMarkdown(xssWikiLink);
   assert.ok(!parsedWl.html.includes('<script>'), 'WikiLink label should escape HTML tags');
   assert.ok(parsedWl.html.includes('&lt;script&gt;'), 'WikiLink label should be escaped');
-  assert.ok(!parsedWl.html.includes('" onmouseover='), 'WikiLink title attribute should not have unescaped quotes');
+  assert.ok(
+    !parsedWl.html.includes('" onmouseover='),
+    'WikiLink title attribute should not have unescaped quotes',
+  );
 
   const safeFootnote = '正文 [^safe_id]\n\n[^safe_id]: 脚注内容';
   const parsedSafeFn = parseMarkdown(safeFootnote);
@@ -273,10 +298,22 @@ const x = 1;
   const parsed = parseMarkdown(textWithLiteralTokens);
 
   // Literal placeholder strings in user content must NOT be overwritten or corrupted
-  assert.ok(parsed.html.includes('%%LUMI_HL_CODE_0%%'), 'literal %%LUMI_HL_CODE_0%% must be preserved');
-  assert.ok(parsed.html.includes('%%LUMI_WL_CODE_0%%'), 'literal %%LUMI_WL_CODE_0%% must be preserved');
-  assert.ok(parsed.html.includes('%%LUMI_FN_CODE_0%%'), 'literal %%LUMI_FN_CODE_0%% must be preserved');
-  assert.ok(parsed.html.includes('%%KATEX_BLOCK_0%%'), 'literal %%KATEX_BLOCK_0%% must be preserved');
+  assert.ok(
+    parsed.html.includes('%%LUMI_HL_CODE_0%%'),
+    'literal %%LUMI_HL_CODE_0%% must be preserved',
+  );
+  assert.ok(
+    parsed.html.includes('%%LUMI_WL_CODE_0%%'),
+    'literal %%LUMI_WL_CODE_0%% must be preserved',
+  );
+  assert.ok(
+    parsed.html.includes('%%LUMI_FN_CODE_0%%'),
+    'literal %%LUMI_FN_CODE_0%% must be preserved',
+  );
+  assert.ok(
+    parsed.html.includes('%%KATEX_BLOCK_0%%'),
+    'literal %%KATEX_BLOCK_0%% must be preserved',
+  );
 
   // Real features must still work properly
   assert.ok(parsed.html.includes('obsidian-highlight'));
@@ -325,7 +362,10 @@ test('46. Markdown 解析与链接点击协议支持 mailto: 与 tel: (New Bug 1
   const md = '[联系客服](mailto:support@example.com) 或者 [拨打电话](tel:+8613800000000)';
   const { html } = await parseMarkdown(md);
 
-  assert.ok(html.includes('href="mailto:support@example.com"'), 'mailto URI must be preserved in HTML');
+  assert.ok(
+    html.includes('href="mailto:support@example.com"'),
+    'mailto URI must be preserved in HTML',
+  );
   assert.ok(html.includes('href="tel:+8613800000000"'), 'tel URI must be preserved in HTML');
 
   // Verify external link protocol matcher
@@ -352,9 +392,19 @@ test('56. 脚注中的 Markdown 语法解析渲染 (New Bug 4.4)', async () => {
 `;
 
   const parsed = parseMarkdown(mdWithRichFootnotes);
-  assert.ok(parsed.html.includes('<strong>加粗文本</strong>'), 'Footnote bold text must be parsed into <strong>');
-  assert.ok(parsed.html.includes('<a href="https://example.com">链接</a>') || parsed.html.includes('href="https://example.com"'), 'Footnote link must be parsed into <a>');
-  assert.ok(parsed.html.includes('<code>inline_code</code>'), 'Footnote code must be parsed into <code>');
+  assert.ok(
+    parsed.html.includes('<strong>加粗文本</strong>'),
+    'Footnote bold text must be parsed into <strong>',
+  );
+  assert.ok(
+    parsed.html.includes('<a href="https://example.com">链接</a>') ||
+      parsed.html.includes('href="https://example.com"'),
+    'Footnote link must be parsed into <a>',
+  );
+  assert.ok(
+    parsed.html.includes('<code>inline_code</code>'),
+    'Footnote code must be parsed into <code>',
+  );
 });
 
 test('59. data: / blob: 链接协议与安全拦截 (New Bug 4.9)', async () => {
@@ -384,7 +434,11 @@ test('73. 嵌套 Obsidian Callout 能完整解析并保留内部内容', async (
 > > inner content`;
   const res = parseMarkdown(md);
   assert.ok(res.html.includes('obsidian-callout'), 'should render callout');
-  assert.equal((res.html.match(/obsidian-callout/g) || []).length, 2, 'should render both outer and inner callouts');
+  assert.equal(
+    (res.html.match(/obsidian-callout/g) || []).length,
+    2,
+    'should render both outer and inner callouts',
+  );
   assert.ok(res.html.includes('inner content'), 'inner callout content must be preserved');
 });
 
@@ -471,5 +525,8 @@ test('82. Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mar
 
   const scriptRes = parseMarkdown('==<script>alert(1)</script>==');
   assert.ok(!scriptRes.html.includes('<script>'), 'script content must not survive as a tag');
-  assert.ok(scriptRes.html.includes('alert(1)'), 'highlighted text should still be readable after sanitization');
+  assert.ok(
+    scriptRes.html.includes('alert(1)'),
+    'highlighted text should still be readable after sanitization',
+  );
 });

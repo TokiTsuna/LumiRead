@@ -1,773 +1,1694 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LumiRead — macOS 风格安装器</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700;800&display=swap');
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LumiRead — macOS 风格安装器</title>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700;800&display=swap');
 
-  *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+      *,
+      *::before,
+      *::after {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
 
-  :root {
-    --swiss-red: #e11d48;
-    --bg-deep: #0a0e1a;
-    --bg-window: rgba(10,14,26,0.92);
-    --border-dim: rgba(255,255,255,0.12);
-    --border-mid: rgba(255,255,255,0.22);
-    --text-primary: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --text-tertiary: rgba(148,163,184,0.6);
-    --blue-500: #3b82f6;
-    --blue-600: #2563eb;
-    --blue-400: #60a5fa;
-    --indigo-500: #6366f1;
-    --emerald-400: #34d399;
-    --emerald-500: #10b981;
-    --emerald-600: #059669;
-    --amber-400: #fbbf24;
-  }
+      :root {
+        --swiss-red: #e11d48;
+        --bg-deep: #0a0e1a;
+        --bg-window: rgba(10, 14, 26, 0.92);
+        --border-dim: rgba(255, 255, 255, 0.12);
+        --border-mid: rgba(255, 255, 255, 0.22);
+        --text-primary: #f1f5f9;
+        --text-secondary: #94a3b8;
+        --text-tertiary: rgba(148, 163, 184, 0.6);
+        --blue-500: #3b82f6;
+        --blue-600: #2563eb;
+        --blue-400: #60a5fa;
+        --indigo-500: #6366f1;
+        --emerald-400: #34d399;
+        --emerald-500: #10b981;
+        --emerald-600: #059669;
+        --amber-400: #fbbf24;
+      }
 
-  body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    background: var(--bg-deep);
-    color: var(--text-primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 100vh;
-    padding: 24px;
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-  }
+      body {
+        font-family:
+          'Inter',
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        background: var(--bg-deep);
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        padding: 24px;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
 
-  /* ===== Window Shell ===== */
-  .mac-window {
-    width: 100%;
-    max-width: 780px;
-    height: 560px;
-    background: var(--bg-window);
-    border: 1px solid var(--border-mid);
-    border-radius: 16px;
-    box-shadow: 0 30px 90px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.06) inset;
-    backdrop-filter: blur(40px) saturate(1.6);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    position: relative;
-  }
+      /* ===== Window Shell ===== */
+      .mac-window {
+        width: 100%;
+        max-width: 780px;
+        height: 560px;
+        background: var(--bg-window);
+        border: 1px solid var(--border-mid);
+        border-radius: 16px;
+        box-shadow:
+          0 30px 90px rgba(0, 0, 0, 0.7),
+          0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+        backdrop-filter: blur(40px) saturate(1.6);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        position: relative;
+      }
 
-  /* Titlebar */
-  .titlebar {
-    height: 44px;
-    padding: 0 16px;
-    background: rgba(15,23,42,0.9);
-    border-bottom: 1px solid var(--border-dim);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-shrink: 0;
-  }
-  .traffic-lights { display:flex; align-items:center; gap:8px; }
-  .traffic-lights .dot {
-    width: 12px; height: 12px; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 9px; color: transparent; cursor: pointer; transition: all 0.15s;
-    line-height: 1;
-  }
-  .traffic-lights:hover .dot { color: rgba(0,0,0,0.6); }
-  .dot-close  { background: #ff5f56; border: 1px solid #e0443e; }
-  .dot-min    { background: #ffbd2e; border: 1px solid #dea123; }
-  .dot-zoom   { background: #27c93f; border: 1px solid #1aab29; }
+      /* Titlebar */
+      .titlebar {
+        height: 44px;
+        padding: 0 16px;
+        background: rgba(15, 23, 42, 0.9);
+        border-bottom: 1px solid var(--border-dim);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
+      }
+      .traffic-lights {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .traffic-lights .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 9px;
+        color: transparent;
+        cursor: pointer;
+        transition: all 0.15s;
+        line-height: 1;
+      }
+      .traffic-lights:hover .dot {
+        color: rgba(0, 0, 0, 0.6);
+      }
+      .dot-close {
+        background: #ff5f56;
+        border: 1px solid #e0443e;
+      }
+      .dot-min {
+        background: #ffbd2e;
+        border: 1px solid #dea123;
+      }
+      .dot-zoom {
+        background: #27c93f;
+        border: 1px solid #1aab29;
+      }
 
-  .titlebar-center {
-    font-size: 12px; font-weight: 600; color: var(--text-primary);
-    display: flex; align-items: center; gap: 6px;
-  }
-  .titlebar-center .dot-brand {
-    width: 8px; height: 8px; border-radius: 2px; background: var(--swiss-red); display: inline-block;
-  }
+      .titlebar-center {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .titlebar-center .dot-brand {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: var(--swiss-red);
+        display: inline-block;
+      }
 
-  /* Mode Segmented Control */
-  .seg-control {
-    display: flex; background: rgba(0,0,0,0.4); padding: 2px; border-radius: 8px;
-    border: 1px solid var(--border-dim); font-size: 11px; font-weight: 500;
-  }
-  .seg-btn {
-    padding: 3px 10px; border-radius: 6px; cursor: pointer;
-    display: flex; align-items: center; gap: 4px;
-    color: var(--text-secondary); transition: all 0.2s; border: none; background: transparent;
-    font-family: inherit; font-size: inherit; font-weight: inherit;
-  }
-  .seg-btn.active {
-    background: var(--blue-600); color: #fff; box-shadow: 0 1px 4px rgba(37,99,235,0.4); font-weight: 600;
-  }
-  .seg-btn:not(.active):hover { color: #e2e8f0; }
+      /* Mode Segmented Control */
+      .seg-control {
+        display: flex;
+        background: rgba(0, 0, 0, 0.4);
+        padding: 2px;
+        border-radius: 8px;
+        border: 1px solid var(--border-dim);
+        font-size: 11px;
+        font-weight: 500;
+      }
+      .seg-btn {
+        padding: 3px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--text-secondary);
+        transition: all 0.2s;
+        border: none;
+        background: transparent;
+        font-family: inherit;
+        font-size: inherit;
+        font-weight: inherit;
+      }
+      .seg-btn.active {
+        background: var(--blue-600);
+        color: #fff;
+        box-shadow: 0 1px 4px rgba(37, 99, 235, 0.4);
+        font-weight: 600;
+      }
+      .seg-btn:not(.active):hover {
+        color: #e2e8f0;
+      }
 
-  /* ===== Content Pane ===== */
-  .content { flex:1; display:flex; overflow:hidden; position: relative; }
+      /* ===== Content Pane ===== */
+      .content {
+        flex: 1;
+        display: flex;
+        overflow: hidden;
+        position: relative;
+      }
 
-  /* ===== DMG View ===== */
-  .dmg-view {
-    flex:1; display:flex; flex-direction:column; justify-content:space-between;
-    padding: 32px; position: relative; overflow:hidden;
-    background: linear-gradient(to bottom, rgba(15,23,42,0.6), rgba(2,6,23,0.8), rgb(2,6,23));
-  }
-  .dmg-view .glow-1 {
-    position:absolute; inset:0; pointer-events:none;
-    background: radial-gradient(circle at 50% 40%, rgba(59,130,246,0.08), transparent 60%);
-  }
-  .dmg-view .glow-2 {
-    position:absolute; inset:0; pointer-events:none;
-    background: radial-gradient(circle at 20% 80%, rgba(225,29,72,0.06), transparent 50%);
-  }
+      /* ===== DMG View ===== */
+      .dmg-view {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 32px;
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(
+          to bottom,
+          rgba(15, 23, 42, 0.6),
+          rgba(2, 6, 23, 0.8),
+          rgb(2, 6, 23)
+        );
+      }
+      .dmg-view .glow-1 {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at 50% 40%, rgba(59, 130, 246, 0.08), transparent 60%);
+      }
+      .dmg-view .glow-2 {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at 20% 80%, rgba(225, 29, 72, 0.06), transparent 50%);
+      }
 
-  .dmg-banner { text-align:center; position:relative; z-index:10; }
-  .dmg-banner h2 { font-size:18px; font-weight:600; letter-spacing:-0.02em; color:rgba(255,255,255,0.95); display:flex; align-items:center; justify-content:center; gap:8px; }
-  .dmg-banner p { font-size:12px; color:var(--text-secondary); margin-top:4px; }
-  .sparkle { color:var(--amber-400); animation: pulse 2s ease-in-out infinite; }
+      .dmg-banner {
+        text-align: center;
+        position: relative;
+        z-index: 10;
+      }
+      .dmg-banner h2 {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: rgba(255, 255, 255, 0.95);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+      .dmg-banner p {
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-top: 4px;
+      }
+      .sparkle {
+        color: var(--amber-400);
+        animation: pulse 2s ease-in-out infinite;
+      }
 
-  .dmg-canvas {
-    flex:1; display:flex; align-items:center; justify-content:center; gap:80px;
-    margin: 24px 0; position:relative; z-index:10;
-  }
+      .dmg-canvas {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 80px;
+        margin: 24px 0;
+        position: relative;
+        z-index: 10;
+      }
 
-  /* App Icon */
-  .app-icon-wrap {
-    display:flex; flex-direction:column; align-items:center; gap:10px;
-    cursor:grab; padding:12px; border-radius:16px; transition: box-shadow 0.2s, transform 0.35s cubic-bezier(0.34,1.56,0.64,1);
-    touch-action: none;
-  }
-  .app-icon-wrap:active { cursor:grabbing; }
-  .app-icon-wrap.dragging { box-shadow: 0 25px 50px rgba(0,0,0,0.5); transform: scale(1.05); z-index: 50; }
-  .app-icon {
-    width:112px; height:112px; border-radius:22px;
-    background: linear-gradient(to bottom right, #3f3f46, #09090b);
-    padding:2px; box-shadow: 0 25px 50px rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.2);
-    transition: border-color 0.2s;
-  }
-  .app-icon-wrap:hover .app-icon { border-color: rgba(255,255,255,0.4); }
-  .app-icon-inner {
-    width:100%; height:100%; border-radius:20px;
-    background: linear-gradient(to bottom, #171717, #000);
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    padding:12px; position:relative; overflow:hidden;
-  }
-  .app-icon-inner .logo-box {
-    width:40px; height:40px; border-radius:8px; background:var(--swiss-red);
-    display:flex; align-items:center; justify-content:center;
-    box-shadow: 0 8px 16px rgba(225,29,72,0.3);
-  }
-  .app-icon-inner .logo-box span { color:#fff; font-family:'JetBrains Mono',monospace; font-weight:900; font-size:14px; letter-spacing:-0.05em; }
-  .app-icon-inner .brand-text { font-size:10px; font-family:'JetBrains Mono',monospace; font-weight:700; letter-spacing:0.12em; color:#d4d4d4; margin-top:8px; }
-  .app-icon-inner .gloss {
-    position:absolute; inset:0; pointer-events:none;
-    background: linear-gradient(to top right, transparent, rgba(255,255,255,0.05), transparent);
-  }
-  .icon-label {
-    font-size:12px; font-weight:500; color:#fff;
-    padding:2px 8px; border-radius:9999px; background:rgba(0,0,0,0.4);
-    border:1px solid rgba(255,255,255,0.1); box-shadow:0 2px 6px rgba(0,0,0,0.2);
-    backdrop-filter: blur(4px);
-  }
+      /* App Icon */
+      .app-icon-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        cursor: grab;
+        padding: 12px;
+        border-radius: 16px;
+        transition:
+          box-shadow 0.2s,
+          transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+        touch-action: none;
+      }
+      .app-icon-wrap:active {
+        cursor: grabbing;
+      }
+      .app-icon-wrap.dragging {
+        box-shadow: 0 25px 50px rgba(0, 0, 0, 0.5);
+        transform: scale(1.05);
+        z-index: 50;
+      }
+      .app-icon {
+        width: 112px;
+        height: 112px;
+        border-radius: 22px;
+        background: linear-gradient(to bottom right, #3f3f46, #09090b);
+        padding: 2px;
+        box-shadow: 0 25px 50px rgba(0, 0, 0, 0.4);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        transition: border-color 0.2s;
+      }
+      .app-icon-wrap:hover .app-icon {
+        border-color: rgba(255, 255, 255, 0.4);
+      }
+      .app-icon-inner {
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        background: linear-gradient(to bottom, #171717, #000);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 12px;
+        position: relative;
+        overflow: hidden;
+      }
+      .app-icon-inner .logo-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: var(--swiss-red);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 16px rgba(225, 29, 72, 0.3);
+      }
+      .app-icon-inner .logo-box span {
+        color: #fff;
+        font-family: 'JetBrains Mono', monospace;
+        font-weight: 900;
+        font-size: 14px;
+        letter-spacing: -0.05em;
+      }
+      .app-icon-inner .brand-text {
+        font-size: 10px;
+        font-family: 'JetBrains Mono', monospace;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        color: #d4d4d4;
+        margin-top: 8px;
+      }
+      .app-icon-inner .gloss {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(
+          to top right,
+          transparent,
+          rgba(255, 255, 255, 0.05),
+          transparent
+        );
+      }
+      .icon-label {
+        font-size: 12px;
+        font-weight: 500;
+        color: #fff;
+        padding: 2px 8px;
+        border-radius: 9999px;
+        background: rgba(0, 0, 0, 0.4);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+        backdrop-filter: blur(4px);
+      }
 
-  /* Arrow */
-  .drag-arrow { display:flex; flex-direction:column; align-items:center; gap:6px; opacity:0.6; }
-  .drag-arrow-line {
-    width:128px; height:2px; position:relative;
-    background: linear-gradient(to right, rgba(225,29,72,0.4), rgba(59,130,246,0.6), rgba(59,130,246,0.8));
-  }
-  .drag-arrow-line::after {
-    content:''; position:absolute; right:0; top:-4px;
-    width:10px; height:10px; border-top:2px solid var(--blue-400); border-right:2px solid var(--blue-400);
-    transform: rotate(45deg);
-  }
-  .drag-arrow-text { font-size:10px; font-family:'JetBrains Mono',monospace; letter-spacing:0.1em; color:var(--text-secondary); text-transform:uppercase; }
+      /* Arrow */
+      .drag-arrow {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        opacity: 0.6;
+      }
+      .drag-arrow-line {
+        width: 128px;
+        height: 2px;
+        position: relative;
+        background: linear-gradient(
+          to right,
+          rgba(225, 29, 72, 0.4),
+          rgba(59, 130, 246, 0.6),
+          rgba(59, 130, 246, 0.8)
+        );
+      }
+      .drag-arrow-line::after {
+        content: '';
+        position: absolute;
+        right: 0;
+        top: -4px;
+        width: 10px;
+        height: 10px;
+        border-top: 2px solid var(--blue-400);
+        border-right: 2px solid var(--blue-400);
+        transform: rotate(45deg);
+      }
+      .drag-arrow-text {
+        font-size: 10px;
+        font-family: 'JetBrains Mono', monospace;
+        letter-spacing: 0.1em;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+      }
 
-  /* Drop Target */
-  .drop-target {
-    display:flex; flex-direction:column; align-items:center; gap:10px;
-    padding:12px; border-radius:16px; transition: all 0.2s;
-  }
-  .drop-target.over { transform:scale(1.1); box-shadow: 0 0 0 4px rgba(59,130,246,0.5), 0 25px 50px rgba(59,130,246,0.3); background: rgba(59,130,246,0.1); }
-  .drop-folder {
-    width:112px; height:112px; border-radius:22px;
-    background: linear-gradient(to bottom right, rgba(59,130,246,0.2), rgba(29,78,216,0.3));
-    border:1px solid rgba(59,130,246,0.3); padding:2px; box-shadow: 0 25px 50px rgba(0,0,0,0.4);
-    display:flex; align-items:center; justify-content:center; transition: border-color 0.2s, background 0.2s;
-  }
-  .drop-target.over .drop-folder { border-color: var(--blue-400); background: rgba(59,130,246,0.2); }
-  .drop-folder-inner {
-    width:100%; height:100%; border-radius:20px;
-    background: linear-gradient(to bottom, rgba(37,99,235,0.3), rgba(30,58,138,0.4));
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    padding:12px; backdrop-filter: blur(4px);
-  }
-  .folder-icon { width:48px; height:48px; color:var(--blue-400); filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3)); }
-  .folder-label { font-size:10px; font-weight:500; color:#bfdbfe; margin-top:4px; }
+      /* Drop Target */
+      .drop-target {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 12px;
+        border-radius: 16px;
+        transition: all 0.2s;
+      }
+      .drop-target.over {
+        transform: scale(1.1);
+        box-shadow:
+          0 0 0 4px rgba(59, 130, 246, 0.5),
+          0 25px 50px rgba(59, 130, 246, 0.3);
+        background: rgba(59, 130, 246, 0.1);
+      }
+      .drop-folder {
+        width: 112px;
+        height: 112px;
+        border-radius: 22px;
+        background: linear-gradient(
+          to bottom right,
+          rgba(59, 130, 246, 0.2),
+          rgba(29, 78, 216, 0.3)
+        );
+        border: 1px solid rgba(59, 130, 246, 0.3);
+        padding: 2px;
+        box-shadow: 0 25px 50px rgba(0, 0, 0, 0.4);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition:
+          border-color 0.2s,
+          background 0.2s;
+      }
+      .drop-target.over .drop-folder {
+        border-color: var(--blue-400);
+        background: rgba(59, 130, 246, 0.2);
+      }
+      .drop-folder-inner {
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        background: linear-gradient(to bottom, rgba(37, 99, 235, 0.3), rgba(30, 58, 138, 0.4));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 12px;
+        backdrop-filter: blur(4px);
+      }
+      .folder-icon {
+        width: 48px;
+        height: 48px;
+        color: var(--blue-400);
+        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+      }
+      .folder-label {
+        font-size: 10px;
+        font-weight: 500;
+        color: #bfdbfe;
+        margin-top: 4px;
+      }
 
-  /* Footer */
-  .dmg-footer {
-    display:flex; align-items:center; justify-content:space-between;
-    padding-top:16px; border-top:1px solid var(--border-dim); position:relative; z-index:10;
-  }
-  .status-dot { width:8px; height:8px; border-radius:50%; background:var(--emerald-400); display:inline-block; animation: pulse 2s ease-in-out infinite; }
-  .status-text { font-size:12px; color:var(--text-secondary); display:flex; align-items:center; gap:8px; }
+      /* Footer */
+      .dmg-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-dim);
+        position: relative;
+        z-index: 10;
+      }
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--emerald-400);
+        display: inline-block;
+        animation: pulse 2s ease-in-out infinite;
+      }
+      .status-text {
+        font-size: 12px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
 
-  /* Buttons */
-  .btn {
-    display:inline-flex; align-items:center; gap:8px; border:none; cursor:pointer;
-    font-family:inherit; font-weight:500; border-radius:12px; transition:all 0.2s;
-    text-decoration:none;
-  }
-  .btn:active { transform: scale(0.98); }
-  .btn-primary {
-    padding:8px 20px; font-size:12px; color:#fff;
-    background: linear-gradient(to right, var(--blue-600), var(--blue-500));
-    box-shadow: 0 8px 16px rgba(59,130,246,0.25); border:1px solid rgba(96,165,250,0.3);
-  }
-  .btn-primary:hover { background: linear-gradient(to right, var(--blue-500), var(--blue-400)); }
-  .btn-success {
-    padding:8px 20px; font-size:12px; color:#fff;
-    background: linear-gradient(to right, var(--emerald-600), var(--emerald-500));
-    box-shadow: 0 8px 16px rgba(16,185,129,0.25); border:1px solid rgba(52,211,153,0.3);
-  }
-  .btn-success:hover { background: linear-gradient(to right, var(--emerald-500), var(--emerald-400)); }
-  .btn-ghost {
-    padding:6px 12px; font-size:12px; color:#cbd5e1;
-    background: #1e293b; border:none; border-radius:8px;
-  }
-  .btn-ghost:hover { background: #334155; }
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        border: none;
+        cursor: pointer;
+        font-family: inherit;
+        font-weight: 500;
+        border-radius: 12px;
+        transition: all 0.2s;
+        text-decoration: none;
+      }
+      .btn:active {
+        transform: scale(0.98);
+      }
+      .btn-primary {
+        padding: 8px 20px;
+        font-size: 12px;
+        color: #fff;
+        background: linear-gradient(to right, var(--blue-600), var(--blue-500));
+        box-shadow: 0 8px 16px rgba(59, 130, 246, 0.25);
+        border: 1px solid rgba(96, 165, 250, 0.3);
+      }
+      .btn-primary:hover {
+        background: linear-gradient(to right, var(--blue-500), var(--blue-400));
+      }
+      .btn-success {
+        padding: 8px 20px;
+        font-size: 12px;
+        color: #fff;
+        background: linear-gradient(to right, var(--emerald-600), var(--emerald-500));
+        box-shadow: 0 8px 16px rgba(16, 185, 129, 0.25);
+        border: 1px solid rgba(52, 211, 153, 0.3);
+      }
+      .btn-success:hover {
+        background: linear-gradient(to right, var(--emerald-500), var(--emerald-400));
+      }
+      .btn-ghost {
+        padding: 6px 12px;
+        font-size: 12px;
+        color: #cbd5e1;
+        background: #1e293b;
+        border: none;
+        border-radius: 8px;
+      }
+      .btn-ghost:hover {
+        background: #334155;
+      }
 
-  /* Progress Bar */
-  .progress-track {
-    width:100%; height:16px; background: rgba(15,23,42,0.8); border-radius:9999px;
-    overflow:hidden; padding:2px; border:1px solid var(--border-dim); box-shadow: inset 0 2px 4px rgba(0,0,0,0.3);
-  }
-  .progress-fill {
-    height:100%; border-radius:9999px; transition: width 0.2s;
-    background: linear-gradient(to right, var(--blue-500), var(--indigo-500), var(--blue-400));
-    position:relative; overflow:hidden;
-  }
-  .progress-stripes {
-    position:absolute; inset:0;
-    background: linear-gradient(45deg, rgba(255,255,255,0.2) 25%, transparent 25%, transparent 50%,
-      rgba(255,255,255,0.2) 50%, rgba(255,255,255,0.2) 75%, transparent 75%, transparent);
-    background-size: 16px 16px;
-    animation: move-stripes 1s linear infinite;
-  }
+      /* Progress Bar */
+      .progress-track {
+        width: 100%;
+        height: 16px;
+        background: rgba(15, 23, 42, 0.8);
+        border-radius: 9999px;
+        overflow: hidden;
+        padding: 2px;
+        border: 1px solid var(--border-dim);
+        box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+      }
+      .progress-fill {
+        height: 100%;
+        border-radius: 9999px;
+        transition: width 0.2s;
+        background: linear-gradient(to right, var(--blue-500), var(--indigo-500), var(--blue-400));
+        position: relative;
+        overflow: hidden;
+      }
+      .progress-stripes {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          45deg,
+          rgba(255, 255, 255, 0.2) 25%,
+          transparent 25%,
+          transparent 50%,
+          rgba(255, 255, 255, 0.2) 50%,
+          rgba(255, 255, 255, 0.2) 75%,
+          transparent 75%,
+          transparent
+        );
+        background-size: 16px 16px;
+        animation: move-stripes 1s linear infinite;
+      }
 
-  /* Success Screen */
-  .success-screen { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; z-index:10; animation: fadeIn 0.4s; }
-  .success-icon {
-    width:64px; height:64px; border-radius:50%;
-    background: rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);
-    display:flex; align-items:center; justify-content:center;
-    box-shadow: 0 8px 16px rgba(16,185,129,0.2);
-  }
-  .success-icon svg { width:36px; height:36px; color:var(--emerald-400); }
+      /* Success Screen */
+      .success-screen {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        z-index: 10;
+        animation: fadeIn 0.4s;
+      }
+      .success-icon {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        background: rgba(16, 185, 129, 0.2);
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 16px rgba(16, 185, 129, 0.2);
+      }
+      .success-icon svg {
+        width: 36px;
+        height: 36px;
+        color: var(--emerald-400);
+      }
 
-  /* ===== PKG Wizard ===== */
-  .pkg-view { flex:1; display:flex; overflow:hidden; }
+      /* ===== PKG Wizard ===== */
+      .pkg-view {
+        flex: 1;
+        display: flex;
+        overflow: hidden;
+      }
 
-  /* Sidebar */
-  .pkg-sidebar {
-    width:210px; background: rgba(2,6,23,0.7); border-right:1px solid var(--border-dim);
-    padding:20px; display:flex; flex-direction:column; justify-content:space-between; flex-shrink:0;
-  }
-  .pkg-sidebar-brand { display:flex; align-items:center; gap:10px; margin-bottom:24px; padding:0 4px; }
-  .pkg-sidebar-brand .mini-icon {
-    width:32px; height:32px; border-radius:12px;
-    background: linear-gradient(to bottom right, #3f3f46, #000);
-    border:1px solid rgba(255,255,255,0.2); display:flex; align-items:center; justify-content:center;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-  }
-  .pkg-sidebar-brand .mini-icon-inner {
-    width:16px; height:16px; border-radius:4px; background: var(--swiss-red);
-    display:flex; align-items:center; justify-content:center;
-  }
-  .pkg-sidebar-brand .mini-icon-inner span { color:#fff; font-family:'JetBrains Mono',monospace; font-weight:700; font-size:8px; }
-  .brand-name { font-size:12px; font-weight:700; color:#fff; letter-spacing:-0.02em; }
-  .brand-sub { font-size:10px; font-family:'JetBrains Mono',monospace; color:var(--text-secondary); }
+      /* Sidebar */
+      .pkg-sidebar {
+        width: 210px;
+        background: rgba(2, 6, 23, 0.7);
+        border-right: 1px solid var(--border-dim);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        flex-shrink: 0;
+      }
+      .pkg-sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 24px;
+        padding: 0 4px;
+      }
+      .pkg-sidebar-brand .mini-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 12px;
+        background: linear-gradient(to bottom right, #3f3f46, #000);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      }
+      .pkg-sidebar-brand .mini-icon-inner {
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        background: var(--swiss-red);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .pkg-sidebar-brand .mini-icon-inner span {
+        color: #fff;
+        font-family: 'JetBrains Mono', monospace;
+        font-weight: 700;
+        font-size: 8px;
+      }
+      .brand-name {
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff;
+        letter-spacing: -0.02em;
+      }
+      .brand-sub {
+        font-size: 10px;
+        font-family: 'JetBrains Mono', monospace;
+        color: var(--text-secondary);
+      }
 
-  /* Steps */
-  .step-list { display:flex; flex-direction:column; gap:4px; }
-  .step-item {
-    display:flex; align-items:center; gap:10px; padding:6px 10px; border-radius:8px;
-    font-size:12px; transition: all 0.15s;
-  }
-  .step-item.current { background: rgba(37,99,235,0.3); color: #93c5fd; font-weight:600; border:1px solid rgba(59,130,246,0.3); }
-  .step-item.past { color: #cbd5e1; font-weight:500; }
-  .step-item.future { color: rgba(148,163,184,0.6); }
-  .step-num {
-    width:16px; height:16px; border-radius:50%; display:flex; align-items:center; justify-content:center;
-    font-size:10px; flex-shrink:0;
-  }
-  .step-num.past-num { background: var(--emerald-500); color:#fff; }
-  .step-num.current-num { background: var(--blue-500); color:#fff; box-shadow: 0 2px 6px rgba(59,130,246,0.5); }
-  .step-num.future-num { background: rgba(255,255,255,0.1); color: var(--text-secondary); }
-  .pkg-sidebar-footer { padding-top:16px; border-top:1px solid var(--border-dim); font-size:10px; font-family:'JetBrains Mono',monospace; color:rgba(148,163,184,0.8); line-height:1.6; }
+      /* Steps */
+      .step-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .step-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+        transition: all 0.15s;
+      }
+      .step-item.current {
+        background: rgba(37, 99, 235, 0.3);
+        color: #93c5fd;
+        font-weight: 600;
+        border: 1px solid rgba(59, 130, 246, 0.3);
+      }
+      .step-item.past {
+        color: #cbd5e1;
+        font-weight: 500;
+      }
+      .step-item.future {
+        color: rgba(148, 163, 184, 0.6);
+      }
+      .step-num {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        flex-shrink: 0;
+      }
+      .step-num.past-num {
+        background: var(--emerald-500);
+        color: #fff;
+      }
+      .step-num.current-num {
+        background: var(--blue-500);
+        color: #fff;
+        box-shadow: 0 2px 6px rgba(59, 130, 246, 0.5);
+      }
+      .step-num.future-num {
+        background: rgba(255, 255, 255, 0.1);
+        color: var(--text-secondary);
+      }
+      .pkg-sidebar-footer {
+        padding-top: 16px;
+        border-top: 1px solid var(--border-dim);
+        font-size: 10px;
+        font-family: 'JetBrains Mono', monospace;
+        color: rgba(148, 163, 184, 0.8);
+        line-height: 1.6;
+      }
 
-  /* Main Pane */
-  .pkg-main {
-    flex:1; display:flex; flex-direction:column; justify-content:space-between;
-    padding:28px; background: rgba(15,23,42,0.4); position:relative;
-  }
-  .pkg-main .step-content { animation: fadeIn 0.3s; }
-  .step-content h3 { font-size:16px; font-weight:700; letter-spacing:-0.02em; }
-  .step-content p { font-size:12px; color:var(--text-secondary); margin-top:4px; }
+      /* Main Pane */
+      .pkg-main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 28px;
+        background: rgba(15, 23, 42, 0.4);
+        position: relative;
+      }
+      .pkg-main .step-content {
+        animation: fadeIn 0.3s;
+      }
+      .step-content h3 {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .step-content p {
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-top: 4px;
+      }
 
-  .info-card {
-    padding:16px; border-radius:12px; background: rgba(0,0,0,0.3); border:1px solid var(--border-dim);
-    font-size:12px; color:#cbd5e1; line-height:1.6; margin-top:16px;
-  }
-  .info-card ul { list-style:disc; padding-left:16px; margin-top:8px; }
-  .info-card li { margin-top:6px; }
-  .info-card strong { color:#fff; }
+      .info-card {
+        padding: 16px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.3);
+        border: 1px solid var(--border-dim);
+        font-size: 12px;
+        color: #cbd5e1;
+        line-height: 1.6;
+        margin-top: 16px;
+      }
+      .info-card ul {
+        list-style: disc;
+        padding-left: 16px;
+        margin-top: 8px;
+      }
+      .info-card li {
+        margin-top: 6px;
+      }
+      .info-card strong {
+        color: #fff;
+      }
 
-  .license-box {
-    height:200px; overflow-y:auto; padding:14px; background:rgba(0,0,0,0.4); border-radius:12px;
-    border:1px solid var(--border-dim); font-family:'JetBrains Mono',monospace; font-size:11px;
-    color:#cbd5e1; line-height:1.6; margin-top:12px; user-select:text;
-  }
+      .license-box {
+        height: 200px;
+        overflow-y: auto;
+        padding: 14px;
+        background: rgba(0, 0, 0, 0.4);
+        border-radius: 12px;
+        border: 1px solid var(--border-dim);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        color: #cbd5e1;
+        line-height: 1.6;
+        margin-top: 12px;
+        user-select: text;
+      }
 
-  .disk-card {
-    padding:16px; border-radius:12px; border:2px solid var(--blue-500);
-    background: rgba(59,130,246,0.1); display:flex; align-items:center; gap:14px;
-    box-shadow: 0 8px 16px rgba(59,130,246,0.1); cursor:pointer; margin-top:16px;
-  }
-  .disk-icon { width:36px; height:36px; color:var(--blue-400); flex-shrink:0; }
-  .disk-label { font-size:12px; font-weight:700; color:#fff; }
-  .disk-sub { font-size:11px; color:var(--text-secondary); }
-  .disk-badge { font-size:10px; color:var(--blue-400); font-weight:600; margin-top:2px; }
+      .disk-card {
+        padding: 16px;
+        border-radius: 12px;
+        border: 2px solid var(--blue-500);
+        background: rgba(59, 130, 246, 0.1);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        box-shadow: 0 8px 16px rgba(59, 130, 246, 0.1);
+        cursor: pointer;
+        margin-top: 16px;
+      }
+      .disk-icon {
+        width: 36px;
+        height: 36px;
+        color: var(--blue-400);
+        flex-shrink: 0;
+      }
+      .disk-label {
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff;
+      }
+      .disk-sub {
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+      .disk-badge {
+        font-size: 10px;
+        color: var(--blue-400);
+        font-weight: 600;
+        margin-top: 2px;
+      }
 
-  .path-bar {
-    padding:12px; background:rgba(0,0,0,0.2); border:1px solid var(--border-dim); border-radius:8px;
-    font-size:12px; color:#cbd5e1; display:flex; align-items:center; justify-content:space-between;
-    margin-top:12px;
-  }
-  .path-bar .path-value { font-family:'JetBrains Mono',monospace; color:#93c5fd; font-weight:500; }
+      .path-bar {
+        padding: 12px;
+        background: rgba(0, 0, 0, 0.2);
+        border: 1px solid var(--border-dim);
+        border-radius: 8px;
+        font-size: 12px;
+        color: #cbd5e1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 12px;
+      }
+      .path-bar .path-value {
+        font-family: 'JetBrains Mono', monospace;
+        color: #93c5fd;
+        font-weight: 500;
+      }
 
-  /* Checkbox Options */
-  .option-list { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
-  .option-row {
-    display:flex; align-items:center; gap:12px; padding:12px; background:rgba(0,0,0,0.3);
-    border:1px solid var(--border-dim); border-radius:12px; cursor:pointer; transition: border-color 0.15s;
-  }
-  .option-row:hover { border-color: rgba(255,255,255,0.2); }
-  .option-row input[type=checkbox] {
-    width:16px; height:16px; accent-color: var(--blue-500); cursor:pointer; flex-shrink:0;
-  }
-  .option-icon { width:16px; height:16px; flex-shrink:0; }
-  .option-icon.md { color: var(--emerald-400); }
-  .option-icon.epub { color: var(--amber-400); }
-  .option-icon.txt { color: var(--blue-400); }
-  .option-title { font-size:12px; font-weight:600; color:#fff; }
-  .option-desc { font-size:10px; color:var(--text-secondary); }
+      /* Checkbox Options */
+      .option-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .option-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px;
+        background: rgba(0, 0, 0, 0.3);
+        border: 1px solid var(--border-dim);
+        border-radius: 12px;
+        cursor: pointer;
+        transition: border-color 0.15s;
+      }
+      .option-row:hover {
+        border-color: rgba(255, 255, 255, 0.2);
+      }
+      .option-row input[type='checkbox'] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--blue-500);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .option-icon {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+      }
+      .option-icon.md {
+        color: var(--emerald-400);
+      }
+      .option-icon.epub {
+        color: var(--amber-400);
+      }
+      .option-icon.txt {
+        color: var(--blue-400);
+      }
+      .option-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: #fff;
+      }
+      .option-desc {
+        font-size: 10px;
+        color: var(--text-secondary);
+      }
 
-  /* Terminal Log */
-  .terminal {
-    height:128px; overflow-y:auto; padding:12px; background:rgba(0,0,0,0.6); border-radius:12px;
-    border:1px solid var(--border-dim); font-family:'JetBrains Mono',monospace; font-size:10px;
-    color:var(--text-secondary); line-height:1.6; user-select:text; margin-top:16px;
-  }
-  .terminal .log-line { display:flex; align-items:center; gap:6px; }
-  .terminal .log-line .prompt { color:var(--blue-400); font-weight:700; }
-  .terminal .log-line .text { color:#cbd5e1; }
+      /* Terminal Log */
+      .terminal {
+        height: 128px;
+        overflow-y: auto;
+        padding: 12px;
+        background: rgba(0, 0, 0, 0.6);
+        border-radius: 12px;
+        border: 1px solid var(--border-dim);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        color: var(--text-secondary);
+        line-height: 1.6;
+        user-select: text;
+        margin-top: 16px;
+      }
+      .terminal .log-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .terminal .log-line .prompt {
+        color: var(--blue-400);
+        font-weight: 700;
+      }
+      .terminal .log-line .text {
+        color: #cbd5e1;
+      }
 
-  /* Footer Bar */
-  .pkg-footer {
-    display:flex; align-items:center; justify-content:space-between; padding-top:16px;
-    border-top:1px solid var(--border-dim); margin-top:16px;
-  }
-  .pkg-footer .btn-group { display:flex; align-items:center; gap:8px; }
+      /* Footer Bar */
+      .pkg-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-dim);
+        margin-top: 16px;
+      }
+      .pkg-footer .btn-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
 
-  /* Hidden panes */
-  .pane { display:none; flex-direction:column; }
-  .pane.active { display:flex; }
+      /* Hidden panes */
+      .pane {
+        display: none;
+        flex-direction: column;
+      }
+      .pane.active {
+        display: flex;
+      }
 
-  /* ===== Animations ===== */
-  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
-  @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
-  @keyframes move-stripes { from { background-position: 0 0; } to { background-position: 16px 0; } }
-  @keyframes spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
+      /* ===== Animations ===== */
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.5;
+        }
+      }
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes move-stripes {
+        from {
+          background-position: 0 0;
+        }
+        to {
+          background-position: 16px 0;
+        }
+      }
+      @keyframes spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
 
-  .animate-fadeIn { animation: fadeIn 0.4s ease; }
-  .animate-spin { animation: spin 1.2s linear infinite; }
+      .animate-fadeIn {
+        animation: fadeIn 0.4s ease;
+      }
+      .animate-spin {
+        animation: spin 1.2s linear infinite;
+      }
 
-  /* SVG Icons inline */
-  .icon { display:inline-block; vertical-align:middle; }
-</style>
-</head>
-<body>
-
-<div class="mac-window" id="window">
-  <!-- Titlebar -->
-  <div class="titlebar">
-    <div class="traffic-lights">
-      <div class="dot dot-close" title="关闭">✕</div>
-      <div class="dot dot-min" title="最小化">−</div>
-      <div class="dot dot-zoom" title="全屏">+</div>
-    </div>
-    <div class="titlebar-center">
-      <span class="dot-brand"></span>
-      <span>LumiRead 安装程序 — <span id="mode-label">DMG 镜像</span></span>
-    </div>
-    <div class="seg-control">
-      <button class="seg-btn active" id="seg-dmg" onclick="switchMode('dmg')">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-        DMG 拖拽
-      </button>
-      <button class="seg-btn" id="seg-pkg" onclick="switchMode('pkg')">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-        向导模式
-      </button>
-    </div>
-  </div>
-
-  <!-- Content -->
-  <div class="content">
-    <!-- ===== DMG View ===== -->
-    <div class="dmg-view pane active" id="dmg-view">
-      <div class="glow-1"></div>
-      <div class="glow-2"></div>
-
-      <!-- Banner -->
-      <div class="dmg-banner">
-        <h2>拖拽 LumiRead 图标到 Applications 文件夹 <span class="sparkle">✦</span></h2>
-        <p>或点击下方一键安装按钮，快速将 LumiRead 安装至您的系统</p>
-      </div>
-
-      <!-- Canvas -->
-      <div class="dmg-canvas" id="dmg-canvas">
-        <!-- App Icon -->
-        <div class="app-icon-wrap" id="app-icon-wrap"
-          onpointerdown="dmgPointerDown(event)"
-          onpointermove="dmgPointerMove(event)"
-          onpointerup="dmgPointerUp(event)"
-        >
-          <div class="app-icon">
-            <div class="app-icon-inner">
-              <div class="logo-box"><span>LM</span></div>
-              <span class="brand-text">LUMI//READ</span>
-              <div class="gloss"></div>
-            </div>
-          </div>
-          <span class="icon-label">LumiRead.app</span>
+      /* SVG Icons inline */
+      .icon {
+        display: inline-block;
+        vertical-align: middle;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mac-window" id="window">
+      <!-- Titlebar -->
+      <div class="titlebar">
+        <div class="traffic-lights">
+          <div class="dot dot-close" title="关闭">✕</div>
+          <div class="dot dot-min" title="最小化">−</div>
+          <div class="dot dot-zoom" title="全屏">+</div>
         </div>
-
-        <!-- Arrow -->
-        <div class="drag-arrow">
-          <div class="drag-arrow-line"></div>
-          <span class="drag-arrow-text">DRAG & DROP</span>
+        <div class="titlebar-center">
+          <span class="dot-brand"></span>
+          <span>LumiRead 安装程序 — <span id="mode-label">DMG 镜像</span></span>
         </div>
-
-        <!-- Drop Target -->
-        <div class="drop-target" id="drop-target">
-          <div class="drop-folder">
-            <div class="drop-folder-inner">
-              <svg class="folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
-              <span class="folder-label">Applications</span>
-            </div>
-          </div>
-          <span class="icon-label">应用程序</span>
-        </div>
-      </div>
-
-      <!-- Installing -->
-      <div id="dmg-installing" style="display:none; flex:1; flex-direction:column; align-items:center; justify-content:center; max-width:420px; margin:0 auto; width:100; gap:16px; z-index:10;" class="animate-fadeIn">
-        <div style="width:64px;height:64px;border-radius:16px;background:linear-gradient(to bottom right,#3f3f46,#000);padding:2px;border:1px solid rgba(255,255,255,0.2);box-shadow:0 12px 24px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;">
-          <div style="width:32px;height:32px;border-radius:6px;background:var(--swiss-red);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 8px rgba(225,29,72,0.3);">
-            <span style="color:#fff;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:12px;">LM</span>
-          </div>
-        </div>
-        <div style="width:100%;">
-          <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-family:'JetBrains Mono',monospace;color:#cbd5e1;">
-            <span id="dmg-status-text" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px;"></span>
-            <span id="dmg-pct" style="font-weight:700;color:var(--blue-400);">0%</span>
-          </div>
-          <div class="progress-track" style="margin-top:8px;">
-            <div class="progress-fill" id="dmg-progress" style="width:0%;">
-              <div class="progress-stripes"></div>
-            </div>
-          </div>
-        </div>
-        <p style="font-size:11px;color:var(--text-secondary);font-family:'JetBrains Mono',monospace;">正在写入 macOS/Windows 应用程序沙盒...</p>
-      </div>
-
-      <!-- Complete -->
-      <div id="dmg-complete" style="display:none;" class="success-screen">
-        <div class="success-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
-        </div>
-        <h3 style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">LumiRead 安装成功</h3>
-        <p style="font-size:12px;color:#cbd5e1;text-align:center;max-width:360px;">已成功部署到系统应用程序目录，并已自动完成 Markdown 与 EPUB 双引擎组件配置。</p>
-      </div>
-
-      <!-- Footer -->
-      <div class="dmg-footer">
-        <div class="status-text">
-          <span class="status-dot"></span>
-          <span>macOS 14+ / Windows 11 Universal</span>
-        </div>
-        <div id="dmg-actions">
-          <button class="btn btn-primary" id="dmg-install-btn" onclick="dmgStartInstall()">
-            一键安装到系统
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        <div class="seg-control">
+          <button class="seg-btn active" id="seg-dmg" onclick="switchMode('dmg')">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+              <path d="M3 12a9 3 0 0 0 18 0" />
+            </svg>
+            DMG 拖拽
+          </button>
+          <button class="seg-btn" id="seg-pkg" onclick="switchMode('pkg')">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m7.5 4.27 9 5.15" />
+              <path
+                d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+              />
+              <path d="m3.3 7 8.7 5 8.7-5" />
+              <path d="M12 22V12" />
+            </svg>
+            向导模式
           </button>
         </div>
       </div>
-    </div>
 
-    <!-- ===== PKG View ===== -->
-    <div class="pkg-view pane" id="pkg-view">
-      <!-- Sidebar -->
-      <div class="pkg-sidebar">
-        <div>
-          <div class="pkg-sidebar-brand">
-            <div class="mini-icon"><div class="mini-icon-inner"><span>LM</span></div></div>
-            <div><div class="brand-name">LumiRead</div><div class="brand-sub">安装助理 1.0</div></div>
-          </div>
-          <nav class="step-list" id="step-list"></nav>
-        </div>
-        <div class="pkg-sidebar-footer">
-          架构: Universal (x64/arm64)<br>
-          体积: ~128 MB (压缩)
-        </div>
-      </div>
+      <!-- Content -->
+      <div class="content">
+        <!-- ===== DMG View ===== -->
+        <div class="dmg-view pane active" id="dmg-view">
+          <div class="glow-1"></div>
+          <div class="glow-2"></div>
 
-      <!-- Main -->
-      <div class="pkg-main">
-        <!-- Step: Intro -->
-        <div class="pane active step-content" id="step-intro">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div style="width:48px;height:48px;border-radius:16px;background:var(--swiss-red);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 16px rgba(225,29,72,0.3);">
-              <span class="sparkle" style="font-size:24px;">✦</span>
-            </div>
-            <div>
-              <h3>欢迎使用 LumiRead 安装助理</h3>
-              <p>轻量级现代化 Markdown & EPUB 双引擎桌面阅读器</p>
-            </div>
+          <!-- Banner -->
+          <div class="dmg-banner">
+            <h2>拖拽 LumiRead 图标到 Applications 文件夹 <span class="sparkle">✦</span></h2>
+            <p>或点击下方一键安装按钮，快速将 LumiRead 安装至您的系统</p>
           </div>
-          <div class="info-card">
-            <p>您将指导完成 LumiRead 1.0.0 的安装过程。LumiRead 专为极致排版美学与沉浸式阅读而生：</p>
-            <ul>
-              <li><strong>双引擎解析</strong>：原生支持 Markdown（含 KaTeX 与 Mermaid）及标准 EPUB。</li>
-              <li><strong>瑞士平面美学</strong>：5 套高对比护眼配色、多字体与排版定制。</li>
-              <li><strong>划词批注与 TTS 朗读</strong>：5 色高亮、段落随想、自然语音朗读。</li>
-              <li><strong>全离线存储</strong>：IndexedDB 本地持久化，安全私密零网络依赖。</li>
-            </ul>
-          </div>
-        </div>
 
-        <!-- Step: License -->
-        <div class="pane step-content" id="step-license">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--blue-400)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
-            <h3>软件许可与开源协议 (MIT License)</h3>
-          </div>
-          <div class="license-box">
-            <p>Copyright (c) 2026 LumiRead Project Team.</p><br>
-            <p>Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:</p><br>
-            <p>The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.</p><br>
-            <p>THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
-          </div>
-          <p style="font-size:11px;color:var(--text-secondary);margin-top:8px;">继续安装即表示您已阅读并同意上述 MIT 开源许可条款。</p>
-        </div>
-
-        <!-- Step: Destination -->
-        <div class="pane step-content" id="step-destination">
-          <div>
-            <h3>选择目标安装磁盘</h3>
-            <p>选择要将 LumiRead 应用程序安装到的宗卷</p>
-          </div>
-          <div class="disk-card">
-            <svg class="disk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
-            <div>
-              <div class="disk-label">Macintosh HD / 系统盘</div>
-              <div class="disk-sub">可用空间: 256.8 GB</div>
-              <div class="disk-badge">默认安装位置 (/Applications)</div>
-            </div>
-          </div>
-          <div class="path-bar">
-            <span>安装路径：</span>
-            <span class="path-value">/Applications/LumiRead.app (C:\Program Files\LumiRead)</span>
-          </div>
-        </div>
-
-        <!-- Step: Options -->
-        <div class="pane step-content" id="step-options">
-          <div>
-            <h3>系统级文件关联与扩展选项</h3>
-            <p>配置 LumiRead 默认关联的文件格式与桌面快捷方式</p>
-          </div>
-          <div class="option-list">
-            <label class="option-row">
-              <input type="checkbox" checked>
-              <svg class="option-icon md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12.5 8 15l-2-2.5"/><path d="m14 12.5 2 2.5 4-5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/></svg>
-              <div>
-                <div class="option-title">关联 Markdown 文档 (.md, .markdown)</div>
-                <div class="option-desc">双击即以瑞士极简排版打开 Markdown 文件</div>
+          <!-- Canvas -->
+          <div class="dmg-canvas" id="dmg-canvas">
+            <!-- App Icon -->
+            <div
+              class="app-icon-wrap"
+              id="app-icon-wrap"
+              onpointerdown="dmgPointerDown(event)"
+              onpointermove="dmgPointerMove(event)"
+              onpointerup="dmgPointerUp(event)"
+            >
+              <div class="app-icon">
+                <div class="app-icon-inner">
+                  <div class="logo-box"><span>LM</span></div>
+                  <span class="brand-text">LUMI//READ</span>
+                  <div class="gloss"></div>
+                </div>
               </div>
-            </label>
-            <label class="option-row">
-              <input type="checkbox" checked>
-              <svg class="option-icon epub" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
-              <div>
-                <div class="option-title">关联 EPUB 电子书 (.epub)</div>
-                <div class="option-desc">自动解析目录、插图与章节排版</div>
-              </div>
-            </label>
-            <label class="option-row">
-              <input type="checkbox" checked>
-              <svg class="option-icon txt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
-              <div>
-                <div class="option-title">关联纯文本文件 (.txt)</div>
-                <div class="option-desc">右键快捷菜单提供「使用 LumiRead 阅读」</div>
-              </div>
-            </label>
-          </div>
-        </div>
+              <span class="icon-label">LumiRead.app</span>
+            </div>
 
-        <!-- Step: Installing -->
-        <div class="pane step-content" id="step-installing" style="justify-content:center; margin:auto 0;">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div style="width:40px;height:40px;border-radius:12px;background:rgba(59,130,246,0.2);border:1px solid rgba(59,130,246,0.4);display:flex;align-items:center;justify-content:center;">
-              <svg class="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--blue-400)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0l-7 3.12A2 2 0 0 0 3 7.15v9.7A2 2 0 0 0 4.17 18.85l7 3.12a2 2 0 0 0 1.66 0l7-3.12A2 2 0 0 0 21 16.85v-9.7a2 2 0 0 0-1.17-1.85z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            <!-- Arrow -->
+            <div class="drag-arrow">
+              <div class="drag-arrow-line"></div>
+              <span class="drag-arrow-text">DRAG & DROP</span>
             </div>
-            <div>
-              <h3>正在安装 LumiRead...</h3>
-              <p id="pkg-status-text" style="font-family:'JetBrains Mono',monospace;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></p>
-            </div>
-          </div>
-          <div class="progress-track" style="margin-top:16px;">
-            <div class="progress-fill" id="pkg-progress" style="width:0%;">
-              <div class="progress-stripes"></div>
-            </div>
-          </div>
-          <div class="terminal" id="pkg-terminal"></div>
-        </div>
 
-        <!-- Step: Complete -->
-        <div class="pane step-content" id="step-complete" style="text-align:center; margin:auto 0;">
-          <div class="success-screen">
+            <!-- Drop Target -->
+            <div class="drop-target" id="drop-target">
+              <div class="drop-folder">
+                <div class="drop-folder-inner">
+                  <svg
+                    class="folder-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
+                    />
+                  </svg>
+                  <span class="folder-label">Applications</span>
+                </div>
+              </div>
+              <span class="icon-label">应用程序</span>
+            </div>
+          </div>
+
+          <!-- Installing -->
+          <div
+            id="dmg-installing"
+            style="
+              display: none;
+              flex: 1;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              max-width: 420px;
+              margin: 0 auto;
+              width: 100;
+              gap: 16px;
+              z-index: 10;
+            "
+            class="animate-fadeIn"
+          >
+            <div
+              style="
+                width: 64px;
+                height: 64px;
+                border-radius: 16px;
+                background: linear-gradient(to bottom right, #3f3f46, #000);
+                padding: 2px;
+                border: 1px solid rgba(255, 255, 255, 0.2);
+                box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              "
+            >
+              <div
+                style="
+                  width: 32px;
+                  height: 32px;
+                  border-radius: 6px;
+                  background: var(--swiss-red);
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  box-shadow: 0 4px 8px rgba(225, 29, 72, 0.3);
+                "
+              >
+                <span
+                  style="
+                    color: #fff;
+                    font-family: 'JetBrains Mono', monospace;
+                    font-weight: 700;
+                    font-size: 12px;
+                  "
+                  >LM</span
+                >
+              </div>
+            </div>
+            <div style="width: 100%">
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  font-size: 12px;
+                  font-family: 'JetBrains Mono', monospace;
+                  color: #cbd5e1;
+                "
+              >
+                <span
+                  id="dmg-status-text"
+                  style="
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    max-width: 300px;
+                  "
+                ></span>
+                <span id="dmg-pct" style="font-weight: 700; color: var(--blue-400)">0%</span>
+              </div>
+              <div class="progress-track" style="margin-top: 8px">
+                <div class="progress-fill" id="dmg-progress" style="width: 0%">
+                  <div class="progress-stripes"></div>
+                </div>
+              </div>
+            </div>
+            <p
+              style="
+                font-size: 11px;
+                color: var(--text-secondary);
+                font-family: 'JetBrains Mono', monospace;
+              "
+            >
+              正在写入 macOS/Windows 应用程序沙盒...
+            </p>
+          </div>
+
+          <!-- Complete -->
+          <div id="dmg-complete" style="display: none" class="success-screen">
             <div class="success-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                <path d="m9 11 3 3L22 4" />
+              </svg>
             </div>
-            <h3 style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">安装成功</h3>
-            <p style="font-size:12px;color:#cbd5e1;max-width:360px;margin:0 auto;">LumiRead 已成功安装至您的系统。您可以立即开始享受极简优雅的双引擎阅读体验。</p>
+            <h3 style="font-size: 20px; font-weight: 700; letter-spacing: -0.02em">
+              LumiRead 安装成功
+            </h3>
+            <p style="font-size: 12px; color: #cbd5e1; text-align: center; max-width: 360px">
+              已成功部署到系统应用程序目录，并已自动完成 Markdown 与 EPUB 双引擎组件配置。
+            </p>
+          </div>
+
+          <!-- Footer -->
+          <div class="dmg-footer">
+            <div class="status-text">
+              <span class="status-dot"></span>
+              <span>macOS 14+ / Windows 11 Universal</span>
+            </div>
+            <div id="dmg-actions">
+              <button class="btn btn-primary" id="dmg-install-btn" onclick="dmgStartInstall()">
+                一键安装到系统
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m12 5 7 7-7 7" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Footer -->
-        <div class="pkg-footer">
-          <div>
-            <button class="btn btn-ghost" id="pkg-cancel-btn" onclick="pkgCancel()">取消</button>
+        <!-- ===== PKG View ===== -->
+        <div class="pkg-view pane" id="pkg-view">
+          <!-- Sidebar -->
+          <div class="pkg-sidebar">
+            <div>
+              <div class="pkg-sidebar-brand">
+                <div class="mini-icon">
+                  <div class="mini-icon-inner"><span>LM</span></div>
+                </div>
+                <div>
+                  <div class="brand-name">LumiRead</div>
+                  <div class="brand-sub">安装助理 1.0</div>
+                </div>
+              </div>
+              <nav class="step-list" id="step-list"></nav>
+            </div>
+            <div class="pkg-sidebar-footer">
+              架构: Universal (x64/arm64)<br />
+              体积: ~128 MB (压缩)
+            </div>
           </div>
-          <div class="btn-group">
-            <button class="btn btn-ghost" id="pkg-back-btn" style="display:none;" onclick="pkgBack()">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-              返回
-            </button>
-            <button class="btn btn-primary" id="pkg-next-btn" onclick="pkgNext()">
-              继续
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
-            </button>
+
+          <!-- Main -->
+          <div class="pkg-main">
+            <!-- Step: Intro -->
+            <div class="pane active step-content" id="step-intro">
+              <div style="display: flex; align-items: center; gap: 12px">
+                <div
+                  style="
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 16px;
+                    background: var(--swiss-red);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    box-shadow: 0 8px 16px rgba(225, 29, 72, 0.3);
+                  "
+                >
+                  <span class="sparkle" style="font-size: 24px">✦</span>
+                </div>
+                <div>
+                  <h3>欢迎使用 LumiRead 安装助理</h3>
+                  <p>轻量级现代化 Markdown & EPUB 双引擎桌面阅读器</p>
+                </div>
+              </div>
+              <div class="info-card">
+                <p>
+                  您将指导完成 LumiRead 1.0.0 的安装过程。LumiRead
+                  专为极致排版美学与沉浸式阅读而生：
+                </p>
+                <ul>
+                  <li>
+                    <strong>双引擎解析</strong>：原生支持 Markdown（含 KaTeX 与 Mermaid）及标准
+                    EPUB。
+                  </li>
+                  <li><strong>瑞士平面美学</strong>：5 套高对比护眼配色、多字体与排版定制。</li>
+                  <li><strong>划词批注与 TTS 朗读</strong>：5 色高亮、段落随想、自然语音朗读。</li>
+                  <li><strong>全离线存储</strong>：IndexedDB 本地持久化，安全私密零网络依赖。</li>
+                </ul>
+              </div>
+            </div>
+
+            <!-- Step: License -->
+            <div class="pane step-content" id="step-license">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="var(--blue-400)"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+                  />
+                </svg>
+                <h3>软件许可与开源协议 (MIT License)</h3>
+              </div>
+              <div class="license-box">
+                <p>Copyright (c) 2026 LumiRead Project Team.</p>
+                <br />
+                <p>
+                  Permission is hereby granted, free of charge, to any person obtaining a copy of
+                  this software and associated documentation files (the "Software"), to deal in the
+                  Software without restriction, including without limitation the rights to use,
+                  copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+                  Software, and to permit persons to whom the Software is furnished to do so,
+                  subject to the following conditions:
+                </p>
+                <br />
+                <p>
+                  The above copyright notice and this permission notice shall be included in all
+                  copies or substantial portions of the Software.
+                </p>
+                <br />
+                <p>
+                  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+                  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+                  FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+                  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+                  AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+                  WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+                </p>
+              </div>
+              <p style="font-size: 11px; color: var(--text-secondary); margin-top: 8px">
+                继续安装即表示您已阅读并同意上述 MIT 开源许可条款。
+              </p>
+            </div>
+
+            <!-- Step: Destination -->
+            <div class="pane step-content" id="step-destination">
+              <div>
+                <h3>选择目标安装磁盘</h3>
+                <p>选择要将 LumiRead 应用程序安装到的宗卷</p>
+              </div>
+              <div class="disk-card">
+                <svg
+                  class="disk-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <line x1="22" x2="2" y1="12" y2="12" />
+                  <path
+                    d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
+                  />
+                  <line x1="6" x2="6.01" y1="16" y2="16" />
+                  <line x1="10" x2="10.01" y1="16" y2="16" />
+                </svg>
+                <div>
+                  <div class="disk-label">Macintosh HD / 系统盘</div>
+                  <div class="disk-sub">可用空间: 256.8 GB</div>
+                  <div class="disk-badge">默认安装位置 (/Applications)</div>
+                </div>
+              </div>
+              <div class="path-bar">
+                <span>安装路径：</span>
+                <span class="path-value"
+                  >/Applications/LumiRead.app (C:\Program Files\LumiRead)</span
+                >
+              </div>
+            </div>
+
+            <!-- Step: Options -->
+            <div class="pane step-content" id="step-options">
+              <div>
+                <h3>系统级文件关联与扩展选项</h3>
+                <p>配置 LumiRead 默认关联的文件格式与桌面快捷方式</p>
+              </div>
+              <div class="option-list">
+                <label class="option-row">
+                  <input type="checkbox" checked />
+                  <svg
+                    class="option-icon md"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M10 12.5 8 15l-2-2.5" />
+                    <path d="m14 12.5 2 2.5 4-5" />
+                    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" />
+                  </svg>
+                  <div>
+                    <div class="option-title">关联 Markdown 文档 (.md, .markdown)</div>
+                    <div class="option-desc">双击即以瑞士极简排版打开 Markdown 文件</div>
+                  </div>
+                </label>
+                <label class="option-row">
+                  <input type="checkbox" checked />
+                  <svg
+                    class="option-icon epub"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 7v14" />
+                    <path
+                      d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"
+                    />
+                  </svg>
+                  <div>
+                    <div class="option-title">关联 EPUB 电子书 (.epub)</div>
+                    <div class="option-desc">自动解析目录、插图与章节排版</div>
+                  </div>
+                </label>
+                <label class="option-row">
+                  <input type="checkbox" checked />
+                  <svg
+                    class="option-icon txt"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" />
+                    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+                    <path d="M10 9H8" />
+                    <path d="M16 13H8" />
+                    <path d="M16 17H8" />
+                  </svg>
+                  <div>
+                    <div class="option-title">关联纯文本文件 (.txt)</div>
+                    <div class="option-desc">右键快捷菜单提供「使用 LumiRead 阅读」</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Step: Installing -->
+            <div
+              class="pane step-content"
+              id="step-installing"
+              style="justify-content: center; margin: auto 0"
+            >
+              <div style="display: flex; align-items: center; gap: 12px">
+                <div
+                  style="
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 12px;
+                    background: rgba(59, 130, 246, 0.2);
+                    border: 1px solid rgba(59, 130, 246, 0.4);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                  "
+                >
+                  <svg
+                    class="animate-spin"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="var(--blue-400)"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M12.83 2.18a2 2 0 0 0-1.66 0l-7 3.12A2 2 0 0 0 3 7.15v9.7A2 2 0 0 0 4.17 18.85l7 3.12a2 2 0 0 0 1.66 0l7-3.12A2 2 0 0 0 21 16.85v-9.7a2 2 0 0 0-1.17-1.85z"
+                    />
+                    <path d="m3.3 7 8.7 5 8.7-5" />
+                    <path d="M12 22V12" />
+                  </svg>
+                </div>
+                <div>
+                  <h3>正在安装 LumiRead...</h3>
+                  <p
+                    id="pkg-status-text"
+                    style="
+                      font-family: 'JetBrains Mono', monospace;
+                      max-width: 320px;
+                      overflow: hidden;
+                      text-overflow: ellipsis;
+                      white-space: nowrap;
+                    "
+                  ></p>
+                </div>
+              </div>
+              <div class="progress-track" style="margin-top: 16px">
+                <div class="progress-fill" id="pkg-progress" style="width: 0%">
+                  <div class="progress-stripes"></div>
+                </div>
+              </div>
+              <div class="terminal" id="pkg-terminal"></div>
+            </div>
+
+            <!-- Step: Complete -->
+            <div
+              class="pane step-content"
+              id="step-complete"
+              style="text-align: center; margin: auto 0"
+            >
+              <div class="success-screen">
+                <div class="success-icon">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                    <path d="m9 11 3 3L22 4" />
+                  </svg>
+                </div>
+                <h3 style="font-size: 20px; font-weight: 700; letter-spacing: -0.02em">安装成功</h3>
+                <p style="font-size: 12px; color: #cbd5e1; max-width: 360px; margin: 0 auto">
+                  LumiRead 已成功安装至您的系统。您可以立即开始享受极简优雅的双引擎阅读体验。
+                </p>
+              </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="pkg-footer">
+              <div>
+                <button class="btn btn-ghost" id="pkg-cancel-btn" onclick="pkgCancel()">
+                  取消
+                </button>
+              </div>
+              <div class="btn-group">
+                <button
+                  class="btn btn-ghost"
+                  id="pkg-back-btn"
+                  style="display: none"
+                  onclick="pkgBack()"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="m12 19-7-7 7-7" />
+                    <path d="M19 12H5" />
+                  </svg>
+                  返回
+                </button>
+                <button class="btn btn-primary" id="pkg-next-btn" onclick="pkgNext()">
+                  继续
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="m12 5 7 7-7 7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
-  </div>
-</div>
 
-<script>
-/* ===== Mode Switcher ===== */
-function switchMode(mode) {
-  document.getElementById('dmg-view').classList.toggle('active', mode === 'dmg');
-  document.getElementById('pkg-view').classList.toggle('active', mode === 'pkg');
-  document.getElementById('seg-dmg').classList.toggle('active', mode === 'dmg');
-  document.getElementById('seg-pkg').classList.toggle('active', mode === 'pkg');
-  document.getElementById('mode-label').textContent = mode === 'dmg' ? 'DMG 镜像' : 'macOS 安装助理';
-}
+    <script>
+      /* ===== Mode Switcher ===== */
+      function switchMode(mode) {
+        document.getElementById('dmg-view').classList.toggle('active', mode === 'dmg');
+        document.getElementById('pkg-view').classList.toggle('active', mode === 'pkg');
+        document.getElementById('seg-dmg').classList.toggle('active', mode === 'dmg');
+        document.getElementById('seg-pkg').classList.toggle('active', mode === 'pkg');
+        document.getElementById('mode-label').textContent =
+          mode === 'dmg' ? 'DMG 镜像' : 'macOS 安装助理';
+      }
 
-/* ===== DMG Drag & Drop ===== */
-let dmgDragging = false, dmgDragStart = {x:0,y:0}, dmgPos = {x:0,y:0}, dmgOverTarget = false, dmgState = 'idle';
-const wrap = () => document.getElementById('app-icon-wrap');
-const target = () => document.getElementById('drop-target');
+      /* ===== DMG Drag & Drop ===== */
+      let dmgDragging = false,
+        dmgDragStart = { x: 0, y: 0 },
+        dmgPos = { x: 0, y: 0 },
+        dmgOverTarget = false,
+        dmgState = 'idle';
+      const wrap = () => document.getElementById('app-icon-wrap');
+      const target = () => document.getElementById('drop-target');
 
-function dmgPointerDown(e) {
-  if (dmgState !== 'idle') return;
-  dmgDragging = true;
-  dmgDragStart = { x: e.clientX - dmgPos.x, y: e.clientY - dmgPos.y };
-  e.target.closest('.app-icon-wrap').setPointerCapture(e.pointerId);
-  wrap().classList.add('dragging');
-}
-function dmgPointerMove(e) {
-  if (!dmgDragging) return;
-  dmgPos.x = e.clientX - dmgDragStart.x;
-  dmgPos.y = e.clientY - dmgDragStart.y;
-  wrap().style.transform = `translate(${dmgPos.x}px, ${dmgPos.y}px)`;
-  wrap().style.transition = 'none';
+      function dmgPointerDown(e) {
+        if (dmgState !== 'idle') return;
+        dmgDragging = true;
+        dmgDragStart = { x: e.clientX - dmgPos.x, y: e.clientY - dmgPos.y };
+        e.target.closest('.app-icon-wrap').setPointerCapture(e.pointerId);
+        wrap().classList.add('dragging');
+      }
+      function dmgPointerMove(e) {
+        if (!dmgDragging) return;
+        dmgPos.x = e.clientX - dmgDragStart.x;
+        dmgPos.y = e.clientY - dmgDragStart.y;
+        wrap().style.transform = `translate(${dmgPos.x}px, ${dmgPos.y}px)`;
+        wrap().style.transition = 'none';
 
-  const rect = target().getBoundingClientRect();
-  const over = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-  if (over !== dmgOverTarget) {
-    dmgOverTarget = over;
-    target().classList.toggle('over', over);
-  }
-}
-function dmgPointerUp(e) {
-  if (!dmgDragging) return;
-  dmgDragging = false;
-  wrap().classList.remove('dragging');
-  e.target.closest('.app-icon-wrap')?.releasePointerCapture(e.pointerId);
-  target().classList.remove('over');
+        const rect = target().getBoundingClientRect();
+        const over =
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom;
+        if (over !== dmgOverTarget) {
+          dmgOverTarget = over;
+          target().classList.toggle('over', over);
+        }
+      }
+      function dmgPointerUp(e) {
+        if (!dmgDragging) return;
+        dmgDragging = false;
+        wrap().classList.remove('dragging');
+        e.target.closest('.app-icon-wrap')?.releasePointerCapture(e.pointerId);
+        target().classList.remove('over');
 
-  if (dmgOverTarget) {
-    dmgPos = {x:0,y:0};
-    wrap().style.transition = 'transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
-    wrap().style.transform = 'translate(0,0)';
-    dmgOverTarget = false;
-    dmgStartInstall();
-  } else {
-    dmgPos = {x:0,y:0};
-    wrap().style.transition = 'transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
-    wrap().style.transform = 'translate(0,0)';
-  }
-}
+        if (dmgOverTarget) {
+          dmgPos = { x: 0, y: 0 };
+          wrap().style.transition = 'transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
+          wrap().style.transform = 'translate(0,0)';
+          dmgOverTarget = false;
+          dmgStartInstall();
+        } else {
+          dmgPos = { x: 0, y: 0 };
+          wrap().style.transition = 'transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
+          wrap().style.transform = 'translate(0,0)';
+        }
+      }
 
-function dmgStartInstall() {
-  dmgState = 'installing';
-  document.getElementById('dmg-canvas').style.display = 'none';
-  document.getElementById('dmg-installing').style.display = 'flex';
-  document.getElementById('dmg-install-btn').style.display = 'none';
+      function dmgStartInstall() {
+        dmgState = 'installing';
+        document.getElementById('dmg-canvas').style.display = 'none';
+        document.getElementById('dmg-installing').style.display = 'flex';
+        document.getElementById('dmg-install-btn').style.display = 'none';
 
-  const files = [
-    '正在验证 LumiRead.app 签名...',
-    '创建目标目录 /Applications/LumiRead.app...',
-    '正在解压 Contents/MacOS/LumiRead 运行时 (Electron 43)...',
-    '提取 Contents/Resources/app.asar (React 19 + Math/Mermaid/EPUB)...',
-    '注册系统 URL Scheme lumiread://...',
-    '配置 .md / .epub / .txt 关联图标...',
-    '构建 QuickLook 预览插件...',
-    '正在写入系统权限与偏好设置...',
-    '优化 Mach-O 二进制与本地缓存...',
-    '安装完成！准备就绪。',
-  ];
-  let step = 0;
-  const iv = setInterval(() => {
-    step++;
-    const pct = Math.min(100, Math.round((step / files.length) * 100));
-    document.getElementById('dmg-progress').style.width = pct + '%';
-    document.getElementById('dmg-pct').textContent = pct + '%';
-    document.getElementById('dmg-status-text').textContent = files[Math.min(step, files.length - 1)];
-    if (step >= files.length) {
-      clearInterval(iv);
-      setTimeout(() => {
-        dmgState = 'completed';
-        document.getElementById('dmg-installing').style.display = 'none';
-        document.getElementById('dmg-complete').style.display = 'flex';
-        document.getElementById('dmg-actions').innerHTML = `
+        const files = [
+          '正在验证 LumiRead.app 签名...',
+          '创建目标目录 /Applications/LumiRead.app...',
+          '正在解压 Contents/MacOS/LumiRead 运行时 (Electron 43)...',
+          '提取 Contents/Resources/app.asar (React 19 + Math/Mermaid/EPUB)...',
+          '注册系统 URL Scheme lumiread://...',
+          '配置 .md / .epub / .txt 关联图标...',
+          '构建 QuickLook 预览插件...',
+          '正在写入系统权限与偏好设置...',
+          '优化 Mach-O 二进制与本地缓存...',
+          '安装完成！准备就绪。',
+        ];
+        let step = 0;
+        const iv = setInterval(() => {
+          step++;
+          const pct = Math.min(100, Math.round((step / files.length) * 100));
+          document.getElementById('dmg-progress').style.width = pct + '%';
+          document.getElementById('dmg-pct').textContent = pct + '%';
+          document.getElementById('dmg-status-text').textContent =
+            files[Math.min(step, files.length - 1)];
+          if (step >= files.length) {
+            clearInterval(iv);
+            setTimeout(() => {
+              dmgState = 'completed';
+              document.getElementById('dmg-installing').style.display = 'none';
+              document.getElementById('dmg-complete').style.display = 'flex';
+              document.getElementById('dmg-actions').innerHTML = `
           <button class="btn btn-ghost" onclick="dmgReset()" style="margin-right:8px;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
             重新安装
@@ -777,115 +1698,150 @@ function dmgStartInstall() {
             立即启动 LumiRead
           </button>
         `;
-      }, 400);
-    }
-  }, 280);
-}
-function dmgReset() {
-  dmgState = 'idle';
-  document.getElementById('dmg-canvas').style.display = 'flex';
-  document.getElementById('dmg-installing').style.display = 'none';
-  document.getElementById('dmg-complete').style.display = 'none';
-  document.getElementById('dmg-progress').style.width = '0%';
-  document.getElementById('dmg-pct').textContent = '0%';
-  document.getElementById('dmg-actions').innerHTML = `<button class="btn btn-primary" id="dmg-install-btn" onclick="dmgStartInstall()">一键安装到系统 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>`;
-}
+            }, 400);
+          }
+        }, 280);
+      }
+      function dmgReset() {
+        dmgState = 'idle';
+        document.getElementById('dmg-canvas').style.display = 'flex';
+        document.getElementById('dmg-installing').style.display = 'none';
+        document.getElementById('dmg-complete').style.display = 'none';
+        document.getElementById('dmg-progress').style.width = '0%';
+        document.getElementById('dmg-pct').textContent = '0%';
+        document.getElementById('dmg-actions').innerHTML =
+          `<button class="btn btn-primary" id="dmg-install-btn" onclick="dmgStartInstall()">一键安装到系统 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>`;
+      }
 
-/* ===== PKG Wizard ===== */
-const pkgSteps = [
-  { id: 'intro', title: '介绍' },
-  { id: 'license', title: '软件许可协议' },
-  { id: 'destination', title: '目标驱动器选择' },
-  { id: 'options', title: '安装选项与关联' },
-  { id: 'installing', title: '安装' },
-  { id: 'complete', title: '摘要' },
-];
-let pkgCurrent = 0;
+      /* ===== PKG Wizard ===== */
+      const pkgSteps = [
+        { id: 'intro', title: '介绍' },
+        { id: 'license', title: '软件许可协议' },
+        { id: 'destination', title: '目标驱动器选择' },
+        { id: 'options', title: '安装选项与关联' },
+        { id: 'installing', title: '安装' },
+        { id: 'complete', title: '摘要' },
+      ];
+      let pkgCurrent = 0;
 
-function pkgRenderSidebar() {
-  const list = document.getElementById('step-list');
-  list.innerHTML = pkgSteps.map((s, i) => {
-    const cls = i < pkgCurrent ? 'past' : i === pkgCurrent ? 'current' : 'future';
-    const numCls = i < pkgCurrent ? 'past-num' : i === pkgCurrent ? 'current-num' : 'future-num';
-    const check = i < pkgCurrent ? '✓' : (i + 1);
-    return `<div class="step-item ${cls}"><div class="step-num ${numCls}">${check}</div><span>${s.title}</span></div>`;
-  }).join('');
-}
+      function pkgRenderSidebar() {
+        const list = document.getElementById('step-list');
+        list.innerHTML = pkgSteps
+          .map((s, i) => {
+            const cls = i < pkgCurrent ? 'past' : i === pkgCurrent ? 'current' : 'future';
+            const numCls =
+              i < pkgCurrent ? 'past-num' : i === pkgCurrent ? 'current-num' : 'future-num';
+            const check = i < pkgCurrent ? '✓' : i + 1;
+            return `<div class="step-item ${cls}"><div class="step-num ${numCls}">${check}</div><span>${s.title}</span></div>`;
+          })
+          .join('');
+      }
 
-function pkgShowStep() {
-  pkgSteps.forEach((s, i) => {
-    const el = document.getElementById('step-' + s.id);
-    if (el) el.classList.toggle('active', i === pkgCurrent);
-  });
-  pkgRenderSidebar();
+      function pkgShowStep() {
+        pkgSteps.forEach((s, i) => {
+          const el = document.getElementById('step-' + s.id);
+          if (el) el.classList.toggle('active', i === pkgCurrent);
+        });
+        pkgRenderSidebar();
 
-  const backBtn = document.getElementById('pkg-back-btn');
-  const nextBtn = document.getElementById('pkg-next-btn');
-  const cancelBtn = document.getElementById('pkg-cancel-btn');
+        const backBtn = document.getElementById('pkg-back-btn');
+        const nextBtn = document.getElementById('pkg-next-btn');
+        const cancelBtn = document.getElementById('pkg-cancel-btn');
 
-  backBtn.style.display = (pkgCurrent > 0 && pkgCurrent < 4) ? 'inline-flex' : 'none';
-  cancelBtn.style.display = (pkgCurrent < 4) ? 'inline-flex' : 'none';
+        backBtn.style.display = pkgCurrent > 0 && pkgCurrent < 4 ? 'inline-flex' : 'none';
+        cancelBtn.style.display = pkgCurrent < 4 ? 'inline-flex' : 'none';
 
-  if (pkgCurrent === 0) { nextBtn.innerHTML = '继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'; nextBtn.className = 'btn btn-primary'; nextBtn.style.display = 'inline-flex'; }
-  else if (pkgCurrent === 1) { nextBtn.innerHTML = '同意并继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'; }
-  else if (pkgCurrent === 2) { nextBtn.innerHTML = '继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'; }
-  else if (pkgCurrent === 3) {
-    nextBtn.innerHTML = '开始安装 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
-    nextBtn.className = 'btn btn-primary';
-    nextBtn.style.cssText += 'background:linear-gradient(to right,var(--blue-600),var(--indigo-500));box-shadow:0 8px 16px rgba(59,130,246,0.25);';
-  }
-  else if (pkgCurrent === 4) { nextBtn.style.display = 'none'; }
-  else if (pkgCurrent === 5) {
-    nextBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6,4 20,12 6,20"/></svg> 启动 LumiRead';
-    nextBtn.className = 'btn btn-success';
-    nextBtn.style.display = 'inline-flex';
-    nextBtn.onclick = () => location.reload();
-  }
-}
+        if (pkgCurrent === 0) {
+          nextBtn.innerHTML =
+            '继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+          nextBtn.className = 'btn btn-primary';
+          nextBtn.style.display = 'inline-flex';
+        } else if (pkgCurrent === 1) {
+          nextBtn.innerHTML =
+            '同意并继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+        } else if (pkgCurrent === 2) {
+          nextBtn.innerHTML =
+            '继续 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+        } else if (pkgCurrent === 3) {
+          nextBtn.innerHTML =
+            '开始安装 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+          nextBtn.className = 'btn btn-primary';
+          nextBtn.style.cssText +=
+            'background:linear-gradient(to right,var(--blue-600),var(--indigo-500));box-shadow:0 8px 16px rgba(59,130,246,0.25);';
+        } else if (pkgCurrent === 4) {
+          nextBtn.style.display = 'none';
+        } else if (pkgCurrent === 5) {
+          nextBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6,4 20,12 6,20"/></svg> 启动 LumiRead';
+          nextBtn.className = 'btn btn-success';
+          nextBtn.style.display = 'inline-flex';
+          nextBtn.onclick = () => location.reload();
+        }
+      }
 
-function pkgNext() {
-  if (pkgCurrent === 3) { pkgCurrent = 4; pkgShowStep(); pkgRunInstall(); return; }
-  if (pkgCurrent < 5) { pkgCurrent++; pkgShowStep(); }
-}
-function pkgBack() { if (pkgCurrent > 0 && pkgCurrent < 4) { pkgCurrent--; pkgShowStep(); } }
-function pkgCancel() { pkgCurrent = 0; pkgShowStep(); switchMode('dmg'); }
+      function pkgNext() {
+        if (pkgCurrent === 3) {
+          pkgCurrent = 4;
+          pkgShowStep();
+          pkgRunInstall();
+          return;
+        }
+        if (pkgCurrent < 5) {
+          pkgCurrent++;
+          pkgShowStep();
+        }
+      }
+      function pkgBack() {
+        if (pkgCurrent > 0 && pkgCurrent < 4) {
+          pkgCurrent--;
+          pkgShowStep();
+        }
+      }
+      function pkgCancel() {
+        pkgCurrent = 0;
+        pkgShowStep();
+        switchMode('dmg');
+      }
 
-function pkgRunInstall() {
-  const logs = [
-    '正在准备安装环境并校验安装包完整性...',
-    '正在创建目录结构与应用程序沙盒...',
-    '提取核心引擎: Electron 43.4.1 (x64 / arm64)...',
-    '提取 UI 模块: React 19 + Tailwind CSS + Lucide Icons...',
-    '提取解析引擎: Marked + KaTeX 0.16 + Mermaid 11.4...',
-    '提取电子书引擎: JSZip + EPUB 2/3 Dual Engine...',
-    '写入系统文件关联: .md, .markdown, .epub, .txt...',
-    '注册快捷菜单: "使用 LumiRead 阅读"...',
-    '创建桌面与应用程序启动项...',
-    '配置 IndexedDB 本地沙盒持久化空间...',
-    '正在执行安装后验证与签名确认...',
-    '安装已成功完成！',
-  ];
-  const terminal = document.getElementById('pkg-terminal');
-  terminal.innerHTML = '';
-  let i = 0;
-  const iv = setInterval(() => {
-    if (i < logs.length) {
-      const pct = Math.min(100, Math.round(((i + 1) / logs.length) * 100));
-      document.getElementById('pkg-progress').style.width = pct + '%';
-      document.getElementById('pkg-status-text').textContent = logs[i];
-      terminal.innerHTML += `<div class="log-line"><span class="prompt">›</span><span class="text">${logs[i]}</span></div>`;
-      terminal.scrollTop = terminal.scrollHeight;
-      i++;
-    } else {
-      clearInterval(iv);
-      setTimeout(() => { pkgCurrent = 5; pkgShowStep(); }, 500);
-    }
-  }, 240);
-}
+      function pkgRunInstall() {
+        const logs = [
+          '正在准备安装环境并校验安装包完整性...',
+          '正在创建目录结构与应用程序沙盒...',
+          '提取核心引擎: Electron 43.4.1 (x64 / arm64)...',
+          '提取 UI 模块: React 19 + Tailwind CSS + Lucide Icons...',
+          '提取解析引擎: Marked + KaTeX 0.16 + Mermaid 11.4...',
+          '提取电子书引擎: JSZip + EPUB 2/3 Dual Engine...',
+          '写入系统文件关联: .md, .markdown, .epub, .txt...',
+          '注册快捷菜单: "使用 LumiRead 阅读"...',
+          '创建桌面与应用程序启动项...',
+          '配置 IndexedDB 本地沙盒持久化空间...',
+          '正在执行安装后验证与签名确认...',
+          '安装已成功完成！',
+        ];
+        const terminal = document.getElementById('pkg-terminal');
+        terminal.innerHTML = '';
+        let i = 0;
+        const iv = setInterval(() => {
+          if (i < logs.length) {
+            const pct = Math.min(100, Math.round(((i + 1) / logs.length) * 100));
+            document.getElementById('pkg-progress').style.width = pct + '%';
+            document.getElementById('pkg-status-text').textContent = logs[i];
+            terminal.innerHTML += `<div class="log-line"><span class="prompt">›</span><span class="text">${logs[i]}</span></div>`;
+            terminal.scrollTop = terminal.scrollHeight;
+            i++;
+          } else {
+            clearInterval(iv);
+            setTimeout(() => {
+              pkgCurrent = 5;
+              pkgShowStep();
+            }, 500);
+          }
+        }, 240);
+      }
 
-// Init
-pkgRenderSidebar();
-pkgShowStep();
-</script>
-</body>
+      // Init
+      pkgRenderSidebar();
+      pkgShowStep();
+    </script>
+  </body>
 </html>

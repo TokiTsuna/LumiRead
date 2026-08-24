@@ -1,5 +1,9 @@
 import { useContext } from 'react';
-import { ProgressStateContext, ProgressSetContext, SetProgressFn } from '../contexts/ProgressContext';
+import {
+  ProgressStateContext,
+  ProgressSetContext,
+  SetProgressFn,
+} from '../contexts/ProgressContext';
 
 /**
  * Hook for consuming reading progress state (BottomBar only).

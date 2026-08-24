@@ -18,11 +18,46 @@ export interface ThemeConfig {
 }
 
 export const THEME_CONFIGS: ThemeConfig[] = [
-  { id: 'paper', name: '纸白日间', desc: '经典白纸，清晰高对比', bg: 'bg-[#fdfbf7]', text: 'text-[#1c1917]', border: 'border-[#e7e5e4]' },
-  { id: 'sepia', name: '羊皮纸', desc: '暖色柔和，呵护双眼', bg: 'bg-[#f4ecd8]', text: 'text-[#3d3425]', border: 'border-[#d8ceb6]' },
-  { id: 'dark', name: '暗夜深空', desc: '深色省电，夜间舒适', bg: 'bg-[#121214]', text: 'text-[#e2e8f0]', border: 'border-[#2e2e36]' },
-  { id: 'forest', name: '森林静谧', desc: '墨绿雅致，静心沉浸', bg: 'bg-[#17221e]', text: 'text-[#e1ebe6]', border: 'border-[#2d3f38]' },
-  { id: 'amber', name: '暮光琥珀', desc: '暖棕复古，沉静温和', bg: 'bg-[#1f1914]', text: 'text-[#f5ebe1]', border: 'border-[#3d322a]' },
+  {
+    id: 'paper',
+    name: '纸白日间',
+    desc: '经典白纸，清晰高对比',
+    bg: 'bg-[#fdfbf7]',
+    text: 'text-[#1c1917]',
+    border: 'border-[#e7e5e4]',
+  },
+  {
+    id: 'sepia',
+    name: '羊皮纸',
+    desc: '暖色柔和，呵护双眼',
+    bg: 'bg-[#f4ecd8]',
+    text: 'text-[#3d3425]',
+    border: 'border-[#d8ceb6]',
+  },
+  {
+    id: 'dark',
+    name: '暗夜深空',
+    desc: '深色省电，夜间舒适',
+    bg: 'bg-[#121214]',
+    text: 'text-[#e2e8f0]',
+    border: 'border-[#2e2e36]',
+  },
+  {
+    id: 'forest',
+    name: '森林静谧',
+    desc: '墨绿雅致，静心沉浸',
+    bg: 'bg-[#17221e]',
+    text: 'text-[#e1ebe6]',
+    border: 'border-[#2d3f38]',
+  },
+  {
+    id: 'amber',
+    name: '暮光琥珀',
+    desc: '暖棕复古，沉静温和',
+    bg: 'bg-[#1f1914]',
+    text: 'text-[#f5ebe1]',
+    border: 'border-[#3d322a]',
+  },
 ];
 
 export interface TocItem {

@@ -1,11 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import {
-  ChevronRight,
-  ChevronDown,
-  Trash2,
-  Download,
-  X,
-} from 'lucide-react';
+import { ChevronRight, ChevronDown, Trash2, Download, X } from 'lucide-react';
 import { TocItem, SidebarTab } from '../types/reader';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
@@ -13,12 +7,7 @@ import { useAnnotations } from '../hooks/useAnnotations';
 import { matchEpubHref } from '../services/epubParser';
 
 const SidebarComponent: React.FC = () => {
-  const {
-    isSidebarOpen,
-    setIsSidebarOpen,
-    sidebarTab,
-    setSidebarTab,
-  } = useUI();
+  const { isSidebarOpen, setIsSidebarOpen, sidebarTab, setSidebarTab } = useUI();
 
   const {
     toc,
@@ -112,7 +101,7 @@ const SidebarComponent: React.FC = () => {
 
   const toggleCollapse = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setCollapsedItems((prev) => ({ ...prev, [id]: !prev[id] }));
+    setCollapsedItems(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -149,7 +138,7 @@ const SidebarComponent: React.FC = () => {
 
   const filteredHighlights = useMemo(() => {
     if (highlightColorFilter === 'all') return highlights;
-    return highlights.filter((h) => h.color === highlightColorFilter);
+    return highlights.filter(h => h.color === highlightColorFilter);
   }, [highlights, highlightColorFilter]);
 
   // Normalize and compare TOC href / active IDs with path boundary safety
@@ -170,7 +159,7 @@ const SidebarComponent: React.FC = () => {
       return true;
     }
     if (item.children) {
-      return item.children.some((child) => isItemOrChildActive(child));
+      return item.children.some(child => isItemOrChildActive(child));
     }
     return false;
   };
@@ -182,9 +171,7 @@ const SidebarComponent: React.FC = () => {
     return (
       <ul
         className={`space-y-1 ${
-          level > 1
-            ? 'ml-3 pl-2.5 border-l-2 transition-colors duration-150'
-            : ''
+          level > 1 ? 'ml-3 pl-2.5 border-l-2 transition-colors duration-150' : ''
         }`}
         style={level > 1 ? { borderColor: 'currentColor', opacity: 0.95 } : undefined}
       >
@@ -199,8 +186,8 @@ const SidebarComponent: React.FC = () => {
             level === 1
               ? String(idx + 1).padStart(2, '0')
               : parentPrefix
-              ? `${parentPrefix}.${idx + 1}`
-              : String(idx + 1);
+                ? `${parentPrefix}.${idx + 1}`
+                : String(idx + 1);
 
           return (
             <li key={item.id} className="relative">
@@ -211,15 +198,15 @@ const SidebarComponent: React.FC = () => {
                     ? isDirectActive
                       ? 'border-l-3 border-swiss-red bg-current/10 font-bold text-current shadow-xs text-xs'
                       : hasActiveDescendant
-                      ? 'border-l-2 border-swiss-red/50 bg-current/4 font-semibold text-current text-xs'
-                      : 'text-current font-semibold hover:bg-current/5 text-xs'
+                        ? 'border-l-2 border-swiss-red/50 bg-current/4 font-semibold text-current text-xs'
+                        : 'text-current font-semibold hover:bg-current/5 text-xs'
                     : level === 2
-                    ? isDirectActive
-                      ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red dark:text-rose-400 text-[11.5px]'
-                      : 'text-current/85 hover:bg-current/5 hover:text-current font-medium text-[11.5px]'
-                    : isDirectActive
-                    ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red text-[11px]'
-                    : 'text-current/70 hover:bg-current/5 hover:text-current font-normal text-[11px]'
+                      ? isDirectActive
+                        ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red dark:text-rose-400 text-[11.5px]'
+                        : 'text-current/85 hover:bg-current/5 hover:text-current font-medium text-[11.5px]'
+                      : isDirectActive
+                        ? 'border-l-2 border-swiss-red bg-current/10 font-bold text-swiss-red text-[11px]'
+                        : 'text-current/70 hover:bg-current/5 hover:text-current font-normal text-[11px]'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -227,7 +214,7 @@ const SidebarComponent: React.FC = () => {
                   {hasChildren ? (
                     <button
                       type="button"
-                      onClick={(e) => toggleCollapse(item.id, e)}
+                      onClick={e => toggleCollapse(item.id, e)}
                       className="p-0.5 hover:bg-current/20 rounded transition-colors shrink-0"
                       title={isCollapsed ? '展开子节' : '折叠子节'}
                     >
@@ -238,9 +225,7 @@ const SidebarComponent: React.FC = () => {
                       )}
                     </button>
                   ) : level > 1 ? (
-                    <span className="font-mono text-[9px] opacity-35 shrink-0 select-none">
-                      └
-                    </span>
+                    <span className="font-mono text-[9px] opacity-35 shrink-0 select-none">└</span>
                   ) : null}
 
                   {/* Prefix badge */}
@@ -276,7 +261,9 @@ const SidebarComponent: React.FC = () => {
               </div>
 
               {/* Recursive child list */}
-              {hasChildren && !isCollapsed && renderTocList(item.children!, level + 1, currentPrefix)}
+              {hasChildren &&
+                !isCollapsed &&
+                renderTocList(item.children!, level + 1, currentPrefix)}
             </li>
           );
         })}
@@ -287,9 +274,7 @@ const SidebarComponent: React.FC = () => {
   if (!isSidebarOpen) return null;
 
   return (
-    <aside
-      className="fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col transition-transform duration-150 select-none md:relative font-sans"
-    >
+    <aside className="fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col transition-transform duration-150 select-none md:relative font-sans">
       {/* Top Header */}
       <div className="p-3 border-b border-current/15 flex items-center justify-between font-mono text-xs">
         <div className="flex items-center gap-2 font-bold tracking-wider">
@@ -312,7 +297,7 @@ const SidebarComponent: React.FC = () => {
           { id: 'search', label: '搜索' },
           { id: 'highlights', label: '笔记' },
           { id: 'bookmarks', label: '书签' },
-        ].map((tab) => (
+        ].map(tab => (
           <button
             key={tab.id}
             onClick={() => setSidebarTab(tab.id as SidebarTab)}
@@ -337,7 +322,7 @@ const SidebarComponent: React.FC = () => {
                 type="text"
                 placeholder="筛选章节..."
                 value={tocFilter}
-                onChange={(e) => setTocFilter(e.target.value)}
+                onChange={e => setTocFilter(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40"
               />
               {tocFilter && (
@@ -365,11 +350,11 @@ const SidebarComponent: React.FC = () => {
           <div className="space-y-2">
             {books.length > 0 ? (
               <div className="space-y-2">
-                {books.map((b) => (
+                {books.map(b => (
                   <div
                     key={b.id}
                     onClick={() => {
-                      Promise.resolve(handleSelectBook(b.id)).catch((err) => {
+                      Promise.resolve(handleSelectBook(b.id)).catch(err => {
                         console.error('Failed to select book:', err);
                         alert('打开书籍失败，请重试');
                       });
@@ -387,22 +372,23 @@ const SidebarComponent: React.FC = () => {
                         </span>
                         <span className="opacity-50">{b.readingProgress || 0}%</span>
                       </div>
-                      <h4 className="text-xs font-bold truncate tracking-tight mb-0.5" title={b.title}>
+                      <h4
+                        className="text-xs font-bold truncate tracking-tight mb-0.5"
+                        title={b.title}
+                      >
                         {b.title}
                       </h4>
                       {b.author && (
-                        <div className="text-[10px] opacity-50 truncate">
-                          {b.author}
-                        </div>
+                        <div className="text-[10px] opacity-50 truncate">{b.author}</div>
                       )}
                     </div>
 
                     <button
                       type="button"
-                      onClick={(e) => {
+                      onClick={e => {
                         e.stopPropagation();
                         if (confirm(`从书架删除《${b.title}》？`)) {
-                          Promise.resolve(handleDeleteBook(b.id)).catch((err) => {
+                          Promise.resolve(handleDeleteBook(b.id)).catch(err => {
                             console.error('Failed to delete book:', err);
                             alert('删除书籍失败，请重试');
                           });
@@ -433,7 +419,7 @@ const SidebarComponent: React.FC = () => {
                 type="text"
                 placeholder="搜索文档全文内容..."
                 value={searchInputVal}
-                onChange={(e) => setSearchInputVal(e.target.value)}
+                onChange={e => setSearchInputVal(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-16"
               />
               <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -461,7 +447,7 @@ const SidebarComponent: React.FC = () => {
                 <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
                   找到 {searchResults.length} 条匹配结果
                 </div>
-                {searchResults.map((match) => (
+                {searchResults.map(match => (
                   <div
                     key={match.id}
                     onClick={() => handleSelectSearchResult(match)}
@@ -472,20 +458,14 @@ const SidebarComponent: React.FC = () => {
                         {match.chapterTitle}
                       </div>
                     )}
-                    <p className="line-clamp-2 leading-relaxed opacity-90">
-                      {match.snippet}
-                    </p>
+                    <p className="line-clamp-2 leading-relaxed opacity-90">{match.snippet}</p>
                   </div>
                 ))}
               </div>
             ) : searchQuery ? (
-              <div className="py-12 text-center text-xs opacity-40">
-                未找到匹配内容
-              </div>
+              <div className="py-12 text-center text-xs opacity-40">未找到匹配内容</div>
             ) : (
-              <div className="py-12 text-center text-xs opacity-40">
-                输入关键词并回车开始搜索
-              </div>
+              <div className="py-12 text-center text-xs opacity-40">输入关键词并回车开始搜索</div>
             )}
           </div>
         )}
@@ -496,15 +476,27 @@ const SidebarComponent: React.FC = () => {
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/15">
               <select
                 value={highlightColorFilter}
-                onChange={(e) => setHighlightColorFilter(e.target.value)}
+                onChange={e => setHighlightColorFilter(e.target.value)}
                 className="bg-inherit border border-current/20 px-2 py-1 text-xs outline-none cursor-pointer"
               >
-                <option value="all" className="bg-zinc-800 text-white">全部颜色</option>
-                <option value="yellow" className="bg-zinc-800 text-yellow-400">荧光黄</option>
-                <option value="green" className="bg-zinc-800 text-green-400">清新绿</option>
-                <option value="blue" className="bg-zinc-800 text-blue-400">湖水蓝</option>
-                <option value="pink" className="bg-zinc-800 text-pink-400">淡粉红</option>
-                <option value="purple" className="bg-zinc-800 text-purple-400">罗兰紫</option>
+                <option value="all" className="bg-zinc-800 text-white">
+                  全部颜色
+                </option>
+                <option value="yellow" className="bg-zinc-800 text-yellow-400">
+                  荧光黄
+                </option>
+                <option value="green" className="bg-zinc-800 text-green-400">
+                  清新绿
+                </option>
+                <option value="blue" className="bg-zinc-800 text-blue-400">
+                  湖水蓝
+                </option>
+                <option value="pink" className="bg-zinc-800 text-pink-400">
+                  淡粉红
+                </option>
+                <option value="purple" className="bg-zinc-800 text-purple-400">
+                  罗兰紫
+                </option>
               </select>
 
               {highlights.length > 0 && (
@@ -521,7 +513,7 @@ const SidebarComponent: React.FC = () => {
 
             {filteredHighlights.length > 0 ? (
               <div className="space-y-2.5">
-                {filteredHighlights.map((hl) => (
+                {filteredHighlights.map(hl => (
                   <div
                     key={hl.id}
                     onClick={() => handleSelectHighlight(hl)}
@@ -534,12 +526,12 @@ const SidebarComponent: React.FC = () => {
                             hl.color === 'yellow'
                               ? 'bg-yellow-400'
                               : hl.color === 'green'
-                              ? 'bg-green-400'
-                              : hl.color === 'blue'
-                              ? 'bg-blue-400'
-                              : hl.color === 'pink'
-                              ? 'bg-pink-400'
-                              : 'bg-purple-400'
+                                ? 'bg-green-400'
+                                : hl.color === 'blue'
+                                  ? 'bg-blue-400'
+                                  : hl.color === 'pink'
+                                    ? 'bg-pink-400'
+                                    : 'bg-purple-400'
                           }`}
                         />
                         <span className="opacity-50">
@@ -547,7 +539,7 @@ const SidebarComponent: React.FC = () => {
                         </span>
                       </span>
                       <button
-                        onClick={(e) => {
+                        onClick={e => {
                           e.stopPropagation();
                           handleDeleteHighlight(hl.id);
                         }}
@@ -581,7 +573,7 @@ const SidebarComponent: React.FC = () => {
           <div className="space-y-2">
             {bookmarks.length > 0 ? (
               <div className="space-y-2">
-                {bookmarks.map((bm) => (
+                {bookmarks.map(bm => (
                   <div
                     key={bm.id}
                     onClick={() => handleSelectBookmark(bm)}
@@ -589,14 +581,15 @@ const SidebarComponent: React.FC = () => {
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-mono text-[10px] opacity-50 mb-0.5">
-                        {new Date(bm.createdAt).toLocaleDateString()} · 进度 {Math.round(parseFloat(bm.location) || 0)}%
+                        {new Date(bm.createdAt).toLocaleDateString()} · 进度{' '}
+                        {Math.round(parseFloat(bm.location) || 0)}%
                       </div>
                       <h4 className="font-bold truncate tracking-tight" title={bm.title}>
                         {bm.title}
                       </h4>
                     </div>
                     <button
-                      onClick={(e) => {
+                      onClick={e => {
                         e.stopPropagation();
                         handleDeleteBookmark(bm.id);
                       }}

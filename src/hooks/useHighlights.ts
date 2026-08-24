@@ -47,7 +47,7 @@ export function useHighlights({
         refetch: (id: string) => StorageService.getHighlights(id),
         setState: setHighlights,
       }),
-    []
+    [],
   );
 
   // In-flight duplicate guard: the `highlights` state is only refreshed after a
@@ -65,12 +65,12 @@ export function useHighlights({
     let isCancelled = false;
 
     StorageService.getHighlights(bookId)
-      .then((loaded) => {
+      .then(loaded => {
         if (!isCancelled && currentBookRef.current?.id === bookId) {
           setHighlights(loaded);
         }
       })
-      .catch((err) => {
+      .catch(err => {
         console.error('Failed to load highlights:', err);
       });
 
@@ -80,9 +80,14 @@ export function useHighlights({
   }, [currentBook?.id]);
 
   const handleAddHighlight = useCallback(
-    async (color: Highlight['color'], note?: string, selectionOverride?: TextSelectionData | null): Promise<boolean> => {
+    async (
+      color: Highlight['color'],
+      note?: string,
+      selectionOverride?: TextSelectionData | null,
+    ): Promise<boolean> => {
       if (!currentBook) return false;
-      const effectiveSelection = selectionOverride !== undefined ? selectionOverride : textSelection;
+      const effectiveSelection =
+        selectionOverride !== undefined ? selectionOverride : textSelection;
       if (!effectiveSelection) return false;
 
       const bookId = currentBook.id;
@@ -100,12 +105,12 @@ export function useHighlights({
       ].join('|');
       const isDuplicate =
         highlights.some(
-          (h) =>
+          h =>
             h.bookId === bookId &&
             h.text === textToHighlight &&
             h.targetId === effectiveSelection.targetId &&
             h.occurrenceIndex === effectiveSelection.occurrenceIndex &&
-            h.color === color
+            h.color === color,
         ) || pendingHighlightKeysRef.current.has(duplicateKey);
       if (isDuplicate) {
         alert('该段文字已存在相同颜色的高亮');
@@ -140,7 +145,7 @@ export function useHighlights({
 
         // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
         if (res.status === 'refetch_error') {
-          setHighlights((prev) => [...prev, newHighlight]);
+          setHighlights(prev => [...prev, newHighlight]);
         }
 
         setTextSelection(null);
@@ -149,7 +154,14 @@ export function useHighlights({
         pendingHighlightKeysRef.current.delete(duplicateKey);
       }
     },
-    [currentBook, textSelection, epubParseResult, currentChapterIndex, setTextSelection, highlights]
+    [
+      currentBook,
+      textSelection,
+      epubParseResult,
+      currentChapterIndex,
+      setTextSelection,
+      highlights,
+    ],
   );
 
   const handleDeleteHighlight = useCallback(
@@ -160,10 +172,10 @@ export function useHighlights({
       if (res.status === 'mutate_error') {
         alert('删除划线失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
-        setHighlights((prev) => prev.filter((h) => h.id !== id));
+        setHighlights(prev => prev.filter(h => h.id !== id));
       }
     },
-    [currentBook]
+    [currentBook],
   );
 
   const handleSelectHighlight = useCallback(
@@ -192,7 +204,9 @@ export function useHighlights({
       // 3. Fallback to chapterHref for EPUB
       const chapterHref = hl.chapterHref;
       if (chapterHref && epubParseResult) {
-        const idx = epubParseResult.chapters.findIndex((c: EpubChapter) => matchEpubHref(c.href, chapterHref));
+        const idx = epubParseResult.chapters.findIndex((c: EpubChapter) =>
+          matchEpubHref(c.href, chapterHref),
+        );
         if (idx !== -1) {
           if (idx !== currentChapterIndex) {
             pendingNavigationRef.current = {
@@ -206,18 +220,26 @@ export function useHighlights({
             pendingNavigationRef.current = null;
             setScrollCancel(
               pollAndScrollToElement(
-                () => queryHighlightElement(hl.id) || (hl.targetId ? document.getElementById(hl.targetId) : null),
+                () =>
+                  queryHighlightElement(hl.id) ||
+                  (hl.targetId ? document.getElementById(hl.targetId) : null),
                 {
                   maxRetries: 5,
                   intervalMs: 150,
-                }
-              )
+                },
+              ),
             );
           }
         }
       }
     },
-    [epubParseResult, setCurrentChapterIndex, currentChapterIndex, setScrollCancel, cancelPendingScroll]
+    [
+      epubParseResult,
+      setCurrentChapterIndex,
+      currentChapterIndex,
+      setScrollCancel,
+      cancelPendingScroll,
+    ],
   );
 
   // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
@@ -231,12 +253,14 @@ export function useHighlights({
         pendingNavigationRef.current = null;
         setScrollCancel(
           pollAndScrollToElement(
-            () => queryHighlightElement(highlightId) || (targetId ? document.getElementById(targetId) : null),
+            () =>
+              queryHighlightElement(highlightId) ||
+              (targetId ? document.getElementById(targetId) : null),
             {
               maxRetries: 5,
               intervalMs: 150,
-            }
-          )
+            },
+          ),
         );
       } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
         // User switched to a different chapter manually, cancel outdated pending navigation

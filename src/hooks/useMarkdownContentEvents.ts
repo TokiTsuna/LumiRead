@@ -112,14 +112,16 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
           if (svgEl) {
             openMermaidModal(svgEl.outerHTML, code);
           } else {
-            renderMermaidSvgSafe(code, settings.theme).then(res => {
-              if (res.success && res.svg) {
-                openMermaidModal(res.svg, code);
-              }
-            }).catch((err) => {
-              console.error('Failed to render Mermaid for zoom:', err);
-              showToast('图表渲染失败，请重试');
-            });
+            renderMermaidSvgSafe(code, settings.theme)
+              .then(res => {
+                if (res.success && res.svg) {
+                  openMermaidModal(res.svg, code);
+                }
+              })
+              .catch(err => {
+                console.error('Failed to render Mermaid for zoom:', err);
+                showToast('图表渲染失败，请重试');
+              });
           }
         }
         return;
@@ -167,7 +169,10 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
           if (headings) {
             for (const h of Array.from(headings)) {
               const plain = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
-              if (plain.toLowerCase() === targetHeading.toLowerCase() || h.id === `heading-${targetHeading}`) {
+              if (
+                plain.toLowerCase() === targetHeading.toLowerCase() ||
+                h.id === `heading-${targetHeading}`
+              ) {
                 matchedEl = h;
                 break;
               }
@@ -188,7 +193,9 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         // B. Cross-document Link: Search in Bookshelf
         if (targetDoc) {
           const matchedBook = books.find(
-            b => b.title.toLowerCase() === targetDoc.toLowerCase() || b.title.toLowerCase().includes(targetDoc.toLowerCase())
+            b =>
+              b.title.toLowerCase() === targetDoc.toLowerCase() ||
+              b.title.toLowerCase().includes(targetDoc.toLowerCase()),
           );
 
           if (matchedBook) {
@@ -248,7 +255,18 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       contentEl.removeEventListener('click', handleClick);
       contentEl.removeEventListener('change', handleTaskChange);
     };
-  }, [books, currentBook, onSelectBook, setPendingAnchor, settings.theme, settings.enableMermaid, hydrateMermaidContainers, openMermaidModal, showToast, handleTaskChange]);
+  }, [
+    books,
+    currentBook,
+    onSelectBook,
+    setPendingAnchor,
+    settings.theme,
+    settings.enableMermaid,
+    hydrateMermaidContainers,
+    openMermaidModal,
+    showToast,
+    handleTaskChange,
+  ]);
 
   // Intercept standard external and internal anchor links
   useEffect(() => {

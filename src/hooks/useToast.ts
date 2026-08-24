@@ -21,18 +21,21 @@ export function useToast(): UseToastResult {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
+  const showToast = useCallback(
+    (msg: string) => {
+      setToastMessage(msg);
 
-    if (toastTimerRef.current !== null) {
-      clearTimeout(toastTimerRef.current);
-    }
+      if (toastTimerRef.current !== null) {
+        clearTimeout(toastTimerRef.current);
+      }
 
-    toastTimerRef.current = safeSetTimeout(() => {
-      toastTimerRef.current = null;
-      setToastMessage(null);
-    }, TOAST_DURATION_MS);
-  }, [safeSetTimeout]);
+      toastTimerRef.current = safeSetTimeout(() => {
+        toastTimerRef.current = null;
+        setToastMessage(null);
+      }, TOAST_DURATION_MS);
+    },
+    [safeSetTimeout],
+  );
 
   return { toastMessage, showToast };
 }

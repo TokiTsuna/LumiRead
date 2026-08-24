@@ -38,7 +38,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Subscribe to TTS service state updates
   useEffect(() => {
-    const unsubscribe = ttsService.subscribe((state) => {
+    const unsubscribe = ttsService.subscribe(state => {
       setTtsState(state);
     });
     return unsubscribe;
@@ -104,7 +104,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         // Read from the current chapter to the end of the book.
         const remainingChapters = epubParseResult.chapters.slice(currentChapterIndex);
         textToRead = remainingChapters
-          .map((ch) => getEpubPlainText(ch.htmlContent))
+          .map(ch => getEpubPlainText(ch.htmlContent))
           .filter(Boolean)
           .join('\n\n');
       }
@@ -143,7 +143,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateSettings({ ttsRate: rate });
       ttsService.setRate(rate);
     },
-    [updateSettings]
+    [updateSettings],
   );
 
   const setPitch = useCallback(
@@ -151,7 +151,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateSettings({ ttsPitch: pitch });
       ttsService.setPitch(pitch);
     },
-    [updateSettings]
+    [updateSettings],
   );
 
   const setVoiceByName = useCallback(
@@ -159,7 +159,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateSettings({ ttsVoice: voiceName });
       ttsService.setVoiceByName(voiceName);
     },
-    [updateSettings]
+    [updateSettings],
   );
 
   const contextValue = useMemo<TTSContextType>(
@@ -194,12 +194,8 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setRate,
       setPitch,
       setVoiceByName,
-    ]
+    ],
   );
 
-  return (
-    <TTSContext.Provider value={contextValue}>
-      {children}
-    </TTSContext.Provider>
-  );
+  return <TTSContext.Provider value={contextValue}>{children}</TTSContext.Provider>;
 };

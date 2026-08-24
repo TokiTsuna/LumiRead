@@ -119,7 +119,6 @@
    - 根因：`books` 与 `bookMeta` 两次独立 `put`，第二次失败时会留下“有完整记录但无轻量元数据”的不一致状态。
    - 修复：改为同一 IndexedDB 事务内原子写入 `books` + `bookMeta`。
 
-
 ## 第三轮审计修复
 
 1. **URI scheme 大小写混合绕过 data/blob 拦截提示**
@@ -173,7 +172,6 @@
    - 位置：`electron/main.ts` / `src/hooks/useMarkdownContentEvents.ts` / `src/hooks/useEpubNavigation.ts`
    - 修复：主进程 try/catch 记录日志；渲染侧 `.catch(() => {})` 防止 unhandled rejection。
 
-
 ## 第四轮审计修复
 
 1. **保护块不再产生跨块搜索幽灵匹配**
@@ -205,24 +203,24 @@
    - 根因：重复判断只读 `highlights` state，首次保存完成前 state 未刷新，快速二次点击可写入两条相同高亮。
    - 修复：新增 `pendingHighlightKeysRef` 在保存期间拦截相同键，finally 中释放。
 
-7. **EPUB 行内样式相对 CSS url() 未重写/未中和**
+6. **EPUB 行内样式相对 CSS url() 未重写/未中和**
    - 位置：`src/services/epubParser.ts`
    - 根因：只重写 `img`/`image`/`use` 的 src/href，`style` 属性里的 `url('images/bg.png')` 保持相对路径，会在浏览器中解析到应用源，造成破图/异常请求。
    - 修复：遍历 `[style]` 元素，将可解析的相对 `url()` 重写为 blob URL，无法解析的置空。
    - 测试：`test 89`。
 
-8. **EPUB anchor hash 二次解码破坏含百分号字面量 id**
+7. **EPUB anchor hash 二次解码破坏含百分号字面量 id**
    - 位置：`src/hooks/useEpubNavigation.ts`
    - 根因：调用方（ReaderContext 与点击处理器）已经 `safeDecode`，`scrollToHashAfterRender` 又 decode 一次，`id="100%25"` 被查成 `100%`。
    - 修复：`scrollToHashAfterRender` 不再二次 decode。
    - 测试：新增 `useEpubNavigation` 第二项 hook 测试。
 
-9. **整书保存可能覆盖解析期间产生的新阅读进度**
+8. **整书保存可能覆盖解析期间产生的新阅读进度**
    - 位置：`src/contexts/ReaderContext.tsx`（`handleSelectBook`）
    - 根因：选中书籍异步解析期间用户仍可滚动，`fullBook` 是解析前读取的旧快照；解析完成后 `saveBook(fullBook)` 会把旧 `readingProgress` 写回，覆盖新进度。
    - 修复：保存前合并 `currentBookRef`/`pendingProgressRef` 中该书的最新进度、位置与章节。
 
-6. **Preload 文件打开队列丢事件/单 handler 覆盖**
+9. **Preload 文件打开队列丢事件/单 handler 覆盖**
    - 位置：`electron/preload.ts`
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。
    - 修复：改用 `Set` 支持多订阅者；队列不再设上限，挂载后逐个派发。

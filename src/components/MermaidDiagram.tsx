@@ -18,20 +18,22 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
     const requestId = ++requestIdRef.current;
     setStatus('loading');
 
-    renderMermaidSvgSafe(code, theme).then(result => {
-      if (!isMounted || requestId !== requestIdRef.current) return;
-      if (result.success && result.svg) {
-        setSvgContent(result.svg);
-        setStatus('success');
-      } else {
-        setErrorMsg(result.error || '图表语法解析异常');
+    renderMermaidSvgSafe(code, theme)
+      .then(result => {
+        if (!isMounted || requestId !== requestIdRef.current) return;
+        if (result.success && result.svg) {
+          setSvgContent(result.svg);
+          setStatus('success');
+        } else {
+          setErrorMsg(result.error || '图表语法解析异常');
+          setStatus('error');
+        }
+      })
+      .catch(err => {
+        if (!isMounted || requestId !== requestIdRef.current) return;
+        setErrorMsg(err instanceof Error ? err.message : '图表渲染异常');
         setStatus('error');
-      }
-    }).catch((err) => {
-      if (!isMounted || requestId !== requestIdRef.current) return;
-      setErrorMsg(err instanceof Error ? err.message : '图表渲染异常');
-      setStatus('error');
-    });
+      });
 
     return () => {
       isMounted = false;
@@ -57,7 +59,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   }
 
   return (
-    <div 
+    <div
       className="mermaid-svg-container w-full overflow-x-auto flex justify-center p-4 border border-current/10 bg-current/2 rounded-md"
       dangerouslySetInnerHTML={{ __html: svgContent }}
     />

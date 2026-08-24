@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不回写旧书数据)', async () => {
   const { createBookGuard } = await import('../../src/utils/withBookGuard.ts');
 
@@ -11,7 +10,7 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
   const guard = createBookGuard({
     getBookId: () => currentBookId,
     refetch: async (bookId: string) => `refetched:${bookId}`,
-    setState: (data) => state.push(data),
+    setState: data => state.push(data),
   });
 
   // 1. 窗口一：mutate 待决期间发生切书动作 (switch happens mid-mutation)
@@ -31,11 +30,11 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
     getBookId: () => currentBookId,
     refetch: (bookId: string) => {
       refetchCalled = true;
-      return new Promise<string>((res) => {
+      return new Promise<string>(res => {
         resolveRefetch = res;
       });
     },
-    setState: (data) => state.push(data),
+    setState: data => state.push(data),
   });
 
   // a. mutateFn 正常完成，bookId 在 mutate 期间保持 'book-b'
@@ -59,7 +58,11 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
   await run2;
 
   // e. 断言：因 post-refetch 守卫（bookId !== 当前 id）未写入 state，窗口二分支真实生效
-  assert.deepEqual(state, [], 'setState must NOT run when bookId changed during refetch (window 2)');
+  assert.deepEqual(
+    state,
+    [],
+    'setState must NOT run when bookId changed during refetch (window 2)',
+  );
 
   // f. 反向对照/正常路径断言：bookId 始终未变时，refetch 结果正常写入
   currentBookId = 'book-d';
@@ -76,7 +79,7 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
   const guard = createBookGuard({
     getBookId: () => currentBookId,
     refetch: async () => savedHighlights,
-    setState: (data) => {
+    setState: data => {
       savedHighlights = data;
     },
   });
@@ -102,10 +105,18 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
 
   // 3. 模拟写入过程中用户切换书籍（写入成功，但对新书状态安全抑制写回）
   let bookSwitchResult: any;
-  await guard.run(async () => {
-    currentBookId = 'another-book-id';
-  }).then(r => { bookSwitchResult = r; });
+  await guard
+    .run(async () => {
+      currentBookId = 'another-book-id';
+    })
+    .then(r => {
+      bookSwitchResult = r;
+    });
 
   assert.equal(bookSwitchResult.ok, true, 'ok is true because mutation succeeded');
-  assert.equal(bookSwitchResult.status, 'book_switched', 'status must indicate book_switched without triggering error alert');
+  assert.equal(
+    bookSwitchResult.status,
+    'book_switched',
+    'status must indicate book_switched without triggering error alert',
+  );
 });

@@ -1,14 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { decodeHtmlEntities, decodeSingleEntity, buildEntityMap, getEpubPlainText, escapeHtml, sanitizeFilename } from '../../src/utils/htmlUtils.ts';
-
+import {
+  decodeHtmlEntities,
+  decodeSingleEntity,
+  buildEntityMap,
+  getEpubPlainText,
+  escapeHtml,
+  sanitizeFilename,
+} from '../../src/utils/htmlUtils.ts';
 
 test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMap)', () => {
   // Standard & Typography named entities
   assert.equal(decodeHtmlEntities('Hello &amp; World'), 'Hello & World');
-  assert.equal(decodeHtmlEntities('It&rsquo;s &ldquo;Quote&rdquo; &mdash; Dash &hellip;'), 'It’s “Quote” — Dash …');
-  assert.equal(decodeHtmlEntities('&lt;div&gt;&nbsp;&copy; 2026&lt;/div&gt;'), '<div>\u00A0© 2026</div>');
+  assert.equal(
+    decodeHtmlEntities('It&rsquo;s &ldquo;Quote&rdquo; &mdash; Dash &hellip;'),
+    'It’s “Quote” — Dash …',
+  );
+  assert.equal(
+    decodeHtmlEntities('&lt;div&gt;&nbsp;&copy; 2026&lt;/div&gt;'),
+    '<div>\u00A0© 2026</div>',
+  );
 
   // Decimal & Hex entities
   assert.equal(decodeHtmlEntities('&#65;&#66;&#67;'), 'ABC');
@@ -62,7 +74,10 @@ test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', ()
   assert.equal(plain.includes('End paragraph — enjoy!'), true);
 
   // escapeHtml
-  assert.equal(escapeHtml('<script>alert("xss") & \'foo\'</script>'), '&lt;script&gt;alert(&quot;xss&quot;) &amp; &#39;foo&#39;&lt;/script&gt;');
+  assert.equal(
+    escapeHtml('<script>alert("xss") & \'foo\'</script>'),
+    '&lt;script&gt;alert(&quot;xss&quot;) &amp; &#39;foo&#39;&lt;/script&gt;',
+  );
 });
 
 test('5. 文件名净化与 Windows 安全字符 (sanitizeFilename)', () => {
@@ -112,7 +127,8 @@ test('35. [M5] HTML 实体大小写区分与缓存隔离 (decodeSingleEntity)', 
 });
 
 test('52. HTML 大写十六进制实体 &#X...; 完美解码与高亮对齐 (New Bug 3.6)', async () => {
-  const { decodeHtmlEntities, decodeSingleEntity, buildEntityMap } = await import('../../src/utils/htmlUtils.ts');
+  const { decodeHtmlEntities, decodeSingleEntity, buildEntityMap } =
+    await import('../../src/utils/htmlUtils.ts');
 
   assert.equal(decodeSingleEntity('&#X1F600;'), '😀');
   assert.equal(decodeSingleEntity('&#X41;'), 'A');
@@ -127,7 +143,8 @@ test('52. HTML 大写十六进制实体 &#X...; 完美解码与高亮对齐 (New
 test('72. 导出文件名超长时截断并保留扩展名', async () => {
   const { sanitizeFilename } = await import('../../src/utils/htmlUtils.ts');
 
-  const longName = '这是一个非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的书名.md';
+  const longName =
+    '这是一个非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的书名.md';
   const safe = sanitizeFilename(longName);
   assert.ok(safe.length <= 80, 'sanitized filename must not exceed 80 chars');
   assert.ok(safe.endsWith('.md'), 'extension must be preserved');

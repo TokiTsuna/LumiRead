@@ -52,17 +52,11 @@ export function useDocumentSearch({
         setSearchResults([]);
         return [];
       }
-      const results = searchDocument(
-        currentBook,
-        mdPlainText,
-        epubChapters,
-        query,
-        mdSearchText
-      );
+      const results = searchDocument(currentBook, mdPlainText, epubChapters, query, mdSearchText);
       setSearchResults(results);
       return results;
     },
-    [currentBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll]
+    [currentBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll],
   );
 
   const handleSelectSearchResult = useCallback(
@@ -87,11 +81,17 @@ export function useDocumentSearch({
           pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
             maxRetries: 5,
             intervalMs: 150,
-          })
+          }),
         );
       }
     },
-    [epubChapters, currentChapterIndex, setCurrentChapterIndex, setScrollCancel, cancelPendingScroll]
+    [
+      epubChapters,
+      currentChapterIndex,
+      setCurrentChapterIndex,
+      setScrollCancel,
+      cancelPendingScroll,
+    ],
   );
 
   // Execute pending navigation once chapter changes and renders, or cancel if superseded
@@ -107,7 +107,7 @@ export function useDocumentSearch({
           pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
             maxRetries: 5,
             intervalMs: 150,
-          })
+          }),
         );
       } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
         // User switched to a different chapter manually, cancel outdated pending navigation

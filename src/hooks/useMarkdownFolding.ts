@@ -106,7 +106,9 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     if (!contentRef.current) return;
 
     if (foldedSectionsRef.current.size > 0) {
-      const headings = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.reader-heading'));
+      const headings = Array.from(
+        contentRef.current.querySelectorAll<HTMLElement>('.reader-heading'),
+      );
       headings.forEach(headingEl => {
         if (foldedSectionsRef.current.get(headingEl.id) === true) {
           applyFoldToHeading(headingEl, true);
@@ -115,12 +117,15 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     }
   }, [applyFoldToHeading, contentRef]);
 
-  const toggleFold = useCallback((headingEl: HTMLElement) => {
-    const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
-    const nextFoldState = !isCurrentlyFolded;
-    foldedSectionsRef.current.set(headingEl.id, nextFoldState);
-    applyFoldToHeading(headingEl, nextFoldState);
-  }, [applyFoldToHeading]);
+  const toggleFold = useCallback(
+    (headingEl: HTMLElement) => {
+      const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
+      const nextFoldState = !isCurrentlyFolded;
+      foldedSectionsRef.current.set(headingEl.id, nextFoldState);
+      applyFoldToHeading(headingEl, nextFoldState);
+    },
+    [applyFoldToHeading],
+  );
 
   return {
     applyFoldToHeading,

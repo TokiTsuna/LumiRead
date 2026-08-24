@@ -21,15 +21,17 @@
 ### Task 1: Fix `markdownParser.ts` Table and Diagram Rendering
 
 **Files:**
+
 - Modify: `src/services/markdownParser.ts`
 
 **Interfaces:**
+
 - Produces: Correct HTML string without `[object Object]` for tables.
 - Produces: `<div class="lumi-mermaid-root" data-mermaid-code="..."></div>` for mermaid code blocks.
 
 - [ ] **Step 1: Fix Table Renderer**
-In `src/services/markdownParser.ts`, locate the `table({ header, rows })` renderer.
-Modify it to recursively parse the AST tokens using `this.parser.parseInline`.
+      In `src/services/markdownParser.ts`, locate the `table({ header, rows })` renderer.
+      Modify it to recursively parse the AST tokens using `this.parser.parseInline`.
 
 ```typescript
       table(token) {
@@ -50,13 +52,13 @@ Modify it to recursively parse the AST tokens using `this.parser.parseInline`.
 ```
 
 - [ ] **Step 2: Update Mermaid Code Block Renderer**
-Modify the `code` renderer in `src/services/markdownParser.ts` to only output the mounting container without any inner loading HTML.
+      Modify the `code` renderer in `src/services/markdownParser.ts` to only output the mounting container without any inner loading HTML.
 
 ```typescript
       code(token) {
         const text = token.text;
         const lang = token.lang;
-        
+
         if (lang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
@@ -67,6 +69,7 @@ Modify the `code` renderer in `src/services/markdownParser.ts` to only output th
 ```
 
 - [ ] **Step 3: Commit**
+
 ```bash
 git add src/services/markdownParser.ts
 git commit -m "fix(parser): fix marked v15 table AST bug and output clean mermaid roots"
@@ -77,14 +80,16 @@ git commit -m "fix(parser): fix marked v15 table AST bug and output clean mermai
 ### Task 2: Refactor Mermaid Service to use Directives
 
 **Files:**
+
 - Modify: `src/services/mermaidService.ts`
 
 **Interfaces:**
+
 - Produces: `renderMermaidSvg(id: string, rawCode: string, theme: string)` which injects `%%{init}%%` pragmas instead of calling `initialize` dynamically.
 
 - [ ] **Step 1: Refactor `mermaidService.ts`**
-Remove the `isDark` argument from `initMermaidOnce` and make it strictly a one-time global setup.
-Update `renderMermaidSvg` to inject theme via Mermaid pragmas.
+      Remove the `isDark` argument from `initMermaidOnce` and make it strictly a one-time global setup.
+      Update `renderMermaidSvg` to inject theme via Mermaid pragmas.
 
 ```typescript
 import mermaid from 'mermaid';
@@ -120,7 +125,7 @@ export async function renderMermaidSvg(id: string, rawCode: string, theme: strin
 
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) return '';
-  
+
   // Inject theme dynamically via pragma to avoid initialize() deadlocks
   const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
   const themePragma = \`%%{init: {'theme': '\${isDark ? 'dark' : 'neutral'}', 'themeVariables': { 'darkMode': \${isDark} }}}%%\\n\`;
@@ -149,6 +154,7 @@ export async function renderMermaidSvg(id: string, rawCode: string, theme: strin
 ```
 
 - [ ] **Step 2: Commit**
+
 ```bash
 git add src/services/mermaidService.ts
 git commit -m "refactor(mermaid): use pragma injection for dynamic theming to prevent deadlocks"
@@ -159,13 +165,15 @@ git commit -m "refactor(mermaid): use pragma injection for dynamic theming to pr
 ### Task 3: Create `<MermaidDiagram>` Component
 
 **Files:**
+
 - Create: `src/components/MermaidDiagram.tsx`
 
 **Interfaces:**
+
 - Consumes: `renderMermaidSvg` from `mermaidService.ts`
 
 - [ ] **Step 1: Create Component File**
-Create `src/components/MermaidDiagram.tsx` to handle the asynchronous rendering and error states of a single chart.
+      Create `src/components/MermaidDiagram.tsx` to handle the asynchronous rendering and error states of a single chart.
 
 ```typescript
 import React, { useEffect, useState, useId } from 'react';
@@ -228,7 +236,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   }
 
   return (
-    <div 
+    <div
       className="mermaid-svg-container w-full overflow-x-auto flex justify-center p-4 border border-current/10 bg-current/2 rounded-md"
       dangerouslySetInnerHTML={{ __html: svgContent }}
     />
@@ -237,6 +245,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
 ```
 
 - [ ] **Step 2: Commit**
+
 ```bash
 git add src/components/MermaidDiagram.tsx
 git commit -m "feat(components): add isolated MermaidDiagram component"
@@ -247,13 +256,15 @@ git commit -m "feat(components): add isolated MermaidDiagram component"
 ### Task 4: Bridge React Roots in MarkdownViewer
 
 **Files:**
+
 - Modify: `src/components/MarkdownViewer.tsx`
 
 **Interfaces:**
+
 - Consumes: `<MermaidDiagram>` component.
 
 - [ ] **Step 1: Refactor Mermaid Integration in `MarkdownViewer`**
-Replace the old sequential raw HTML injection with React `createRoot`. Track roots to prevent memory leaks.
+      Replace the old sequential raw HTML injection with React `createRoot`. Track roots to prevent memory leaks.
 
 ```typescript
 // Add these imports at the top:
@@ -272,7 +283,7 @@ import { MermaidDiagram } from './MermaidDiagram';
     // Find all container nodes
     const rootNodes = Array.from(contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-root'));
     const currentNodes = new Set(rootNodes);
-    
+
     // Cleanup removed nodes
     for (const [node, root] of mermaidRootsRef.current.entries()) {
       if (!currentNodes.has(node)) {
@@ -285,20 +296,20 @@ import { MermaidDiagram } from './MermaidDiagram';
     rootNodes.forEach((node) => {
       const rawEncoded = node.getAttribute('data-mermaid-code');
       if (!rawEncoded) return;
-      
+
       const rawCode = decodeURIComponent(rawEncoded);
-      
+
       // We also check if theme changed, we just re-render the root
       let root = mermaidRootsRef.current.get(node);
       if (!root) {
         root = createRoot(node);
         mermaidRootsRef.current.set(node, root);
       }
-      
+
       root.render(<MermaidDiagram code={rawCode} theme={settings.theme} />);
     });
 
-    // We do NOT return a full cleanup unmount here on every render, 
+    // We do NOT return a full cleanup unmount here on every render,
     // we only unmount nodes that are no longer in the DOM (handled above),
     // or when the entire MarkdownViewer unmounts (handled in a separate effect).
   }, [processedHtml, settings.theme]);
@@ -315,6 +326,7 @@ import { MermaidDiagram } from './MermaidDiagram';
 ```
 
 - [ ] **Step 2: Commit**
+
 ```bash
 git add src/components/MarkdownViewer.tsx
 git commit -m "feat(viewer): bridge markdown DOM placeholders to React roots for Mermaid"

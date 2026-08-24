@@ -1,4 +1,12 @@
-import React, { createContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
+import React, {
+  createContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  ReactNode,
+} from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
 import { StorageService } from '../services/storage';
@@ -19,8 +27,18 @@ export interface ReaderContextType {
   activeTocId: string | null;
   isLoading: boolean;
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
-  loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => boolean;
-  loadEpubBlob: (blob: Blob, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => Promise<BookMetadata | null>;
+  loadMarkdownContent: (
+    rawText: string,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: { keepPendingAnchor?: boolean },
+  ) => boolean;
+  loadEpubBlob: (
+    blob: Blob,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: { keepPendingAnchor?: boolean },
+  ) => Promise<BookMetadata | null>;
   openFilePayload: (payload: ElectronFilePayload) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
@@ -39,7 +57,7 @@ export interface ReaderContextType {
 }
 
 export const MAX_WEB_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
-export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024;  // 50 MB
+export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
 
@@ -82,32 +100,40 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         pending.bookId,
         pending.progress,
         pending.currentLocation,
-        pending.chapterIndex
+        pending.chapterIndex,
       );
       lastActualSaveAtRef.current = Date.now();
-      setCurrentBook((prev) =>
+      setCurrentBook(prev =>
         prev && prev.id === pending.bookId
           ? {
               ...prev,
               readingProgress: pending.progress,
               lastReadAt: Date.now(),
-              ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
-              ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
+              ...(pending.currentLocation !== undefined
+                ? { currentLocation: pending.currentLocation }
+                : {}),
+              ...(pending.chapterIndex !== undefined
+                ? { currentChapterIndex: pending.chapterIndex }
+                : {}),
             }
-          : prev
+          : prev,
       );
-      setBooks((prev) =>
-        prev.map((b) =>
+      setBooks(prev =>
+        prev.map(b =>
           b.id === pending.bookId
             ? {
                 ...b,
                 readingProgress: pending.progress,
                 lastReadAt: Date.now(),
-                ...(pending.currentLocation !== undefined ? { currentLocation: pending.currentLocation } : {}),
-                ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
+                ...(pending.currentLocation !== undefined
+                  ? { currentLocation: pending.currentLocation }
+                  : {}),
+                ...(pending.chapterIndex !== undefined
+                  ? { currentChapterIndex: pending.chapterIndex }
+                  : {}),
               }
-            : b
-        )
+            : b,
+        ),
       );
     } catch (err) {
       console.error('Failed to persist reading progress:', err);
@@ -207,7 +233,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         persistTimerRef.current = setTimeout(scheduleSave, 200);
       }
     },
-    [currentBook, writePendingProgress]
+    [currentBook, writePendingProgress],
   );
 
   const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
@@ -321,12 +347,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       persistProgress,
       scrollToSection,
       selectTocItem,
-    ]
+    ],
   );
 
-  return (
-    <ReaderContext.Provider value={contextValue}>
-      {children}
-    </ReaderContext.Provider>
-  );
+  return <ReaderContext.Provider value={contextValue}>{children}</ReaderContext.Provider>;
 };

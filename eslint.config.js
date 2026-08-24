@@ -4,14 +4,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 export default tseslint.config(
   {
-    ignores: [
-      'dist/**',
-      'dist-electron/**',
-      'release/**',
-      'node_modules/**',
-      'build/**',
-      '*.log',
-    ],
+    ignores: ['dist/**', 'dist-electron/**', 'release/**', 'node_modules/**', 'build/**', '*.log'],
   },
   ...tseslint.configs.recommended,
   {
@@ -31,7 +24,10 @@ export default tseslint.config(
       // This codebase intentionally uses `any` in a few Electron/sanitizer
       // boundary adapters; keep the rule as a warning rather than an error.
       '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': [
+        'warn',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
       '@typescript-eslint/ban-ts-comment': 'warn',
     },
   },
@@ -41,5 +37,5 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
     },
-  }
+  },
 );

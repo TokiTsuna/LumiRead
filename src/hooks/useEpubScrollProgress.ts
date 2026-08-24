@@ -68,9 +68,12 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
 
       let totalProgress = 0;
       if (totalBookLength > 0) {
-        const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+        const accumulatedChars = chapterLengths
+          .slice(0, currentChapterIndex)
+          .reduce((sum, len) => sum + len, 0);
         const currentChapterChars = chapterLengths[currentChapterIndex] || 1;
-        totalProgress = ((accumulatedChars + chapterScrollRatio * currentChapterChars) / totalBookLength) * 100;
+        totalProgress =
+          ((accumulatedChars + chapterScrollRatio * currentChapterChars) / totalBookLength) * 100;
       } else {
         totalProgress = ((currentChapterIndex + chapterScrollRatio) / chapters.length) * 100;
       }
@@ -79,7 +82,15 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       onScrollProgress(clampedProgress);
       persistProgress(clampedProgress, (chapterScrollRatio * 100).toFixed(2), currentChapterIndex);
     });
-  }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress, containerRef]);
+  }, [
+    currentChapterIndex,
+    chapters.length,
+    chapterLengths,
+    totalBookLength,
+    onScrollProgress,
+    persistProgress,
+    containerRef,
+  ]);
 
   // Bind scroll handling directly to the container, matching React's onScroll
   // attachment timing for the viewer's scroll container.
@@ -182,7 +193,9 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
         if (chapters.length > 0) {
           let totalProgress = 0;
           if (totalBookLength > 0) {
-            const accumulatedChars = chapterLengths.slice(0, currentChapterIndex).reduce((sum, len) => sum + len, 0);
+            const accumulatedChars = chapterLengths
+              .slice(0, currentChapterIndex)
+              .reduce((sum, len) => sum + len, 0);
             totalProgress = (accumulatedChars / totalBookLength) * 100;
           } else {
             totalProgress = (currentChapterIndex / chapters.length) * 100;
@@ -193,7 +206,16 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
         }
       }
     }
-  }, [currentChapterIndex, chapters.length, chapterLengths, totalBookLength, onScrollProgress, persistProgress, pendingAnchor, containerRef]);
+  }, [
+    currentChapterIndex,
+    chapters.length,
+    chapterLengths,
+    totalBookLength,
+    onScrollProgress,
+    persistProgress,
+    pendingAnchor,
+    containerRef,
+  ]);
 
   return {
     chapterLengths,

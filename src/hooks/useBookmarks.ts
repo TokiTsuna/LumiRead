@@ -43,7 +43,7 @@ export function useBookmarks({
         refetch: (id: string) => StorageService.getBookmarks(id),
         setState: setBookmarks,
       }),
-    []
+    [],
   );
 
   // Sync bookmarks on currentBook change with race condition protection
@@ -57,12 +57,12 @@ export function useBookmarks({
     let isCancelled = false;
 
     StorageService.getBookmarks(bookId)
-      .then((loaded) => {
+      .then(loaded => {
         if (!isCancelled && currentBookRef.current?.id === bookId) {
           setBookmarks(loaded);
         }
       })
-      .catch((err) => {
+      .catch(err => {
         console.error('Failed to load bookmarks:', err);
       });
 
@@ -75,16 +75,18 @@ export function useBookmarks({
     if (!currentBook) return;
     const bookId = currentBook.id;
 
-    const container = typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
+    const container =
+      typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
     const chaptersCount = epubParseResult?.chapters.length || 0;
-    const chapterLengths = epubParseResult?.chapters.map((c) => Math.max(1, (c.htmlContent || '').length)) || undefined;
+    const chapterLengths =
+      epubParseResult?.chapters.map(c => Math.max(1, (c.htmlContent || '').length)) || undefined;
     const format = currentBook.format === 'epub' ? 'epub' : 'markdown';
     const { currentProgress, chapterLocalPercent } = computeProgress(
       format,
       container,
       chaptersCount,
       currentChapterIndex,
-      chapterLengths
+      chapterLengths,
     );
 
     const chapterTitle =
@@ -101,7 +103,8 @@ export function useBookmarks({
       chapterTitle,
       location: String(currentProgress),
       chapterIndex: currentBook.format === 'epub' ? currentChapterIndex : undefined,
-      chapterLocalPercent: currentBook.format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
+      chapterLocalPercent:
+        currentBook.format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
       createdAt: Date.now(),
     };
 
@@ -109,7 +112,7 @@ export function useBookmarks({
     if (res.status === 'mutate_error') {
       alert('保存书签失败，请稍后重试');
     } else if (res.status === 'refetch_error') {
-      setBookmarks((prev) => [...prev, newBookmark]);
+      setBookmarks(prev => [...prev, newBookmark]);
     }
   }, [currentBook, epubParseResult, currentChapterIndex]);
 
@@ -121,10 +124,10 @@ export function useBookmarks({
       if (res.status === 'mutate_error') {
         alert('删除书签失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
-        setBookmarks((prev) => prev.filter((b) => b.id !== id));
+        setBookmarks(prev => prev.filter(b => b.id !== id));
       }
     },
-    [currentBook]
+    [currentBook],
   );
 
   const handleSelectBookmark = useCallback(
@@ -150,7 +153,7 @@ export function useBookmarks({
         // Priority 2: Fallback matching chapterTitle
         if (targetChapter === -1 && bm.chapterTitle) {
           const idx = epubParseResult.chapters.findIndex(
-            (c: EpubChapter) => c.title.trim() === bm.chapterTitle?.trim()
+            (c: EpubChapter) => c.title.trim() === bm.chapterTitle?.trim(),
           );
           if (idx !== -1) {
             targetChapter = idx;
@@ -179,7 +182,7 @@ export function useBookmarks({
               pollAndScrollContainer('reader-scroll-container', localRatio, {
                 maxRetries: 5,
                 intervalMs: 50,
-              })
+              }),
             );
           }
         }
@@ -192,11 +195,19 @@ export function useBookmarks({
           pollAndScrollContainer('reader-scroll-container', percent / 100, {
             maxRetries: 5,
             intervalMs: 50,
-          })
+          }),
         );
       }
     },
-    [currentBook, epubParseResult, currentChapterIndex, setCurrentChapterIndex, setReadingProgress, setScrollCancel, cancelPendingScroll]
+    [
+      currentBook,
+      epubParseResult,
+      currentChapterIndex,
+      setCurrentChapterIndex,
+      setReadingProgress,
+      setScrollCancel,
+      cancelPendingScroll,
+    ],
   );
 
   // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
@@ -212,7 +223,7 @@ export function useBookmarks({
           pollAndScrollContainer('reader-scroll-container', ratio, {
             maxRetries: 5,
             intervalMs: 50,
-          })
+          }),
         );
       } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
         // User switched to another chapter manually, cancel outdated pending navigation

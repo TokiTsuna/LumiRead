@@ -5,6 +5,7 @@
 **Goal:** Add `yaml` and `zod` as runtime dependencies to make Frontmatter parsing robust and protect persisted IndexedDB data from invalid shapes. EPUB full-text search candidate chapter filtering with MiniSearch is deferred (see Task 3).
 
 **Architecture:**
+
 - Replace the hand-rolled YAML subset in `extractFrontmatter` with the `yaml` package while keeping the existing public API.
 - Introduce a new `src/schemas/reader.ts` module containing Zod schemas and safe-parse helpers; use them in `StorageService` read paths so invalid persisted records degrade gracefully.
 - MiniSearch per-book EPUB chapter candidate filtering — deferred; not part of this plan's active implementation (see Task 3).
@@ -27,10 +28,12 @@
 ### Task 1: Full YAML Frontmatter Parsing
 
 **Files:**
+
 - Modify: `src/services/markdownParser.ts`
 - Test: `tests/unit.test.ts`
 
 **Interfaces:**
+
 - Consumes: nothing new.
 - Produces: `extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, any> | null }` — same signature as today, but now supports full YAML.
 - `parseMarkdown` continues to consume `extractFrontmatter` unchanged.
@@ -89,7 +92,10 @@ import { parse as parseYaml } from 'yaml';
 Replace the body of `extractFrontmatter` with:
 
 ```ts
-export function extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, any> | null } {
+export function extractFrontmatter(markdown: string): {
+  content: string;
+  frontmatter: Record<string, any> | null;
+} {
   const frontmatterRegex = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
   const match = markdown.match(frontmatterRegex);
 
@@ -138,11 +144,13 @@ git commit -m "feat: parse Frontmatter with full YAML support"
 ### Task 2: Zod Schemas and Safe Persisted-Data Validation
 
 **Files:**
+
 - Create: `src/schemas/reader.ts`
 - Modify: `src/services/storage.ts`
 - Test: `tests/unit.test.ts`
 
 **Interfaces:**
+
 - Consumes: `ReaderSettings`, `BookMetadata`, `Highlight`, `Bookmark` from `src/types/reader.ts`.
 - Produces:
   - `settingsSchema`
@@ -161,7 +169,8 @@ Append to `tests/unit.test.ts`:
 
 ```ts
 test('81. Zod 校验设置与持久化模型', async () => {
-  const { parseSettings, parseBookMetadata, parseHighlight, parseBookmark } = await import('../src/schemas/reader.ts');
+  const { parseSettings, parseBookMetadata, parseHighlight, parseBookmark } =
+    await import('../src/schemas/reader.ts');
 
   assert.deepEqual(parseSettings({ theme: 'dark' }), { theme: 'dark' });
   assert.deepEqual(parseSettings({ theme: 'neon' }), {});
@@ -180,11 +189,12 @@ test('81. Zod 校验设置与持久化模型', async () => {
 
   assert.equal(
     parseHighlight({ id: 'h-1', bookId: 'b-1', text: 'x', color: 'red', createdAt: 1 }),
-    null
+    null,
   );
   assert.equal(
-    parseBookmark({ id: 'bm-1', bookId: 'b-1', title: 't', location: '10', createdAt: 1 })?.location,
-    '10'
+    parseBookmark({ id: 'bm-1', bookId: 'b-1', title: 't', location: '10', createdAt: 1 })
+      ?.location,
+    '10',
   );
 });
 ```
@@ -206,68 +216,78 @@ npm install zod
 import { z } from 'zod';
 import { Bookmark, BookMetadata, Highlight, ReaderSettings } from '../types/reader';
 
-export const settingsSchema = z.object({
-  theme: z.enum(['paper', 'sepia', 'dark', 'forest', 'amber']).optional(),
-  fontFamily: z.enum(['sans', 'serif', 'mono', 'kaiti']).optional(),
-  fontSize: z.number().min(12).max(36).optional(),
-  lineHeight: z.number().min(1.2).max(2.5).optional(),
-  letterSpacing: z.number().min(0).max(4).optional(),
-  paragraphSpacing: z.number().min(0.5).max(2.5).optional(),
-  maxWidth: z.number().min(600).max(1400).optional(),
-  textAlign: z.enum(['left', 'justify']).optional(),
-  readingMode: z.enum(['scroll', 'paginated']).optional(),
-  enableMermaid: z.boolean().optional(),
-  ttsRate: z.number().min(0.5).max(2.5).optional(),
-  ttsPitch: z.number().min(0.5).max(1.5).optional(),
-  ttsVoice: z.string().optional(),
-}).passthrough();
+export const settingsSchema = z
+  .object({
+    theme: z.enum(['paper', 'sepia', 'dark', 'forest', 'amber']).optional(),
+    fontFamily: z.enum(['sans', 'serif', 'mono', 'kaiti']).optional(),
+    fontSize: z.number().min(12).max(36).optional(),
+    lineHeight: z.number().min(1.2).max(2.5).optional(),
+    letterSpacing: z.number().min(0).max(4).optional(),
+    paragraphSpacing: z.number().min(0.5).max(2.5).optional(),
+    maxWidth: z.number().min(600).max(1400).optional(),
+    textAlign: z.enum(['left', 'justify']).optional(),
+    readingMode: z.enum(['scroll', 'paginated']).optional(),
+    enableMermaid: z.boolean().optional(),
+    ttsRate: z.number().min(0.5).max(2.5).optional(),
+    ttsPitch: z.number().min(0.5).max(1.5).optional(),
+    ttsVoice: z.string().optional(),
+  })
+  .passthrough();
 
-export const bookMetadataSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  author: z.string().optional(),
-  description: z.string().optional(),
-  sourcePath: z.string().optional(),
-  format: z.enum(['markdown', 'epub', 'txt']),
-  fileSize: z.number(),
-  coverUrl: z.string().optional(),
-  addedAt: z.number(),
-  lastReadAt: z.number(),
-  readingProgress: z.number().min(0).max(100),
-  totalChapters: z.number().optional(),
-  currentChapterIndex: z.number().optional(),
-  currentLocation: z.string().optional(),
-  wordCount: z.number().optional(),
-}).passthrough();
+export const bookMetadataSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    author: z.string().optional(),
+    description: z.string().optional(),
+    sourcePath: z.string().optional(),
+    format: z.enum(['markdown', 'epub', 'txt']),
+    fileSize: z.number(),
+    coverUrl: z.string().optional(),
+    addedAt: z.number(),
+    lastReadAt: z.number(),
+    readingProgress: z.number().min(0).max(100),
+    totalChapters: z.number().optional(),
+    currentChapterIndex: z.number().optional(),
+    currentLocation: z.string().optional(),
+    wordCount: z.number().optional(),
+  })
+  .passthrough();
 
-export const highlightSchema = z.object({
-  id: z.string(),
-  bookId: z.string(),
-  text: z.string(),
-  color: z.enum(['yellow', 'green', 'blue', 'pink', 'purple']),
-  note: z.string().optional(),
-  chapterHref: z.string().optional(),
-  targetId: z.string().optional(),
-  occurrenceIndex: z.number().optional(),
-  range: z.object({
-    startOffset: z.number().optional(),
-    endOffset: z.number().optional(),
+export const highlightSchema = z
+  .object({
+    id: z.string(),
+    bookId: z.string(),
+    text: z.string(),
+    color: z.enum(['yellow', 'green', 'blue', 'pink', 'purple']),
+    note: z.string().optional(),
+    chapterHref: z.string().optional(),
+    targetId: z.string().optional(),
     occurrenceIndex: z.number().optional(),
-    containerId: z.string().optional(),
-  }).optional(),
-  createdAt: z.number(),
-}).passthrough();
+    range: z
+      .object({
+        startOffset: z.number().optional(),
+        endOffset: z.number().optional(),
+        occurrenceIndex: z.number().optional(),
+        containerId: z.string().optional(),
+      })
+      .optional(),
+    createdAt: z.number(),
+  })
+  .passthrough();
 
-export const bookmarkSchema = z.object({
-  id: z.string(),
-  bookId: z.string(),
-  title: z.string(),
-  chapterTitle: z.string().optional(),
-  location: z.string(),
-  chapterIndex: z.number().optional(),
-  chapterLocalPercent: z.number().optional(),
-  createdAt: z.number(),
-}).passthrough();
+export const bookmarkSchema = z
+  .object({
+    id: z.string(),
+    bookId: z.string(),
+    title: z.string(),
+    chapterTitle: z.string().optional(),
+    location: z.string(),
+    chapterIndex: z.number().optional(),
+    chapterLocalPercent: z.number().optional(),
+    createdAt: z.number(),
+  })
+  .passthrough();
 
 export function parseSettings(value: unknown): Partial<ReaderSettings> {
   const result = settingsSchema.safeParse(value);
@@ -379,10 +399,12 @@ git commit -m "feat: add Zod validation for persisted reader data"
 > **Execution ruling:** This task is **deferred**. The hard candidate filter changes existing substring search semantics (e.g. query `alpha` would miss a chapter containing `alphabetic`). Correctness wins over the planned performance gain; do not implement this task as written without a substring-safe index design.
 
 **Files:**
+
 - Modify: `src/services/search.ts`
 - Test: `tests/unit.test.ts`
 
 **Interfaces:**
+
 - Consumes: `EpubChapter`, `getCachedChapterPlainText`, `clearChapterSearchCache`.
 - Produces:
   - `clearChapterSearchCache()` — now also clears the MiniSearch chapter index cache.
@@ -483,7 +505,7 @@ export function getChapterSearchIndex(bookId: string, chapters: EpubChapter[]): 
     fields: ['title', 'text'],
     storeFields: ['index'],
     tokenize: searchTokenizer,
-    processTerm: (term) => term,
+    processTerm: term => term,
   });
 
   const docs = chapters.map((ch, index) => ({
@@ -521,7 +543,7 @@ const mini = getChapterSearchIndex(book.id, chapters);
 const miniHits = mini.search(cleanQuery);
 // Fall back to scanning all chapters when MiniSearch returns no candidate hits
 // (e.g. punctuation-only queries) so the linear search semantics stay unchanged.
-const candidateChapters = miniHits.length > 0 ? new Set(miniHits.map((r) => Number(r.id))) : null;
+const candidateChapters = miniHits.length > 0 ? new Set(miniHits.map(r => Number(r.id))) : null;
 ```
 
 Then wrap the chapter loop with the filter:

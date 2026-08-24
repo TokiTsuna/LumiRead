@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高亮注入与跨块隔离行为断言 (L7 / 提示词 C)', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const { injectEpubHighlightsSafely } = await import('../../src/components/EpubViewer.tsx');
 
-  const rawHtml = '<p>Hello</p><p>World</p><!--LUMI_CODE_START--><pre><code>let x = 1;</code></pre><!--LUMI_CODE_END-->';
+  const rawHtml =
+    '<p>Hello</p><p>World</p><!--LUMI_CODE_START--><pre><code>let x = 1;</code></pre><!--LUMI_CODE_END-->';
 
   // 1. Search 'oW' bridging across paragraphs should produce NO highlight mark (no ghost match)
   const ghostSearchResult = injectHighlightsSafely(rawHtml, [], 'oW');
@@ -20,13 +20,15 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
   assert.equal(validSearchResult.includes('World</mark>'), true);
 
   // 3. User Highlight injection with custom attributes
-  const highlights = [{
-    id: 'hl-1',
-    text: 'Hello',
-    color: 'green' as const,
-    note: 'Greeting note',
-    createdAt: Date.now(),
-  }];
+  const highlights = [
+    {
+      id: 'hl-1',
+      text: 'Hello',
+      color: 'green' as const,
+      note: 'Greeting note',
+      createdAt: Date.now(),
+    },
+  ];
   const highlightedHtml = injectHighlightsSafely(rawHtml, highlights);
   assert.equal(highlightedHtml.includes('data-highlight-id="hl-1"'), true);
   assert.equal(highlightedHtml.includes('hl-green'), true);
@@ -34,12 +36,18 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
 
   // 4. EPUB wrapper behavior assertion (preserving EPUB tags & SVG while injecting marks)
   const epubHtml = '<p>EPUB Chapter Content</p><svg><image xlink:href="blob:http://x/y" /></svg>';
-  const epubInjected = injectEpubHighlightsSafely(epubHtml, [{
-    id: 'epub-hl-1',
-    text: 'Chapter',
-    color: 'yellow' as const,
-    createdAt: Date.now(),
-  }], 'Content');
+  const epubInjected = injectEpubHighlightsSafely(
+    epubHtml,
+    [
+      {
+        id: 'epub-hl-1',
+        text: 'Chapter',
+        color: 'yellow' as const,
+        createdAt: Date.now(),
+      },
+    ],
+    'Content',
+  );
 
   assert.equal(epubInjected.includes('data-highlight-id="epub-hl-1"'), true);
   assert.equal(epubInjected.includes('data-search-index="0"'), true);
@@ -80,7 +88,9 @@ test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async ()
   // 模拟自定义点击事件：先 preventDefault，再基于当前状态取反
   let isPrevented = false;
   const mockEvent = {
-    preventDefault: () => { isPrevented = true; }
+    preventDefault: () => {
+      isPrevented = true;
+    },
   };
   mockEvent.preventDefault();
   assert.equal(isPrevented, true);
@@ -173,7 +183,9 @@ test('62. 标题折叠在展开父级时完整保留子标题独立折叠状态'
           }
           if (skipUntilLevel === null) {
             sibling.style.display = '';
-            const isSubFolded = sibling.getAttribute('data-section-folded') === 'true' || foldedSections.get(sibling.id) === true;
+            const isSubFolded =
+              sibling.getAttribute('data-section-folded') === 'true' ||
+              foldedSections.get(sibling.id) === true;
             if (isSubFolded) skipUntilLevel = sibLevel;
           } else {
             sibling.style.display = 'none';
@@ -270,7 +282,9 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
     const Harness = () => {
       foldingApi = useMarkdownFolding({ contentRef });
       return React.createElement('div', {
-        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
         dangerouslySetInnerHTML: { __html: html },
       });
     };
@@ -293,20 +307,26 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
     const p2b = doc.getElementById('p2b')!;
 
     // 1. User independently folds sub-heading H2a
-    await act(async () => { foldingApi.toggleFold(h2a); });
+    await act(async () => {
+      foldingApi.toggleFold(h2a);
+    });
     assert.equal(p2a.style.display, 'none');
     assert.equal(h3a.style.display, 'none');
     assert.equal(p3a.style.display, 'none');
     assert.equal(h2b.style.display, '');
 
     // 2. User then folds parent H1
-    await act(async () => { foldingApi.toggleFold(h1); });
+    await act(async () => {
+      foldingApi.toggleFold(h1);
+    });
     assert.equal(p1.style.display, 'none');
     assert.equal(h2a.style.display, 'none');
     assert.equal(h2b.style.display, 'none');
 
     // 3. User unfolds parent H1: H1 and H2a, H2b, P1 reappear, but H2a descendants stay hidden
-    await act(async () => { foldingApi.toggleFold(h1); });
+    await act(async () => {
+      foldingApi.toggleFold(h1);
+    });
     assert.equal(p1.style.display, '', 'P1 under H1 must be visible');
     assert.equal(h2a.style.display, '', 'H2a heading itself must be visible');
     assert.equal(p2a.style.display, 'none', 'P2a under folded H2a must REMAIN hidden');
@@ -316,12 +336,18 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
     assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
 
     // 4. Direct applyFoldToHeading still works independently
-    await act(async () => { foldingApi.applyFoldToHeading(h2b, true); });
+    await act(async () => {
+      foldingApi.applyFoldToHeading(h2b, true);
+    });
     assert.equal(p2b.style.display, 'none');
-    await act(async () => { foldingApi.applyFoldToHeading(h2b, false); });
+    await act(async () => {
+      foldingApi.applyFoldToHeading(h2b, false);
+    });
     assert.equal(p2b.style.display, '');
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {
@@ -389,7 +415,9 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
     const Harness = ({ html }: { html: string }) => {
       taskApi = useMarkdownTaskList({ contentRef, resetKey: 'book-1' });
       return React.createElement('div', {
-        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
         dangerouslySetInnerHTML: { __html: html },
       });
     };
@@ -429,13 +457,20 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
     checkboxes = Array.from(doc.querySelectorAll<HTMLInputElement>('.task-list-checkbox'));
     contents = Array.from(doc.querySelectorAll<HTMLDivElement>('.task-content'));
     assert.equal(checkboxes[0].checked, false, 'fresh DOM starts unchecked');
-    assert.equal(contents[0].classList.contains('line-through'), false, 'fresh DOM starts without strike-through');
+    assert.equal(
+      contents[0].classList.contains('line-through'),
+      false,
+      'fresh DOM starts without strike-through',
+    );
 
     await act(async () => {
       taskApi.restoreTaskState();
     });
     assert.equal(checkboxes[0].checked, true, 'restoreTaskState re-checks the first task');
-    assert.ok(contents[0].classList.contains('line-through'), 'restoreTaskState reapplies strike-through');
+    assert.ok(
+      contents[0].classList.contains('line-through'),
+      'restoreTaskState reapplies strike-through',
+    );
     assert.ok(contents[0].classList.contains('opacity-60'), 'restoreTaskState reapplies dimming');
 
     // Unchecking updates the persisted state and removes the visual classes.
@@ -447,7 +482,9 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
     assert.equal(contents[0].classList.contains('line-through'), false);
     assert.equal(contents[0].classList.contains('opacity-60'), false);
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {
@@ -522,7 +559,9 @@ test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 
     });
     assert.equal(modalApi.modalDiagram, null, 'closing resets to null');
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {
@@ -573,7 +612,9 @@ test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)',
         settings: { enableMermaid, theme: 'swiss-light' },
       });
       return React.createElement('div', {
-        ref: (el: HTMLElement | null) => { contentRef.current = el; },
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
         dangerouslySetInnerHTML: { __html: html },
       });
     };
@@ -603,9 +644,15 @@ test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)',
     if (containerState === 'error' && renderedTheme === currentTheme) {
       shouldSkip = true;
     }
-    assert.equal(shouldSkip, false, 'Re-enabled Mermaid must NOT be skipped when state was disabled');
+    assert.equal(
+      shouldSkip,
+      false,
+      'Re-enabled Mermaid must NOT be skipped when state was disabled',
+    );
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {
@@ -647,12 +694,15 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
     const root = createRoot(container);
 
     await act(async () => {
-      root.render(React.createElement(MermaidModal, {
-        isOpen: true,
-        onClose: () => {},
-        svgHtml: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>window.__xss=1</script><text>safe</text></svg>',
-        code: 'graph TD; A-->B',
-      }));
+      root.render(
+        React.createElement(MermaidModal, {
+          isOpen: true,
+          onClose: () => {},
+          svgHtml:
+            '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>window.__xss=1</script><text>safe</text></svg>',
+          code: 'graph TD; A-->B',
+        }),
+      );
     });
 
     const html = container.innerHTML;
@@ -660,7 +710,9 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
     assert.ok(!html.includes('<script>'), 'script tags must be stripped');
     assert.ok(html.includes('<text'), 'safe SVG content should remain');
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {

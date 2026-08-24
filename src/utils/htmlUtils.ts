@@ -116,11 +116,48 @@ export const HTML_TAG_REGEX = /<(?:"[^"]*"|'[^']*'|[^'">])*>/g;
 export const HTML_TAG_SPLIT_REGEX = /(<(?:"[^"]*"|'[^']*'|[^'">])*>)/g;
 
 const PLAIN_TEXT_BLOCK_TAGS = new Set([
-  'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol',
-  'blockquote', 'section', 'article', 'header', 'footer', 'nav', 'aside',
-  'main', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-  'dt', 'dd', 'figure', 'figcaption', 'hr', 'pre', 'address', 'br',
-  'fieldset', 'form', 'legend', 'details', 'summary', 'canvas', 'video', 'audio',
+  'p',
+  'div',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'li',
+  'ul',
+  'ol',
+  'blockquote',
+  'section',
+  'article',
+  'header',
+  'footer',
+  'nav',
+  'aside',
+  'main',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'dt',
+  'dd',
+  'figure',
+  'figcaption',
+  'hr',
+  'pre',
+  'address',
+  'br',
+  'fieldset',
+  'form',
+  'legend',
+  'details',
+  'summary',
+  'canvas',
+  'video',
+  'audio',
 ]);
 
 function plainTextContainsBlockTag(tags: string[]): boolean {
@@ -147,7 +184,10 @@ export function decodeHtmlEntities(text: string): string {
  * Build character-by-character mapping from decoded text back to raw entity-encoded HTML offsets.
  * Used by highlighter to inject <mark> tags into raw HTML without corrupting entity spans.
  */
-export function buildEntityMap(raw: string): { decoded: string; map: { start: number; end: number }[] } {
+export function buildEntityMap(raw: string): {
+  decoded: string;
+  map: { start: number; end: number }[];
+} {
   let decoded = '';
   const map: { start: number; end: number }[] = [];
   const entityRegex = /&(?:[a-zA-Z0-9]+|#\d+|#[xX][0-9a-fA-F]+);/gi;
@@ -182,7 +222,7 @@ function extractEpubText(html: string, protectedReplacement: string): string {
   if (!html) return '';
   const withoutProtected = html.replace(
     /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
-    protectedReplacement
+    protectedReplacement,
   );
 
   const segments = withoutProtected.split(HTML_TAG_SPLIT_REGEX);
@@ -250,9 +290,28 @@ export function escapeHtml(str: string): string {
 }
 
 const WINDOWS_RESERVED_NAMES = new Set([
-  'CON', 'PRN', 'AUX', 'NUL',
-  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
-  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'COM1',
+  'COM2',
+  'COM3',
+  'COM4',
+  'COM5',
+  'COM6',
+  'COM7',
+  'COM8',
+  'COM9',
+  'LPT1',
+  'LPT2',
+  'LPT3',
+  'LPT4',
+  'LPT5',
+  'LPT6',
+  'LPT7',
+  'LPT8',
+  'LPT9',
 ]);
 
 /**

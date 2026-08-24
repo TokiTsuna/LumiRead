@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-
 test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cache)', async () => {
-  const { renderMermaidSvgSafe, getCachedMermaidSvg, clearMermaidCache } = await import('../../src/services/mermaidService.ts');
+  const { renderMermaidSvgSafe, getCachedMermaidSvg, clearMermaidCache } =
+    await import('../../src/services/mermaidService.ts');
 
   clearMermaidCache();
   assert.equal(getCachedMermaidSvg('graph TD; A-->B;', 'light'), null);
@@ -15,13 +15,19 @@ test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cach
 });
 
 test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release / 提示词 E)', async () => {
-  const { renderMermaidSvgSafe, clearMermaidCache } = await import('../../src/services/mermaidService.ts');
+  const { renderMermaidSvgSafe, clearMermaidCache } =
+    await import('../../src/services/mermaidService.ts');
 
   clearMermaidCache();
 
   // 1. Task 1: simulate a never-settling render promise (hanging indefinitely)
   const neverSettlingRenderFn = () => new Promise<{ svg: string }>(() => {});
-  const hangingPromise = renderMermaidSvgSafe('graph TD; Hang-->Infinity;', 'light', 60, neverSettlingRenderFn);
+  const hangingPromise = renderMermaidSvgSafe(
+    'graph TD; Hang-->Infinity;',
+    'light',
+    60,
+    neverSettlingRenderFn,
+  );
 
   // 2. Task 2: next task in queue should execute normally once hard limit releases the queue
   let task2Executed = false;

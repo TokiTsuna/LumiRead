@@ -30,16 +30,12 @@ export const BottomBar: React.FC = () => {
             style={{ width: `${roundedProgress}%` }}
           />
         </div>
-        <span className="font-bold">
-          {roundedProgress}%
-        </span>
+        <span className="font-bold">{roundedProgress}%</span>
       </div>
 
       {/* Center: Word count & reading time estimate */}
       <div className="hidden sm:flex items-center gap-4 opacity-60">
-        {wordCount !== undefined && wordCount > 0 && (
-          <span>{wordCount.toLocaleString()} 字</span>
-        )}
+        {wordCount !== undefined && wordCount > 0 && <span>{wordCount.toLocaleString()} 字</span>}
         {readingTimeMinutes !== undefined && readingTimeMinutes > 0 && (
           <span>约 {readingTimeMinutes} 分钟</span>
         )}

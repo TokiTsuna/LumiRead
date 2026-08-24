@@ -31,8 +31,24 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
     const { act } = React;
     const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
 
-    const chaptersA = [{ id: 'a1', title: 'A1', href: 'a1.xhtml', htmlContent: '<p>' + 'a'.repeat(1000) + '</p>', order: 0 }];
-    const chaptersB = [{ id: 'b1', title: 'B1', href: 'b1.xhtml', htmlContent: '<p>' + 'b'.repeat(2000) + '</p>', order: 0 }];
+    const chaptersA = [
+      {
+        id: 'a1',
+        title: 'A1',
+        href: 'a1.xhtml',
+        htmlContent: '<p>' + 'a'.repeat(1000) + '</p>',
+        order: 0,
+      },
+    ];
+    const chaptersB = [
+      {
+        id: 'b1',
+        title: 'B1',
+        href: 'b1.xhtml',
+        htmlContent: '<p>' + 'b'.repeat(2000) + '</p>',
+        order: 0,
+      },
+    ];
 
     let currentInitialLocation = '50';
 
@@ -53,7 +69,9 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
     dom.window.document.body.appendChild(container);
     const root = createRoot(container);
 
-    await act(async () => { root.render(React.createElement(Harness)); });
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
     const el = container.firstElementChild as HTMLElement;
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
@@ -67,12 +85,16 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
     // Switch to a new book (new chapters array) but keep currentChapterIndex 0.
     currentInitialLocation = '80';
     Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
-    await act(async () => { root.render(React.createElement(Harness)); });
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
 
     await new Promise(resolve => originalSetTimeout(resolve, 150));
     assert.equal(el.scrollTop, 800, 'new book must restore to its own 80% scroll position');
 
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
   } finally {
     for (const [key, value] of Object.entries(previousGlobals)) {
       if (value === undefined) {

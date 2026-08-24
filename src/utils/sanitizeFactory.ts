@@ -48,10 +48,7 @@ export function createPurifier(): DOMPurifyInstance {
  * Safely sanitizes HTML/SVG using DOMPurify with fail-closed guarantee.
  * If sanitization throws or fails, returns an empty string and logs an error.
  */
-export function sanitizeSafe(
-  dirty: string,
-  config?: Config
-): string {
+export function sanitizeSafe(dirty: string, config?: Config): string {
   if (!dirty) return '';
   try {
     const purifier = createPurifier();

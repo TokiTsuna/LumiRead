@@ -20,7 +20,11 @@ export function useHotkeys() {
     const handleKeyDown = (e: KeyboardEvent) => {
       // 0. When any modal is open, only Escape is handled globally; other shortcuts must
       // not mutate the reader behind Settings/Help/Mermaid.
-      if (typeof document !== 'undefined' && document.querySelector('[data-modal]') && e.key !== 'Escape') {
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[data-modal]') &&
+        e.key !== 'Escape'
+      ) {
         return;
       }
 
@@ -36,7 +40,7 @@ export function useHotkeys() {
       const target = e.target as HTMLElement;
       const isInputControl = Boolean(
         target.closest('input, textarea, select, [contenteditable="true"]') ||
-        target.isContentEditable
+        target.isContentEditable,
       );
 
       if (isInputControl) {
@@ -82,7 +86,7 @@ export function useHotkeys() {
         case 'M':
           if (!hasModifiers) {
             e.preventDefault();
-            setIsSidebarOpen((prev) => !prev);
+            setIsSidebarOpen(prev => !prev);
           }
           break;
         case 't':
@@ -112,7 +116,7 @@ export function useHotkeys() {
             break;
           }
           const isInteractive = Boolean(
-            target.closest('button, a, select, [role="button"], [role="tab"]')
+            target.closest('button, a, select, [role="button"], [role="tab"]'),
           );
 
           if (!isInteractive && !isSettingsOpen && !isHelpOpen && ttsState.isPlaying) {

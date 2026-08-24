@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  Volume2,
-  X,
-} from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
 import { TtsState } from '../services/tts';
 import { useTTS } from '../hooks/useTTS';
 import { useUI } from '../hooks/useUI';
@@ -21,7 +14,7 @@ interface TtsPlayerProps {
   onChangeRate?: (rate: number) => void;
 }
 
-export const TtsPlayer: React.FC<TtsPlayerProps> = (props) => {
+export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
   const tts = useTTS();
   const ui = useUI();
 
@@ -57,12 +50,14 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = (props) => {
       <div className="flex items-center justify-between text-xs">
         {/* Rate switcher */}
         <div className="flex items-center gap-1">
-          {[0.75, 1, 1.25, 1.5].map((r) => (
+          {[0.75, 1, 1.25, 1.5].map(r => (
             <button
               key={r}
               onClick={() => onChangeRate(r)}
               className={`px-1.5 py-0.5 border text-[9px] font-bold cursor-pointer transition-colors ${
-                rate === r ? 'border-white bg-white text-black' : 'border-white/20 hover:border-white/60 text-neutral-300'
+                rate === r
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/20 hover:border-white/60 text-neutral-300'
               }`}
             >
               {r}X
@@ -85,7 +80,11 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = (props) => {
             className="p-1.5 border-2 border-white bg-white text-black hover:bg-neutral-200 transition-colors cursor-pointer"
             title={ttsState.isPaused ? '继续' : '暂停'}
           >
-            {ttsState.isPaused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5 fill-current" />}
+            {ttsState.isPaused ? (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Pause className="w-3.5 h-3.5 fill-current" />
+            )}
           </button>
 
           <button
