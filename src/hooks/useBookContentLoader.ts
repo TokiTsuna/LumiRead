@@ -1,0 +1,182 @@
+import { useCallback } from 'react';
+import { BookMetadata, TocItem } from '../types/reader';
+import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
+import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
+import { clearChapterSearchCache } from '../services/search';
+
+export interface UseBookContentLoaderOptions {
+  loadSeqRef: { current: number };
+  activeBlobUrlsRef: { current: string[] };
+  setPendingAnchor(anchor: string | null): void;
+  setIsLoading(loading: boolean): void;
+  setMdParseResult(result: MarkdownParseResult | null): void;
+  setEpubParseResult(result: EpubParseResult | null): void;
+  setToc(toc: TocItem[]): void;
+  setActiveTocId(id: string | null): void;
+  setCurrentChapterIndex(index: number | ((prev: number) => number)): void;
+  setCurrentBook(book: BookMetadata | null): void;
+  setOpenSequence(seq: number): void;
+}
+
+export function useBookContentLoader(options: UseBookContentLoaderOptions): {
+  loadMarkdownContent(
+    rawText: string,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: { keepPendingAnchor?: boolean }
+  ): boolean;
+  loadEpubBlob(
+    blob: Blob,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: { keepPendingAnchor?: boolean }
+  ): Promise<BookMetadata | null>;
+} {
+  const {
+    loadSeqRef,
+    activeBlobUrlsRef,
+    setPendingAnchor,
+    setIsLoading,
+    setMdParseResult,
+    setEpubParseResult,
+    setToc,
+    setActiveTocId,
+    setCurrentChapterIndex,
+    setCurrentBook,
+    setOpenSequence,
+  } = options;
+
+  const loadMarkdownContent = useCallback(
+    (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }): boolean => {
+      const seq = explicitSeq ?? ++loadSeqRef.current;
+      if (!opts?.keepPendingAnchor) {
+        setPendingAnchor(null);
+      }
+      setIsLoading(true);
+      try {
+        // Parse first so a failure does not destroy the currently displayed
+        // book's active assets (e.g. EPUB blob URLs).
+        const result = parseMarkdown(rawText);
+        if (seq !== loadSeqRef.current) return false;
+
+        cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+        activeBlobUrlsRef.current = [];
+
+        clearChapterSearchCache();
+        setMdParseResult(result);
+        setEpubParseResult(null);
+        setToc(result.toc);
+        setActiveTocId(null);
+        setCurrentChapterIndex(0);
+        setCurrentBook(metadata);
+        setOpenSequence(seq);
+        return true;
+      } catch (err) {
+        console.error('Markdown parse failed:', err);
+        if (seq === loadSeqRef.current) {
+          alert('Markdown 解析失败，请检查文件内容');
+        }
+        return false;
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [
+      loadSeqRef,
+      activeBlobUrlsRef,
+      setPendingAnchor,
+      setIsLoading,
+      setMdParseResult,
+      setEpubParseResult,
+      setToc,
+      setActiveTocId,
+      setCurrentChapterIndex,
+      setCurrentBook,
+      setOpenSequence,
+    ]
+  );
+
+  const loadEpubBlob = useCallback(
+    async (
+      blob: Blob,
+      metadata: BookMetadata,
+      explicitSeq?: number,
+      opts?: { keepPendingAnchor?: boolean }
+    ): Promise<BookMetadata | null> => {
+      const seq = explicitSeq ?? ++loadSeqRef.current;
+      if (!opts?.keepPendingAnchor) {
+        setPendingAnchor(null);
+      }
+      setIsLoading(true);
+      try {
+        // 1. Parse first so failure doesn't destroy existing active reader assets
+        const result = await parseEpub(blob);
+
+        // Check if a newer load request arrived during async parsing
+        if (seq !== loadSeqRef.current) {
+          cleanupEpubBlobUrls(result.blobUrls || []);
+          return null;
+        }
+
+        // 2. Clean up previous EPUB Blob URLs only if this request is still current
+        cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+        activeBlobUrlsRef.current = result.blobUrls || [];
+
+        const rawChapter = metadata.currentChapterIndex ?? 0;
+        const initialChapter = Math.max(0, Math.min(rawChapter, Math.max(0, result.chapters.length - 1)));
+
+        // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
+        const mergedMetadata: BookMetadata = {
+          ...metadata,
+          ...result.metadata,
+          id: metadata.id,
+          title: metadata.title || result.metadata.title,
+          readingProgress: metadata.readingProgress || 0,
+          currentChapterIndex: initialChapter,
+          currentLocation: metadata.currentLocation,
+          totalChapters: result.chapters.length,
+        };
+
+        if (seq !== loadSeqRef.current) return null;
+
+        clearChapterSearchCache();
+        setEpubParseResult(result);
+        setMdParseResult(null);
+        setToc(result.toc);
+        setActiveTocId(null);
+        setCurrentBook(mergedMetadata);
+        setOpenSequence(seq);
+
+        setCurrentChapterIndex(initialChapter);
+
+        return mergedMetadata;
+      } catch (err) {
+        if (seq === loadSeqRef.current) {
+          alert(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        return null;
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [
+      loadSeqRef,
+      activeBlobUrlsRef,
+      setPendingAnchor,
+      setIsLoading,
+      setMdParseResult,
+      setEpubParseResult,
+      setToc,
+      setActiveTocId,
+      setCurrentChapterIndex,
+      setCurrentBook,
+      setOpenSequence,
+    ]
+  );
+
+  return { loadMarkdownContent, loadEpubBlob };
+}
