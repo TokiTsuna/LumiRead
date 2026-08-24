@@ -64,6 +64,7 @@
 ## 🚀 快速开始
 
 ### 直接使用
+
 从 [GitHub Releases](https://github.com/TokiTsuna/LumiRead/releases) 下载最新正式版：
 
 - `LumiRead-Setup-1.1.0.exe` — Windows 安装版
@@ -80,6 +81,14 @@ npm run dev
 
 # 运行测试
 npm test
+
+# 代码质量检查（与 CI 相同的本地门禁）
+npm run lint
+npm run type-check
+
+# 格式化检查 / 修复（全仓格式化建议作为独立迁移提交分批落地）
+npm run format:check
+npm run format
 
 # 生产构建
 npm run build
@@ -125,6 +134,11 @@ LumiRead/
 │   └── main.tsx
 ├── tests/
 │   └── unit.test.ts               # 单元与回归测试
+├── .github/workflows/ci.yml       # CI 质量门禁（lint / type-check / test / build）
+├── .husky/pre-commit              # 提交前自动运行 lint-staged
+├── .prettierrc.json               # Prettier 配置
+├── .prettierignore
+├── tsconfig.electron.json         # Electron 主进程 / preload 类型检查
 ├── package.json
 └── vite.config.ts
 ```
@@ -148,34 +162,34 @@ LumiRead 采用 **分域 Context + 双 Viewer + 共享纯函数管线** 架构�
 
 ## ⌨️ 快捷键
 
-| 按键 | 功能 |
-| :--- | :--- |
-| `M` | 展开 / 收起侧边栏 |
-| `T` | 循环切换主题 |
-| `Ctrl / ⌘ + F` | 全文搜索 |
-| `J / ↓` | 向下滚动 |
-| `K / ↑` | 向上滚动 |
-| `F11` | 沉浸式全屏 |
-| `Esc` | 关闭弹窗 / 退出全屏 / 取消选区 |
-| 空格 | TTS 播放 / 暂停 |
-| 划词 | 唤出高亮、批注、复制、朗读菜单 |
+| 按键           | 功能                           |
+| :------------- | :----------------------------- |
+| `M`            | 展开 / 收起侧边栏              |
+| `T`            | 循环切换主题                   |
+| `Ctrl / ⌘ + F` | 全文搜索                       |
+| `J / ↓`        | 向下滚动                       |
+| `K / ↑`        | 向上滚动                       |
+| `F11`          | 沉浸式全屏                     |
+| `Esc`          | 关闭弹窗 / 退出全屏 / 取消选区 |
+| 空格           | TTS 播放 / 暂停                |
+| 划词           | 唤出高亮、批注、复制、朗读菜单 |
 
 ---
 
 ## 🛠️ 技术栈
 
-| 领域 | 技术 |
-| --- | --- |
-| 桌面框架 | Electron 43 |
-| UI | React 19 + TypeScript + Tailwind CSS |
-| 构建 | Vite 6 + electron-builder |
+| 领域     | 技术                                     |
+| -------- | ---------------------------------------- |
+| 桌面框架 | Electron 43                              |
+| UI       | React 19 + TypeScript + Tailwind CSS     |
+| 构建     | Vite 6 + electron-builder                |
 | Markdown | marked + marked-highlight + highlight.js |
-| 数学公式 | KaTeX |
-| 图表 | Mermaid 11 |
-| EPUB | JSZip + DOMPurify + XML DOM Parser |
-| 持久化 | IndexedDB（idb） |
-| 语音 | Web Speech API |
-| 测试 | Node Test Runner + vite-node |
+| 数学公式 | KaTeX                                    |
+| 图表     | Mermaid 11                               |
+| EPUB     | JSZip + DOMPurify + XML DOM Parser       |
+| 持久化   | IndexedDB（idb）                         |
+| 语音     | Web Speech API                           |
+| 测试     | Node Test Runner + vite-node             |
 
 ---
 
@@ -191,10 +205,48 @@ LumiRead 采用 **分域 Context + 双 Viewer + 共享纯函数管线** 架构�
 
 ## 🧪 测试与质量
 
+### 本地质量门禁
+
 ```bash
+# Lint（ESLint，覆盖 src / tests / electron）
+npm run lint
+npm run lint:fix
+
+# TypeScript 类型检查（src / vite.config / electron）
+npm run type-check
+
+# Prettier 格式化（当前代码库采用分阶段落地，建议通过 pre-commit 只格式化改动的文件）
+npm run format:check
+npm run format
+
+# 单元与回归测试
 npm test
+
+# 生产构建
 npm run build
 ```
+
+### CI 质量门禁
+
+`.github/workflows/ci.yml` 会在 push 到 `dev`/`main` 以及 PR 时依次执行：
+
+1. `npm run lint`
+2. `npm run type-check`
+3. `npm test`
+4. `npm run build`
+
+任一步骤失败都会阻断流水线。
+
+### 提交前检查
+
+项目已配置 **Husky + lint-staged**。提交时会对暂存区中的 TypeScript/TSX 文件自动运行：
+
+- `eslint --fix`
+- `prettier --write`
+
+对 JSON / CSS / Markdown / HTML / YAML 文件自动运行 `prettier --write`，从而在不强制全仓一次性格式化的前提下，逐步让新增/改动代码符合 Prettier 规范。
+
+### 现状
 
 - 当前单元与回归测试：**79/79 通过**
 - 覆盖范围：Markdown / EPUB 解析、搜索、高亮注入、XSS、TTS、书签、进度、竞态守卫、存储等。
@@ -206,7 +258,7 @@ npm run build
 
 - 完整 YAML Frontmatter 解析
 - TTS 状态机化，进一步收敛边界竞态
-- 接入 ESLint / Prettier / CI 自动化
+- 全仓一次性 Prettier 规范化（当前通过 pre-commit 对改动文件逐步落地）
 - 按模块拆分测试文件
 - 根据实际需要评估统一文档抽象（当前 ADR-0002 明确不强制统一）
 
