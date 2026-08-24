@@ -10,6 +10,7 @@ import { createSampleEpubBlob } from '../assets/sampleEpub';
 import { decodeTextBuffer } from '../utils/encodingUtils';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
+import { SerializedWriteQueue } from '../utils/writeQueue';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -72,7 +73,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     chapterIndex?: number;
   } | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const writeQueueRef = useRef<SerializedWriteQueue>(new SerializedWriteQueue());
 
   const writePendingProgress = useCallback(async () => {
     const pending = pendingProgressRef.current;
@@ -121,17 +122,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    saveChainRef.current = saveChainRef.current.catch(() => {}).then(writePendingProgress);
-    return saveChainRef.current;
+    writeQueueRef.current.run(writePendingProgress);
+    return writeQueueRef.current.flush();
   }, [writePendingProgress]);
 
-  // Whole-book saves share the same serialized chain as progress writes, so a
+  // Whole-book saves share the same serialized queue as progress writes, so a
   // full BookData write can never overtake or be overtaken by a newer progress
   // update for the same book.
   const enqueueBookSave = useCallback((save: () => Promise<void>): Promise<void> => {
-    const run = saveChainRef.current.catch(() => {}).then(save);
-    saveChainRef.current = run.catch(() => {});
-    return run;
+    return writeQueueRef.current.run(save);
   }, []);
 
   useEffect(() => {
@@ -196,12 +195,12 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           clearTimeout(persistTimerRef.current);
           persistTimerRef.current = null;
         }
-        saveChainRef.current = saveChainRef.current.catch(() => {}).then(writePendingProgress);
+        writeQueueRef.current.run(writePendingProgress);
       };
 
       // Throttling: if continuous scrolling lasts >= 1500ms, force flush.
-      // All writes are serialized through saveChainRef so a newer progress value
-      // can never be overwritten by an older in-flight write.
+      // All writes are serialized through the write queue so a newer progress
+      // value can never be overwritten by an older in-flight write.
       if (now - lastActualSaveAtRef.current >= 1500) {
         scheduleSave();
       } else {
