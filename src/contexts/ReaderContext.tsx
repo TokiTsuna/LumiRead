@@ -11,6 +11,7 @@ import { decodeTextBuffer } from '../utils/encodingUtils';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
 import { SerializedWriteQueue } from '../utils/writeQueue';
+import { buildBookMetadata } from '../utils/bookMetadata';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -382,33 +383,14 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         ? payload.content.length
         : 0;
 
-      const metadata: BookMetadata = existing
-        ? {
-            id: bookId,
-            title: payload.name.replace(/\.[^/.]+$/, ''),
-            format: isEpub ? 'epub' : 'markdown',
-            fileSize,
-            addedAt: existing.addedAt,
-            lastReadAt: Date.now(),
-            readingProgress: existing.readingProgress || 0,
-            currentLocation: existing.currentLocation,
-            currentChapterIndex: existing.currentChapterIndex,
-            totalChapters: existing.totalChapters,
-            wordCount: existing.wordCount,
-            author: existing.author,
-            description: existing.description,
-            sourcePath: existing.sourcePath || payload.path,
-          }
-        : {
-            id: bookId,
-            title: payload.name.replace(/\.[^/.]+$/, ''),
-            format: isEpub ? 'epub' : 'markdown',
-            fileSize,
-            addedAt: Date.now(),
-            lastReadAt: Date.now(),
-            readingProgress: 0,
-            sourcePath: payload.path,
-          };
+      const metadata: BookMetadata = buildBookMetadata({
+        id: bookId,
+        title: payload.name.replace(/\.[^/.]+$/, ''),
+        format: isEpub ? 'epub' : 'markdown',
+        fileSize,
+        existing,
+        sourcePath: payload.path,
+      });
 
       if (isEpub) {
         if (blob) {
@@ -504,31 +486,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const existing = await StorageService.getBookMeta(bookId);
       if (seq !== loadSeqRef.current) return;
 
-      const metadata: BookMetadata = existing
-        ? {
-            id: bookId,
-            title: file.name.replace(/\.[^/.]+$/, ''),
-            format: isEpub ? 'epub' : 'markdown',
-            fileSize: file.size,
-            addedAt: existing.addedAt,
-            lastReadAt: Date.now(),
-            readingProgress: existing.readingProgress || 0,
-            currentLocation: existing.currentLocation,
-            currentChapterIndex: existing.currentChapterIndex,
-            totalChapters: existing.totalChapters,
-            wordCount: existing.wordCount,
-            author: existing.author,
-            description: existing.description,
-          }
-        : {
-            id: bookId,
-            title: file.name.replace(/\.[^/.]+$/, ''),
-            format: isEpub ? 'epub' : 'markdown',
-            fileSize: file.size,
-            addedAt: Date.now(),
-            lastReadAt: Date.now(),
-            readingProgress: 0,
-          };
+      const metadata: BookMetadata = buildBookMetadata({
+        id: bookId,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        format: isEpub ? 'epub' : 'markdown',
+        fileSize: file.size,
+        existing,
+      });
 
       if (isMd) {
         const mdLoaded = loadMarkdownContent(rawText, metadata, seq);

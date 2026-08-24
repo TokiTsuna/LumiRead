@@ -15,6 +15,7 @@ import './utils/exporter.test.ts';
 import './utils/withBookGuard.test.ts';
 import './utils/writeQueue.test.ts';
 import './utils/encodingUtils.test.ts';
+import './utils/bookMetadata.test.ts';
 import './utils/fileFingerprint.test.ts';
 import './utils/linkUtils.test.ts';
 import './utils/schemas.test.ts';
