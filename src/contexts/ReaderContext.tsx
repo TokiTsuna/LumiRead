@@ -3,15 +3,15 @@ import { BookMetadata, TocItem } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
 import { StorageService } from '../services/storage';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
-import { parseEpub, EpubParseResult, cleanupEpubBlobUrls, matchEpubHref } from '../services/epubParser';
+import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
 import { decodeTextBuffer } from '../utils/encodingUtils';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
-import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
 import { SerializedWriteQueue } from '../utils/writeQueue';
 import { buildBookMetadata } from '../utils/bookMetadata';
+import { useTocNavigation } from '../hooks/useTocNavigation';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -780,71 +780,14 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     [flushPendingProgress, currentBook?.id]
   );
 
-  const scrollToSection = useCallback((id: string) => {
-    setActiveTocId(id);
-    const element = document.getElementById(id);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, []);
-
-  const selectTocItem = useCallback((item: TocItem) => {
-    // Markdown: defer activeTocId to ScrollSpy so the sidebar locator does not
-    // flash at the target before the smooth scroll reaches it.
-    if (!shouldDeferTocActiveForFormat(currentBook?.format)) {
-      setActiveTocId(item.id);
-    }
-
-    // Markdown jump
-    if (currentBook?.format === 'markdown' && item.targetId) {
-      const el = document.getElementById(item.targetId);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }
-
-    // EPUB jump
-    if (currentBook?.format === 'epub' && epubParseResult) {
-      const safeDecode = (s?: string) => {
-        if (!s) return '';
-        try {
-          return decodeURIComponent(s);
-        } catch {
-          return s;
-        }
-      };
-
-      let rawPath = item.href || '';
-      let rawHash = item.hash || '';
-
-      if (!rawHash && rawPath.includes('#')) {
-        const hashIdx = rawPath.indexOf('#');
-        rawHash = rawPath.slice(hashIdx + 1);
-        rawPath = rawPath.slice(0, hashIdx);
-      }
-
-      const path = safeDecode(rawPath);
-      const hash = safeDecode(rawHash);
-
-      if (path) {
-        const chapterIdx = epubParseResult.chapters.findIndex(
-          (c) => matchEpubHref(c.href, path) || matchEpubHref(c.href, rawPath) || c.id === path || c.id === rawPath
-        );
-
-        if (chapterIdx !== -1) {
-          if (chapterIdx !== currentChapterIndex) {
-            setCurrentChapterIndex(chapterIdx);
-          }
-          if (hash) {
-            setPendingAnchor(hash);
-          }
-        }
-      } else if (hash) {
-        // Pure in-chapter anchor jump (path is empty)
-        setPendingAnchor(hash);
-      }
-    }
-  }, [currentBook?.format, epubParseResult, currentChapterIndex]);
+  const { scrollToSection, selectTocItem } = useTocNavigation({
+    currentBook,
+    epubParseResult,
+    currentChapterIndex,
+    setCurrentChapterIndex,
+    setPendingAnchor,
+    setActiveTocId,
+  });
 
   const contextValue = useMemo<ReaderContextType>(
     () => ({

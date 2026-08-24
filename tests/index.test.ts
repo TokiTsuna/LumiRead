@@ -22,6 +22,7 @@ import './utils/schemas.test.ts';
 import './contexts/ReaderContext.test.ts';
 import './hooks/useMarkdownScrollProgress.test.ts';
 import './hooks/useEpubNavigation.test.ts';
+import './hooks/useTocNavigation.test.ts';
 import './hooks/useEpubScrollProgress.test.ts';
 import './components/components.test.ts';
 
