@@ -2,6 +2,7 @@
  * HTML utility functions for entity decoding, plain text extraction,
  * safe highlight offset mapping, and text escaping.
  */
+import { SEARCH_BLOCK_SEPARATOR } from './protectTokens';
 
 // In-memory cache for resolved entity strings
 const entityCache = new Map<string, string>([
@@ -177,16 +178,11 @@ export function buildEntityMap(raw: string): { decoded: string; map: { start: nu
   return { decoded, map };
 }
 
-/**
- * Strip script/style/pre/code/svg tags and decode entities to obtain pure readable plain text.
- * Inline tags remain contiguous (matching the DOM text stream used for highlighting),
- * while block-level tags and protected blocks produce a separator.
- */
-export function getEpubPlainText(html: string): string {
+function extractEpubText(html: string, protectedReplacement: string): string {
   if (!html) return '';
   const withoutProtected = html.replace(
     /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
-    ''
+    protectedReplacement
   );
 
   const segments = withoutProtected.split(HTML_TAG_SPLIT_REGEX);
@@ -204,8 +200,8 @@ export function getEpubPlainText(html: string): string {
     if (!decoded) continue;
 
     if (!decoded.trim()) {
-      // Whitespace from source or from a protected-block replacement acts as a
-      // text boundary; keep a single separator when text already exists.
+      // Whitespace from source acts as a text boundary; keep a single separator
+      // when text already exists.
       if (text.length > 0 && !text.endsWith(' ')) {
         text += ' ';
       }
@@ -221,6 +217,23 @@ export function getEpubPlainText(html: string): string {
   }
 
   return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Strip script/style/pre/code/svg tags and decode entities to obtain pure readable plain text.
+ * Inline tags remain contiguous, while block-level tags produce a separator.
+ */
+export function getEpubPlainText(html: string): string {
+  return extractEpubText(html, '');
+}
+
+/**
+ * Search-oriented plain text. Protected blocks are replaced with a non-whitespace
+ * separator so queries cannot match across code/pre/svg/etc. The separator is
+ * stripped when building display snippets.
+ */
+export function getEpubSearchText(html: string): string {
+  return extractEpubText(html, SEARCH_BLOCK_SEPARATOR);
 }
 
 /**

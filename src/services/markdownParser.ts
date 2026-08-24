@@ -3,14 +3,16 @@ import hljs from 'highlight.js';
 import katex from 'katex';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
-import { decodeHtmlEntities, escapeHtml } from '../utils/htmlUtils';
+import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import {
   makeProtectSpan,
   makeProtectStart,
   makeProtectEnd,
   PLAIN_TEXT_STRIP_REGEX,
+  PROTECT_PATTERNS,
   SANITIZE_EXTRAS,
+  SEARCH_BLOCK_SEPARATOR,
 } from '../utils/protectTokens';
 
 export const MARKDOWN_ALLOWED_URI_REGEXP = /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
@@ -34,6 +36,8 @@ export interface MarkdownParseResult {
   wordCount: number;
   readingTimeMinutes: number;
   plainText: string;
+  /** Search-oriented plain text with non-whitespace protected-block separators. */
+  searchText: string;
   frontmatter: Record<string, any> | null;
 }
 
@@ -838,6 +842,15 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     .replace(/\s+/g, ' ')
     .trim();
 
+  // Search text uses a non-whitespace separator at protected-block boundaries so
+  // queries cannot match across code/math/Mermaid blocks. Display/TTS still uses
+  // plainText above.
+  const searchText = decodeHtmlEntities(
+    rawHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
   // Calculate statistics
   const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;
   const englishWords = (plainText.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) || []).length;
@@ -852,6 +865,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     wordCount,
     readingTimeMinutes,
     plainText,
+    searchText,
     frontmatter,
   };
 }

@@ -37,7 +37,12 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   // 1. Structural isomorphism between buildMatchCorpus and injectHighlightsSafely
   const complexHtml = '<p>Paragraph 1 with <em>formatted</em> text.</p><!--LUMI_CODE_START--><pre><code>const a = 1;</code></pre><!--LUMI_CODE_END--><p>Paragraph 2 after code.</p>';
   const corpus = buildMatchCorpus(complexHtml, 'markdown');
-  assert.equal(corpus, 'Paragraph 1 with formatted text.\nParagraph 2 after code.');
+  // The search-only separator is internal; strip it and normalize the block
+  // boundary newlines for this structural assertion.
+  assert.equal(
+    corpus.replace(/\uE000/g, '').replace(/\n+/g, '\n'),
+    'Paragraph 1 with formatted text.\nParagraph 2 after code.'
+  );
 
   // Highlight across segments in complexHtml
   const highlights = [

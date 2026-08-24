@@ -1,7 +1,7 @@
 import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml, HTML_TAG_SPLIT_REGEX } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
-import { PROTECT_PATTERNS, SANITIZE_EXTRAS } from './protectTokens';
+import { PROTECT_PATTERNS, SANITIZE_EXTRAS, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
 import { EPUB_DOMPURIFY_CONFIG } from './sanitizeConfig';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
@@ -56,7 +56,7 @@ export function buildMatchCorpus(
 
   const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
   let protCounter = 0;
-  const protectedHtml = html.replace(protectRegex, () => `<!--__LUMI_PROT_${protCounter++}__-->`);
+  const protectedHtml = html.replace(protectRegex, () => `${SEARCH_BLOCK_SEPARATOR}<!--__LUMI_PROT_${protCounter++}__-->`);
 
   const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   let corpus = '';
@@ -166,7 +166,7 @@ export function injectHighlightsSafely(
   const protectedHtml = html.replace(protectRegex, match => {
     const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
     protectedBlocks.push(match);
-    return token;
+    return `${SEARCH_BLOCK_SEPARATOR}${token}`;
   });
 
   // 2. Split HTML by robust tags pattern
@@ -386,6 +386,10 @@ export function injectHighlightsSafely(
     const token = `<!--__LUMI_PROT_${idx}__-->`;
     resultHtml = resultHtml.replace(token, () => block);
   });
+
+  // The separator only exists to keep search matches from crossing protected
+  // blocks; it must never appear in the rendered output.
+  resultHtml = resultHtml.split(SEARCH_BLOCK_SEPARATOR).join('');
 
   const sanitizeConfig = format === 'epub' ? EPUB_SANITIZE_CONFIG : MARKDOWN_SANITIZE_CONFIG;
   return sanitizeSafe(resultHtml, sanitizeConfig);

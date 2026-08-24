@@ -232,6 +232,12 @@
 - 位置：`src/contexts/ReaderContext.tsx`
 - 说明：新增 `enqueueBookSave`，所有 `StorageService.saveBook` 与进度写入共用同一条 `saveChainRef` 串行队列，彻底避免整书快照写回覆盖更新进度的竞态。
 
+## 进一步增强：搜索不跨保护块（代码/数学/Mermaid）
+
+- 位置：`src/utils/protectTokens.ts`、`src/utils/documentStream.ts`、`src/utils/htmlUtils.ts`、`src/services/search.ts`、`src/services/markdownParser.ts`、`src/hooks/useDocumentSearch.ts`、`src/contexts/AnnotationsContext.tsx`
+- 说明：引入非空白 `SEARCH_BLOCK_SEPARATOR`，在搜索语料中标记保护块边界，使 `foo bar`/`foobar` 不再跨代码块、数学公式、Mermaid 等块匹配；渲染 HTML 中会剥离该分隔符，不再产生碎片化 `<mark>`。
+- 测试：`test 90/91/92`，并同步修正 `test 39` 的结构断言。
+
 ## 验证证据
 
 - `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）

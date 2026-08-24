@@ -256,3 +256,45 @@ test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解
   assert.equal(results.length, 0, 'double-decoded phantom match must not be reported');
   assert.equal(parsed.plainText, '&lt;');
 });
+
+test('90. Markdown 搜索不应跨代码块匹配 foo bar', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+
+  const parsed = parseMarkdown('foo\n```\ncode\n```\nbar');
+  const book: BookMetadata = {
+    id: 'md-code-block',
+    title: 'Code Block',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const results = searchDocument(book, parsed.plainText, undefined, 'foo bar', parsed.searchText);
+  assert.equal(results.length, 0, 'search must not match across a fenced code block');
+});
+
+test('91. EPUB 搜索不应跨保护块匹配 foobar', async () => {
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const book: BookMetadata = {
+    id: 'epub-prot-contig',
+    title: 'Protected',
+    format: 'epub',
+    fileSize: 10,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+  const chapter = {
+    id: 'ch-1',
+    title: 'Chapter One',
+    href: 'OEBPS/ch1.xhtml',
+    htmlContent: '<span>foo</span><pre>code</pre><span>bar</span>',
+    order: 0,
+  };
+
+  const results = searchDocument(book, undefined, [chapter], 'foobar');
+  assert.equal(results.length, 0, 'search must not match contiguous text across a protected block');
+});

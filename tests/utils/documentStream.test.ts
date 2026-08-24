@@ -250,3 +250,14 @@ test('83. 搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀', 
   assert.equal(suffixInjected.includes('data-highlight-id="hl-suffix"'), true, 'non-overlapped suffix of highlight must remain');
   assert.ok(suffixInjected.includes('> Example</mark></p>'), 'highlight suffix after search mark must be preserved');
 });
+
+test('92. 保护块搜索分隔符不会泄漏到渲染 HTML，跨块查询不注入碎片 mark', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  const html = '<span>foo</span><pre>code</pre><span>bar</span>';
+  const injected = injectHighlightsSafely(html, [], 'foobar', 'epub', 0);
+
+  assert.ok(!injected.includes('\uE000'), 'search block separator must not appear in rendered HTML');
+  assert.equal(injected.includes('search-highlight'), false, 'cross-protected query with 0 expected matches must inject nothing');
+  assert.equal(injected.includes('<pre>code</pre>'), true, 'protected block must be preserved');
+});

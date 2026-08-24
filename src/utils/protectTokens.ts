@@ -67,3 +67,10 @@ export const SANITIZE_EXTRAS = {
     'data-highlight-id',
   ] as string[],
 };
+
+/**
+ * Separator used in search corpora to mark protected-block boundaries.
+ * It is not whitespace, so normal search queries cannot match across code,
+ * math, Mermaid, or other verbatim blocks. It is stripped from rendered HTML.
+ */
+export const SEARCH_BLOCK_SEPARATOR = '\uE000';

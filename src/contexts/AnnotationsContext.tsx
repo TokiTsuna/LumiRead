@@ -55,6 +55,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
   } = useDocumentSearch({
     currentBook,
     mdPlainText: mdParseResult?.plainText,
+    mdSearchText: mdParseResult?.searchText,
     epubChapters: epubParseResult?.chapters,
     currentChapterIndex,
     setCurrentChapterIndex,

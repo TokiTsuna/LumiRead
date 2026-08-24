@@ -7,6 +7,7 @@ import { usePollCleanup } from './usePollCleanup';
 export interface UseDocumentSearchOptions {
   currentBook: BookMetadata | null;
   mdPlainText?: string;
+  mdSearchText?: string;
   epubChapters?: EpubChapter[];
   currentChapterIndex?: number;
   setCurrentChapterIndex?: (index: number) => void;
@@ -15,6 +16,7 @@ export interface UseDocumentSearchOptions {
 export function useDocumentSearch({
   currentBook,
   mdPlainText,
+  mdSearchText,
   epubChapters,
   currentChapterIndex = 0,
   setCurrentChapterIndex,
@@ -54,12 +56,13 @@ export function useDocumentSearch({
         currentBook,
         mdPlainText,
         epubChapters,
-        query
+        query,
+        mdSearchText
       );
       setSearchResults(results);
       return results;
     },
-    [currentBook, mdPlainText, epubChapters, cancelPendingScroll]
+    [currentBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll]
   );
 
   const handleSelectSearchResult = useCallback(
