@@ -211,6 +211,12 @@
    - 修复：遍历 `[style]` 元素，将可解析的相对 `url()` 重写为 blob URL，无法解析的置空。
    - 测试：`test 89`。
 
+8. **EPUB anchor hash 二次解码破坏含百分号字面量 id**
+   - 位置：`src/hooks/useEpubNavigation.ts`
+   - 根因：调用方（ReaderContext 与点击处理器）已经 `safeDecode`，`scrollToHashAfterRender` 又 decode 一次，`id="100%25"` 被查成 `100%`。
+   - 修复：`scrollToHashAfterRender` 不再二次 decode。
+   - 测试：新增 `useEpubNavigation` 第二项 hook 测试。
+
 6. **Preload 文件打开队列丢事件/单 handler 覆盖**
    - 位置：`electron/preload.ts`
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。

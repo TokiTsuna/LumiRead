@@ -52,10 +52,11 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
 
   const pendingHashCancelRef = useRef<(() => void) | null>(null);
 
-  // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry
+  // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry.
+  // Callers already decode the hash (ReaderContext and the click handler both call
+  // safeDecode), so decoding again here corrupts ids that contain literal "%25".
   const scrollToHashAfterRender = useCallback((rawHash: string, maxAttempts = 15) => {
-    const cleanHash = rawHash.replace(/^#/, '');
-    const hash = safeDecode(cleanHash);
+    const hash = rawHash.replace(/^#/, '');
     let attempts = 0;
     let rafId: number | null = null;
     let timerId: ReturnType<typeof setTimeout> | null = null;
