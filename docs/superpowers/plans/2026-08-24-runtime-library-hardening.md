@@ -1,6 +1,6 @@
 # Runtime Library Hardening Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add `yaml` and `zod` as runtime dependencies to make Frontmatter parsing robust and protect persisted IndexedDB data from invalid shapes. EPUB full-text search candidate chapter filtering with MiniSearch is deferred (see Task 3).
 
@@ -38,7 +38,7 @@
 - Produces: `extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, any> | null }` — same signature as today, but now supports full YAML.
 - `parseMarkdown` continues to consume `extractFrontmatter` unchanged.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `tests/unit.test.ts` before `test.after`:
 
@@ -70,18 +70,18 @@ meta:
 });
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `npm test -- --test-name-pattern="80\."` or `npm test`
 Expected: the new test fails because the current parser cannot parse block scalars or nested objects correctly.
 
-- [ ] **Step 3: Add the `yaml` dependency**
+- [x] **Step 3: Add the `yaml` dependency**
 
 ```bash
 npm install yaml
 ```
 
-- [ ] **Step 4: Replace the Frontmatter parser body**
+- [x] **Step 4: Replace the Frontmatter parser body**
 
 In `src/services/markdownParser.ts`, add the import:
 
@@ -127,12 +127,12 @@ export function extractFrontmatter(markdown: string): {
 
 Remove the now-unused `stripComment`, `parseScalar`, `stack`, and `currentArray` parsing code inside `extractFrontmatter`.
 
-- [ ] **Step 5: Run all tests to verify they pass**
+- [x] **Step 5: Run all tests to verify they pass**
 
 Run: `npm test`
 Expected: all tests pass, including existing Frontmatter tests 7, 75, 76, 77 and the new test 80.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/services/markdownParser.ts tests/unit.test.ts package.json package-lock.json
@@ -163,7 +163,7 @@ git commit -m "feat: parse Frontmatter with full YAML support"
   - `parseBookmark(value: unknown): Bookmark | null`
 - `StorageService` consumes these helpers in `getSettings`, `getAllBooks`, `getHighlights`, and `getBookmarks`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `tests/unit.test.ts`:
 
@@ -199,18 +199,18 @@ test('81. Zod 校验设置与持久化模型', async () => {
 });
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `npm test`
 Expected: the new test fails because `src/schemas/reader.ts` does not exist.
 
-- [ ] **Step 3: Add the `zod` dependency**
+- [x] **Step 3: Add the `zod` dependency**
 
 ```bash
 npm install zod
 ```
 
-- [ ] **Step 4: Create `src/schemas/reader.ts`**
+- [x] **Step 4: Create `src/schemas/reader.ts`**
 
 ```ts
 import { z } from 'zod';
@@ -310,7 +310,7 @@ export function parseBookmark(value: unknown): Bookmark | null {
 }
 ```
 
-- [ ] **Step 5: Wire schemas into `StorageService`**
+- [x] **Step 5: Wire schemas into `StorageService`**
 
 In `src/services/storage.ts`, add imports:
 
@@ -380,12 +380,12 @@ async getBookmarks(bookId: string): Promise<Bookmark[]> {
 }
 ```
 
-- [ ] **Step 6: Run all tests to verify they pass**
+- [x] **Step 6: Run all tests to verify they pass**
 
 Run: `npm test`
 Expected: all tests pass, including new test 81 and all existing storage/search tests.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/schemas/reader.ts src/services/storage.ts tests/unit.test.ts package.json package-lock.json
@@ -583,3 +583,14 @@ git commit -m "feat: add MiniSearch candidate filtering for EPUB search"
 - `electron-log` production logging — small standalone task, can be folded into a future release-hardening plan.
 - Splitting `tests/unit.test.ts` — test infrastructure refactor, separate plan.
 - Elysia sync server — already explored in `docs/elysia-exploration.md`, separate initiative if pursued.
+
+---
+
+## 执行结果（归档）
+
+> 2026-08-25 归档自本地 SDD ledger（`.superpowers/sdd/2026-08-24-runtime-library-hardening/progress.md`）。
+
+- **状态**：Task 1 / Task 2 完成；Task 3（MiniSearch 候选过滤）**parked** —— 硬候选过滤会破坏子串搜索语义（查询 `alpha` 漏掉 `alphabetic`），实现提交 `15d6c86` 已被 `2e97bc9` revert，待子串安全索引设计后另立计划（其 8 个 checkbox 保持未勾）。
+- **提交范围**：`796706a`..`5e8e613`；Task 1 `d015fd5`（完整 YAML Frontmatter）、Task 2 `2dcb97a`（Zod 持久化校验）、fix wave `5e8e613`（`getAllBooks` 全部 bookMeta 无效时回退 legacy migration）。
+- **测试基线**：计划撰写时 79/79 → 完成时 81/81（新增用例 80、81）。
+- **遗留事项（deferred minors，均不阻塞）**：无效 YAML 静默剥离 frontmatter 返回 null（按 brief 约定，未测试）；frontmatter 分隔符正则遇块标量内未缩进 `---` 可能提前截断（沿袭问题）；schema parse helpers 使用 `as` 断言而非 z.infer 派生类型（有漂移风险）；`getAllBooks` 过滤无效 bookMeta 行但未隔离或删除。

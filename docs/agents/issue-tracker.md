@@ -1,6 +1,6 @@
 # Issue tracker: Local Markdown
 
-Issues and specs for this repo live as markdown files in `.scratch/`.
+Issues and specs for this repo live as markdown files in `.scratch/`. A minimal working example of this layout lives at `.scratch/harness-conventions-example/`.
 
 ## Conventions
 

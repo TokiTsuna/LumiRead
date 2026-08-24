@@ -1,31 +1,76 @@
 import test from 'node:test';
+import { readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import './services/epubParser.test.ts';
-import './services/search.test.ts';
-import './services/storage.test.ts';
-import './services/markdownParser.test.ts';
-import './services/mermaidService.test.ts';
-import './services/tts.test.ts';
-import './services/electron.test.ts';
-import './utils/htmlUtils.test.ts';
-import './utils/readerNavigation.test.ts';
-import './utils/sanitizeFactory.test.ts';
-import './utils/documentStream.test.ts';
-import './utils/exporter.test.ts';
-import './utils/withBookGuard.test.ts';
-import './utils/writeQueue.test.ts';
-import './utils/encodingUtils.test.ts';
-import './utils/bookMetadata.test.ts';
-import './utils/fileFingerprint.test.ts';
-import './utils/linkUtils.test.ts';
-import './utils/schemas.test.ts';
-import './contexts/ReaderContext.test.ts';
-import './hooks/useMarkdownScrollProgress.test.ts';
-import './hooks/useEpubNavigation.test.ts';
-import './hooks/useTocNavigation.test.ts';
-import './hooks/useEpubScrollProgress.test.ts';
-import './components/components.test.ts';
-import './components/ErrorBoundary.test.ts';
+// 测试文件注册表：顺序即执行顺序。新增测试文件必须在此登记，
+// 否则下方注册守卫会直接失败（避免新测试被静默跳过）。
+const registeredTestFiles = [
+  'services/epubParser.test.ts',
+  'services/search.test.ts',
+  'services/storage.test.ts',
+  'services/markdownParser.test.ts',
+  'services/mermaidService.test.ts',
+  'services/tts.test.ts',
+  'services/electron.test.ts',
+  'utils/htmlUtils.test.ts',
+  'utils/readerNavigation.test.ts',
+  'utils/sanitizeFactory.test.ts',
+  'utils/documentStream.test.ts',
+  'utils/exporter.test.ts',
+  'utils/withBookGuard.test.ts',
+  'utils/writeQueue.test.ts',
+  'utils/encodingUtils.test.ts',
+  'utils/bookMetadata.test.ts',
+  'utils/fileFingerprint.test.ts',
+  'utils/linkUtils.test.ts',
+  'utils/schemas.test.ts',
+  'contexts/ReaderContext.test.ts',
+  'hooks/useMarkdownScrollProgress.test.ts',
+  'hooks/useEpubNavigation.test.ts',
+  'hooks/useTocNavigation.test.ts',
+  'hooks/useEpubScrollProgress.test.ts',
+  'components/components.test.ts',
+  'components/ErrorBoundary.test.ts',
+];
+
+const testsRoot = fileURLToPath(new URL('.', import.meta.url));
+const selfFile = 'index.test.ts';
+
+function collectTestFilesOnDisk(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === selfFile) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectTestFilesOnDisk(full));
+    } else if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.js')) {
+      files.push(relative(testsRoot, full).replace(/\\/g, '/'));
+    }
+  }
+  return files;
+}
+
+// 注册守卫：磁盘测试文件与注册表必须一一对应，不一致即中断整个入口。
+const onDisk = collectTestFilesOnDisk(testsRoot).sort();
+const unregistered = onDisk.filter(f => !registeredTestFiles.includes(f));
+const stale = registeredTestFiles.filter(f => !onDisk.includes(f));
+if (unregistered.length > 0 || stale.length > 0) {
+  const lines: string[] = [];
+  if (unregistered.length > 0) {
+    lines.push(
+      `以下测试文件存在于 tests/ 但未登记到 ${selfFile} 的 registeredTestFiles，将被静默跳过：\n  ${unregistered.join('\n  ')}`,
+    );
+  }
+  if (stale.length > 0) {
+    lines.push(`以下登记项在磁盘上不存在（已被删除或移动）：\n  ${stale.join('\n  ')}`);
+  }
+  throw new Error(`测试注册守卫失败：\n${lines.join('\n')}`);
+}
+
+for (const file of registeredTestFiles) {
+  await import(pathToFileURL(join(testsRoot, file)).href);
+}
 
 test.after(() => {
   // Ensure clean process termination for test runners

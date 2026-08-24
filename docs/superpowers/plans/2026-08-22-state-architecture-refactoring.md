@@ -1,6 +1,6 @@
 # State Management Decoupling & Modular Context Architecture Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Refactor LumiRead from a monolithic `App.tsx` (860+ lines) into domain-segregated React 19 Contexts (`UIContext`, `ReaderContext`, `AnnotationsContext`, `TTSContext`), typed custom hook facades, and a lightweight layout container with zero functional regressions.
 
@@ -52,7 +52,7 @@
   }
   ```
 
-- [ ] **Step 1: Create `src/contexts/UIContext.tsx`**
+- [x] **Step 1: Create `src/contexts/UIContext.tsx`**
 
 ```tsx
 import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
@@ -176,7 +176,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
 };
 ```
 
-- [ ] **Step 2: Create `src/hooks/useUI.ts`**
+- [x] **Step 2: Create `src/hooks/useUI.ts`**
 
 ```typescript
 import { useContext } from 'react';
@@ -191,7 +191,7 @@ export function useUI(): UIContextType {
 }
 ```
 
-- [ ] **Step 3: Compile check & Commit**
+- [x] **Step 3: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -242,7 +242,7 @@ git commit -m "feat(arch): implement UIContext and useUI hook"
   }
   ```
 
-- [ ] **Step 1: Create `src/contexts/ReaderContext.tsx`**
+- [x] **Step 1: Create `src/contexts/ReaderContext.tsx`**
 
 ```tsx
 import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
@@ -573,7 +573,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 };
 ```
 
-- [ ] **Step 2: Create `src/hooks/useReader.ts`**
+- [x] **Step 2: Create `src/hooks/useReader.ts`**
 
 ```typescript
 import { useContext } from 'react';
@@ -588,7 +588,7 @@ export function useReader(): ReaderContextType {
 }
 ```
 
-- [ ] **Step 3: Compile check & Commit**
+- [x] **Step 3: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -629,7 +629,7 @@ git commit -m "feat(arch): implement ReaderContext and useReader hook"
   }
   ```
 
-- [ ] **Step 1: Create `src/contexts/AnnotationsContext.tsx`**
+- [x] **Step 1: Create `src/contexts/AnnotationsContext.tsx`**
 
 ```tsx
 import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
@@ -801,7 +801,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
 };
 ```
 
-- [ ] **Step 2: Create `src/hooks/useAnnotations.ts`**
+- [x] **Step 2: Create `src/hooks/useAnnotations.ts`**
 
 ```typescript
 import { useContext } from 'react';
@@ -816,7 +816,7 @@ export function useAnnotations(): AnnotationsContextType {
 }
 ```
 
-- [ ] **Step 3: Compile check & Commit**
+- [x] **Step 3: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -854,7 +854,7 @@ git commit -m "feat(arch): implement AnnotationsContext and useAnnotations hook"
   }
   ```
 
-- [ ] **Step 1: Create `src/contexts/TTSContext.tsx`**
+- [x] **Step 1: Create `src/contexts/TTSContext.tsx`**
 
 ```tsx
 import React, { createContext, useState, useEffect, useCallback, ReactNode } from 'react';
@@ -994,7 +994,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 };
 ```
 
-- [ ] **Step 2: Create `src/hooks/useTTS.ts`**
+- [x] **Step 2: Create `src/hooks/useTTS.ts`**
 
 ```typescript
 import { useContext } from 'react';
@@ -1009,7 +1009,7 @@ export function useTTS(): TTSContextType {
 }
 ```
 
-- [ ] **Step 3: Compile check & Commit**
+- [x] **Step 3: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -1031,7 +1031,7 @@ git commit -m "feat(arch): implement TTSContext and useTTS hook"
 
 - Produces: `<AppProviders>`, `useHotkeys()`, `useElectronBridge()`
 
-- [ ] **Step 1: Create `src/contexts/AppProviders.tsx`**
+- [x] **Step 1: Create `src/contexts/AppProviders.tsx`**
 
 ```tsx
 import React, { ReactNode } from 'react';
@@ -1053,7 +1053,7 @@ export const AppProviders: React.FC<{ children: ReactNode }> = ({ children }) =>
 };
 ```
 
-- [ ] **Step 2: Create `src/hooks/useHotkeys.ts`**
+- [x] **Step 2: Create `src/hooks/useHotkeys.ts`**
 
 ```typescript
 import { useEffect } from 'react';
@@ -1139,7 +1139,7 @@ export function useHotkeys() {
 }
 ```
 
-- [ ] **Step 3: Create `src/hooks/useElectronBridge.ts`**
+- [x] **Step 3: Create `src/hooks/useElectronBridge.ts`**
 
 ```typescript
 import { useEffect } from 'react';
@@ -1173,7 +1173,7 @@ export function useElectronBridge() {
 }
 ```
 
-- [ ] **Step 4: Compile check & Commit**
+- [x] **Step 4: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -1197,22 +1197,22 @@ git commit -m "feat(arch): implement AppProviders and system bridge hooks"
 - Modify: `src/components/EpubViewer.tsx`
 - Modify: `src/components/DropZone.tsx`
 
-- [ ] **Step 1: Refactor `Header.tsx`**
+- [x] **Step 1: Refactor `Header.tsx`**
       Update `Header.tsx` to read `useUI()` and `useReader()` internally or support concise optional props, eliminating 10+ forwarded callbacks.
 
-- [ ] **Step 2: Refactor `Sidebar.tsx`**
+- [x] **Step 2: Refactor `Sidebar.tsx`**
       Update `Sidebar.tsx` and its tab panels to directly consume `useReader()`, `useAnnotations()`, and `useUI()`.
 
-- [ ] **Step 3: Refactor `BottomBar.tsx` & `SettingsModal.tsx`**
+- [x] **Step 3: Refactor `BottomBar.tsx` & `SettingsModal.tsx`**
       Connect `BottomBar` to `useReader()`, `useUI()`, and `useTTS()`. Connect `SettingsModal` directly to `useUI()`.
 
-- [ ] **Step 4: Refactor `TextSelectionMenu.tsx` & `TtsPlayer.tsx`**
+- [x] **Step 4: Refactor `TextSelectionMenu.tsx` & `TtsPlayer.tsx`**
       Connect `TextSelectionMenu` to `useAnnotations()`, `useTTS()`, and `useUI()`. Connect `TtsPlayer` directly to `useTTS()` and `useUI()`.
 
-- [ ] **Step 5: Refactor `MarkdownViewer.tsx` & `EpubViewer.tsx`**
+- [x] **Step 5: Refactor `MarkdownViewer.tsx` & `EpubViewer.tsx`**
       Ensure viewers receive clean, minimal props and interact with `useUI()`, `useReader()`, and `useAnnotations()`.
 
-- [ ] **Step 6: Compile check & Commit**
+- [x] **Step 6: Compile check & Commit**
 
 ```bash
 npx tsc --noEmit
@@ -1228,10 +1228,10 @@ git commit -m "refactor(components): decouple UI components with context hooks"
 
 - Modify: `src/App.tsx`
 
-- [ ] **Step 1: Rewrite `src/App.tsx`**
+- [x] **Step 1: Rewrite `src/App.tsx`**
       Turn `App.tsx` into a lightweight, high-level layout shell wrapped by `<AppProviders>`.
 
-- [ ] **Step 2: Run Full TypeScript Check & Production Build**
+- [x] **Step 2: Run Full TypeScript Check & Production Build**
 
 ```bash
 npm run build
@@ -1239,9 +1239,19 @@ npm run build
 
 Expected: Build succeeds with 0 errors.
 
-- [ ] **Step 3: Commit and Verify**
+- [x] **Step 3: Commit and Verify**
 
 ```bash
 git add src/App.tsx
 git commit -m "refactor(app): slim App.tsx into clean shell powered by AppProviders"
 ```
+
+---
+
+## 执行结果（归档）
+
+> 2026-08-25 归档自本地 SDD ledger（`.superpowers/sdd/2026-08-22-state-architecture-refactoring/progress.md`）。
+
+- **状态**：7/7 任务完成，`npm run build` 通过。
+- **提交**：Task 1 `c0cee0f` → Task 2 `42a6bcf` → Task 3 `5e59435` → Task 4 `01967b1` → Task 5 `ff318b9` → Task 6 `8aa59c3` → Task 7 `8aa59c3`（组件收敛与 App.tsx 壳化同提交完成）。
+- **后续演进**（计划外）：`ProgressProvider` 在本计划四 Context 基础上拆分而来（现分域 Context 共五个，见 ADR-0002）；hooks 门面随后续组件重构计划进一步拆细。

@@ -61,6 +61,8 @@ LumiRead/
 ## 工程化约定
 
 - 代码质量：ESLint（覆盖 `src` / `tests` / `electron`）、Prettier（通过 Husky + lint-staged 对改动文件逐步落地）、TypeScript `type-check`（含 Electron）。
-- CI 门禁：`npm run lint` → `npm run type-check` → `npm test` → `npm run build`，任一失败阻断流水线。
-- 测试：Node Test Runner + `vite-node`，测试文件位于 `tests/`，与源码目录结构对应。
-- 提交前：Husky pre-commit 自动运行 `lint-staged`；TS/TSX 执行 `eslint --fix` + `prettier --write`，其他常见文本文件执行 `prettier --write`。
+- 门禁分层：pre-commit 运行 `lint-staged`（秒级）；pre-push 运行 `npm run type-check`；`npm test` 与 `npm run build` 由 CI 兜底（push `dev`/`main` 及 PR）。提交可以快，但推送前必须过类型门禁。
+- 测试：Node Test Runner + `vite-node`，测试文件位于 `tests/`，与源码目录结构对应；新文件必须登记到 `tests/index.test.ts`，注册守卫会比对磁盘文件与登记列表，漏登记直接失败。
+- 测试证据引用：文档中以「文件 + 用例名」引用测试（如 `tests/utils/linkUtils.test.ts` 的用例『URI scheme 大小写归一』），不要使用运行序号或套件计数，它们会随套件演进漂移。
+- 审计过程日志：写入 `.audit/`（已被 git 忽略），轮次结论沉淀到 `docs/audit-findings.md` 对应轮次小节，轮次结束后清理 `.audit/`。
+- Harness 工件：SDD/brainstorm 的本地工件在 `.superpowers/`（忽略）；设计原型归档到 `docs/superpowers/brainstorm/`，plan 执行结论回写 `docs/superpowers/plans/` 的 checkbox 与「执行结果」归档段。

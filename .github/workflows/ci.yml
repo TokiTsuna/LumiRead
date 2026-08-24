@@ -33,3 +33,35 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  package-smoke:
+    # 桌面打包链路冒烟：--dir 只产出解包目录，不生成安装包，
+    # 但会完整校验 electron-builder 配置（appId、图标、fileAssociations、资源完整性）。
+    # win/mac 完整安装包仍按发布流程本地构建（或后续按 tag 触发）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'push'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer & electron main
+        run: npm run build
+
+      - name: Package smoke test (unpacked, no installers)
+        run: npx electron-builder --linux --dir

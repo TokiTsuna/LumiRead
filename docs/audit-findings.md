@@ -20,7 +20,7 @@
 1. **高亮/搜索注入二次净化剥掉任务清单 `type="checkbox"`**
    - 位置：`src/utils/documentStream.ts`
    - 修复：统一 Markdown URI 白名单
-   - 测试：`test 70`
+   - 测试：`tests/utils/documentStream.test.ts` 用例『高亮/搜索注入二次净化后任务清单仍保留 checkbox type』
 
 2. **阅读进度持久化并发写可能乱序**
    - 位置：`src/contexts/ReaderContext.tsx`
@@ -30,7 +30,7 @@
 3. **空文本文件指纹碰撞**
    - 位置：`src/utils/fileFingerprint.ts` / `ReaderContext.tsx`
    - 修复：空/纯空白内容使用 `name:size` 生成指纹
-   - 测试：`test 71`
+   - 测试：`tests/utils/fileFingerprint.test.ts` 用例『空文本文件指纹按文件名+大小区分，非空仍按内容去重』
 
 4. **DropZone 多文件拖拽静默丢弃**
    - 位置：`src/components/DropZone.tsx`
@@ -39,7 +39,7 @@
 5. **导出文件名超长可能导致下载失败**
    - 位置：`src/utils/htmlUtils.ts`
    - 修复：截断到 80 字符并保留扩展名
-   - 测试：`test 72`
+   - 测试：`tests/utils/htmlUtils.test.ts` 用例『导出文件名超长时截断并保留扩展名』
 
 6. **文字选择工具栏刚打开就被滚动/缩放误关**
    - 位置：`src/components/TextSelectionMenu.tsx`
@@ -52,7 +52,7 @@
 8. **嵌套 Obsidian Callout 解析不完整**
    - 位置：`src/services/markdownParser.ts`
    - 修复：平衡块引用匹配 + 递归处理
-   - 测试：`test 73`
+   - 测试：`tests/services/markdownParser.test.ts` 用例『嵌套 Obsidian Callout 能完整解析并保留内部内容』
 
 9. **书架/去重全量加载大 Blob（性能）**
    - 位置：`src/services/storage.ts` / `ReaderContext.tsx`
@@ -83,13 +83,13 @@
    - 位置：`src/utils/readerNavigation.ts` / `src/hooks/useBookmarks.ts`
    - 根因：阅读器按章节 HTML 长度加权计算 EPUB 进度，书签却按“章节数等权”计算，导致同一位置书签显示的进度与底部进度条不一致。
    - 修复：`computeProgress` 支持可选 `chapterLengths`，书签保存时传入实际章节长度；未传长度时保持旧等权回退。
-   - 测试：`test 78 / 79`
+   - 测试：`tests/utils/readerNavigation.test.ts` 用例『computeProgress 支持按章节长度加权（书签与阅读器进度一致）』『computeProgress 加权模式不因章节长度数组长度不匹配而崩溃』
 
 4. **Frontmatter 行内注释剥离会误删引号字符串中的 `#`**
    - 位置：`src/services/markdownParser.ts`
    - 根因：旧的 `stripComment` 直接按 `\s+#` 截断，`title: "使用 # 标签"` 会被错误截成 `"使用`。
    - 修复：只在单/双引号之外识别注释 `#`；引号内的 `#` 保留。
-   - 测试：`test 77`
+   - 测试：`tests/services/markdownParser.test.ts` 用例『Frontmatter 引号内的 # 不应被当作注释剥离』
 
 ## 第二轮审计修复
 
@@ -131,19 +131,19 @@
    - 位置：`src/services/markdownParser.ts`（`processObsidianHighlights`）
    - 根因：`==...==` 捕获的文本直接拼入 `<mark>` HTML，包含 `<`、`</mark>` 等会破坏标签结构或被解析为原始 HTML。
    - 修复：写入 `<mark>` 前使用 `escapeHtml(text)`。
-   - 测试：`test 82`。
+   - 测试：`tests/services/markdownParser.test.ts` 用例『Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mark 结构』。
 
 3. **搜索与高亮部分重叠时整个高亮被丢弃**
    - 位置：`src/utils/documentStream.ts`
    - 根因：重叠处理只在高优先级 mark 覆盖低优先级 mark 时整段 pop；部分重叠时高亮的非重叠前缀/后缀也一并丢失。
    - 修复：改为“高优先级优先 + 逐段裁剪”，只移除真正重叠区间，保留非重叠片段。
-   - 测试：`test 83`。
+   - 测试：`tests/utils/documentStream.test.ts` 用例『搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀』。
 
 4. **EPUB 纯文本提取在行内标签边界产生幽灵空格**
    - 位置：`src/utils/htmlUtils.ts`（`getEpubPlainText`）
    - 根因：所有 HTML 标签一律替换为空格，`<p>Hello<em>World</em></p>` 变成 `Hello World`，与高亮语料 `HelloWorld` 不一致，导致搜索命中但无法注入高亮。
    - 修复：用 `HTML_TAG_SPLIT_REGEX` + 块级标签集合重建纯文本；行内标签保持连续，块级标签/保护块保留分隔。
-   - 测试：`test 84`。
+   - 测试：`tests/utils/htmlUtils.test.ts` 用例『getEpubPlainText 内联标签不应产生幽灵空格，块级标签保留分隔』。
 
 5. **ReaderContext 多处业务逻辑漏洞**
    - 位置：`src/contexts/ReaderContext.tsx`
@@ -162,7 +162,7 @@
 7. **MermaidModal 作为 innerHTML 汇点未做二次净化**
    - 位置：`src/components/MermaidModal.tsx` / `src/services/mermaidService.ts`
    - 修复：导出 `sanitizeSvg`，在 `dangerouslySetInnerHTML` 前再次净化。
-   - 测试：`test 85`。
+   - 测试：`tests/components/components.test.ts` 用例『MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS』。
 
 8. **TextSelectionMenu 滚动/缩放误关 + onClose 不稳定**
    - 位置：`src/components/TextSelectionMenu.tsx`
@@ -178,19 +178,19 @@
    - 位置：`src/utils/htmlUtils.ts`（`getEpubPlainText`）
    - 根因：`getEpubPlainText` 把 `<pre>` 等保护块替换为空格，而高亮语料 `buildMatchCorpus` 不插入分隔，导致搜索报告 `foo bar` 但 DOM 无法注入高亮。
    - 修复：保护块替换为空串，纯文本与高亮语料一致；搜索不再跨保护块匹配。
-   - 测试：`test 84` 更新 + `test 86`。
+   - 测试：更新 `tests/utils/htmlUtils.test.ts` 用例『getEpubPlainText 内联标签不应产生幽灵空格，块级标签保留分隔』，新增 `tests/services/search.test.ts` 用例『保护块不参与搜索文本边界，不产生跨块幽灵匹配』。
 
 2. **Markdown plainText 链式解码造成二次实体解码**
    - 位置：`src/services/markdownParser.ts` / `src/services/search.ts`
    - 根因：plainText 手工依次替换 `&amp;`→`&`、`&lt;`→`<`，`&amp;lt;` 被解成 `<` 而非渲染后的 `&lt;`；`searchDocument` 又 decode 一次，产生无法注入的幽灵搜索命中。
    - 修复：plainText 使用 `decodeHtmlEntities` 单次解码；`searchDocument` 不再对 Markdown plainText 二次解码。
-   - 测试：`test 87`；同步修正 `test 4` 的人工输入为已解码文本。
+   - 测试：`tests/services/search.test.ts` 用例『Markdown plainText 已是解码文本，searchDocument 不应二次解码实体』；同步修正同文件用例『全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持』的人工输入为已解码文本。
 
 3. **EPUB 单个损坏章节不再导致整书解析失败**
    - 位置：`src/services/epubParser.ts`
    - 根因：spine 循环中 `chapterFile.async('text')` 无 try/catch，任一章节解压失败会让 `parseEpub` 抛错并丢弃整本书。
    - 修复：读取失败时 `console.warn` 并跳过该章节，保留其他有效章节。
-   - 测试：`test 88`（通过 JSZip.loadAsync 钩子真实模拟解压失败）。
+   - 测试：`tests/services/epubParser.test.ts` 用例『parseEpub 单个损坏章节不崩溃整书解析并跳过该章』（通过 JSZip.loadAsync 钩子真实模拟解压失败）。
 
 4. **EPUB 换书但章节索引相同时滚动位置未重置**
    - 位置：`src/hooks/useEpubScrollProgress.ts`
@@ -207,7 +207,7 @@
    - 位置：`src/services/epubParser.ts`
    - 根因：只重写 `img`/`image`/`use` 的 src/href，`style` 属性里的 `url('images/bg.png')` 保持相对路径，会在浏览器中解析到应用源，造成破图/异常请求。
    - 修复：遍历 `[style]` 元素，将可解析的相对 `url()` 重写为 blob URL，无法解析的置空。
-   - 测试：`test 89`。
+   - 测试：`tests/services/epubParser.test.ts` 用例『EPUB 行内 style url() 相对图片路径会重写为 blob 或清空』。
 
 7. **EPUB anchor hash 二次解码破坏含百分号字面量 id**
    - 位置：`src/hooks/useEpubNavigation.ts`
@@ -234,7 +234,7 @@
 
 - 位置：`src/utils/protectTokens.ts`、`src/utils/documentStream.ts`、`src/utils/htmlUtils.ts`、`src/services/search.ts`、`src/services/markdownParser.ts`、`src/hooks/useDocumentSearch.ts`、`src/contexts/AnnotationsContext.tsx`
 - 说明：引入非空白 `SEARCH_BLOCK_SEPARATOR`，在搜索语料中标记保护块边界，使 `foo bar`/`foobar` 不再跨代码块、数学公式、Mermaid 等块匹配；渲染 HTML 中会剥离该分隔符，不再产生碎片化 `<mark>`。
-- 测试：`test 90/91/92`，并同步修正 `test 39` 的结构断言。
+- 测试：`tests/services/search.test.ts` 用例『Markdown 搜索不应跨代码块匹配 foo bar』『EPUB 搜索不应跨保护块匹配 foobar』、`tests/utils/documentStream.test.ts` 用例『保护块搜索分隔符不会泄漏到渲染 HTML，跨块查询不注入碎片 mark』，并同步修正 `tests/services/electron.test.ts` 用例『[优化项 1 & 2] 保护块占位符同构一致性与二进制单份传输』的结构断言。
 
 ## 工程质量改进
 
@@ -244,7 +244,7 @@
 
 ## 验证证据
 
-- `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）
+- `npm test`：当前测试套件通过（含 `tests/utils/linkUtils.test.ts` 4 项新增，及第三/四轮审计新增的各项回归用例）
 - `npx tsc --noEmit`：通过
 - `npm run build`：通过
 - 所有已落地修复均已提交并推送到 `origin/dev`

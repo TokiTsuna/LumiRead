@@ -38,5 +38,10 @@ test*.mjs
 .superpowers
 .worktrees
 worktrees
-opencode.json
+
+# Audit process logs (round conclusions belong in docs/audit-findings.md)
+.audit/
+
+# Qoder agent tooling output (better-harness reports, canvas artifacts)
+.qoder/
 

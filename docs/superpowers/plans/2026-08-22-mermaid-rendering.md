@@ -1,6 +1,6 @@
 # Mermaid Rendering & Markdown Parser Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Decouple Mermaid diagram rendering from the Markdown HTML generation pipeline by injecting isolated React Roots, and fix the Marked v15 table AST stringification bug.
 
@@ -29,7 +29,7 @@
 - Produces: Correct HTML string without `[object Object]` for tables.
 - Produces: `<div class="lumi-mermaid-root" data-mermaid-code="..."></div>` for mermaid code blocks.
 
-- [ ] **Step 1: Fix Table Renderer**
+- [x] **Step 1: Fix Table Renderer**
       In `src/services/markdownParser.ts`, locate the `table({ header, rows })` renderer.
       Modify it to recursively parse the AST tokens using `this.parser.parseInline`.
 
@@ -51,7 +51,7 @@
       },
 ```
 
-- [ ] **Step 2: Update Mermaid Code Block Renderer**
+- [x] **Step 2: Update Mermaid Code Block Renderer**
       Modify the `code` renderer in `src/services/markdownParser.ts` to only output the mounting container without any inner loading HTML.
 
 ```typescript
@@ -68,7 +68,7 @@
         // ... rest of code renderer
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add src/services/markdownParser.ts
@@ -87,7 +87,7 @@ git commit -m "fix(parser): fix marked v15 table AST bug and output clean mermai
 
 - Produces: `renderMermaidSvg(id: string, rawCode: string, theme: string)` which injects `%%{init}%%` pragmas instead of calling `initialize` dynamically.
 
-- [ ] **Step 1: Refactor `mermaidService.ts`**
+- [x] **Step 1: Refactor `mermaidService.ts`**
       Remove the `isDark` argument from `initMermaidOnce` and make it strictly a one-time global setup.
       Update `renderMermaidSvg` to inject theme via Mermaid pragmas.
 
@@ -153,7 +153,7 @@ export async function renderMermaidSvg(id: string, rawCode: string, theme: strin
 }
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add src/services/mermaidService.ts
@@ -172,7 +172,7 @@ git commit -m "refactor(mermaid): use pragma injection for dynamic theming to pr
 
 - Consumes: `renderMermaidSvg` from `mermaidService.ts`
 
-- [ ] **Step 1: Create Component File**
+- [x] **Step 1: Create Component File**
       Create `src/components/MermaidDiagram.tsx` to handle the asynchronous rendering and error states of a single chart.
 
 ```typescript
@@ -244,7 +244,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
 };
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add src/components/MermaidDiagram.tsx
@@ -263,7 +263,7 @@ git commit -m "feat(components): add isolated MermaidDiagram component"
 
 - Consumes: `<MermaidDiagram>` component.
 
-- [ ] **Step 1: Refactor Mermaid Integration in `MarkdownViewer`**
+- [x] **Step 1: Refactor Mermaid Integration in `MarkdownViewer`**
       Replace the old sequential raw HTML injection with React `createRoot`. Track roots to prevent memory leaks.
 
 ```typescript
@@ -325,9 +325,19 @@ import { MermaidDiagram } from './MermaidDiagram';
   }, []);
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add src/components/MarkdownViewer.tsx
 git commit -m "feat(viewer): bridge markdown DOM placeholders to React roots for Mermaid"
 ```
+
+---
+
+## 执行结果（归档）
+
+> 2026-08-25 归档。本计划无本地 SDD ledger，结论由 git 历史重建。
+
+- **状态**：4/4 任务完成。
+- **提交**：`22fc9c4`（Task 1 表格 AST 修复与 mermaid root 输出）→ `94d301b`（Task 2 pragma 主题注入）→ `652a6ab`（Task 3 MermaidDiagram 组件）→ `fae8067`（Task 4 React Root 桥接）。
+- **后续加固**（计划外，同链路）：`907abe6`（消除无限渲染循环）、`1969f30`（原生 DOM 水合 + 内存缓存 + 互斥队列管线重构）、`1e36f59` / `15084b3`（渲染超时与队列死锁防护）、`aa84deb`（禁用态重渲染与实体解码修复）。
