@@ -9,6 +9,13 @@ export interface UseMarkdownScrollProgressOptions {
   persistProgress(progress: number, currentLocation?: string): void;
   onActiveHeadingChange(headingId: string): void;
   initialScrollPosition?: string;
+  /**
+   * Content version used to retry the initial scroll restore if the rendered
+   * content changes (e.g. highlight/search injection) before the restore timer
+   * fires. Without this, a stale scrollHeight could permanently lose the saved
+   * position.
+   */
+  contentVersion?: string;
 }
 
 /**
@@ -26,6 +33,7 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
     persistProgress,
     onActiveHeadingChange,
     initialScrollPosition,
+    contentVersion,
   } = options;
 
   const rafPendingRef = useRef<number | null>(null);
@@ -112,5 +120,5 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
         }, 100);
       }
     }
-  }, [initialScrollPosition, containerRef, safeSetTimeout]);
+  }, [initialScrollPosition, containerRef, safeSetTimeout, contentVersion]);
 }

@@ -104,6 +104,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     persistProgress,
     onActiveHeadingChange,
     initialScrollPosition,
+    contentVersion: processedHtml,
   });
 
   // Restore fold/task state when content or theme changes. Mermaid hydration is

@@ -16,6 +16,7 @@ import './utils/encodingUtils.test.ts';
 import './utils/fileFingerprint.test.ts';
 import './utils/schemas.test.ts';
 import './contexts/ReaderContext.test.ts';
+import './hooks/useMarkdownScrollProgress.test.ts';
 import './components/components.test.ts';
 
 test.after(() => {

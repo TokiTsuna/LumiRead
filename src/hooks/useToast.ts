@@ -12,22 +12,25 @@ const TOAST_DURATION_MS = 2500;
  * useToast
  *
  * Manages a transient floating toast message. `showToast` replaces the
- * current message and schedules it to auto-dismiss after 2500ms. If a newer
- * toast is shown before an older timer fires, the older timer is ignored so
- * it cannot dismiss the newer message early.
+ * current message and schedules it to auto-dismiss after 2500ms. Any previous
+ * dismissal timer is cleared first so rapid `showToast` calls do not
+ * accumulate timers or dismiss a newer message early.
  */
 export function useToast(): UseToastResult {
   const { safeSetTimeout } = useSafeTimeout();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastVersionRef = useRef(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
-    const version = ++toastVersionRef.current;
     setToastMessage(msg);
-    safeSetTimeout(() => {
-      if (toastVersionRef.current === version) {
-        setToastMessage(null);
-      }
+
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+    }
+
+    toastTimerRef.current = safeSetTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMessage(null);
     }, TOAST_DURATION_MS);
   }, [safeSetTimeout]);
 

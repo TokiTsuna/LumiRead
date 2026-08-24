@@ -147,8 +147,6 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
       const rawHref = anchor.getAttribute('href');
       if (!rawHref) return;
 
-      if (!currentChapter) return;
-
       // External links: open in system browser or default mail/phone app
       if (
         rawHref.startsWith('http://') ||
@@ -177,6 +175,10 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
         e.stopPropagation();
         return;
       }
+
+      // Internal link handling requires a current chapter. External/data/blob
+      // links above remain functional even when currentChapter is missing.
+      if (!currentChapter) return;
 
       e.preventDefault();
       const hashIdx = rawHref.indexOf('#');
