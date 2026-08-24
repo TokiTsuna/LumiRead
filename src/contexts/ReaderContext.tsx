@@ -695,7 +695,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list after deletion:', err);
       }
     },
-    [flushPendingProgress, currentBook?.id]
+    [flushPendingProgress]
   );
 
   const { scrollToSection, selectTocItem } = useTocNavigation({
