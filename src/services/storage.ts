@@ -124,7 +124,7 @@ export const StorageService = {
     const books = await db.getAllFromIndex('books', 'by-lastRead');
     const legacy = books
       .reverse()
-      .map(({ rawContent, epubBlob, coverUrl, ...meta }) =>
+      .map(({ rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta }) =>
         coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
       )
       .map(parseBookMetadata)
@@ -193,7 +193,7 @@ export const StorageService = {
       if (chapterIndex !== undefined) book.currentChapterIndex = chapterIndex;
       await store.put(book);
 
-      const { rawContent, epubBlob, coverUrl, ...meta } = book;
+      const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
       await tx.objectStore('bookMeta').put(
         coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta
       );
