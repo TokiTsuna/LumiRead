@@ -15,6 +15,7 @@ import { BottomBar } from './components/BottomBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const ReaderLayout: React.FC = () => {
   useHotkeys();
@@ -49,29 +50,31 @@ const ReaderLayout: React.FC = () => {
         <Sidebar />
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
-          {currentBook?.format === 'epub' && epubParseResult ? (
-            <EpubViewer
-              key={`${currentBook.id}-${openSequence}`}
-              initialLocation={currentBook.currentLocation}
-              settings={settings}
-              onTextSelected={setTextSelection}
-              highlights={annotations.highlights}
-              activeSearchQuery={activeSearchQuery}
-              expectedMatchCount={epubExpectedMatchCount}
-            />
-          ) : mdParseResult ? (
-            <MarkdownViewer
-              key={`${currentBook?.id}-${openSequence}`}
-              initialScrollPosition={currentBook?.currentLocation}
-              settings={settings}
-              onTextSelected={setTextSelection}
-              highlights={annotations.highlights}
-              activeSearchQuery={activeSearchQuery}
-              expectedMatchCount={markdownExpectedMatchCount}
-            />
-          ) : (
-            <DropZone />
-          )}
+          <ErrorBoundary resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}>
+            {currentBook?.format === 'epub' && epubParseResult ? (
+              <EpubViewer
+                key={`${currentBook.id}-${openSequence}`}
+                initialLocation={currentBook.currentLocation}
+                settings={settings}
+                onTextSelected={setTextSelection}
+                highlights={annotations.highlights}
+                activeSearchQuery={activeSearchQuery}
+                expectedMatchCount={epubExpectedMatchCount}
+              />
+            ) : mdParseResult ? (
+              <MarkdownViewer
+                key={`${currentBook?.id}-${openSequence}`}
+                initialScrollPosition={currentBook?.currentLocation}
+                settings={settings}
+                onTextSelected={setTextSelection}
+                highlights={annotations.highlights}
+                activeSearchQuery={activeSearchQuery}
+                expectedMatchCount={markdownExpectedMatchCount}
+              />
+            ) : (
+              <DropZone />
+            )}
+          </ErrorBoundary>
 
           <TextSelectionMenu />
           <TtsPlayer />
@@ -97,8 +100,14 @@ const ReaderLayout: React.FC = () => {
         }}
       />
 
-      {isSettingsOpen && <SettingsModal />}
-      <HelpModal />
+      {isSettingsOpen && (
+        <ErrorBoundary resetKey={settings.theme}>
+          <SettingsModal />
+        </ErrorBoundary>
+      )}
+      <ErrorBoundary resetKey={settings.theme}>
+        <HelpModal />
+      </ErrorBoundary>
     </div>
   );
 };

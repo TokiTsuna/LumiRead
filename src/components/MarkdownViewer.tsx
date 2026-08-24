@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { MermaidModal } from './MermaidModal';
+import { ErrorBoundary } from './ErrorBoundary';
 import { injectHighlightsSafely } from '../utils/documentStream';
 
 import { useReader } from '../hooks/useReader';
@@ -198,12 +199,14 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
 
       {/* Fullscreen Interactive Mermaid Modal */}
       {modalDiagram && (
-        <MermaidModal
-          isOpen={modalDiagram.isOpen}
-          onClose={closeMermaidModal}
-          svgHtml={modalDiagram.svgHtml}
-          code={modalDiagram.code}
-        />
+        <ErrorBoundary>
+          <MermaidModal
+            isOpen={modalDiagram.isOpen}
+            onClose={closeMermaidModal}
+            svgHtml={modalDiagram.svgHtml}
+            code={modalDiagram.code}
+          />
+        </ErrorBoundary>
       )}
     </div>
   );
