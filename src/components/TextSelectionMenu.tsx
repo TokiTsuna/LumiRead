@@ -27,6 +27,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
   const [isCopied, setIsCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   // Reset all internal state when selection changes or closes
   useEffect(() => {
@@ -55,6 +56,24 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
     return () => {
       window.removeEventListener('scroll', handleScrollOrResize, { capture: true });
       window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [selection, onClose]);
+
+  // Close when the user clicks/touches outside the toolbar. The toolbar root
+  // stops propagation, so clicks inside the menu (including the note popup)
+  // are ignored here.
+  useEffect(() => {
+    if (!selection) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
     };
   }, [selection, onClose]);
 
@@ -116,6 +135,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
 
   return (
     <div
+      ref={menuRef}
       className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
       onMouseDown={(e) => e.stopPropagation()}
