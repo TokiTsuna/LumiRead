@@ -12,18 +12,16 @@ export interface ElectronFilePayload {
   isBinary: boolean;
 }
 
-let openFileHandler: ((payload: ElectronFilePayload) => void) | null = null;
+const openFileHandlers = new Set<(payload: ElectronFilePayload) => void>();
 const pendingQueue: ElectronFilePayload[] = [];
-const MAX_PENDING_QUEUE = 3;
 
-// Top-level listener so initial app:openFile events are never dropped before React mounts
+// Top-level listener so initial app:openFile events are never dropped before React mounts.
+// Multiple subscribers are supported and the queue is unbounded: file-open events are rare
+// and dropping them loses user intent, so prefer retaining them until a handler mounts.
 ipcRenderer.on('app:openFile', (_event, payload: ElectronFilePayload) => {
-  if (openFileHandler) {
-    openFileHandler(payload);
+  if (openFileHandlers.size > 0) {
+    openFileHandlers.forEach((handler) => handler(payload));
   } else {
-    if (pendingQueue.length >= MAX_PENDING_QUEUE) {
-      pendingQueue.shift();
-    }
     pendingQueue.push(payload);
   }
 });
@@ -57,7 +55,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   onOpenFile: (callback: (payload: ElectronFilePayload) => void) => {
-    openFileHandler = callback;
+    openFileHandlers.add(callback);
     while (pendingQueue.length > 0) {
       const item = pendingQueue.shift();
       if (item) {
@@ -65,9 +63,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
     }
     return () => {
-      if (openFileHandler === callback) {
-        openFileHandler = null;
-      }
+      openFileHandlers.delete(callback);
     };
   },
 

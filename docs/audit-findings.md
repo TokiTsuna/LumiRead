@@ -205,6 +205,11 @@
    - 根因：重复判断只读 `highlights` state，首次保存完成前 state 未刷新，快速二次点击可写入两条相同高亮。
    - 修复：新增 `pendingHighlightKeysRef` 在保存期间拦截相同键，finally 中释放。
 
+6. **Preload 文件打开队列丢事件/单 handler 覆盖**
+   - 位置：`electron/preload.ts`
+   - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。
+   - 修复：改用 `Set` 支持多订阅者；队列不再设上限，挂载后逐个派发。
+
 ## 验证证据
 
 - `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）
