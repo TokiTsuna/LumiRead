@@ -717,9 +717,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       },
       listitem(item) {
         const inner = this.parser.parse(item.tokens, !!item.loose);
-        // @ts-ignore - marked task list tokens
         if (item.task) {
-          // @ts-ignore
           const checked = !!item.checked;
           return `
             <li class="task-list-item flex items-start gap-2.5 my-1.5 list-none -ml-4">
@@ -793,9 +791,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         `;
       },
       table(token) {
-        // @ts-ignore
         const headerRows = token.header.map((cell: any) => `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`).join('');
-        // @ts-ignore
         const bodyRows = token.rows.map((row: any) => `<tr>${row.map((cell: any) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`).join('');
 
         return `
