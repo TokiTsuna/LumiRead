@@ -2,6 +2,7 @@ import test from 'node:test';
 
 import './services/epubParser.test.ts';
 import './services/search.test.ts';
+import './services/storage.test.ts';
 import './services/markdownParser.test.ts';
 import './services/mermaidService.test.ts';
 import './services/tts.test.ts';

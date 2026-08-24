@@ -238,6 +238,12 @@
 - 说明：引入非空白 `SEARCH_BLOCK_SEPARATOR`，在搜索语料中标记保护块边界，使 `foo bar`/`foobar` 不再跨代码块、数学公式、Mermaid 等块匹配；渲染 HTML 中会剥离该分隔符，不再产生碎片化 `<mark>`。
 - 测试：`test 90/91/92`，并同步修正 `test 39` 的结构断言。
 
+## 工程质量改进
+
+1. **引入 ESLint**：新增 `eslint.config.js` 与 `npm run lint`，接入 `typescript-eslint`、`react-hooks`、`react-refresh`；当前 0 error，85 warnings（多为既有 `any` 与 hooks 依赖提示，后续逐步收敛）。
+2. **新增 GitHub Actions CI**：`.github/workflows/ci.yml` 在 push/PR 时执行 `npm ci` → `lint` → `tsc --noEmit` → `test` → `build`。
+3. **新增真实 IndexedDB 集成测试**：`tests/services/storage.test.ts` 使用 `fake-indexeddb` 验证保存、进度更新、高亮/书签级联删除。
+
 ## 验证证据
 
 - `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）

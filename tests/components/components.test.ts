@@ -48,10 +48,10 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
 
 test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () => {
   // 模拟 container 状态
-  let containerState = 'disabled';
-  let renderedTheme = 'swiss-light';
-  let currentTheme = 'swiss-light';
-  let enableMermaid = true;
+  const containerState = 'disabled';
+  const renderedTheme = 'swiss-light';
+  const currentTheme = 'swiss-light';
+  const enableMermaid = true;
 
   let shouldSkip = false;
   // 修复后的判断：只有 currentThemeState === 'error' && renderedTheme === currentTheme 时才跳过自动重试

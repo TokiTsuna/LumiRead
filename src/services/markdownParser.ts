@@ -252,7 +252,7 @@ function processFootnotes(markdown: string): string {
   const randPrefix = generateRandomPrefix();
   // Protect fenced code (``` or ~~~) and inline code (`...`) from footnote matching
   const codeBlocks: string[] = [];
-  let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
+  const temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
     const token = `%%LUMI_FN_CODE_${randPrefix}_${codeBlocks.length}%%`;
     codeBlocks.push(match);
     return token;

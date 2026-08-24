@@ -19,7 +19,7 @@ if (process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVE
 }
 
 let mainWindow: BrowserWindow | null = null;
-let pendingFilesToOpen: string[] = [];
+const pendingFilesToOpen: string[] = [];
 
 // Parse file argument from command line argv
 function extractFilePathFromArgv(argv: string[]): string | null {
