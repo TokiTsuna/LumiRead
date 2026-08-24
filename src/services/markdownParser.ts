@@ -1,6 +1,7 @@
 import { Marked } from 'marked';
 import hljs from 'highlight.js';
 import katex from 'katex';
+import type { Config } from 'dompurify';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
 import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '../utils/htmlUtils';
@@ -26,7 +27,7 @@ export function generateRandomPrefix(): string {
   return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
 }
 
-export function sanitizeHtml(html: string, options?: any): string {
+export function sanitizeHtml(html: string, options?: Config): string {
   return sanitizeSafe(html, options);
 }
 
@@ -38,7 +39,7 @@ export interface MarkdownParseResult {
   plainText: string;
   /** Search-oriented plain text with non-whitespace protected-block separators. */
   searchText: string;
-  frontmatter: Record<string, any> | null;
+  frontmatter: Record<string, unknown> | null;
 }
 
 // Convert flat headings list to hierarchical tree
@@ -77,7 +78,7 @@ function buildHeadingTree(flatHeadings: { id: string; title: string; level: numb
  * 1. YAML Frontmatter parser & cleaner
  * Extracts metadata block from top of document (--- ... ---)
  */
-export function extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, any> | null } {
+export function extractFrontmatter(markdown: string): { content: string; frontmatter: Record<string, unknown> | null } {
   const frontmatterRegex = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
   const match = markdown.match(frontmatterRegex);
 
@@ -99,7 +100,7 @@ export function extractFrontmatter(markdown: string): { content: string; frontma
     return { content, frontmatter: null };
   }
 
-  const record = parsed as Record<string, any>;
+  const record = parsed as Record<string, unknown>;
   return {
     content,
     frontmatter: Object.keys(record).length > 0 ? record : null,

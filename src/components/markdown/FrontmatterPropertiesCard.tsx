@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 interface FrontmatterPropertiesCardProps {
-  frontmatter: Record<string, any>;
+  frontmatter: Record<string, unknown>;
 }
 
 /**
@@ -58,7 +58,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
                       >
                         <span className="opacity-60">#</span>
-                        {t}
+                        {String(t)}
                       </span>
                     ))
                   ) : Array.isArray(val) ? (

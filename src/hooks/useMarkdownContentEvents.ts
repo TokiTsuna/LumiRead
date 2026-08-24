@@ -273,9 +273,8 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       if (isExternalHref(href)) {
         e.preventDefault();
         e.stopPropagation();
-        const w = window as any;
-        if (w.electronAPI?.openExternal) {
-          void w.electronAPI.openExternal(href).catch(() => {});
+        if (window.electronAPI?.openExternal) {
+          void window.electronAPI.openExternal(href).catch(() => {});
         } else {
           const scheme = getHrefScheme(href);
           if (scheme === 'mailto' || scheme === 'tel') {

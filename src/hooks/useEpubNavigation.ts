@@ -153,9 +153,8 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
       if (isExternalHref(rawHref)) {
         e.preventDefault();
         e.stopPropagation();
-        const w = window as any;
-        if (w.electronAPI?.openExternal) {
-          void w.electronAPI.openExternal(rawHref).catch(() => {});
+        if (window.electronAPI?.openExternal) {
+          void window.electronAPI.openExternal(rawHref).catch(() => {});
         } else {
           const scheme = getHrefScheme(rawHref);
           if (scheme === 'mailto' || scheme === 'tel') {

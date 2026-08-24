@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 export interface ElectronFilePayload {
   name: string;
@@ -47,7 +47,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   onWindowStateChange: (callback: (isMaximized: boolean) => void) => {
-    const handler = (_: any, isMaximized: boolean) => callback(isMaximized);
+    const handler = (_event: IpcRendererEvent, isMaximized: boolean) => callback(isMaximized);
     ipcRenderer.on('window:stateChange', handler);
     return () => {
       ipcRenderer.removeListener('window:stateChange', handler);

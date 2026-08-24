@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import iconv from 'iconv-lite';
 import jschardet from 'jschardet';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';

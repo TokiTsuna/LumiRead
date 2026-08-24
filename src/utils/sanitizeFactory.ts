@@ -21,7 +21,7 @@ export function createPurifier(): DOMPurifyInstance {
   }
 
   // 2. If DOMPurify is a factory function expecting a window object
-  const win = typeof window !== 'undefined' ? window : (globalThis as any).window;
+  const win = typeof window !== 'undefined' ? window : (globalThis as { window?: unknown }).window;
   if (win && typeof (DOMPurify as unknown as (w: unknown) => DOMPurifyInstance) === 'function') {
     const factory = DOMPurify as unknown as (w: unknown) => DOMPurifyInstance;
     cachedPurifier = factory(win);
@@ -61,7 +61,7 @@ export function sanitizeSafe(
       for (const key of Object.keys(config) as (keyof Config)[]) {
         const val = config[key];
         if (Array.isArray(val)) {
-          (safeConfig as any)[key] = [...val];
+          Reflect.set(safeConfig, key, [...val]);
         }
       }
     }

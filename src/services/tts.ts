@@ -21,9 +21,9 @@ export function splitTextIntoSentences(fullText: string): string[] {
   let rawSentences: string[] = [];
 
   // 1. Primary approach: Use Intl.Segmenter if available
-  if (typeof Intl !== 'undefined' && typeof (Intl as any).Segmenter === 'function') {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
     try {
-      const segmenter = new (Intl as any).Segmenter(['zh', 'en'], { granularity: 'sentence' });
+      const segmenter = new Intl.Segmenter(['zh', 'en'], { granularity: 'sentence' });
       const segments = segmenter.segment(normalized);
       for (const seg of segments) {
         const text = seg.segment.trim();
@@ -97,8 +97,8 @@ class TtsService {
     currentSentence: '',
   };
 
-  private keepAliveTimer: any = null;
-  private rateDebounceTimer: any = null;
+  private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+  private rateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private currentRequestId: number = 0;
   private desiredVoiceName: string = '';
 

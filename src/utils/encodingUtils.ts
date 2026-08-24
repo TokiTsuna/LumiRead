@@ -68,7 +68,7 @@ export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextR
     if (typeof jschardet !== 'undefined' && jschardet.detect) {
       // Sample up to 64KB for faster detection
       const sample = bytes.length > 65536 ? bytes.subarray(0, 65536) : bytes;
-      const detected = jschardet.detect(sample as any);
+      const detected = jschardet.detect(Buffer.from(sample));
       if (detected && detected.encoding && detected.confidence >= 0.5) {
         detectedEncoding = detected.encoding.toLowerCase();
       }
