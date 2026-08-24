@@ -17,16 +17,16 @@ function setCachedSvg(key: string, svg: string) {
 }
 
 // Concurrency-Safe Sequential Mutex Promise Queue
-let renderQueue: Promise<any> = Promise.resolve();
+let renderQueue: Promise<void> = Promise.resolve();
 
 interface ScheduledTask<T> {
   callerResult: Promise<T>;
-  renderSettled: Promise<any>;
+  renderSettled: Promise<unknown>;
 }
 
 function scheduleRender<T>(task: () => ScheduledTask<T>): Promise<T> {
   let callerPromiseResolve!: (value: T | PromiseLike<T>) => void;
-  let callerPromiseReject!: (reason?: any) => void;
+  let callerPromiseReject!: (reason?: unknown) => void;
   const returnedPromise = new Promise<T>((resolve, reject) => {
     callerPromiseResolve = resolve;
     callerPromiseReject = reject;
@@ -180,19 +180,21 @@ export async function renderMermaidSvgSafe(
       try {
         const { svg } = await renderFn(chartId, finalCode);
         return svg;
-      } catch (e: any) {
+      } catch (e: unknown) {
         // Fallback: try rendering without theme pragma in case pragma is rejected by specific chart syntax
         try {
           const fallbackId = `${chartId}_fb`;
           const { svg } = await renderFn(fallbackId, cleanCode);
           return svg;
-        } catch (fbErr: any) {
-          throw new Error(fbErr?.message || e?.message || 'Mermaid Syntax Parse Error');
+        } catch (fbErr: unknown) {
+          const eMsg = e instanceof Error ? e.message : String(e);
+          const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+          throw new Error(fbMsg || eMsg || 'Mermaid Syntax Parse Error');
         }
       }
     })();
 
-    let callerTimeoutId: any;
+    let callerTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const callerTimeoutPromise = new Promise<string>((_, reject) => {
       callerTimeoutId = setTimeout(() => {
         reject(new Error('render timed out'));
@@ -208,8 +210,8 @@ export async function renderMermaidSvgSafe(
         setCachedSvg(cacheKey, svg);
         return { success: true, svg, code: cleanCode } as MermaidRenderResult;
       })
-      .catch((err: any) => {
-        const errorMsg = err?.message || '图表语法解析异常';
+      .catch((err: unknown) => {
+        const errorMsg = err instanceof Error ? err.message : '图表语法解析异常';
         return { success: false, error: errorMsg, code: cleanCode } as MermaidRenderResult;
       })
       .finally(() => {
@@ -219,7 +221,7 @@ export async function renderMermaidSvgSafe(
       });
 
     // Queue advance condition: race between allSettled and hardLimitTimeoutMs (60s default) + DOM cleanup
-    let hardTimeoutId: any;
+    let hardTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const hardLimitPromise = new Promise<'timeout'>(resolve => {
       hardTimeoutId = setTimeout(() => resolve('timeout'), hardLimitTimeoutMs);
     });

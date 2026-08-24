@@ -9,7 +9,11 @@ import { buildBinaryPayload, buildTextPayload } from './filePayload';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ALLOWED_EXTENSIONS = ['.md', '.markdown', '.epub', '.txt'] as const;
+const ALLOWED_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.epub', '.txt'];
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
 const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024;  // 50 MB
 
@@ -33,7 +37,7 @@ function extractFilePathFromArgv(argv: string[]): string | null {
       try {
         if (fs.statSync(arg).isFile()) {
           const ext = path.extname(arg).toLowerCase();
-          if (ALLOWED_EXTENSIONS.includes(ext as any)) {
+          if (ALLOWED_EXTENSIONS.includes(ext)) {
             return arg;
           }
         }
@@ -104,9 +108,9 @@ if (!gotTheLock) {
         try {
           const payload = await readFilePayload(newFilePath);
           mainWindow.webContents.send('app:openFile', payload);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Failed to open file from second-instance:', err);
-          dialog.showErrorBox('打开文件失败', err?.message || String(err));
+          dialog.showErrorBox('打开文件失败', getErrorMessage(err));
         }
       }
     }
@@ -117,7 +121,7 @@ if (!gotTheLock) {
 app.on('open-file', async (event, filePath) => {
   event.preventDefault();
   const ext = path.extname(filePath).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.includes(ext as any)) {
+  if (!ALLOWED_EXTENSIONS.includes(ext)) {
     return;
   }
   if (app.isReady() && mainWindow && !mainWindow.isDestroyed()) {
@@ -126,9 +130,9 @@ app.on('open-file', async (event, filePath) => {
     try {
       const payload = await readFilePayload(filePath);
       mainWindow.webContents.send('app:openFile', payload);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to open file via open-file event:', err);
-      dialog.showErrorBox('打开文件失败', err?.message || String(err));
+      dialog.showErrorBox('打开文件失败', getErrorMessage(err));
     }
   } else {
     pendingFilesToOpen.push(filePath);
@@ -172,9 +176,9 @@ function createWindow() {
       try {
         const payload = await readFilePayload(fileToOpen);
         mainWindow?.webContents.send('app:openFile', payload);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error('Failed to open initial pending file:', err);
-        dialog.showErrorBox('打开文件失败', err?.message || String(err));
+        dialog.showErrorBox('打开文件失败', getErrorMessage(err));
       }
     }
   });
@@ -318,7 +322,7 @@ ipcMain.handle('dialog:openFile', async () => {
 
   const selectedPath = result.filePaths[0];
   const ext = path.extname(selectedPath).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.includes(ext as any)) {
+  if (!ALLOWED_EXTENSIONS.includes(ext)) {
     dialog.showErrorBox(
       '不支持的文件格式',
       `不支持打开扩展名为 "${ext || '无扩展名'}" 的文件，仅支持 ${ALLOWED_EXTENSIONS.join(', ')} 格式`
@@ -328,9 +332,9 @@ ipcMain.handle('dialog:openFile', async () => {
 
   try {
     return await readFilePayload(selectedPath);
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Failed to read file from dialog:', err);
-    dialog.showErrorBox('打开文件失败', err?.message || String(err));
+    dialog.showErrorBox('打开文件失败', getErrorMessage(err));
     return null;
   }
 });
