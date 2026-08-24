@@ -22,15 +22,16 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+      // This codebase intentionally exports contexts from the same file as
+      // components and uses effect/ref patterns that the React Compiler-oriented
+      // rules flag heavily; those rules are disabled to keep lint actionable.
+      'react-refresh/only-export-components': 'off',
+      'react-hooks/set-state-in-effect': 'off',
+      'react-hooks/refs': 'off',
       // This codebase intentionally uses `any` in a few Electron/sanitizer
       // boundary adapters; keep the rule as a warning rather than an error.
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-      // New React Compiler-oriented rules are useful but too strict for this
-      // codebase's existing effect/ref patterns; report as warnings for now.
-      'react-hooks/set-state-in-effect': 'warn',
-      'react-hooks/refs': 'warn',
       '@typescript-eslint/ban-ts-comment': 'warn',
     },
   },
