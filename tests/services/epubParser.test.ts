@@ -639,3 +639,74 @@ test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', asy
     (globalThis as any).URL = origURL;
   }
 });
+
+test('89. EPUB 行内 style url() 相对图片路径会重写为 blob 或清空', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origDoc = (globalThis as any).document;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-css-url</dc:identifier>
+          <dc:title>CSS URL Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="bg" href="images/bg.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`
+    );
+
+    zip.file('OEBPS/images/bg.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>CSS</title></head><body>
+        <div style="background-image: url('images/bg.png'); color: red;">ok</div>
+        <div style="background-image: url('images/missing.png');">bad</div>
+      </body></html>`
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    assert.ok(html.includes('blob:'), 'resolved relative CSS url() must become a blob URL');
+    assert.ok(html.includes('background-image'), 'style attribute should survive');
+    assert.ok(!html.includes('missing.png'), 'unresolved relative CSS url() must be neutralized');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});

@@ -205,6 +205,12 @@
    - 根因：重复判断只读 `highlights` state，首次保存完成前 state 未刷新，快速二次点击可写入两条相同高亮。
    - 修复：新增 `pendingHighlightKeysRef` 在保存期间拦截相同键，finally 中释放。
 
+7. **EPUB 行内样式相对 CSS url() 未重写/未中和**
+   - 位置：`src/services/epubParser.ts`
+   - 根因：只重写 `img`/`image`/`use` 的 src/href，`style` 属性里的 `url('images/bg.png')` 保持相对路径，会在浏览器中解析到应用源，造成破图/异常请求。
+   - 修复：遍历 `[style]` 元素，将可解析的相对 `url()` 重写为 blob URL，无法解析的置空。
+   - 测试：`test 89`。
+
 6. **Preload 文件打开队列丢事件/单 handler 覆盖**
    - 位置：`electron/preload.ts`
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。

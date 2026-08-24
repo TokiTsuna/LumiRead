@@ -491,6 +491,32 @@ export async function parseEpub(
       }
     }
 
+    // Rewrite inline style url() references to zip images. Resolved images
+    // become blob URLs; unresolved relative paths are neutralized so they do
+    // not resolve against the app origin.
+    const styledElements = Array.from(chapterDoc.querySelectorAll('[style]'));
+    for (const el of styledElements) {
+      const style = el.getAttribute('style') || '';
+      const rewrittenStyle = style.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (match, _quote, ref) => {
+        const trimmed = (ref || '').trim();
+        if (!trimmed) return match;
+        if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
+
+        const resolved = resolvePath(chapterDir, trimmed);
+        const blobUrl =
+          imageMap.get(resolved) ||
+          imageMap.get(trimmed) ||
+          imageMap.get(safeDecodeURI(resolved)) ||
+          imageMap.get(safeDecodeURI(trimmed));
+
+        if (blobUrl) return `url("${blobUrl}")`;
+        return 'url("")';
+      });
+      if (rewrittenStyle !== style) {
+        el.setAttribute('style', rewrittenStyle);
+      }
+    }
+
     // Clean inline stylesheets or keep scoped body with robust fallback
     let bodyContent = '';
     if (chapterDoc.body) {
