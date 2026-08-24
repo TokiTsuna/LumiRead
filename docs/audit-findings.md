@@ -227,6 +227,11 @@
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。
    - 修复：改用 `Set` 支持多订阅者；队列不再设上限，挂载后逐个派发。
 
+## 进一步增强：整书保存全量串行化
+
+- 位置：`src/contexts/ReaderContext.tsx`
+- 说明：新增 `enqueueBookSave`，所有 `StorageService.saveBook` 与进度写入共用同一条 `saveChainRef` 串行队列，彻底避免整书快照写回覆盖更新进度的竞态。
+
 ## 验证证据
 
 - `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）

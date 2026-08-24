@@ -125,6 +125,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     return saveChainRef.current;
   }, [writePendingProgress]);
 
+  // Whole-book saves share the same serialized chain as progress writes, so a
+  // full BookData write can never overtake or be overtaken by a newer progress
+  // update for the same book.
+  const enqueueBookSave = useCallback((save: () => Promise<void>): Promise<void> => {
+    const run = saveChainRef.current.catch(() => {}).then(save);
+    saveChainRef.current = run.catch(() => {});
+    return run;
+  }, []);
+
   useEffect(() => {
     currentBookRef.current = currentBook;
   }, [currentBook]);
@@ -407,7 +416,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           const loadedMeta = await loadEpubBlob(blob, metadata, seq);
           if (loadedMeta && seq === loadSeqRef.current) {
             try {
-              await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+              await enqueueBookSave(() => StorageService.saveBook({ ...loadedMeta, epubBlob: blob }));
               // A deleted book id is a tombstone only for stale in-flight selects.
               // Once this same file has been re-opened and persisted successfully,
               // the shelf entry is valid again and must be selectable.
@@ -423,7 +432,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
         if (seq === loadSeqRef.current && mdLoaded) {
           try {
-            await StorageService.saveBook({ ...metadata, rawContent: payload.content });
+            await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: payload.content }));
             deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
@@ -441,7 +450,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, enqueueBookSave, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleFileLoaded = useCallback(
@@ -526,7 +535,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
         if (seq === loadSeqRef.current && mdLoaded) {
           try {
-            await StorageService.saveBook({ ...metadata, rawContent: rawText });
+            await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: rawText }));
             deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
@@ -536,7 +545,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         const loadedMeta = await loadEpubBlob(blob, metadata, seq);
         if (loadedMeta && seq === loadSeqRef.current) {
           try {
-            await StorageService.saveBook({ ...loadedMeta, epubBlob: blob });
+            await enqueueBookSave(() => StorageService.saveBook({ ...loadedMeta, epubBlob: blob }));
             deletedBookIdsRef.current.delete(bookId);
           } catch (e) {
             console.error('Failed to save EPUB to storage:', e);
@@ -556,7 +565,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, enqueueBookSave, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleOpenFilePicker = useCallback(async () => {
@@ -608,7 +617,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const mdLoaded = loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
     if (seq !== loadSeqRef.current || !mdLoaded) return;
     try {
-      await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
+      await enqueueBookSave(() => StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN }));
       deletedBookIdsRef.current.delete(bookId);
     } catch (e) {
       console.error('Failed to save sample Markdown to storage:', e);
@@ -622,7 +631,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [flushPendingProgress, loadMarkdownContent]);
+  }, [flushPendingProgress, enqueueBookSave, loadMarkdownContent]);
 
   const handleOpenSampleEpub = useCallback(async () => {
     await flushPendingProgress();
@@ -668,7 +677,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const savedMeta = await loadEpubBlob(epubBlob, metadata, seq);
     if (savedMeta && seq === loadSeqRef.current) {
       try {
-        await StorageService.saveBook({ ...savedMeta, epubBlob });
+        await enqueueBookSave(() => StorageService.saveBook({ ...savedMeta, epubBlob }));
         deletedBookIdsRef.current.delete(bookId);
       } catch (e) {
         console.error('Failed to save sample EPUB to storage:', e);
@@ -685,7 +694,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     } catch (e) {
       console.error('Failed to refresh books list:', e);
     }
-  }, [flushPendingProgress, loadEpubBlob]);
+  }, [flushPendingProgress, enqueueBookSave, loadEpubBlob]);
 
   const handleSelectBook = useCallback(
     async (bookId: string, opts?: { keepPendingAnchor?: boolean }) => {
@@ -746,7 +755,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
       fullBook.lastReadAt = Date.now();
       try {
-        await StorageService.saveBook(fullBook);
+        await enqueueBookSave(() => StorageService.saveBook(fullBook));
       } catch (e) {
         console.error('Failed to update lastReadAt for book:', e);
       }
@@ -761,7 +770,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         console.error('Failed to refresh books list:', e);
       }
     },
-    [flushPendingProgress, loadEpubBlob, loadMarkdownContent]
+    [flushPendingProgress, enqueueBookSave, loadEpubBlob, loadMarkdownContent]
   );
 
   const handleDeleteBook = useCallback(
