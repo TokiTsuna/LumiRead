@@ -107,7 +107,7 @@ export const MERMAID_DOMPURIFY_CONFIG = {
   ],
 };
 
-function sanitizeSvg(rawSvg: string): string {
+export function sanitizeSvg(rawSvg: string): string {
   return sanitizeSafe(rawSvg, MERMAID_DOMPURIFY_CONFIG);
 }
 

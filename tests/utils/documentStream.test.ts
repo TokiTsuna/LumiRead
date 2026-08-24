@@ -223,3 +223,30 @@ test('70. 高亮/搜索注入二次净化后任务清单仍保留 checkbox type'
   assert.ok(injected.includes('type="checkbox"'), 'search injection must not strip type="checkbox"');
   assert.ok(injected.includes('checked'), 'checked task must keep checked state');
 });
+
+test('83. 搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  const html = '<p>Hello World Example</p>';
+  const highlights = [{
+    id: 'hl-partial',
+    text: 'Hello World',
+    color: 'yellow' as const,
+    createdAt: Date.now(),
+  }];
+
+  const injected = injectHighlightsSafely(html, highlights, 'World', 'markdown', 1);
+  assert.equal(injected.includes('data-highlight-id="hl-partial"'), true, 'non-overlapped part of highlight must remain');
+  assert.ok(injected.includes('>Hello </mark><mark class="search-highlight'), 'highlight prefix before search mark must be preserved');
+  assert.equal(injected.includes('data-search-index="0"'), true);
+
+  // Suffix case: highlight "World Example", search "World"
+  const suffixInjected = injectHighlightsSafely('<p>Hello World Example</p>', [{
+    id: 'hl-suffix',
+    text: 'World Example',
+    color: 'green' as const,
+    createdAt: Date.now(),
+  }], 'World', 'markdown', 1);
+  assert.equal(suffixInjected.includes('data-highlight-id="hl-suffix"'), true, 'non-overlapped suffix of highlight must remain');
+  assert.ok(suffixInjected.includes('> Example</mark></p>'), 'highlight suffix after search mark must be preserved');
+});

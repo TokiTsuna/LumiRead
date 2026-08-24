@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { EpubChapter } from '../types/reader';
 import { resolvePath, getDir, matchEpubHref } from '../services/epubParser';
+import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref } from '../utils/linkUtils';
 
 export interface UseEpubNavigationOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -148,19 +149,15 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
       if (!rawHref) return;
 
       // External links: open in system browser or default mail/phone app
-      if (
-        rawHref.startsWith('http://') ||
-        rawHref.startsWith('https://') ||
-        rawHref.startsWith('mailto:') ||
-        rawHref.startsWith('tel:')
-      ) {
+      if (isExternalHref(rawHref)) {
         e.preventDefault();
         e.stopPropagation();
         const w = window as any;
         if (w.electronAPI?.openExternal) {
-          w.electronAPI.openExternal(rawHref);
+          void w.electronAPI.openExternal(rawHref).catch(() => {});
         } else {
-          if (rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) {
+          const scheme = getHrefScheme(rawHref);
+          if (scheme === 'mailto' || scheme === 'tel') {
             window.location.href = rawHref;
           } else {
             window.open(rawHref, '_blank', 'noopener,noreferrer');
@@ -170,7 +167,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
       }
 
       // Block data: and blob: links
-      if (rawHref.startsWith('data:') || rawHref.startsWith('blob:')) {
+      if (isBlockedEmbeddedHref(rawHref)) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -196,8 +193,11 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
         if (targetChapterIdx !== -1) {
           if (targetChapterIdx !== currentChapterIndex) {
             onChapterChange(targetChapterIdx);
-            if (hash && setPendingAnchor) {
-              setPendingAnchor(hash);
+            // Always reset the pending anchor for the new chapter: a hash sets a
+            // fresh one, while a no-hash navigation must clear any stale anchor
+            // from the previous chapter so scroll restore is not suppressed.
+            if (setPendingAnchor) {
+              setPendingAnchor(hash ?? null);
             }
           } else if (hash) {
             if (pendingHashCancelRef.current) {

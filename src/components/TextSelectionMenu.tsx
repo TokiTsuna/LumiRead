@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUI } from '../hooks/useUI';
@@ -18,7 +18,8 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   const tts = useTTS();
 
   const selection = props.selection !== undefined ? props.selection : ui.textSelection;
-  const onClose = props.onClose || (() => ui.setTextSelection(null));
+  const defaultOnClose = useCallback(() => ui.setTextSelection(null), [ui]);
+  const onClose = props.onClose || defaultOnClose;
   const onAddHighlight = props.onAddHighlight || annotations.handleAddHighlight;
   const onSpeakText = props.onSpeakText || tts.startReading;
 
@@ -47,7 +48,9 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = (props) => {
   useEffect(() => {
     if (!selection) return;
     const openedAt = Date.now();
-    const handleScrollOrResize = () => {
+    const handleScrollOrResize = (e: Event) => {
+      // Scrolling inside the note editor popup should not dismiss the toolbar.
+      if (e.target instanceof Node && menuRef.current?.contains(e.target)) return;
       if (Date.now() - openedAt < 250) return;
       onClose();
     };

@@ -114,6 +114,24 @@ export function decodeSingleEntity(entity: string): string {
 export const HTML_TAG_REGEX = /<(?:"[^"]*"|'[^']*'|[^'">])*>/g;
 export const HTML_TAG_SPLIT_REGEX = /(<(?:"[^"]*"|'[^']*'|[^'">])*>)/g;
 
+const PLAIN_TEXT_BLOCK_TAGS = new Set([
+  'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol',
+  'blockquote', 'section', 'article', 'header', 'footer', 'nav', 'aside',
+  'main', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+  'dt', 'dd', 'figure', 'figcaption', 'hr', 'pre', 'address', 'br',
+  'fieldset', 'form', 'legend', 'details', 'summary', 'canvas', 'video', 'audio',
+]);
+
+function plainTextContainsBlockTag(tags: string[]): boolean {
+  for (const tag of tags) {
+    const match = tag.match(/^<\/?([a-zA-Z0-9]+)/);
+    if (match && PLAIN_TEXT_BLOCK_TAGS.has(match[1].toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Full HTML entity decoder for arbitrary text
  */
@@ -160,7 +178,9 @@ export function buildEntityMap(raw: string): { decoded: string; map: { start: nu
 }
 
 /**
- * Strip script/style/pre/code/svg tags and decode entities to obtain pure readable plain text
+ * Strip script/style/pre/code/svg tags and decode entities to obtain pure readable plain text.
+ * Inline tags remain contiguous (matching the DOM text stream used for highlighting),
+ * while block-level tags and protected blocks produce a separator.
  */
 export function getEpubPlainText(html: string): string {
   if (!html) return '';
@@ -168,8 +188,39 @@ export function getEpubPlainText(html: string): string {
     /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
     ' '
   );
-  const withoutTags = withoutProtected.replace(HTML_TAG_REGEX, ' ');
-  return decodeHtmlEntities(withoutTags).replace(/\s+/g, ' ').trim();
+
+  const segments = withoutProtected.split(HTML_TAG_SPLIT_REGEX);
+  let text = '';
+  let pendingTags: string[] = [];
+
+  for (const seg of segments) {
+    if (!seg) continue;
+    if (seg.startsWith('<')) {
+      pendingTags.push(seg);
+      continue;
+    }
+
+    const decoded = decodeHtmlEntities(seg);
+    if (!decoded) continue;
+
+    if (!decoded.trim()) {
+      // Whitespace from source or from a protected-block replacement acts as a
+      // text boundary; keep a single separator when text already exists.
+      if (text.length > 0 && !text.endsWith(' ')) {
+        text += ' ';
+      }
+      pendingTags = [];
+      continue;
+    }
+
+    if (text.length > 0 && plainTextContainsBlockTag(pendingTags)) {
+      text += ' ';
+    }
+    text += decoded;
+    pendingTags = [];
+  }
+
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**

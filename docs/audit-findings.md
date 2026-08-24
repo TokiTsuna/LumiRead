@@ -119,9 +119,63 @@
    - 根因：`books` 与 `bookMeta` 两次独立 `put`，第二次失败时会留下“有完整记录但无轻量元数据”的不一致状态。
    - 修复：改为同一 IndexedDB 事务内原子写入 `books` + `bookMeta`。
 
+
+## 第三轮审计修复
+
+1. **URI scheme 大小写混合绕过 data/blob 拦截提示**
+   - 位置：`src/hooks/useMarkdownContentEvents.ts` / `src/hooks/useEpubNavigation.ts` / 新增 `src/utils/linkUtils.ts`
+   - 根因：净化白名单大小写不敏感，但点击处理器只用 `startsWith('data:')`/`startsWith('blob:')` 精确小写判断；`DaTa:`/`BLOB:` 等链接无法进入正确的拦截分支（虽然最终会被兜底阻止，但行为不一致且无提示）。
+   - 修复：新增 `getHrefScheme`/`isExternalHref`/`isBlockedEmbeddedHref`，统一按 scheme 小写判断；外部 mailto/tel 也按 scheme 识别。
+   - 测试：新增 `tests/utils/linkUtils.test.ts` 4 项。
+
+2. **Obsidian 高亮内容未转义导致 HTML 结构破坏**
+   - 位置：`src/services/markdownParser.ts`（`processObsidianHighlights`）
+   - 根因：`==...==` 捕获的文本直接拼入 `<mark>` HTML，包含 `<`、`</mark>` 等会破坏标签结构或被解析为原始 HTML。
+   - 修复：写入 `<mark>` 前使用 `escapeHtml(text)`。
+   - 测试：`test 82`。
+
+3. **搜索与高亮部分重叠时整个高亮被丢弃**
+   - 位置：`src/utils/documentStream.ts`
+   - 根因：重叠处理只在高优先级 mark 覆盖低优先级 mark 时整段 pop；部分重叠时高亮的非重叠前缀/后缀也一并丢失。
+   - 修复：改为“高优先级优先 + 逐段裁剪”，只移除真正重叠区间，保留非重叠片段。
+   - 测试：`test 83`。
+
+4. **EPUB 纯文本提取在行内标签边界产生幽灵空格**
+   - 位置：`src/utils/htmlUtils.ts`（`getEpubPlainText`）
+   - 根因：所有 HTML 标签一律替换为空格，`<p>Hello<em>World</em></p>` 变成 `Hello World`，与高亮语料 `HelloWorld` 不一致，导致搜索命中但无法注入高亮。
+   - 修复：用 `HTML_TAG_SPLIT_REGEX` + 块级标签集合重建纯文本；行内标签保持连续，块级标签/保护块保留分隔。
+   - 测试：`test 84`。
+
+5. **ReaderContext 多处业务逻辑漏洞**
+   - 位置：`src/contexts/ReaderContext.tsx`
+   - 修复项：
+     - `flushPendingProgress` 现在返回 `saveChainRef.current`，所有 `await flushPendingProgress()` 真正等待待决进度写入完成。
+     - 删除失败时清除 `deletedBookIdsRef` 墓碑，避免书架中仍存在的书无法再次打开。
+     - `loadMarkdownContent` 先解析再清理旧 EPUB Blob URL；解析失败返回 `false`，调用方不再把失败文件持久化为“最近阅读”。
+     - 选中 EPUB 后保存 `loadEpubBlob` 返回的规范化元数据，而不是书架中的旧 `fullBook`，避免旧章节范围/作者信息回写。
+
+6. **EPUB 跨章节无 hash 导航不清除旧 pendingAnchor**
+   - 位置：`src/hooks/useEpubNavigation.ts`
+   - 根因：跨章节跳转只在有 hash 时 `setPendingAnchor(hash)`；无 hash 时旧章节的 anchor 残留，抑制新章节的滚动重置并可能尝试滚动到错误位置。
+   - 修复：跨章节导航统一 `setPendingAnchor(hash ?? null)`。
+   - 测试：新增 `tests/hooks/useEpubNavigation.test.ts`。
+
+7. **MermaidModal 作为 innerHTML 汇点未做二次净化**
+   - 位置：`src/components/MermaidModal.tsx` / `src/services/mermaidService.ts`
+   - 修复：导出 `sanitizeSvg`，在 `dangerouslySetInnerHTML` 前再次净化。
+   - 测试：`test 85`。
+
+8. **TextSelectionMenu 滚动/缩放误关 + onClose 不稳定**
+   - 位置：`src/components/TextSelectionMenu.tsx`
+   - 修复：滚动事件目标在菜单内部时忽略，textarea 内滚动不再关闭工具栏；默认 `onClose` 用 `useCallback` 稳定，避免 TTS 重渲染反复重置 250ms 宽限期。
+
+9. **Electron `shell.openExternal` 未捕获拒绝**
+   - 位置：`electron/main.ts` / `src/hooks/useMarkdownContentEvents.ts` / `src/hooks/useEpubNavigation.ts`
+   - 修复：主进程 try/catch 记录日志；渲染侧 `.catch(() => {})` 防止 unhandled rejection。
+
 ## 验证证据
 
-- `npm test`：79/79 通过
+- `npm test`：当前测试套件通过（含新增 linkUtils 4 项与 test 82-85）
 - `npx tsc --noEmit`：通过
 - `npm run build`：通过
 - 所有已落地修复均已提交并推送到 `origin/dev`

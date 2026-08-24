@@ -286,7 +286,11 @@ ipcMain.handle('shell:openExternal', async (_, url: string) => {
         parsed.protocol === 'mailto:' ||
         parsed.protocol === 'tel:'
       ) {
-        await shell.openExternal(parsed.href);
+        try {
+          await shell.openExternal(parsed.href);
+        } catch (err) {
+          console.error('Failed to open external URL:', err);
+        }
       }
     } catch {
       // Ignore invalid URLs

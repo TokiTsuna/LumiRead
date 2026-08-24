@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
+import { sanitizeSvg } from '../services/mermaidService';
 
 interface MermaidModalProps {
   isOpen: boolean;
@@ -126,6 +127,10 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
 
   if (!isOpen) return null;
 
+  // Defense in depth: this component is an innerHTML sink, so sanitize again
+  // here instead of trusting every caller to pass pre-sanitized SVG.
+  const safeSvgHtml = sanitizeSvg(svgHtml);
+
   return (
     <div
       data-modal="mermaid"
@@ -226,7 +231,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({
               transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,
               transformOrigin: 'center center',
             }}
-            dangerouslySetInnerHTML={{ __html: svgHtml }}
+            dangerouslySetInnerHTML={{ __html: safeSvgHtml }}
           />
         </div>
       </div>

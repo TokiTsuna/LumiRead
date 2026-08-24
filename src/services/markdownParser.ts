@@ -187,7 +187,7 @@ function processObsidianHighlights(markdown: string): string {
   });
 
   temp = temp.replace(/==([^=\n\r]+?)==/g, (_, text) => {
-    return `<mark class="obsidian-highlight bg-amber-400/25 dark:bg-amber-500/30 border-b-2 border-amber-500 text-inherit px-1 py-0.5 rounded-sm mx-0.5 font-medium transition-colors">${text}</mark>`;
+    return `<mark class="obsidian-highlight bg-amber-400/25 dark:bg-amber-500/30 border-b-2 border-amber-500 text-inherit px-1 py-0.5 rounded-sm mx-0.5 font-medium transition-colors">${escapeHtml(text)}</mark>`;
   });
 
   codeBlocks.forEach((code, idx) => {

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { RefObject } from 'react';
 import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
+import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref } from '../utils/linkUtils';
 import { useSafeTimeout } from './useSafeTimeout';
 
 export interface UseMarkdownContentEventsOptions {
@@ -269,19 +270,15 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       const href = anchor.getAttribute('href');
       if (!href) return;
 
-      if (
-        href.startsWith('http://') ||
-        href.startsWith('https://') ||
-        href.startsWith('mailto:') ||
-        href.startsWith('tel:')
-      ) {
+      if (isExternalHref(href)) {
         e.preventDefault();
         e.stopPropagation();
         const w = window as any;
         if (w.electronAPI?.openExternal) {
-          w.electronAPI.openExternal(href);
+          void w.electronAPI.openExternal(href).catch(() => {});
         } else {
-          if (href.startsWith('mailto:') || href.startsWith('tel:')) {
+          const scheme = getHrefScheme(href);
+          if (scheme === 'mailto' || scheme === 'tel') {
             window.location.href = href;
           } else {
             window.open(href, '_blank', 'noopener,noreferrer');
@@ -302,7 +299,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       }
 
       // Block data: and blob: links with user notification
-      if (href.startsWith('data:') || href.startsWith('blob:')) {
+      if (isBlockedEmbeddedHref(href)) {
         e.preventDefault();
         e.stopPropagation();
         showToast('该链接类型不支持打开');

@@ -21,7 +21,7 @@ export interface ReaderContextType {
   activeTocId: string | null;
   isLoading: boolean;
   hiddenFileInputRef: React.RefObject<HTMLInputElement | null>;
-  loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => void;
+  loadMarkdownContent: (rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => boolean;
   loadEpubBlob: (blob: Blob, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => Promise<BookMetadata | null>;
   openFilePayload: (payload: ElectronFilePayload) => Promise<void>;
   handleFileLoaded: (file: File) => Promise<void>;
@@ -116,12 +116,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  const flushPendingProgress = useCallback(() => {
+  const flushPendingProgress = useCallback((): Promise<void> => {
     if (persistTimerRef.current) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
     saveChainRef.current = saveChainRef.current.catch(() => {}).then(writePendingProgress);
+    return saveChainRef.current;
   }, [writePendingProgress]);
 
   useEffect(() => {
@@ -204,18 +205,20 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     [currentBook, writePendingProgress]
   );
 
-  const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }) => {
+  const loadMarkdownContent = useCallback((rawText: string, metadata: BookMetadata, explicitSeq?: number, opts?: { keepPendingAnchor?: boolean }): boolean => {
     const seq = explicitSeq ?? ++loadSeqRef.current;
     if (!opts?.keepPendingAnchor) {
       setPendingAnchor(null);
     }
     setIsLoading(true);
     try {
+      // Parse first so a failure does not destroy the currently displayed
+      // book's active assets (e.g. EPUB blob URLs).
+      const result = parseMarkdown(rawText);
+      if (seq !== loadSeqRef.current) return false;
+
       cleanupEpubBlobUrls(activeBlobUrlsRef.current);
       activeBlobUrlsRef.current = [];
-
-      const result = parseMarkdown(rawText);
-      if (seq !== loadSeqRef.current) return;
 
       clearChapterSearchCache();
       setMdParseResult(result);
@@ -225,11 +228,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setCurrentChapterIndex(0);
       setCurrentBook(metadata);
       setOpenSequence(seq);
+      return true;
     } catch (err) {
       console.error('Markdown parse failed:', err);
       if (seq === loadSeqRef.current) {
         alert('Markdown 解析失败，请检查文件内容');
       }
+      return false;
     } finally {
       if (seq === loadSeqRef.current) {
         setIsLoading(false);
@@ -415,8 +420,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           }
         }
       } else if (payload.content !== undefined) {
-        loadMarkdownContent(payload.content, metadata, seq);
-        if (seq === loadSeqRef.current) {
+        const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
+        if (seq === loadSeqRef.current && mdLoaded) {
           try {
             await StorageService.saveBook({ ...metadata, rawContent: payload.content });
             deletedBookIdsRef.current.delete(bookId);
@@ -518,8 +523,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           };
 
       if (isMd) {
-        loadMarkdownContent(rawText, metadata, seq);
-        if (seq === loadSeqRef.current) {
+        const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
+        if (seq === loadSeqRef.current && mdLoaded) {
           try {
             await StorageService.saveBook({ ...metadata, rawContent: rawText });
             deletedBookIdsRef.current.delete(bookId);
@@ -600,8 +605,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           readingProgress: 0,
         };
 
-    loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
-    if (seq !== loadSeqRef.current) return;
+    const mdLoaded = loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
+    if (seq !== loadSeqRef.current || !mdLoaded) return;
     try {
       await StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN });
       deletedBookIdsRef.current.delete(bookId);
@@ -703,12 +708,17 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
       // 1. Load book content immediately so viewing is not blocked
       if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
-        loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
+        const mdLoaded = loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
+        // Markdown parse failure is surfaced by loadMarkdownContent; do not mark
+        // a failed open as the most recently read book.
+        if (!mdLoaded) return;
       } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
         const loadedMeta = await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
         // EPUB parse failure is already surfaced by loadEpubBlob; do not mark a
         // failed open as the most recently read book.
         if (!loadedMeta) return;
+        // Persist the normalized parser metadata, not the stale shelf record.
+        fullBook = loadedMeta;
       } else {
         // Corrupt/legacy record: do not pretend it opened successfully.
         return;
@@ -753,6 +763,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         await StorageService.deleteBook(bookId);
       } catch (err) {
         console.error('Failed to delete book from storage:', err);
+        // The delete failed, so the shelf entry still exists and must remain
+        // selectable. Do not leave a permanent tombstone behind.
+        deletedBookIdsRef.current.delete(bookId);
         alert('删除书籍失败，请稍后重试');
         return;
       }

@@ -14,9 +14,11 @@ import './utils/exporter.test.ts';
 import './utils/withBookGuard.test.ts';
 import './utils/encodingUtils.test.ts';
 import './utils/fileFingerprint.test.ts';
+import './utils/linkUtils.test.ts';
 import './utils/schemas.test.ts';
 import './contexts/ReaderContext.test.ts';
 import './hooks/useMarkdownScrollProgress.test.ts';
+import './hooks/useEpubNavigation.test.ts';
 import './components/components.test.ts';
 
 test.after(() => {

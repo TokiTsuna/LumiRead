@@ -460,3 +460,16 @@ meta:
   assert.equal(res.frontmatter?.meta.author, 'Lumi');
   assert.equal(res.frontmatter?.meta.nested.enabled, true);
 });
+
+test('82. Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mark 结构', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  const res = parseMarkdown('==<b>bold==');
+  assert.ok(res.html.includes('&lt;b&gt;bold'), 'HTML-like highlight text must be escaped');
+  const markCount = (res.html.match(/<mark class="obsidian-highlight/g) || []).length;
+  assert.equal(markCount, 1, 'highlight should remain a single mark element');
+
+  const scriptRes = parseMarkdown('==<script>alert(1)</script>==');
+  assert.ok(!scriptRes.html.includes('<script>'), 'script content must not survive as a tag');
+  assert.ok(scriptRes.html.includes('alert(1)'), 'highlighted text should still be readable after sanitization');
+});

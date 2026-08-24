@@ -616,3 +616,58 @@ test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)',
     }
   }
 });
+
+test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { MermaidModal } = await import('../../src/components/MermaidModal.tsx');
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(MermaidModal, {
+        isOpen: true,
+        onClose: () => {},
+        svgHtml: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>window.__xss=1</script><text>safe</text></svg>',
+        code: 'graph TD; A-->B',
+      }));
+    });
+
+    const html = container.innerHTML;
+    assert.ok(!html.includes('onload'), 'event handler attributes must be stripped');
+    assert.ok(!html.includes('<script>'), 'script tags must be stripped');
+    assert.ok(html.includes('<text'), 'safe SVG content should remain');
+
+    await act(async () => { root.unmount(); });
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});

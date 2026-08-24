@@ -333,32 +333,39 @@ export function injectHighlightsSafely(
     const marks = segMarksMap.get(segInfo.segIndex);
     if (!marks || marks.length === 0) continue;
 
-    // Higher-priority marks (search=2) must win over overlapping lower-priority
-    // marks (highlights=1); otherwise a search match inside a highlight is dropped.
-    marks.sort((a, b) => a.start - b.start || b.priority - a.priority || b.end - a.end);
+    // Higher-priority marks (search=2) win over overlapping lower-priority
+    // marks (highlights=1). Process high-priority marks first, then clip every
+    // lower-priority mark around already-accepted marks so only the truly
+    // overlapped part is removed (partial overlaps keep their prefix/suffix).
+    marks.sort((a, b) => b.priority - a.priority || a.start - b.start || b.end - a.end);
 
     const nonOverlapping: MarkRange[] = [];
     for (const mark of marks) {
       if (mark.start < 0 || mark.end > segInfo.raw.length) continue;
 
-      // Higher-priority marks (search=2) win over overlapping lower-priority
-      // marks (highlights=1). Remove only the overlapped lower-priority marks
-      // from the tail so an earlier non-overlapping mark is not lost.
-      while (nonOverlapping.length > 0) {
-        const last = nonOverlapping[nonOverlapping.length - 1];
-        if (last.end <= mark.start) break;
-        if (mark.priority > last.priority) {
-          nonOverlapping.pop();
-        } else {
-          break;
+      let pieces: MarkRange[] = [{ ...mark }];
+      for (const existing of nonOverlapping) {
+        const nextPieces: MarkRange[] = [];
+        for (const piece of pieces) {
+          if (piece.end <= existing.start || piece.start >= existing.end) {
+            nextPieces.push(piece);
+          } else {
+            if (piece.start < existing.start) {
+              nextPieces.push({ ...piece, end: existing.start });
+            }
+            if (piece.end > existing.end) {
+              nextPieces.push({ ...piece, start: existing.end });
+            }
+          }
         }
+        pieces = nextPieces;
+        if (pieces.length === 0) break;
       }
 
-      const prevEnd = nonOverlapping.length > 0 ? nonOverlapping[nonOverlapping.length - 1].end : 0;
-      if (mark.start >= prevEnd) {
-        nonOverlapping.push(mark);
-      }
+      nonOverlapping.push(...pieces);
     }
+
+    nonOverlapping.sort((a, b) => a.start - b.start || a.end - b.end);
 
     let rebuilt = '';
     let cursor = 0;
