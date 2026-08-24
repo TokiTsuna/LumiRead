@@ -12,4 +12,4 @@ Canonical 5-state triage vocabulary. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context layout (`CONTEXT.md` + `docs/adr/`). See `docs/agents/domain.md`.
+Single-context layout (`CONTEXT.md` + `docs/adr/`). Read `CONTEXT.md` at the repo root before exploring the codebase. See `docs/agents/domain.md` for the full reading workflow and ADR handling rules.
