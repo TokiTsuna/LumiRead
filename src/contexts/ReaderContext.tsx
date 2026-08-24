@@ -727,6 +727,22 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       // If a newer open/delete arrived during async parse, do not touch storage for the stale book
       if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
 
+      // The user may have scrolled while this book was being parsed. Merge the
+      // latest in-memory progress into the full book before saving so the
+      // whole-book write cannot clobber a newer progress value.
+      const liveBook = currentBookRef.current;
+      if (liveBook?.id === bookId) {
+        fullBook.readingProgress = liveBook.readingProgress ?? fullBook.readingProgress;
+        if (liveBook.currentLocation !== undefined) fullBook.currentLocation = liveBook.currentLocation;
+        if (liveBook.currentChapterIndex !== undefined) fullBook.currentChapterIndex = liveBook.currentChapterIndex;
+      }
+      const pending = pendingProgressRef.current;
+      if (pending?.bookId === bookId) {
+        fullBook.readingProgress = pending.progress;
+        if (pending.currentLocation !== undefined) fullBook.currentLocation = pending.currentLocation;
+        if (pending.chapterIndex !== undefined) fullBook.currentChapterIndex = pending.chapterIndex;
+      }
+
       // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
       fullBook.lastReadAt = Date.now();
       try {

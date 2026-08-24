@@ -217,6 +217,11 @@
    - 修复：`scrollToHashAfterRender` 不再二次 decode。
    - 测试：新增 `useEpubNavigation` 第二项 hook 测试。
 
+9. **整书保存可能覆盖解析期间产生的新阅读进度**
+   - 位置：`src/contexts/ReaderContext.tsx`（`handleSelectBook`）
+   - 根因：选中书籍异步解析期间用户仍可滚动，`fullBook` 是解析前读取的旧快照；解析完成后 `saveBook(fullBook)` 会把旧 `readingProgress` 写回，覆盖新进度。
+   - 修复：保存前合并 `currentBookRef`/`pendingProgressRef` 中该书的最新进度、位置与章节。
+
 6. **Preload 文件打开队列丢事件/单 handler 覆盖**
    - 位置：`electron/preload.ts`
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。
