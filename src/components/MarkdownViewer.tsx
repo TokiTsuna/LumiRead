@@ -13,6 +13,7 @@ import { useMarkdownTaskList } from '../hooks/useMarkdownTaskList';
 import { useMermaidHydration } from '../hooks/useMermaidHydration';
 import { useMermaidModal } from '../hooks/useMermaidModal';
 import { useMarkdownContentEvents } from '../hooks/useMarkdownContentEvents';
+import { useMarkdownScrollProgress } from '../hooks/useMarkdownScrollProgress';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
@@ -52,8 +53,6 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
   const initialScrollPosition = props.initialScrollPosition;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const isInitialScrollApplied = useRef(false);
-  const rafPendingRef = useRef<number | null>(null);
 
   const { safeSetTimeout } = useSafeTimeout();
 
@@ -101,6 +100,15 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     return injectHighlightsSafely(htmlContent, highlights, activeSearchQuery, 'markdown', expectedMatchCount);
   }, [htmlContent, highlights, activeSearchQuery, expectedMatchCount]);
 
+  // Scroll progress, ScrollSpy, and initial scroll restoration are owned by the extracted hook.
+  useMarkdownScrollProgress({
+    containerRef,
+    contentRef,
+    onScrollProgress,
+    persistProgress,
+    onActiveHeadingChange,
+    initialScrollPosition,
+  });
 
   // Restore fold/task state when content or theme changes. Mermaid hydration is
   // owned by useMermaidHydration (including its MutationObserver lifecycle), but
@@ -129,78 +137,6 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     handleTaskChange,
   });
 
-
-  // ScrollSpy & Progress Tracker with requestAnimationFrame throttling
-  const handleScroll = useCallback(() => {
-    if (rafPendingRef.current !== null) return;
-
-    rafPendingRef.current = requestAnimationFrame(() => {
-      rafPendingRef.current = null;
-      if (!containerRef.current || !contentRef.current) return;
-
-      const container = containerRef.current;
-      const { scrollTop, scrollHeight, clientHeight } = container;
-
-      // 1. Calculate reading progress percentage
-      const maxScroll = scrollHeight - clientHeight;
-      const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
-      onScrollProgress(progress);
-      persistProgress(progress, progress.toFixed(2));
-
-      // 2. ScrollSpy for Active Heading
-      const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
-      if (headings.length === 0) return;
-
-      let currentHeadingId = headings[0].id;
-      const containerTop = container.getBoundingClientRect().top;
-
-      for (let i = 0; i < headings.length; i++) {
-        const heading = headings[i];
-        if (
-          heading.style.display === 'none' ||
-          heading.offsetParent === null ||
-          (heading.offsetWidth === 0 && heading.offsetHeight === 0)
-        ) {
-          continue;
-        }
-        const rect = heading.getBoundingClientRect();
-        if (rect.top - containerTop <= 120) {
-          currentHeadingId = heading.id;
-        } else {
-          break;
-        }
-      }
-
-      if (currentHeadingId) {
-        onActiveHeadingChange(currentHeadingId);
-      }
-    });
-  }, [onActiveHeadingChange, onScrollProgress, persistProgress]);
-
-  // Clean up pending animation frame on unmount
-  useEffect(() => {
-    return () => {
-      if (rafPendingRef.current !== null) {
-        cancelAnimationFrame(rafPendingRef.current);
-      }
-    };
-  }, []);
-
-  // Restore initial scroll position
-  useEffect(() => {
-    if (initialScrollPosition && !isInitialScrollApplied.current && containerRef.current) {
-      const percent = parseFloat(initialScrollPosition);
-      if (!isNaN(percent)) {
-        safeSetTimeout(() => {
-          if (containerRef.current) {
-            const { scrollHeight, clientHeight } = containerRef.current;
-            containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
-            isInitialScrollApplied.current = true;
-          }
-        }, 100);
-      }
-    }
-  }, [initialScrollPosition, processedHtml, safeSetTimeout]);
 
   // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
   useEffect(() => {
@@ -353,7 +289,6 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = (props) => {
     <div
       id="reader-scroll-container"
       ref={containerRef}
-      onScroll={handleScroll}
       className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150 relative"
     >
       {/* Toast Notification */}
