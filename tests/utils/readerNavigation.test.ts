@@ -125,3 +125,22 @@ test('79. computeProgress 加权模式不因章节长度数组长度不匹配而
   const result = computeProgress('epub', container, 3, 2, [10, 20]);
   assert.equal(result.currentProgress, ((2 + 0) / 3) * 100);
 });
+
+test('findActiveHeadingId 用缓存坐标定位当前标题（无 getBoundingClientRect 的纯计算）', async () => {
+  const { findActiveHeadingId } = await import('../../src/utils/readerNavigation.ts');
+
+  const headings = [
+    { id: 'h1', top: 0 },
+    { id: 'h2', top: 400 },
+    { id: 'h3', top: 900 },
+  ];
+
+  // 顶部：尚未越过任何标题阈值线 → 沿用首个标题（对齐旧 ScrollSpy 默认）
+  assert.equal(findActiveHeadingId(headings, 0, 120), 'h1');
+  // 滚到 300：h2.top(400) <= 300+120 → 命中 h2
+  assert.equal(findActiveHeadingId(headings, 300, 120), 'h2');
+  // 滚到 850：h3.top(900) <= 850+120 → 命中 h3
+  assert.equal(findActiveHeadingId(headings, 850, 120), 'h3');
+  // 空列表 → null
+  assert.equal(findActiveHeadingId([], 100, 120), null);
+});

@@ -157,6 +157,32 @@ export function shouldDeferTocActiveForFormat(format?: string): boolean {
 /**
  * Pure DOM math: derive overall reading progress and chapter-local percent.
  */
+/**
+ * Pure ScrollSpy math: given headings sorted by ascending scroll-position
+ * `top` (distance from the scroll container's content top), return the id of
+ * the last heading whose top is at or above the threshold line
+ * (`scrollTop + threshold`). Returns the first heading's id when none have
+ * been reached yet (matching the legacy ScrollSpy default), or null for an
+ * empty list. Callers pass cached positions so the hot scroll path never
+ * calls `getBoundingClientRect()`.
+ */
+export function findActiveHeadingId(
+  headings: { id: string; top: number }[],
+  scrollTop: number,
+  threshold = 120,
+): string | null {
+  if (headings.length === 0) return null;
+  let activeId: string | null = headings[0].id;
+  for (const heading of headings) {
+    if (heading.top <= scrollTop + threshold) {
+      activeId = heading.id;
+    } else {
+      break; // headings are sorted by top ascending
+    }
+  }
+  return activeId;
+}
+
 export function computeProgress(
   format: 'epub' | 'markdown',
   container: HTMLElement | null,
