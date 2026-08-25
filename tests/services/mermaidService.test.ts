@@ -22,12 +22,10 @@ test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Time
 
   // 1. Task 1: simulate a never-settling render promise (hanging indefinitely)
   const neverSettlingRenderFn = () => new Promise<{ svg: string }>(() => {});
-  const hangingPromise = renderMermaidSvgSafe(
-    'graph TD; Hang-->Infinity;',
-    'light',
-    60,
-    neverSettlingRenderFn,
-  );
+  const hangingPromise = renderMermaidSvgSafe('graph TD; Hang-->Infinity;', 'light', {
+    hardLimitTimeoutMs: 60,
+    renderFn: neverSettlingRenderFn,
+  });
 
   // 2. Task 2: next task in queue should execute normally once hard limit releases the queue
   let task2Executed = false;
@@ -35,7 +33,10 @@ test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Time
     task2Executed = true;
     return { svg: '<svg id="diagram2">OK</svg>' };
   };
-  const normalPromise = renderMermaidSvgSafe('graph TD; Next-->Done;', 'light', 60, normalRenderFn);
+  const normalPromise = renderMermaidSvgSafe('graph TD; Next-->Done;', 'light', {
+    hardLimitTimeoutMs: 60,
+    renderFn: normalRenderFn,
+  });
 
   // Both promises should resolve
   const [res1, res2] = await Promise.all([hangingPromise, normalPromise]);
@@ -48,4 +49,123 @@ test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Time
   assert.equal(task2Executed, true);
   assert.equal(res2.success, true);
   assert.equal(res2.svg?.includes('diagram2'), true);
+});
+
+test('[M12] Mermaid 默认超时常量解耦（硬上限与调用方超时均为 15s，替代旧 60s/4s）', async () => {
+  const mod = await import('../../src/services/mermaidService.ts');
+  assert.equal(mod.MERMAID_DEFAULT_HARD_LIMIT_MS, 15000, '硬上限应缩短到 15s');
+  assert.equal(mod.MERMAID_DEFAULT_CALLER_TIMEOUT_MS, 15000, '调用方超时默认应提升到 15s');
+});
+
+test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成功写缓存并经 onLateSettled 兑现', async () => {
+  const { renderMermaidSvgSafe, clearMermaidCache, getCachedMermaidSvg } =
+    await import('../../src/services/mermaidService.ts');
+
+  clearMermaidCache();
+
+  const code = 'graph TD; Slow-->Late;';
+  let resolveRender: (svg: string) => void = () => {};
+  const controlledRenderFn = () =>
+    new Promise<{ svg: string }>(resolve => {
+      resolveRender = svg => resolve({ svg });
+    });
+
+  const lateResults: Array<{ success: boolean; svg?: string }> = [];
+  const resultPromise = renderMermaidSvgSafe(code, 'light', {
+    callerTimeoutMs: 40,
+    hardLimitTimeoutMs: 10_000,
+    renderFn: controlledRenderFn,
+    onLateSettled: result => lateResults.push(result),
+  });
+
+  const timedOut = await resultPromise;
+  assert.equal(timedOut.success, false);
+  assert.equal(timedOut.error, 'render timed out');
+  assert.equal(getCachedMermaidSvg(code, 'light'), null, '渲染未完成前不应有缓存');
+
+  // 底层渲染晚到：结果必须写缓存（不被丢弃），并通过 onLateSettled 兑现给仍在等待的调用方
+  resolveRender('<svg id="late-ok"><g/></svg>');
+  await new Promise(resolve => setTimeout(resolve, 30));
+
+  assert.equal(lateResults.length, 1, '晚到结果必须通过 onLateSettled 兑现而不是丢弃');
+  assert.equal(lateResults[0].success, true);
+  assert.ok(lateResults[0].svg?.includes('late-ok'));
+  const cached = getCachedMermaidSvg(code, 'light');
+  assert.ok(cached?.includes('late-ok'), '晚到的成功结果必须写入缓存');
+});
+
+test('[M12] 慢渲染未超调用方超时成功返回（超过旧 4s 阈值的等价缩放验证）', async () => {
+  const { renderMermaidSvgSafe, clearMermaidCache } =
+    await import('../../src/services/mermaidService.ts');
+
+  clearMermaidCache();
+
+  const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  const res = await renderMermaidSvgSafe('graph TD; SlowButFine-->Ok;', 'light', {
+    // 旧实现硬编码 min(4000, hardLimit)；新实现默认 15s 且可配置。
+    // 缩放验证：渲染 120ms 超过旧默认等价值（40ms），但小于配置的调用方超时 500ms。
+    callerTimeoutMs: 500,
+    hardLimitTimeoutMs: 2_000,
+    renderFn: async () => {
+      await delay(120);
+      return { svg: '<svg id="slow-ok"><g/></svg>' };
+    },
+  });
+
+  assert.equal(res.success, true, '慢于旧阈值但未超新超时的渲染应成功返回');
+  assert.ok(res.svg?.includes('slow-ok'));
+});
+
+test('[M13] sanitizeSvg 摘出 <style> 并作用域化选择器（CSS 注入不再全文档生效）', async () => {
+  const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
+
+  const raw =
+    '<svg xmlns="http://www.w3.org/2000/svg" id="d1"><style>.node { fill: red; } #d1 .edge { stroke: blue; }</style><g class="node"><rect /></g></svg>';
+  const out = sanitizeSvg(raw);
+
+  assert.ok(out.includes('[data-lumi-diagram] .node'), '类选择器必须带容器作用域前缀');
+  assert.ok(out.includes('[data-lumi-diagram] #d1 .edge'), 'ID 后代选择器必须带容器作用域前缀');
+  assert.ok(!out.includes('<style>.node'), '不得残留未经作用域化的裸选择器 style 块');
+  assert.ok(out.includes('<g'), 'SVG 主体内容必须保留');
+});
+
+test('[M13] sanitizeSvg 剔除 @import 与远程 url() 引用（离线阻断远程回连）', async () => {
+  const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
+
+  const raw =
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example/x.css"); .node { fill: red; background: url(https://evil.example/bg.png); stroke: url(#grad); marker-end: url(data:image/png;base64,AAAA); }</style><g class="node" /></svg>';
+  const out = sanitizeSvg(raw);
+
+  assert.ok(!out.includes('evil.example'), '远程 url 引用必须剔除');
+  assert.ok(!out.toLowerCase().includes('@import'), '@import 语句必须剔除');
+  assert.ok(out.includes('fill: red'), '无害声明必须保留');
+  assert.ok(out.includes('url(#grad)'), '本地 fragment url 必须保留');
+  assert.ok(
+    out.includes('url(data:image/png;base64,AAAA)'),
+    'data: URI 必须保留（与远程回连无关）',
+  );
+});
+
+test('[M13] sanitizeSvg :root 变量作用域化且无裸露全局选择器', async () => {
+  const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
+
+  const raw =
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>:root { --mermaid-font-family: monospace; } body { background: pink; } * { box-sizing: border-box; }</style><g /></svg>';
+  const out = sanitizeSvg(raw);
+
+  assert.ok(out.includes('[data-lumi-diagram] {'), ':root 必须重写为容器作用域选择器本身');
+  assert.ok(out.includes('[data-lumi-diagram] body'), 'body 等全局选择器必须加前缀');
+  assert.ok(out.includes('[data-lumi-diagram] *'), '通配选择器必须加前缀');
+  assert.ok(!out.includes('} body') && !out.includes('; body'), '不得存在未前缀的全局选择器');
+});
+
+test('[M13] sanitizeSvg 重复净化幂等（MermaidModal 二次净化不双重前缀）', async () => {
+  const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
+
+  const raw =
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>.node { fill: red }</style><g class="node" /></svg>';
+  const once = sanitizeSvg(raw);
+  const twice = sanitizeSvg(once);
+
+  assert.equal(twice, once, '已作用域化的 style 不应被二次加前缀');
 });

@@ -85,7 +85,7 @@ export function useMermaidHydration(
       const cachedSvg = getCachedMermaidSvg(rawCode, settings.theme);
       if (cachedSvg) {
         if (renderedTheme !== settings.theme || !hasSvg) {
-          bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${cachedSvg}</div>`;
+          bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${cachedSvg}</div>`;
           container.setAttribute('data-mermaid-rendered', 'rendered');
           container.setAttribute('data-mermaid-theme', settings.theme);
         }
@@ -117,12 +117,27 @@ export function useMermaidHydration(
         </div>
       `;
 
-      renderMermaidSvgSafe(rawCode, settings.theme)
+      const themeAtRender = settings.theme;
+      renderMermaidSvgSafe(rawCode, settings.theme, {
+        // Late settlement (M12): the render outlived the caller timeout but may
+        // still finish. Inject it only while this container is still waiting
+        // on this exact render (loading + same theme), never overriding a
+        // newer state such as an error fallback or a theme switch.
+        onLateSettled: lateResult => {
+          if (!container.isConnected) return;
+          if (container.getAttribute('data-mermaid-rendered') !== 'loading') return;
+          if (container.getAttribute('data-mermaid-theme') !== themeAtRender) return;
+          if (lateResult.success && lateResult.svg) {
+            bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${lateResult.svg}</div>`;
+            container.setAttribute('data-mermaid-rendered', 'rendered');
+          }
+        },
+      })
         .then(result => {
           if (!container.isConnected) return;
 
           if (result.success && result.svg) {
-            bodyEl.innerHTML = `<div class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
+            bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
             container.setAttribute('data-mermaid-rendered', 'rendered');
             container.setAttribute('data-mermaid-theme', settings.theme);
           } else {
@@ -174,8 +189,50 @@ export function useMermaidHydration(
 
     if (!contentRef.current) return;
 
-    const observer = new MutationObserver(() => {
+    // Debounced scan scheduling (L11): the observer fires on EVERY subtree
+    // mutation — including our own innerHTML writes (loading placeholders,
+    // SVG wrappers, error fallbacks). Coalesce mutation bursts into a single
+    // idle-time scan instead of re-scanning synchronously on each mutation.
+    let scanScheduled = false;
+    let scanTimerId: ReturnType<typeof setTimeout> | null = null;
+    let idleHandle: number | null = null;
+
+    const runScheduledScan = () => {
+      scanScheduled = false;
+      scanTimerId = null;
+      idleHandle = null;
       hydrateMermaidContainers();
+    };
+
+    const scheduleScan = () => {
+      if (scanScheduled) return;
+      scanScheduled = true;
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        // timeout: 300 guarantees the scan still runs when rIC never fires
+        // (hidden/minimized windows, 0×0 viewports, saturated main thread) —
+        // this observer path is the only hydration channel after content
+        // updates, so diagrams must not be stranded on "RENDERING DIAGRAM...".
+        idleHandle = window.requestIdleCallback(runScheduledScan, { timeout: 300 });
+      } else {
+        scanTimerId = setTimeout(runScheduledScan, 0);
+      }
+    };
+
+    const observer = new MutationObserver(mutations => {
+      // Cheap pre-filter: only additions that could contain a mermaid
+      // container justify a scan; self-triggered writes contain none.
+      const relevant = mutations.some(m =>
+        Array.from(m.addedNodes).some(node => {
+          if (node.nodeType !== 1 /* Node.ELEMENT_NODE */) return false;
+          const el = node as HTMLElement;
+          return (
+            el.classList.contains('lumi-mermaid-container') ||
+            !!el.querySelector('.lumi-mermaid-container')
+          );
+        }),
+      );
+      if (!relevant) return;
+      scheduleScan();
     });
 
     observer.observe(contentRef.current, {
@@ -183,7 +240,17 @@ export function useMermaidHydration(
       subtree: true,
     });
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (scanTimerId !== null) clearTimeout(scanTimerId);
+      if (
+        idleHandle !== null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelIdleCallback === 'function'
+      ) {
+        window.cancelIdleCallback(idleHandle);
+      }
+    };
   }, [hydrateMermaidContainers, contentRef]);
 
   return { hydrateMermaidContainers };

@@ -49,6 +49,12 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
 
 let dbPromise: Promise<IDBPDatabase<LumiReadDB>> | null = null;
 
+/** 从完整 BookData 提取轻量 BookMetadata（剔除大字段与临时 blob: 封面）。 */
+function toBookMetadata(book: BookData): BookMetadata {
+  const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
+  return coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta;
+}
+
 function getDB() {
   if (!dbPromise) {
     dbPromise = openDB<LumiReadDB>(DB_NAME, DB_VERSION, {
@@ -73,6 +79,22 @@ function getDB() {
           db.createObjectStore('settings');
         }
       },
+      blocked() {
+        // 本连接要打开的版本被磁盘上更高的版本阻塞（如另一窗口已升级数据库）。
+        console.warn(
+          'LumiRead storage: opening the database is blocked by another connection. Close other LumiRead windows and retry.',
+        );
+      },
+      blocking() {
+        // 另一个连接请求升级或删除本数据库：立即关闭当前连接解除阻塞，
+        // 并置空 dbPromise，让下一次 StorageService 调用重新建立连接。
+        void dbPromise?.then(db => db.close()).catch(() => {});
+        dbPromise = null;
+      },
+      terminated() {
+        // 浏览器异常终止了连接（非 db.close()）：置空缓存以便下次调用重连。
+        dbPromise = null;
+      },
     }).catch(err => {
       dbPromise = null;
       throw err;
@@ -90,7 +112,7 @@ export const StorageService = {
       coverUrl && !coverUrl.startsWith('blob:')
         ? { ...meta, coverUrl, rawContent, epubBlob }
         : { ...meta, rawContent, epubBlob };
-    const cleanMeta = coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta;
+    const cleanMeta = toBookMetadata(book);
 
     // Persist full book data and lightweight metadata atomically so a quota or
     // I/O failure cannot leave the shelf with a full record but no metadata.
@@ -113,26 +135,51 @@ export const StorageService = {
   async getAllBooks(): Promise<BookMetadata[]> {
     const db = await getDB();
     const metas = await db.getAllFromIndex('bookMeta', 'by-lastRead');
-    const validMetas = metas
-      .reverse()
-      .map(parseBookMetadata)
-      .filter((b): b is BookMetadata => b !== null);
 
-    if (validMetas.length > 0) return validMetas;
-
-    // Lazy migration for databases created before the bookMeta store existed.
-    const books = await db.getAllFromIndex('books', 'by-lastRead');
-    const legacy = books
-      .reverse()
-      .map(({ rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta }) =>
-        coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta,
-      )
-      .map(parseBookMetadata)
-      .filter((b): b is BookMetadata => b !== null);
-    for (const meta of legacy) {
-      await db.put('bookMeta', meta);
+    // L3：按 books 与 bookMeta 的 key 差集补齐懒迁移（bookMeta store 建立前
+    // 的旧库数据，或历史迁移中途崩溃后剩余的记录）。旧逻辑仅在 bookMeta
+    // 完全为空时才触发迁移，一旦部分迁移中断，剩余记录将永远无法补齐。
+    // 性能：差集只需键不需值。books 大记录（rawContent 可达 50MB、epubBlob 无上限）
+    // 在已迁移的热路径上完全不被反序列化；仅当存在未迁移记录时才按键读取它们。
+    const metaIds = new Set(metas.map(m => m.id));
+    const bookKeys = await db.getAllKeysFromIndex('books', 'by-lastRead');
+    const unmigratedIds = bookKeys.filter(id => !metaIds.has(id));
+    if (unmigratedIds.length > 0) {
+      // 防御与 saveHighlight/saveBookmark 同构：验证与写入必须在同一个 readwrite
+      // 事务内完成。若拆成两次事务（键扫描时拿到旧键 → 删书级联先落库 → 迁移后写入），
+      // 会把已删书的 meta 复活成幽灵书架条目（meta 存在但 books 已删，点击后
+      // getBook 返回 undefined 静默失败）。迁移写入前同样过一遍读取路径同款的
+      // parseBookMetadata 校验，无效旧记录只告警跳过、不落库。
+      const tx = db.transaction(['bookMeta', 'books'], 'readwrite');
+      for (const id of unmigratedIds) {
+        const book = await tx.objectStore('books').get(id);
+        if (!book) continue;
+        const parsed = parseBookMetadata(toBookMetadata(book));
+        if (!parsed) {
+          console.warn(
+            `LumiRead storage: skipped invalid legacy books record during migration (id=${id})`,
+          );
+          continue;
+        }
+        await tx.objectStore('bookMeta').put(parsed);
+        metas.push(parsed);
+      }
+      await tx.done;
     }
-    return legacy;
+
+    // L3：无效记录不再静默丢弃——输出含 id 的一次性告警便于排查数据损坏。
+    return metas
+      .sort((a, b) => b.lastReadAt - a.lastReadAt)
+      .map(meta => {
+        const parsed = parseBookMetadata(meta);
+        if (!parsed) {
+          console.warn(
+            `LumiRead storage: dropped invalid bookMeta record (id=${String(meta?.id)})`,
+          );
+        }
+        return parsed;
+      })
+      .filter((b): b is BookMetadata => b !== null);
   },
 
   async deleteBook(id: string): Promise<void> {
@@ -189,31 +236,49 @@ export const StorageService = {
     chapterIndex?: number,
   ): Promise<void> {
     const db = await getDB();
-    const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
-    const store = tx.objectStore('books');
-    const book = await store.get(bookId);
-    if (book) {
+    // M1：进度节流写只更新轻量 bookMeta 记录。含 rawContent/epubBlob 的 books 大
+    // 记录可达 50MB，读改写代价过高，且本方法由 persistProgress 以 1.5s 节流在滚动
+    // 期间持续触发。books 内的进度字段延迟到整书保存（enqueueBookSave）时同步；
+    // 读取侧（handleSelectBook）打开书籍时以 bookMeta 的进度为准覆盖旧值。
+    const tx = db.transaction(['bookMeta'], 'readwrite');
+    const meta = await tx.objectStore('bookMeta').get(bookId);
+    if (meta) {
       const numericProgress = Number(progress);
-      book.readingProgress = Number.isFinite(numericProgress)
+      meta.readingProgress = Number.isFinite(numericProgress)
         ? Math.max(0, Math.min(100, Math.round(numericProgress)))
         : 0;
-      book.lastReadAt = Date.now();
-      if (currentLocation !== undefined) book.currentLocation = currentLocation;
-      if (chapterIndex !== undefined) book.currentChapterIndex = chapterIndex;
-      await store.put(book);
-
-      const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
-      await tx
-        .objectStore('bookMeta')
-        .put(coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta);
+      meta.lastReadAt = Date.now();
+      if (currentLocation !== undefined) meta.currentLocation = currentLocation;
+      if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
+      await tx.objectStore('bookMeta').put(meta);
+    } else {
+      // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
+      console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);
     }
     await tx.done;
   },
 
   // Highlights
-  async saveHighlight(highlight: Highlight): Promise<void> {
+  // 验证与写入必须在同一个 readwrite 事务内完成：若拆成两次事务，
+  // “先验证书籍存在 → 后写入高亮”之间可能插入删书级联事务，重新引入孤儿数据。
+  // 返回值语义：true=已落库；false=书籍已删被孤儿防御拦截（未落库），
+  // 调用侧据此提示“未保存”，而非误报成功。
+  async saveHighlight(highlight: Highlight): Promise<boolean> {
     const db = await getDB();
-    await db.put('highlights', highlight);
+    const tx = db.transaction(['highlights', 'bookMeta'], 'readwrite');
+    const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
+    if (!meta) {
+      // 目标书籍已被删除（如用户删书后仍在途的划词保存）：拒绝落库，
+      // 否则孤儿高亮会在重开同一文件时“复活”。
+      console.warn(
+        `saveHighlight skipped: book "${highlight.bookId}" no longer exists (orphan defense)`,
+      );
+      await tx.done;
+      return false;
+    }
+    await tx.objectStore('highlights').put(highlight);
+    await tx.done;
+    return true;
   },
 
   async getHighlights(bookId: string): Promise<Highlight[]> {
@@ -228,9 +293,22 @@ export const StorageService = {
   },
 
   // Bookmarks
-  async saveBookmark(bookmark: Bookmark): Promise<void> {
+  // 与 saveHighlight 同理：跨 ['bookmarks','bookMeta'] 的单事务内验证书籍存在；
+  // 返回 false 表示书籍已删未落库，调用侧据此提示而非误报成功。
+  async saveBookmark(bookmark: Bookmark): Promise<boolean> {
     const db = await getDB();
-    await db.put('bookmarks', bookmark);
+    const tx = db.transaction(['bookmarks', 'bookMeta'], 'readwrite');
+    const meta = await tx.objectStore('bookMeta').get(bookmark.bookId);
+    if (!meta) {
+      console.warn(
+        `saveBookmark skipped: book "${bookmark.bookId}" no longer exists (orphan defense)`,
+      );
+      await tx.done;
+      return false;
+    }
+    await tx.objectStore('bookmarks').put(bookmark);
+    await tx.done;
+    return true;
   },
 
   async getBookmarks(bookId: string): Promise<Bookmark[]> {
@@ -245,6 +323,9 @@ export const StorageService = {
   },
 
   // Settings
+  // saveSettings 无需走 serializedWriteQueue：settings 是独立单键 store，
+  // 不参与 books/bookMeta 的级联删除或覆盖链，不存在“孤儿写入”或新旧覆盖竞态；
+  // 入队反而会让轻量的设置写排在可能耗时的大书整存之后。
   async getSettings(): Promise<ReaderSettings> {
     try {
       const db = await getDB();

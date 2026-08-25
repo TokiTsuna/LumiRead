@@ -348,7 +348,10 @@ test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
   assert.ok(parsed.html.includes('href="data:text/html,test"'));
   assert.ok(parsed.html.includes('href="blob:http://localhost/test"'));
   assert.ok(parsed.html.includes('href="#section-1"'));
-  assert.ok(parsed.html.includes('src="https://example.com/safe.png"'));
+  // [M14] Remote http(s) img src is now stripped (offline-first: no auto-loading);
+  // the element is kept with a data-lumi-blocked-remote marker for UI hinting.
+  assert.ok(!parsed.html.includes('src="https://example.com/safe.png"'));
+  assert.ok(parsed.html.includes('data-lumi-blocked-remote="true"'));
   assert.ok(parsed.html.includes('src="data:image/png;base64,abc"'));
 
   // Disallowed URLs must be stripped
@@ -529,4 +532,110 @@ test('82. Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mar
     scriptRes.html.includes('alert(1)'),
     'highlighted text should still be readable after sanitization',
   );
+});
+
+test('83. [M6] Frontmatter 解析失败或非 mapping 时原文整体保留（不吞 --- 区块）', async () => {
+  const { extractFrontmatter, parseMarkdown } =
+    await import('../../src/services/markdownParser.ts');
+
+  // 1. 非 YAML 内容（解析结果非 object）→ 原文整体保留
+  const broken = '---\njust a line\n---\n正文';
+  const r1 = extractFrontmatter(broken);
+  assert.equal(r1.frontmatter, null);
+  assert.equal(r1.content, broken, 'unparseable frontmatter block must be preserved verbatim');
+
+  // 2. YAML 合法但为数组（非 mapping）→ 原文整体保留
+  const arr = '---\n- a\n- b\n---\n正文';
+  const r2 = extractFrontmatter(arr);
+  assert.equal(r2.frontmatter, null);
+  assert.equal(r2.content, arr, 'non-mapping frontmatter must be preserved verbatim');
+
+  // 3. YAML 解析抛错 → 原文整体保留
+  const throwing = '---\na: [unclosed\n---\n正文';
+  const r3 = extractFrontmatter(throwing);
+  assert.equal(r3.frontmatter, null);
+  assert.equal(r3.content, throwing, 'YAML-error frontmatter must be preserved verbatim');
+
+  // 4. parseMarkdown 层面：区块文本不被吞
+  const res = parseMarkdown(broken);
+  assert.ok(res.html.includes('just a line'), 'frontmatter-block text must still render');
+
+  // 5. 正常 frontmatter 行为不回归
+  const ok = '---\ntitle: t\n---\n正文';
+  const r5 = extractFrontmatter(ok);
+  assert.equal(r5.frontmatter?.title, 't');
+  assert.equal(r5.content.trim(), '正文');
+});
+
+test('84. [M5] 引用正文段中的 [!XXX] 不触发 Callout 且无文本丢失', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  // 反向：标记出现在段中 → 保持普通 blockquote，前文不丢
+  const md = '> 普通引用文本提到 [!NOTE] 语法示例';
+  const res = parseMarkdown(md);
+  assert.ok(
+    !res.html.includes('obsidian-callout'),
+    'mid-paragraph marker must not create a callout',
+  );
+  assert.ok(res.html.includes('<blockquote>'), 'blockquote must be preserved');
+  assert.ok(res.html.includes('普通引用文本提到'), 'leading text must not be dropped');
+  assert.ok(res.html.includes('语法示例'), 'trailing text must not be dropped');
+
+  // 反向变体：段中标记 + 引用多行
+  const multi = '> 引用首行\n> 段中说明 [!warning] 不是标记';
+  const multiRes = parseMarkdown(multi);
+  assert.ok(
+    !multiRes.html.includes('obsidian-callout'),
+    'mid-paragraph marker in multi-line quote must not create a callout',
+  );
+  assert.ok(multiRes.html.includes('引用首行'), 'multi-line quote text must be preserved');
+
+  // 正向：段首标记仍生成 callout（防回归）
+  const positive = '> [!TIP]+ 提示标题\n> 展开内容';
+  const pos = parseMarkdown(positive);
+  assert.ok(pos.html.includes('obsidian-callout'), 'anchored marker must still create a callout');
+  assert.ok(pos.html.includes('提示标题'), 'custom title preserved');
+  assert.ok(pos.html.includes('展开内容'), 'callout body preserved');
+});
+
+test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 的代码引用块不误判', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  // 复现输入：第一个引用块只含代码栅栏（无 <p>），紧邻一个正常 callout。
+  // 修复前第一个块会越过自身闭合边界抓取下一个块的首段，导致误判 + 内容重复。
+  const md = '> ```\n> code line\n> ```\n\n> [!NOTE]\n> hello world';
+  const res = parseMarkdown(md);
+
+  assert.equal(
+    (res.html.match(/hello world/g) || []).length,
+    1,
+    'hello world 只能出现一次，不得被前一个引用块窃取',
+  );
+  assert.ok(
+    res.html.includes('data-code="code%20line"'),
+    '代码引用块内容必须完整保留（代码块 data-code 负载）',
+  );
+  assert.ok(res.html.includes('<blockquote>'), '无 <p> 的引用块必须原样透传');
+  assert.equal(
+    (res.html.match(/obsidian-callout/g) || []).length,
+    1,
+    '只有带 [!NOTE] 的引用块渲染为 callout',
+  );
+
+  // 回归：连续两个正常 callout 均正常渲染，互不串扰
+  const consecutive = '> [!NOTE]\n> first note\n\n> [!WARNING]\n> second warning';
+  const con = parseMarkdown(consecutive);
+  assert.equal(
+    (con.html.match(/obsidian-callout/g) || []).length,
+    2,
+    '连续 callout 必须各自独立渲染',
+  );
+  assert.ok(con.html.includes('first note'));
+  assert.ok(con.html.includes('second warning'));
+
+  // 回归：嵌套 callout 不回归（既有行为）
+  const nested = '> [!NOTE] Outer\n>\n> > [!WARNING] Inner\n> > inner body';
+  const nes = parseMarkdown(nested);
+  assert.equal((nes.html.match(/obsidian-callout/g) || []).length, 2, '嵌套 callout 必须双层渲染');
+  assert.ok(nes.html.includes('inner body'));
 });

@@ -1,4 +1,4 @@
-import { Marked } from 'marked';
+import { Marked, type Tokens } from 'marked';
 import hljs from 'highlight.js';
 import katex from 'katex';
 import type { Config } from 'dompurify';
@@ -6,18 +6,20 @@ import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
 import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
+import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
+import { RENDER_DECORATION_PATTERNS } from '../utils/documentStream';
 import {
   makeProtectSpan,
   makeProtectStart,
   makeProtectEnd,
   PLAIN_TEXT_STRIP_REGEX,
   PROTECT_PATTERNS,
-  SANITIZE_EXTRAS,
   SEARCH_BLOCK_SEPARATOR,
 } from '../utils/protectTokens';
 
-export const MARKDOWN_ALLOWED_URI_REGEXP =
-  /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+// URI whitelist single source of truth lives in sanitizeConfig (M10);
+// re-exported here for existing consumers/tests.
+export { MARKDOWN_ALLOWED_URI_REGEXP, MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
 
 export function generateRandomPrefix(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -91,22 +93,23 @@ export function extractFrontmatter(markdown: string): {
   }
 
   const rawYaml = match[1];
-  const content = markdown.slice(match[0].length);
 
   let parsed: unknown;
   try {
     parsed = parseYaml(rawYaml);
   } catch {
-    return { content, frontmatter: null };
+    // YAML 解析失败：不剥离区块，原文整体保留（M6）
+    return { content: markdown, frontmatter: null };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { content, frontmatter: null };
+    // 非 mapping（标量/数组）：原文整体保留，避免静默吞掉区块文本（M6）
+    return { content: markdown, frontmatter: null };
   }
 
   const record = parsed as Record<string, unknown>;
   return {
-    content,
+    content: markdown.slice(match[0].length),
     frontmatter: Object.keys(record).length > 0 ? record : null,
   };
 }
@@ -273,7 +276,10 @@ function processFootnotes(markdown: string): string {
 
   // Extract footnote definitions: [^1]: definition text
   let cleaned = temp.replace(
-    /(?:\r?\n|^)\[\^([a-zA-Z0-9_-]+)\]:\s*([^\r\n]+(?:\r?\n[ \t]+[^\r\n]+)*)/g,
+    new RegExp(
+      '(?:\\r?\\n|^)\\[\\^([a-zA-Z0-9_-]+)\\]:\\s*([^\\r\\n]+(?:\\r?\\n[ \\t]+[^\\r\\n]+)*)',
+      'g',
+    ),
     (_, id, text) => {
       const safeId = id.replace(/[^\w-]/g, '');
       if (safeId) {
@@ -587,24 +593,8 @@ function processObsidianCallouts(html: string): string {
     }
     result += html.slice(searchFrom, start);
 
-    // Only treat this blockquote as a callout if its first <p> starts with [!TYPE]
-    const pOpen = html.indexOf('<p>', start);
-    const pClose = pOpen !== -1 ? html.indexOf('</p>', pOpen) : -1;
-    if (pOpen === -1 || pClose === -1) {
-      result += openTag;
-      searchFrom = start + openTag.length;
-      continue;
-    }
-
-    const firstPSource = html.slice(pOpen, pClose);
-    const markerMatch = firstPSource.match(/\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\r\n<]+))?/);
-    if (!markerMatch) {
-      result += openTag;
-      searchFrom = start + openTag.length;
-      continue;
-    }
-
-    // Find the matching </blockquote>, counting nested blockquotes.
+    // Find the matching </blockquote> FIRST, counting nested blockquotes, so the
+    // <p> probe below stays anchored inside this blockquote's own range.
     let depth = 1;
     let j = start + openTag.length;
     let end = -1;
@@ -628,6 +618,29 @@ function processObsidianCallouts(html: string): string {
     if (end === -1) {
       result += html.slice(start);
       break;
+    }
+
+    // Only treat this blockquote as a callout if its first <p> starts with [!TYPE].
+    // The probe is restricted to [start, end): a blockquote without a <p> (e.g.
+    // code fence / table only) must never borrow the next blockquote's paragraph.
+    const pOpen = html.indexOf('<p>', start + openTag.length);
+    const pClose = pOpen !== -1 && pOpen < end ? html.indexOf('</p>', pOpen) : -1;
+    if (pOpen === -1 || pOpen >= end || pClose === -1 || pClose > end) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
+    }
+
+    const firstPSource = html.slice(pOpen, pClose);
+    // 锚定段首：仅当 <p> 开标签后（允许空白）紧跟 [!TYPE] 才视为 callout，
+    // 段中出现的 [!XXX] 只是普通文本（M5）
+    const markerMatch = firstPSource.match(
+      /^<p(?:\s[^>]*)?>\s*\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\r\n<]+))?/,
+    );
+    if (!markerMatch) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
     }
 
     const contentStart = pClose + '</p>'.length;
@@ -819,14 +832,14 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       table(token) {
         const headerRows = token.header
           .map(
-            (cell: any) =>
+            (cell: Tokens.TableCell) =>
               `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`,
           )
           .join('');
         const bodyRows = token.rows
           .map(
-            (row: any) =>
-              `<tr>${row.map((cell: any) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
+            (row: Tokens.TableCell[]) =>
+              `<tr>${row.map((cell: Tokens.TableCell) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
           )
           .join('');
 
@@ -852,49 +865,24 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // 7. Process Obsidian Callouts
   rawHtml = processObsidianCallouts(rawHtml);
 
-  // 8. Sanitize HTML safely preserving all custom data attributes, interactive details/summary, and footnotes
-  const cleanHtml = sanitizeHtml(rawHtml, {
-    ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
-    ADD_ATTR: [
-      'id',
-      'class',
-      'style',
-      'data-code',
-      'data-mermaid-code',
-      'data-mermaid-rendered',
-      'data-line',
-      'fill',
-      'viewBox',
-      'stroke',
-      'stroke-width',
-      'stroke-linecap',
-      'stroke-linejoin',
-      'd',
-      'align',
-      'colspan',
-      'rowspan',
-      'title',
-      'open',
-      'type',
-      'checked',
-      'data-wikilink-doc',
-      'data-wikilink-heading',
-      'data-heading-level',
-      'data-heading-id',
-      'data-footnote-ref',
-      'data-footnote-backref',
-      ...SANITIZE_EXTRAS.ADD_ATTR,
-    ],
-    ALLOWED_URI_REGEXP: MARKDOWN_ALLOWED_URI_REGEXP,
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
-    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
-    ALLOW_DATA_ATTR: true,
-  });
+  // 8. Sanitize HTML safely preserving all custom data attributes, interactive details/summary, and footnotes.
+  // Config comes from sanitizeConfig single source of truth (M10), shared with documentStream.
+  const cleanHtml = sanitizeHtml(rawHtml, MARKDOWN_DOMPURIFY_CONFIG);
+
+  // L7: strip rendered-only decorations (heading anchors, footnote section
+  // heading, back-reference arrows) before corpus extraction so decorative
+  // characters never pollute plainText/searchText. The rendered HTML
+  // (cleanHtml) keeps them; documentStream strips them symmetrically when
+  // building its match corpus so search stays aligned.
+  let corpusHtml = rawHtml;
+  for (const pattern of RENDER_DECORATION_PATTERNS) {
+    corpusHtml = corpusHtml.replace(pattern, '');
+  }
 
   // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities).
   // Decode entities exactly once: a sequential chain would turn "&amp;lt;" into
   // "<" instead of the rendered "&lt;", creating search results that cannot be highlighted.
-  const plainText = decodeHtmlEntities(rawHtml.replace(PLAIN_TEXT_STRIP_REGEX, ' '))
+  const plainText = decodeHtmlEntities(corpusHtml.replace(PLAIN_TEXT_STRIP_REGEX, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -902,7 +890,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // queries cannot match across code/math/Mermaid blocks. Display/TTS still uses
   // plainText above.
   const searchText = decodeHtmlEntities(
-    rawHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' '),
+    corpusHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' '),
   )
     .replace(/\s+/g, ' ')
     .trim();

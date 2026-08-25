@@ -33,3 +33,38 @@ test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解
   assert.equal(decodedUtf8.isNonUtf8, false);
   assert.equal(decodedUtf8.hasBom, false);
 });
+
+test('85. [M8] 渲染进程（无 Buffer）下编码探测仍生效：Shift-JIS / Big5 / GBK 正确解码', async () => {
+  const { decodeTextBuffer } = await import('../../src/utils/encodingUtils.ts');
+  const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
+
+  // 足够长的样本保证探测置信度可靠
+  const jpText = 'これはShift-JISでエンコードされた日本語のテキストです。'.repeat(3);
+  const sjisBytes = iconv.encode(jpText, 'shift_jis');
+
+  const twText = '這是一段以Big5編碼的繁體中文測試文字。'.repeat(3);
+  const big5Bytes = iconv.encode(twText, 'big5');
+
+  const cnText = '这是一段以GBK编码的简体中文测试文字。'.repeat(3);
+  const gbkBytes = iconv.encode(cnText, 'gbk');
+
+  // 模拟渲染进程：无全局 Buffer（此前探测代码 Buffer.from 会 ReferenceError 被吞，恒跳过）
+  const origBuffer = (globalThis as { Buffer?: unknown }).Buffer;
+  delete (globalThis as { Buffer?: unknown }).Buffer;
+
+  try {
+    const sjis = decodeTextBuffer(sjisBytes);
+    assert.equal(sjis.text, jpText, 'Shift-JIS must decode correctly without global Buffer');
+    assert.equal(sjis.isNonUtf8, true);
+
+    const big5 = decodeTextBuffer(big5Bytes);
+    assert.equal(big5.text, twText, 'Big5 must decode correctly without global Buffer');
+    assert.equal(big5.isNonUtf8, true);
+
+    const gbk = decodeTextBuffer(gbkBytes);
+    assert.equal(gbk.text, cnText, 'GBK must keep decoding correctly without global Buffer');
+    assert.equal(gbk.isNonUtf8, true);
+  } finally {
+    (globalThis as { Buffer?: unknown }).Buffer = origBuffer;
+  }
+});

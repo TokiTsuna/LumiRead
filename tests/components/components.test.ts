@@ -723,3 +723,372 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
     }
   }
 });
+
+function setupJSDomGlobals(): { dom: import('jsdom').JSDOM; restore: () => void } {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  return {
+    dom,
+    restore: () => {
+      for (const [key, value] of Object.entries(previousGlobals)) {
+        if (value === undefined) {
+          delete (globalThis as any)[key];
+        } else {
+          (globalThis as any)[key] = value;
+        }
+      }
+    },
+  };
+}
+
+test('[M13] MermaidDiagram 成功态容器携带 data-lumi-diagram 作用域属性', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    // 预热缓存：注入 renderFn 成功，后续 MermaidDiagram 同 code/theme 命中缓存 0ms 恢复
+    const { renderMermaidSvgSafe, clearMermaidCache } =
+      await import('../../src/services/mermaidService.ts');
+    clearMermaidCache();
+    const code = 'graph TD; ScopeCheck-->Attrs;';
+    const warmed = await renderMermaidSvgSafe(code, 'light', {
+      renderFn: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect /></g></svg>',
+      }),
+    });
+    assert.equal(warmed.success, true, '预热渲染必须成功');
+
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { MermaidDiagram } = await import('../../src/components/MermaidDiagram.tsx');
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(MermaidDiagram, { code, theme: 'light' }));
+    });
+    await act(async () => {});
+
+    const scopeEl = container.querySelector('[data-lumi-diagram]');
+    assert.ok(scopeEl, '成功态外层容器必须携带 data-lumi-diagram（作用域化 CSS 的锚点）');
+    assert.ok(scopeEl.querySelector('svg'), '作用域容器内必须渲染 SVG');
+    assert.ok(
+      scopeEl.className.includes('mermaid-svg-container'),
+      '作用域属性应加在 mermaid-svg-container 上',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { MermaidModal } = await import('../../src/components/MermaidModal.tsx');
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MermaidModal, {
+          isOpen: true,
+          onClose: () => {},
+          svgHtml:
+            '<svg xmlns="http://www.w3.org/2000/svg"><style>.edge { stroke: red }</style><g class="edge" /></svg>',
+          code: 'graph TD; A-->B',
+        }),
+      );
+    });
+
+    const scopeEl = container.querySelector('[data-lumi-diagram]');
+    assert.ok(scopeEl, 'MermaidModal 的 innerHTML 容器必须携带 data-lumi-diagram');
+    assert.ok(scopeEl.querySelector('svg'), '作用域容器内必须渲染 SVG');
+    assert.ok(
+      scopeEl.innerHTML.includes('[data-lumi-diagram] .edge'),
+      'SVG 内 style 必须已作用域化且容器可命中',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-diagram', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    // 预热缓存：hydration 的同 code/theme 随后命中
+    const { renderMermaidSvgSafe, clearMermaidCache } =
+      await import('../../src/services/mermaidService.ts');
+    clearMermaidCache();
+    const code = 'graph TD; HydrateScope-->Attrs;';
+    const warmed = await renderMermaidSvgSafe(code, 'light', {
+      renderFn: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect /></g></svg>',
+      }),
+    });
+    assert.equal(warmed.success, true, '预热渲染必须成功');
+
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMermaidHydration } = await import('../../src/hooks/useMermaidHydration.ts');
+
+    const html = `
+      <div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(code)}">
+        <div class="lumi-mermaid-body">placeholder</div>
+      </div>
+    `;
+    const contentRef: { current: HTMLElement | null } = { current: null };
+
+    const Harness = () => {
+      useMermaidHydration({
+        contentRef,
+        settings: { enableMermaid: true, theme: 'light' },
+      });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    await act(async () => {});
+
+    const doc = dom.window.document;
+    const mermaidContainer = doc.querySelector<HTMLElement>('.lumi-mermaid-container')!;
+    assert.equal(
+      mermaidContainer.getAttribute('data-mermaid-rendered'),
+      'rendered',
+      '缓存命中后容器应标记为 rendered',
+    );
+
+    const scopeEl = doc.querySelector('[data-lumi-diagram]');
+    assert.ok(scopeEl, 'hydration 注入的 wrapper 必须携带 data-lumi-diagram');
+    assert.ok(scopeEl.querySelector('svg'), 'wrapper 内必须渲染 SVG');
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[M12] MermaidDiagram error 态提供「重试渲染」入口且点击后重新渲染', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const { clearMermaidCache } = await import('../../src/services/mermaidService.ts');
+    clearMermaidCache();
+
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { MermaidDiagram } = await import('../../src/components/MermaidDiagram.tsx');
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    // 无效语法：真实 mermaid.render 解析失败 → error 态
+    const badCode = 'this is not a valid mermaid diagram @@@';
+    await act(async () => {
+      root.render(React.createElement(MermaidDiagram, { code: badCode, theme: 'light' }));
+    });
+    await act(async () => {});
+
+    const retryBtn = container.querySelector<HTMLButtonElement>('button.lumi-mermaid-retry-btn');
+    assert.ok(retryBtn, 'error 态必须提供「重试渲染」按钮');
+    assert.ok(
+      retryBtn.textContent?.includes('重试'),
+      '按钮文案应含「重试」（与 useMermaidHydration 错误回退一致）',
+    );
+
+    // 点击重试：触发重新渲染流程（无效语法再次失败回到 error 态，入口仍在）
+    await act(async () => {
+      retryBtn.click();
+    });
+    await act(async () => {});
+
+    const retryBtnAfter = container.querySelector<HTMLButtonElement>(
+      'button.lumi-mermaid-retry-btn',
+    );
+    assert.ok(retryBtnAfter, '重试后重新渲染完整跑通，error 态仍应提供重试入口');
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re-hydrate', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const { renderMermaidSvgSafe, clearMermaidCache } =
+      await import('../../src/services/mermaidService.ts');
+    clearMermaidCache();
+    const code = 'graph TD; DebounceScan-->Rehydrate;';
+    const warmed = await renderMermaidSvgSafe(code, 'light', {
+      renderFn: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect /></g></svg>',
+      }),
+    });
+    assert.equal(warmed.success, true, '预热渲染必须成功');
+
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMermaidHydration } = await import('../../src/hooks/useMermaidHydration.ts');
+
+    const html = `
+      <div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(code)}">
+        <div class="lumi-mermaid-body">placeholder</div>
+      </div>
+    `;
+    const contentRef: { current: HTMLElement | null } = { current: null };
+
+    const Harness = () => {
+      useMermaidHydration({
+        contentRef,
+        settings: { enableMermaid: true, theme: 'light' },
+      });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    await act(async () => {});
+
+    const doc = dom.window.document;
+    const firstContainer = doc.querySelector<HTMLElement>('.lumi-mermaid-container')!;
+    assert.equal(
+      firstContainer.getAttribute('data-mermaid-rendered'),
+      'rendered',
+      '初始 hydration 命中缓存',
+    );
+
+    // 模拟后续内容更新：手动追加新容器（MutationObserver 应感知）
+    const newContainer = doc.createElement('div');
+    newContainer.className = 'lumi-mermaid-container';
+    newContainer.setAttribute('data-mermaid-code', encodeURIComponent(code));
+    newContainer.innerHTML = '<div class="lumi-mermaid-body">placeholder</div>';
+    contentRef.current!.appendChild(newContainer);
+
+    // 微任务 flush：MutationObserver 回调在此期间送达。
+    // 去抖实现：回调只调度 idle/timeout 扫描，容器尚未被渲染；
+    // 旧实现：回调同步全量扫描，容器此刻已被渲染。
+    await null;
+    await null;
+    await null;
+    assert.notEqual(
+      newContainer.getAttribute('data-mermaid-rendered'),
+      'rendered',
+      '去抖实现下扫描应推迟到 idle/timeout 周期，微任务阶段不应全量扫描',
+    );
+
+    // macrotask 之后：合并后的扫描执行，新容器被 re-hydrate
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(
+      newContainer.getAttribute('data-mermaid-rendered'),
+      'rendered',
+      '去抖后新容器仍必须被 re-hydrate',
+    );
+    assert.equal(
+      doc.querySelectorAll('.lumi-mermaid-container svg').length,
+      2,
+      '两个容器各自渲染一次，无重复注入',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[复审-5] 被屏蔽远程资源携带可见占位样式（data-lumi-blocked-remote 不再是死标记）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const css = readFileSync(fileURLToPath(new URL('../../src/index.css', import.meta.url)), 'utf-8');
+
+  // 1. 阅读区必须存在针对屏蔽标记的占位规则（可见边框 + 最小尺寸 + 提示文案）
+  const ruleIdx = css.indexOf('[data-lumi-blocked-remote]');
+  assert.ok(ruleIdx > -1, 'index.css 必须为 [data-lumi-blocked-remote] 提供可见占位规则');
+  const ruleSlice = css.slice(ruleIdx, ruleIdx + 800);
+  assert.ok(/min-height\s*:/.test(ruleSlice), '占位必须给出最小高度使空 src 元素可见');
+  assert.ok(/border\s*:[^;]*(dashed|solid|double)/.test(ruleSlice), '占位必须有可见边框');
+  assert.ok(
+    /content\s*:\s*['"]/.test(ruleSlice) && ruleSlice.includes('远程内容已离线屏蔽'),
+    '占位必须通过提示文案告知用户资源被离线屏蔽',
+  );
+
+  // 2. 链路闭环：净化器剥离远程 img 后留下的标记必须命中该 CSS 选择器
+  const sanitizeConfig = await import('../../src/utils/sanitizeConfig.ts');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { JSDOM } = await import('jsdom');
+
+  const blocked = sanitizeSafe(
+    '<p>t</p><img src="https://attacker.example/beacon.png">',
+    sanitizeConfig.MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  const dom = new JSDOM(`<div class="reader-content">${blocked}</div>`);
+  const marked = dom.window.document.querySelector('[data-lumi-blocked-remote]');
+  assert.ok(marked, 'blocked remote element must carry the marker attribute');
+  assert.equal(marked.tagName.toLowerCase(), 'img');
+  assert.ok(
+    marked.matches('.reader-content [data-lumi-blocked-remote]'),
+    'marker must match the reader-content placeholder selector',
+  );
+});

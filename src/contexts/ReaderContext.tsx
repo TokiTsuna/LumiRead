@@ -12,7 +12,7 @@ import { ElectronFilePayload } from '../types/electron';
 import { StorageService } from '../services/storage';
 import type { MarkdownParseResult } from '../services/markdownParser';
 import { cleanupEpubBlobUrls, type EpubParseResult } from '../services/epubParser';
-import { SerializedWriteQueue } from '../utils/writeQueue';
+import { serializedWriteQueue } from '../utils/writeQueue';
 import { useTocNavigation } from '../hooks/useTocNavigation';
 import { useBookContentLoader } from '../hooks/useBookContentLoader';
 import { useBookFileActions } from '../hooks/useBookFileActions';
@@ -88,7 +88,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     chapterIndex?: number;
   } | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const writeQueueRef = useRef<SerializedWriteQueue>(new SerializedWriteQueue());
+  // H1：全部 IndexedDB 写共用 serializedWriteQueue 单例（含高亮/书签/删书），
+  // 保证“先写后删”时删除级联必然看到该写入，避免孤儿数据在重开同一文件时复活。
 
   const writePendingProgress = useCallback(async () => {
     const pending = pendingProgressRef.current;
@@ -145,15 +146,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    writeQueueRef.current.run(writePendingProgress);
-    return writeQueueRef.current.flush();
+    serializedWriteQueue.run(writePendingProgress);
+    return serializedWriteQueue.flush();
   }, [writePendingProgress]);
 
   // Whole-book saves share the same serialized queue as progress writes, so a
   // full BookData write can never overtake or be overtaken by a newer progress
   // update for the same book.
   const enqueueBookSave = useCallback((save: () => Promise<void>): Promise<void> => {
-    return writeQueueRef.current.run(save);
+    return serializedWriteQueue.run(save);
   }, []);
 
   useEffect(() => {
@@ -218,7 +219,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           clearTimeout(persistTimerRef.current);
           persistTimerRef.current = null;
         }
-        writeQueueRef.current.run(writePendingProgress);
+        serializedWriteQueue.run(writePendingProgress);
       };
 
       // Throttling: if continuous scrolling lasts >= 1500ms, force flush.

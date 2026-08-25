@@ -13,6 +13,78 @@ import { decodeTextBuffer } from '../utils/encodingUtils';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { buildBookMetadata } from '../utils/bookMetadata';
 
+/**
+ * M1：进度节流写（updateProgress）只更新轻量 bookMeta，books 大记录的进度字段
+ * 会滞后到整书保存时才同步。因此读取侧必须以 bookMeta 的进度为准覆盖 books 旧值，
+ * 否则重开书籍会恢复到过时进度（甚至把 bookMeta 回滚）。
+ *
+ * 进度相关字段（readingProgress / lastReadAt / currentLocation /
+ * currentChapterIndex）以 bookMeta 为准；其余字段（含 rawContent/epubBlob）
+ * 保留 books 记录的值。返回副本，不修改入参。
+ */
+export function applyBookMetaProgress(
+  fullBook: BookData,
+  meta: BookMetadata | undefined,
+): BookData {
+  if (!meta) return fullBook;
+  return {
+    ...fullBook,
+    readingProgress: meta.readingProgress,
+    lastReadAt: meta.lastReadAt,
+    ...(meta.currentLocation !== undefined ? { currentLocation: meta.currentLocation } : {}),
+    ...(meta.currentChapterIndex !== undefined
+      ? { currentChapterIndex: meta.currentChapterIndex }
+      : {}),
+  };
+}
+
+/** pendingProgressRef 的快照形状（见 ReaderContext）。 */
+export interface PendingProgressSnapshot {
+  bookId: string;
+  progress: number;
+  currentLocation?: string;
+  chapterIndex?: number;
+}
+
+/**
+ * M2：构建用于整书保存的副本，禁止原地修改已交给 setCurrentBook 的状态对象。
+ *
+ * 合并优先级（与历史行为一致）：pendingProgress（最新写入意图）> liveBook（
+ * currentBookRef 中同 id 的实时状态）> fullBook 本身；lastReadAt 统一刷新为 now。
+ * 仅当 liveBook.id / pending.bookId 与 fullBook.id 匹配时才合并。
+ */
+export function buildBookToSave(
+  fullBook: BookData,
+  liveBook: BookMetadata | null,
+  pending: PendingProgressSnapshot | null,
+  now: number,
+): BookData {
+  let bookToSave: BookData = { ...fullBook, lastReadAt: now };
+  if (liveBook?.id === fullBook.id) {
+    bookToSave = {
+      ...bookToSave,
+      readingProgress: liveBook.readingProgress ?? bookToSave.readingProgress,
+      ...(liveBook.currentLocation !== undefined
+        ? { currentLocation: liveBook.currentLocation }
+        : {}),
+      ...(liveBook.currentChapterIndex !== undefined
+        ? { currentChapterIndex: liveBook.currentChapterIndex }
+        : {}),
+    };
+  }
+  if (pending?.bookId === fullBook.id) {
+    bookToSave = {
+      ...bookToSave,
+      readingProgress: pending.progress,
+      ...(pending.currentLocation !== undefined
+        ? { currentLocation: pending.currentLocation }
+        : {}),
+      ...(pending.chapterIndex !== undefined ? { currentChapterIndex: pending.chapterIndex } : {}),
+    };
+  }
+  return bookToSave;
+}
+
 export interface UseBookFileActionsOptions {
   flushPendingProgress(): Promise<void>;
   enqueueBookSave(save: () => Promise<void>): Promise<void>;
@@ -352,7 +424,12 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     const bookId = 'sample-lumi-markdown-guide';
     let existing;
     try {
-      existing = await StorageService.getBook(bookId);
+      // M1 两段式：进度以 bookMeta 为准，避免重开示例书时以 books 旧进度回滚
+      const [book, meta] = await Promise.all([
+        StorageService.getBook(bookId),
+        StorageService.getBookMeta(bookId),
+      ]);
+      existing = book ? applyBookMetaProgress(book, meta) : undefined;
     } catch (err) {
       console.error('Failed to load sample Markdown book:', err);
       return;
@@ -411,7 +488,12 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     const bookId = 'sample-suntzu-art-of-war';
     let existing;
     try {
-      existing = await StorageService.getBook(bookId);
+      // M1 两段式：进度以 bookMeta 为准，避免重开示例书时以 books 旧进度回滚
+      const [book, meta] = await Promise.all([
+        StorageService.getBook(bookId),
+        StorageService.getBookMeta(bookId),
+      ]);
+      existing = book ? applyBookMetaProgress(book, meta) : undefined;
     } catch (err) {
       console.error('Failed to load sample EPUB book:', err);
       return;
@@ -484,8 +566,14 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
 
       let fullBook: BookData | undefined;
+      let latestMeta: BookMetadata | undefined;
       try {
-        fullBook = await StorageService.getBook(bookId);
+        // M1 两段式读取：getBook 取内容 + getBookMeta 取最新进度（进度节流写
+        // 只落 bookMeta，books 内的进度字段可能滞后）。
+        [fullBook, latestMeta] = await Promise.all([
+          StorageService.getBook(bookId),
+          StorageService.getBookMeta(bookId),
+        ]);
       } catch (err) {
         console.error('Failed to load book from storage:', err);
         alert('打开书籍失败，请稍后重试');
@@ -493,6 +581,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
       if (seq !== loadSeqRef.current || !fullBook) return;
       if (deletedBookIdsRef.current.has(bookId)) return;
+      // M1：打开时以 bookMeta 的进度为准覆盖 books 旧值
+      fullBook = applyBookMetaProgress(fullBook, latestMeta);
 
       // 1. Load book content immediately so viewing is not blocked
       if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
@@ -516,28 +606,19 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
 
       // The user may have scrolled while this book was being parsed. Merge the
-      // latest in-memory progress into the full book before saving so the
-      // whole-book write cannot clobber a newer progress value.
-      const liveBook = currentBookRef.current;
-      if (liveBook?.id === bookId) {
-        fullBook.readingProgress = liveBook.readingProgress ?? fullBook.readingProgress;
-        if (liveBook.currentLocation !== undefined)
-          fullBook.currentLocation = liveBook.currentLocation;
-        if (liveBook.currentChapterIndex !== undefined)
-          fullBook.currentChapterIndex = liveBook.currentChapterIndex;
-      }
-      const pending = pendingProgressRef.current;
-      if (pending?.bookId === bookId) {
-        fullBook.readingProgress = pending.progress;
-        if (pending.currentLocation !== undefined)
-          fullBook.currentLocation = pending.currentLocation;
-        if (pending.chapterIndex !== undefined) fullBook.currentChapterIndex = pending.chapterIndex;
-      }
+      // latest in-memory progress into the save copy so the whole-book write
+      // cannot clobber a newer progress value.
+      // M2：构建保存副本，禁止原地修改已交给 setCurrentBook 的状态对象。
+      const bookToSave = buildBookToSave(
+        fullBook,
+        currentBookRef.current,
+        pendingProgressRef.current,
+        Date.now(),
+      );
 
       // 2. Persist lastReadAt asynchronously in a fault-tolerant manner
-      fullBook.lastReadAt = Date.now();
       try {
-        await enqueueBookSave(() => StorageService.saveBook(fullBook));
+        await enqueueBookSave(() => StorageService.saveBook(bookToSave));
       } catch (e) {
         console.error('Failed to update lastReadAt for book:', e);
       }
@@ -578,7 +659,10 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setPendingAnchor(null);
       await flushPendingProgress();
       try {
-        await StorageService.deleteBook(bookId);
+        // H1：删书级联必须与高亮/书签/进度/整书保存共用同一条 serializedWriteQueue
+        //（由 enqueueBookSave 注入），保证“先写后删”时级联事务必然看到并清除该写入，
+        // 避免孤儿高亮/书签在重开同一文件时“复活”。
+        await enqueueBookSave(() => StorageService.deleteBook(bookId));
       } catch (err) {
         console.error('Failed to delete book from storage:', err);
         // The delete failed, so the shelf entry still exists and must remain
@@ -609,6 +693,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     },
     [
       flushPendingProgress,
+      enqueueBookSave,
       loadSeqRef,
       deletedBookIdsRef,
       setIsLoading,

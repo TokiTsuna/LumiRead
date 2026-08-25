@@ -37,10 +37,13 @@ test('93. StorageService 真实 IndexedDB 保存/进度/级联删除集成测试
   assert.equal(full?.rawContent, '# Hello\n\nWorld');
 
   await StorageService.updateProgress(book.id, 42.4, '10.5', 1);
-  const updated = await StorageService.getBook(book.id);
-  assert.equal(updated?.readingProgress, 42);
-  assert.equal(updated?.currentLocation, '10.5');
-  assert.equal(updated?.currentChapterIndex, 1);
+  // M1：进度节流写只更新轻量 bookMeta；books 内的进度字段延迟到整书保存时同步。
+  const updatedMeta = await StorageService.getBookMeta(book.id);
+  assert.equal(updatedMeta?.readingProgress, 42);
+  assert.equal(updatedMeta?.currentLocation, '10.5');
+  assert.equal(updatedMeta?.currentChapterIndex, 1);
+  const staleBook = await StorageService.getBook(book.id);
+  assert.equal(staleBook?.readingProgress, 0, 'books 进度字段应保持旧值，等待整书保存同步');
 
   const highlight: Highlight = {
     id: 'hl-integration-1',
@@ -69,4 +72,630 @@ test('93. StorageService 真实 IndexedDB 保存/进度/级联删除集成测试
   assert.equal(await StorageService.getBookMeta(book.id), undefined);
   assert.equal((await StorageService.getHighlights(book.id)).length, 0);
   assert.equal((await StorageService.getBookmarks(book.id)).length, 0);
+});
+
+test('saveHighlight 拒绝写入 bookMeta 不存在的孤儿高亮', async () => {
+  // 场景：删书级联事务已提交，之后才姗姗来迟的高亮写入。
+  // bookId 由内容指纹决定，孤儿高亮会在重开同一文件时“复活”。
+  const orphanHighlight: Highlight = {
+    id: 'hl-orphan-defense-1',
+    bookId: 'book-orphan-defense',
+    text: 'orphan',
+    color: 'yellow',
+    createdAt: 1000,
+  };
+
+  await StorageService.saveHighlight(orphanHighlight);
+
+  assert.equal(
+    (await StorageService.getHighlights('book-orphan-defense')).length,
+    0,
+    'saveHighlight must not persist a highlight whose bookId has no bookMeta record',
+  );
+});
+
+test('saveBookmark 拒绝写入 bookMeta 不存在的孤儿书签', async () => {
+  const orphanBookmark: Bookmark = {
+    id: 'bm-orphan-defense-1',
+    bookId: 'book-orphan-defense',
+    title: 'orphan',
+    location: '10',
+    createdAt: 1000,
+  };
+
+  await StorageService.saveBookmark(orphanBookmark);
+
+  assert.equal(
+    (await StorageService.getBookmarks('book-orphan-defense')).length,
+    0,
+    'saveBookmark must not persist a bookmark whose bookId has no bookMeta record',
+  );
+});
+
+test('updateProgress 连续节流写只更新 bookMeta，不重写含大内容的 books 记录', async () => {
+  const book: BookData = {
+    id: 'book-progress-light',
+    title: 'Progress Light Book',
+    format: 'markdown',
+    fileSize: 9999,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Progress\n\n' + 'heavy content. '.repeat(200),
+  };
+  await StorageService.saveBook(book);
+
+  // 模拟 ReaderContext.persistProgress 在滚动期间多次节流触发
+  for (const progress of [10, 20, 30]) {
+    await StorageService.updateProgress(book.id, progress, String(progress), 0);
+  }
+
+  const meta = await StorageService.getBookMeta(book.id);
+  assert.equal(meta?.readingProgress, 30, 'bookMeta 必须始终持有最新进度');
+  assert.equal(meta?.currentLocation, '30');
+  assert.ok((meta?.lastReadAt ?? 0) > book.lastReadAt, '进度写入必须刷新 bookMeta.lastReadAt');
+
+  const storedBook = await StorageService.getBook(book.id);
+  assert.equal(
+    storedBook?.readingProgress,
+    0,
+    'books 大记录的进度字段应保持旧值，避免每次滚动节流全量重写 50MB 内容',
+  );
+  assert.equal(
+    storedBook?.lastReadAt,
+    book.lastReadAt,
+    'books 大记录在进度节流写期间应完全不被触碰',
+  );
+});
+
+test('整书保存（saveBook）后 books 与 bookMeta 的进度重新同步', async () => {
+  const book: BookData = {
+    id: 'book-progress-resync',
+    title: 'Progress Resync Book',
+    format: 'markdown',
+    fileSize: 100,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Resync',
+  };
+  await StorageService.saveBook(book);
+  await StorageService.updateProgress(book.id, 55, '55', 2);
+
+  // 模拟 handleSelectBook：以 bookMeta 的最新进度为准构建副本后整书保存
+  const meta = await StorageService.getBookMeta(book.id);
+  const synced: BookData = {
+    ...(await StorageService.getBook(book.id))!,
+    readingProgress: meta!.readingProgress,
+    currentLocation: meta!.currentLocation,
+    currentChapterIndex: meta!.currentChapterIndex,
+    lastReadAt: Date.now(),
+  };
+  await StorageService.saveBook(synced);
+
+  const storedBook = await StorageService.getBook(book.id);
+  assert.equal(storedBook?.readingProgress, 55, '整书保存后 books 进度字段被同步');
+  const storedMeta = await StorageService.getBookMeta(book.id);
+  assert.equal(storedMeta?.readingProgress, 55);
+});
+
+test('高亮写入与删书级联共用 serializedWriteQueue 时按序执行且无孤儿残留', async () => {
+  const { serializedWriteQueue } = await import('../../src/utils/writeQueue');
+
+  const book: BookData = {
+    id: 'book-queue-cascade',
+    title: 'Queue Cascade Book',
+    format: 'markdown',
+    fileSize: 45,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Queue',
+  };
+  await StorageService.saveBook(book);
+
+  const highlight: Highlight = {
+    id: 'hl-queue-cascade-1',
+    bookId: book.id,
+    text: 'Queue',
+    color: 'green',
+    createdAt: 2000,
+  };
+
+  // 模拟真实交互：添加高亮后立即删书，两个写任务都进入同一串行队列，
+  // “先写后删”时删除级联必然能看到并清除该写入。
+  await Promise.all([
+    serializedWriteQueue.run(() => StorageService.saveHighlight(highlight)),
+    serializedWriteQueue.run(() => StorageService.deleteBook(book.id)),
+  ]);
+
+  assert.equal(
+    await StorageService.getBook(book.id),
+    undefined,
+    'deleteBook enqueued after the highlight write must win the ordering',
+  );
+  assert.equal(
+    (await StorageService.getHighlights(book.id)).length,
+    0,
+    'the highlight written before the cascade delete must not survive as an orphan',
+  );
+  assert.equal((await StorageService.getBookmarks(book.id)).length, 0);
+});
+
+test('数据库被外部连接删除时自动关闭连接并在下次调用重连', async () => {
+  // 1. 建立 StorageService 连接并写入一本书
+  const book: BookData = {
+    id: 'book-reconnect',
+    title: 'Reconnect Book',
+    format: 'markdown',
+    fileSize: 20,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Reconnect',
+  };
+  await StorageService.saveBook(book);
+  assert.equal((await StorageService.getBook(book.id))?.id, book.id);
+
+  // 2. 模拟外部连接（如另一窗口/标签页）删除数据库：
+  //    若 StorageService 未监听 versionchange 并主动 close，删除会被阻塞。
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase('lumiread_database');
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('deleteDatabase was blocked by an unclosed connection'));
+  });
+
+  // 3. 下一次 StorageService 调用必须重连（而不是报 InvalidStateError）
+  assert.equal(await StorageService.getBook(book.id), undefined, '重连后的空库中旧记录不可见');
+  // 重连后写入可用
+  await StorageService.saveBook(book);
+  assert.equal((await StorageService.getBook(book.id))?.title, 'Reconnect Book');
+});
+
+/** 用原生 IndexedDB 事务直接操作任意 store（模拟旧版迁移中途崩溃等脏状态）。 */
+function mutateRawStore(storeName: string, fn: (store: IDBObjectStore) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    // 指定版本 2：若库已被删除，裸开库会建出不含 store 的 v1 库导致后续操作挂死。
+    const openReq = indexedDB.open('lumiread_database', 2);
+    openReq.onupgradeneeded = () => {
+      // 库被删除后重开时补齐与 StorageService 一致的 schema。
+      const db = openReq.result;
+      if (!db.objectStoreNames.contains('books')) {
+        db.createObjectStore('books', { keyPath: 'id' }).createIndex('by-lastRead', 'lastReadAt');
+      }
+      if (!db.objectStoreNames.contains('bookMeta')) {
+        db.createObjectStore('bookMeta', { keyPath: 'id' }).createIndex(
+          'by-lastRead',
+          'lastReadAt',
+        );
+      }
+      if (!db.objectStoreNames.contains('highlights')) {
+        db.createObjectStore('highlights', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        db.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings');
+      }
+    };
+    openReq.onsuccess = () => {
+      const db = openReq.result;
+      try {
+        const tx = db.transaction(storeName, 'readwrite');
+        fn(tx.objectStore(storeName));
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          reject(tx.error);
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error ?? new Error('transaction aborted'));
+        };
+      } catch (err) {
+        db.close();
+        reject(err);
+      }
+    };
+    openReq.onerror = () => reject(openReq.error);
+  });
+}
+
+function mutateBookMetaStore(fn: (store: IDBObjectStore) => void): Promise<void> {
+  return mutateRawStore('bookMeta', fn);
+}
+
+/**
+ * 观察 books store 的“值”读取（热路径性能断言的探针）：
+ * - 索引全量值读取（IDBIndex.getAll，即 getAllFromIndex 的底层）
+ * - 按键单条值读取（IDBObjectStore.get）
+ * 只记录 books store；getAllKeys 等纯键操作不计入。
+ */
+function observeBooksValueReads(): {
+  stop: () => { indexGetAllOnBooks: number; storeGetKeysOnBooks: string[] };
+} {
+  const storeGetKeysOnBooks: string[] = [];
+  let indexGetAllOnBooks = 0;
+  const origStoreGet = IDBObjectStore.prototype.get;
+  const origIndexGetAll = IDBIndex.prototype.getAll;
+  (IDBObjectStore.prototype as { get: unknown }).get = function (
+    this: IDBObjectStore,
+    key: IDBValidKey | IDBKeyRange,
+  ) {
+    if (this.name === 'books') storeGetKeysOnBooks.push(String(key));
+    return origStoreGet.call(this, key);
+  };
+  (IDBIndex.prototype as { getAll: unknown }).getAll = function (
+    this: IDBIndex,
+    query?: IDBValidKey | IDBKeyRange | null,
+    count?: number,
+  ) {
+    if (this.objectStore.name === 'books') indexGetAllOnBooks += 1;
+    return origIndexGetAll.call(this, query, count);
+  };
+  return {
+    stop: () => {
+      (IDBObjectStore.prototype as { get: unknown }).get = origStoreGet;
+      (IDBIndex.prototype as { getAll: unknown }).getAll = origIndexGetAll;
+      return { indexGetAllOnBooks, storeGetKeysOnBooks };
+    },
+  };
+}
+
+test('getAllBooks 按 books 与 bookMeta 差集补齐懒迁移（部分迁移中断后可恢复）', async () => {
+  const bookA: BookData = {
+    id: 'book-migration-a',
+    title: 'Migration A',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# A',
+  };
+  const bookB: BookData = {
+    id: 'book-migration-b',
+    title: 'Migration B',
+    format: 'markdown',
+    fileSize: 20,
+    addedAt: 2000,
+    lastReadAt: 2000,
+    readingProgress: 0,
+    rawContent: '# B',
+  };
+  await StorageService.saveBook(bookA);
+  await StorageService.saveBook(bookB);
+
+  // 模拟旧版懒迁移中途崩溃：bookB 的 bookMeta 记录丢失（bookA 已迁移成功）。
+  await mutateBookMetaStore(store => {
+    store.delete('book-migration-b');
+  });
+
+  const all = await StorageService.getAllBooks();
+
+  assert.ok(
+    all.some(b => b.id === 'book-migration-a'),
+    '已迁移的 bookMeta 记录保留',
+  );
+  assert.ok(
+    all.some(b => b.id === 'book-migration-b' && b.title === 'Migration B'),
+    '缺失的 bookMeta 必须从 books 记录按差集补齐',
+  );
+  assert.equal(
+    (await StorageService.getBookMeta('book-migration-b'))?.id,
+    'book-migration-b',
+    '补齐后 bookMeta 中应存在该记录（下次读取直接命中）',
+  );
+});
+
+test('getAllBooks 过滤无效 bookMeta 记录并输出含 id 的告警', async () => {
+  // 直接向 bookMeta 写入一条 schema 校验不通过的脏记录（readingProgress 超界）
+  await mutateBookMetaStore(store => {
+    store.put({
+      id: 'book-invalid-meta',
+      title: 'Invalid',
+      format: 'markdown',
+      fileSize: 1,
+      addedAt: 1,
+      lastReadAt: 1,
+      readingProgress: 999,
+    });
+  });
+
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '));
+  };
+  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+  try {
+    all = await StorageService.getAllBooks();
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.ok(!all.some(b => b.id === 'book-invalid-meta'), '无效记录必须被过滤，不得出现在书架');
+  assert.ok(
+    warnings.some(w => w.includes('book-invalid-meta')),
+    'console.warn 必须包含被丢弃记录的 id，便于排查数据损坏',
+  );
+});
+
+test('getAllBooks 已迁移热路径完全不读取 books 值记录（键扫描代替全量反序列化）', async () => {
+  await resetDatabase();
+  const book: BookData = {
+    id: 'book-hot-path',
+    title: 'Hot Path Book',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Hot path ' + 'x'.repeat(500),
+  };
+  await StorageService.saveBook(book);
+
+  const probe = observeBooksValueReads();
+  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+  try {
+    all = await StorageService.getAllBooks();
+  } finally {
+    const reads = probe.stop();
+    assert.equal(
+      reads.indexGetAllOnBooks,
+      0,
+      '已迁移时不得通过索引全量读取 books 值（可达 50MB 的记录不得反序列化）',
+    );
+    assert.deepEqual(reads.storeGetKeysOnBooks, [], '已迁移时不得按键读取任何 books 值记录');
+  }
+  assert.ok(
+    all.some(b => b.id === 'book-hot-path'),
+    'bookMeta 为准返回书架元数据',
+  );
+});
+
+test('getAllBooks 部分迁移只读取未迁移记录的值并补齐，结果按 lastReadAt 降序', async () => {
+  await resetDatabase();
+  const bookA: BookData = {
+    id: 'book-partial-a',
+    title: 'Partial A',
+    format: 'markdown',
+    fileSize: 1,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# A',
+  };
+  const bookB: BookData = {
+    id: 'book-partial-b',
+    title: 'Partial B',
+    format: 'markdown',
+    fileSize: 2,
+    addedAt: 2000,
+    lastReadAt: 2000,
+    readingProgress: 0,
+    rawContent: '# B',
+  };
+  const bookC: BookData = {
+    id: 'book-partial-c',
+    title: 'Partial C',
+    format: 'markdown',
+    fileSize: 3,
+    addedAt: 3000,
+    lastReadAt: 3000,
+    readingProgress: 0,
+    rawContent: '# C',
+  };
+  await StorageService.saveBook(bookA);
+  await StorageService.saveBook(bookB);
+  await StorageService.saveBook(bookC);
+
+  // 模拟部分迁移中断：B、C 的 bookMeta 丢失，A 已迁移。
+  await mutateBookMetaStore(store => {
+    store.delete('book-partial-b');
+    store.delete('book-partial-c');
+  });
+
+  const probe = observeBooksValueReads();
+  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+  try {
+    all = await StorageService.getAllBooks();
+  } finally {
+    const reads = probe.stop();
+    assert.equal(reads.indexGetAllOnBooks, 0, '迁移路径也不得全量读取 books 值');
+    assert.deepEqual(
+      [...reads.storeGetKeysOnBooks].sort(),
+      ['book-partial-b', 'book-partial-c'],
+      '只允许按键读取未迁移的那些 books 记录',
+    );
+  }
+
+  assert.deepEqual(
+    all.map(b => b.id),
+    ['book-partial-c', 'book-partial-b', 'book-partial-a'],
+    '迁移补齐后的新 meta 必须并入结果并保持 by-lastRead 降序',
+  );
+  assert.equal(
+    (await StorageService.getBookMeta('book-partial-c'))?.title,
+    'Partial C',
+    '补齐写入 bookMeta，下次读取直接命中',
+  );
+});
+
+test('getAllBooks 懒迁移与删书级联竞态：迁移事务内书籍已被删除则不复活幽灵 meta', async () => {
+  await resetDatabase();
+  const book: BookData = {
+    id: 'book-migration-race',
+    title: 'Migration Race',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Race',
+  };
+  await StorageService.saveBook(book);
+  // 未迁移状态：books 有记录、bookMeta 缺失。
+  await mutateBookMetaStore(store => {
+    store.delete('book-migration-race');
+  });
+
+  // 门控 books 键扫描的“结果交付”（请求立即执行、事务保持有效，仅延迟 resolve）：
+  // 让 deleteBook 的级联事务在“键扫描拿到旧键 → 迁移事务开启”的窗口内插队执行，
+  // 还原真实竞态（删书先落库，迁移后执行）。
+  const origGetAllKeys = IDBIndex.prototype.getAllKeys;
+  let releaseKeyScan: () => void = () => {};
+  const keyScanGate = new Promise<void>(resolve => {
+    releaseKeyScan = resolve;
+  });
+  (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = function (
+    this: IDBIndex,
+    query?: IDBValidKey | IDBKeyRange | null,
+    count?: number,
+  ) {
+    const req = origGetAllKeys.call(this, query, count);
+    if (this.objectStore.name !== 'books') return req;
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => {
+        const result = req.result;
+        void keyScanGate.then(() => resolve(result));
+      };
+      req.onerror = () => reject(req.error);
+    });
+  };
+
+  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>> = [];
+  try {
+    const allPromise = StorageService.getAllBooks();
+    // 等键扫描事务已开启并被门控挂起，再发起删书级联（其事务排队在键扫描之后）。
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const deletePromise = StorageService.deleteBook(book.id);
+    releaseKeyScan();
+    [all] = await Promise.all([allPromise, deletePromise]);
+  } finally {
+    (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = origGetAllKeys;
+  }
+
+  assert.ok(!all.some(b => b.id === book.id), '已删书不得出现在书架结果');
+  assert.equal(
+    await StorageService.getBookMeta(book.id),
+    undefined,
+    '迁移事务内必须重新验证书籍存在，禁止复活幽灵 bookMeta',
+  );
+  assert.equal(await StorageService.getBook(book.id), undefined);
+});
+
+test('getAllBooks 懒迁移拒绝写入无效旧 books 记录：不落 bookMeta 且告警含 id', async () => {
+  await resetDatabase();
+  // 重置后先用 StorageService 重建 v2 库，再直接往 books store 塞一条 schema 校验
+  // 不通过的旧记录（readingProgress 超界），且无对应 bookMeta（典型待迁移脏数据）。
+  await StorageService.getBookMeta('__init__');
+  await mutateRawStore('books', store => {
+    store.put({
+      id: 'book-invalid-record',
+      title: 'Invalid Record',
+      format: 'markdown',
+      fileSize: 1,
+      addedAt: 1,
+      lastReadAt: 1,
+      readingProgress: 999,
+      rawContent: '# invalid',
+    });
+  });
+
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '));
+  };
+  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+  try {
+    all = await StorageService.getAllBooks();
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.ok(!all.some(b => b.id === 'book-invalid-record'), '无效记录不得出现在书架');
+  assert.equal(
+    await StorageService.getBookMeta('book-invalid-record'),
+    undefined,
+    '迁移写入前必须校验，无效记录禁止持久化到 bookMeta',
+  );
+  assert.ok(
+    warnings.some(w => w.includes('book-invalid-record')),
+    '跳过无效记录必须输出含 id 的告警',
+  );
+});
+
+test('updateProgress 缺失 bookMeta 时输出告警而非静默丢弃进度', async () => {
+  await resetDatabase();
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '));
+  };
+  try {
+    await StorageService.updateProgress('book-progress-orphan', 50, '50', 0);
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.ok(
+    warnings.some(w => w.includes('updateProgress skipped') && w.includes('book-progress-orphan')),
+    '与 saveHighlight/saveBookmark 孤儿告警同构：必须含方法名与 bookId',
+  );
+});
+
+test('saveHighlight/saveBookmark 跳过孤儿写入时返回 false，正常写入返回 true', async () => {
+  await resetDatabase();
+  const orphanHighlight: Highlight = {
+    id: 'hl-return-contract-1',
+    bookId: 'book-return-contract-missing',
+    text: 'orphan',
+    color: 'yellow',
+    createdAt: 1000,
+  };
+  const orphanBookmark: Bookmark = {
+    id: 'bm-return-contract-1',
+    bookId: 'book-return-contract-missing',
+    title: 'orphan',
+    location: '10',
+    createdAt: 1000,
+  };
+  assert.equal(
+    await StorageService.saveHighlight(orphanHighlight),
+    false,
+    '书籍不存在时 saveHighlight 必须返回可辨识的未保存结果',
+  );
+  assert.equal(
+    await StorageService.saveBookmark(orphanBookmark),
+    false,
+    '书籍不存在时 saveBookmark 必须返回可辨识的未保存结果',
+  );
+
+  const book: BookData = {
+    id: 'book-return-contract',
+    title: 'Return Contract',
+    format: 'markdown',
+    fileSize: 5,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Contract',
+  };
+  await StorageService.saveBook(book);
+  assert.equal(
+    await StorageService.saveHighlight({ ...orphanHighlight, bookId: book.id }),
+    true,
+    '正常写入必须返回 true',
+  );
+  assert.equal(
+    await StorageService.saveBookmark({ ...orphanBookmark, bookId: book.id }),
+    true,
+    '正常写入必须返回 true',
+  );
 });

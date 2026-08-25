@@ -311,3 +311,108 @@ test('91. EPUB 搜索不应跨保护块匹配 foobar', async () => {
   const results = searchDocument(book, undefined, [chapter], 'foobar');
   assert.equal(results.length, 0, 'search must not match contiguous text across a protected block');
 });
+
+test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链↩ 不进入语料且注入对齐', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  const docMarkdown =
+    '# 标题甲\n\n正文开头[^1]提到锚点。\n\n## 小节乙\n\n小节正文。\n\n[^1]: 这是脚注定义内容。';
+  const parsed = parseMarkdown(docMarkdown);
+
+  // 1. 语料不含渲染期装饰字符，但正文与脚注定义内容保留
+  assert.equal(parsed.plainText.includes('#'), false, 'anchor # must not pollute plainText');
+  assert.equal(
+    parsed.plainText.includes('脚注 / Footnotes'),
+    false,
+    'footnote section heading must not pollute plainText',
+  );
+  assert.equal(parsed.plainText.includes('↩'), false, 'backref arrow must not pollute plainText');
+  assert.equal(parsed.searchText.includes('#'), false, 'anchor # must not pollute searchText');
+  assert.ok(parsed.plainText.includes('标题甲'), 'heading text itself must be searchable');
+  assert.ok(
+    parsed.plainText.includes('脚注定义内容'),
+    'footnote definition text must remain searchable',
+  );
+
+  const book: BookMetadata = {
+    id: 'md-l7',
+    title: 'L7 Corpus',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  // 2. 搜索装饰字符：不再命中锚点/脚注标题/回链
+  assert.equal(
+    searchDocument(book, parsed.plainText, undefined, '#', parsed.searchText).length,
+    0,
+    "searching '#' must not hit heading anchors",
+  );
+  assert.equal(
+    searchDocument(book, parsed.plainText, undefined, 'Footnotes', parsed.searchText).length,
+    0,
+    'searching footnote heading text must not hit the decorative heading',
+  );
+  assert.equal(
+    searchDocument(book, parsed.plainText, undefined, '↩', parsed.searchText).length,
+    0,
+    "searching '↩' must not hit back-references",
+  );
+
+  // 3. 对齐护栏：正常查询 searchDocument 计数 === 注入 mark 数，且无 mismatch 告警
+  const results = searchDocument(book, parsed.plainText, undefined, '锚点', parsed.searchText);
+  assert.equal(results.length, 1);
+  const warnMock = mock.method(console, 'warn', () => {});
+  let injected: string;
+  try {
+    injected = injectHighlightsSafely(parsed.html, [], '锚点', 'markdown', results.length);
+    assert.equal(warnMock.mock.callCount(), 0, 'corpus and DOM must stay aligned after L7 fix');
+  } finally {
+    warnMock.mock.restore();
+  }
+  const marks = [...injected.matchAll(/data-search-index="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(marks, [0], 'injected search marks must match searchDocument results');
+
+  // 4. 渲染 HTML 中装饰元素原样保留（未误删）
+  assert.ok(injected.includes('heading-anchor'), 'rendered heading anchor must survive');
+  assert.ok(injected.includes('脚注 / Footnotes'), 'footnote section heading must survive');
+  assert.ok(injected.includes('↩'), 'back-reference arrow must survive');
+
+  // 5. 注入 '#' 时零 mark 且零告警（语料/DOM 双侧剥离对齐）
+  const warnMock2 = mock.method(console, 'warn', () => {});
+  try {
+    const injectedHash = injectHighlightsSafely(parsed.html, [], '#', 'markdown', 0);
+    assert.equal(
+      (injectedHash.match(/data-search-index=/g) || []).length,
+      0,
+      'no search marks for decorative-only character',
+    );
+    assert.equal(warnMock2.mock.callCount(), 0, 'no mismatch warning for aligned corpus');
+    assert.ok(injectedHash.includes('heading-anchor'), 'anchor preserved when searching #');
+  } finally {
+    warnMock2.mock.restore();
+  }
+
+  // 6. 反向不误伤：正文中的字面 # 字符仍可搜索且对齐
+  const hashDoc = parseMarkdown('# 标题\n\nC# 与 F# 都是语言。');
+  assert.ok(hashDoc.plainText.includes('C#'), 'literal # in prose must stay in corpus');
+  const hashResults = searchDocument(book, hashDoc.plainText, undefined, '#', hashDoc.searchText);
+  assert.equal(hashResults.length, 2, 'literal # in prose (C#, F#) must remain searchable');
+  const injectedLiteral = injectHighlightsSafely(
+    hashDoc.html,
+    [],
+    '#',
+    'markdown',
+    hashResults.length,
+  );
+  assert.equal(
+    (injectedLiteral.match(/data-search-index=/g) || []).length,
+    2,
+    'literal # marks must align with searchDocument count',
+  );
+  assert.ok(injectedLiteral.includes('C#</mark>') || injectedLiteral.includes('#</mark>'));
+});

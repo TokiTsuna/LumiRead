@@ -4,7 +4,17 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'dist-electron/**', 'release/**', 'node_modules/**', 'build/**', '*.log'],
+    // .audit/ holds local probe scripts and logs (gitignored); ESLint does not
+    // read .gitignore, so it must be ignored explicitly to keep lint green.
+    ignores: [
+      'dist/**',
+      'dist-electron/**',
+      'release/**',
+      'node_modules/**',
+      'build/**',
+      '.audit/**',
+      '*.log',
+    ],
   },
   ...tseslint.configs.recommended,
   {

@@ -5,6 +5,21 @@ interface FrontmatterPropertiesCardProps {
 }
 
 /**
+ * Stable duplicate-safe React keys for frontmatter array values (L5: array
+ * index keys violate the no-index-key rule and break reconciliation when
+ * entries are removed/reordered; repeated values get a -N suffix).
+ */
+function makeArrayKeys(prefix: string, values: unknown[]): string[] {
+  const seen = new Map<string, number>();
+  return values.map(value => {
+    const base = String(value);
+    const occurrence = (seen.get(base) ?? 0) + 1;
+    seen.set(base, occurrence);
+    return occurrence === 1 ? `${prefix}-${base}` : `${prefix}-${base}-${occurrence}`;
+  });
+}
+
+/**
  * Obsidian-Style Frontmatter Properties Card View
  */
 const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ frontmatter }) => {
@@ -62,24 +77,30 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                 </span>
                 <div className="flex-1 text-right flex flex-wrap justify-end gap-1.5">
                   {isTag && Array.isArray(val) ? (
-                    val.map((t, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
-                      >
-                        <span className="opacity-60">#</span>
-                        {String(t)}
-                      </span>
-                    ))
+                    makeArrayKeys(`tag-${key}`, val).map((itemKey, idx) => {
+                      const t = val[idx];
+                      return (
+                        <span
+                          key={itemKey}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
+                        >
+                          <span className="opacity-60">#</span>
+                          {String(t)}
+                        </span>
+                      );
+                    })
                   ) : Array.isArray(val) ? (
-                    val.map((item, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
-                      >
-                        {String(item)}
-                      </span>
-                    ))
+                    makeArrayKeys(`arr-${key}`, val).map((itemKey, idx) => {
+                      const item = val[idx];
+                      return (
+                        <span
+                          key={itemKey}
+                          className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
+                        >
+                          {String(item)}
+                        </span>
+                      );
+                    })
                   ) : typeof val === 'boolean' ? (
                     <span
                       className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${

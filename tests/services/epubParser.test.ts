@@ -776,3 +776,293 @@ test('89. EPUB 行内 style url() 相对图片路径会重写为 blob 或清空'
     (globalThis as any).URL = origURL;
   }
 });
+
+test('90. [M4] 章节标题优先取正文 h1/h2/h3，<title> 仅作最后回退', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origDoc = (globalThis as any).document;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-title-priority</dc:identifier>
+          <dc:title>Priority Title Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+          <itemref idref="ch2"/>
+        </spine>
+      </package>`,
+    );
+
+    // ch1: <title> 与正文 h2 文本不同，且无 h1 —— h2 必须胜出
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>整本书的书名</title></head>
+        <body><h2>真实的章节标题</h2><p>正文内容。</p></body>
+      </html>`,
+    );
+
+    // ch2: 无任何正文标题 —— <title> 仍作为最后回退生效
+    zip.file(
+      'OEBPS/chapter2.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>仅标题回退章</title></head>
+        <body><p>无标题章正文。</p></body>
+      </html>`,
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    assert.equal(
+      result.chapters[0].title,
+      '真实的章节标题',
+      'body heading (h2) must win over <head><title> regardless of document order',
+    );
+    assert.equal(result.chapters[1].title, '仅标题回退章', '<title> must remain the last fallback');
+
+    // 兜底 TOC（无 NAV/NCX）同样使用章节标题
+    assert.equal(result.toc[0].title, '真实的章节标题');
+    assert.equal(result.toc[1].title, '仅标题回退章');
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('91. [L6] 所有章节均损坏时 parseEpub 抛出无有效章节错误而非静默空白', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origDoc = (globalThis as any).document;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-all-corrupt</dc:identifier>
+          <dc:title>All Corrupt Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+          <itemref idref="ch2"/>
+        </spine>
+      </package>`,
+    );
+
+    zip.file(
+      'OEBPS/chapter1.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body><p>一</p></body></html>`,
+    );
+    zip.file(
+      'OEBPS/chapter2.xhtml',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>C2</title></head><body><p>二</p></body></html>`,
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+
+    // 让所有章节的 async() 均拒绝，模拟全部损坏
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      for (const name of ['OEBPS/chapter1.xhtml', 'OEBPS/chapter2.xhtml']) {
+        const broken = loaded.file(name);
+        if (broken) {
+          broken.async = (() => Promise.reject(new Error('Corrupted chapter error'))) as any;
+        }
+      }
+      return loaded;
+    }) as any;
+
+    try {
+      await assert.rejects(
+        parseEpub(epubUint8),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            err.message.includes('有效章节'),
+            `error message should mention no valid chapters, got: ${err.message}`,
+          );
+          return true;
+        },
+        'parseEpub must reject when every chapter is corrupt',
+      );
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+    }
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});
+
+test('92. [L8] resolvePath 契约：baseDir 不二次解码，relativePath 单次解码', async () => {
+  const { resolvePath } = await import('../../src/services/epubParser.ts');
+
+  // 契约：baseDir 必须已解码，含合法百分号序列时也不得被再次解码
+  assert.equal(resolvePath('OEBPS/a%20b', 'c.xhtml'), 'OEBPS/a%20b/c.xhtml');
+  // 双重转义边界：%2520 只解码一次为 %20，不会继续解成空格
+  assert.equal(resolvePath('OEBPS', 'file%2520name.xhtml'), 'OEBPS/file%20name.xhtml');
+  assert.equal(resolvePath('OEBPS', '%E7%AC%AC%E4%B8%80%E7%AB%A0.xhtml'), 'OEBPS/第一章.xhtml');
+  // 常规相对路径行为不回归
+  assert.equal(resolvePath('OEBPS/Text', '../Images/cover.jpg'), 'OEBPS/Images/cover.jpg');
+  assert.equal(resolvePath('OEBPS/Text', '第%20一章.xhtml'), 'OEBPS/Text/第 一章.xhtml');
+  assert.equal(resolvePath('', 'OEBPS/content.opf'), 'OEBPS/content.opf');
+});
+
+test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不乱码', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origDoc = (globalThis as any).document;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip');
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+
+    // OPF 以 GBK 编码（XML 声明标注 gbk），书名为中文
+    const opfXml = `<?xml version="1.0" encoding="gbk"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="pub-id">test-epub-gbk</dc:identifier>
+          <dc:title>中文书名测试</dc:title>
+          <dc:creator>中文作者</dc:creator>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+          <itemref idref="ch2"/>
+        </spine>
+      </package>`;
+    zip.file('OEBPS/content.opf', iconv.encode(opfXml, 'gbk'));
+
+    // ch1：GBK 编码且带 XML 声明（声明提示路径）
+    const ch1Xml = `<?xml version="1.0" encoding="gbk"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>第一章标题</title></head>
+        <body><h1>第一章标题</h1><p>这是GBK编码的章节正文内容。</p></body>
+      </html>`;
+    zip.file('OEBPS/chapter1.xhtml', iconv.encode(ch1Xml, 'gbk'));
+
+    // ch2：GBK 编码但无 XML 声明（探测回退路径）
+    const ch2Xml = `<html xmlns="http://www.w3.org/1999/xhtml">
+      <head><title>第二章标题</title></head>
+      <body><h1>第二章标题</h1><p>这段较长的中文正文用于验证编码探测回退链路可以正确识别GBK字节，避免整章乱码。</p></body>
+    </html>`;
+    zip.file('OEBPS/chapter2.xhtml', iconv.encode(ch2Xml, 'gbk'));
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    // OPF 元数据（GBK）解码正确
+    assert.equal(result.metadata.title, '中文书名测试', 'GBK OPF title must decode correctly');
+    assert.equal(result.metadata.author, '中文作者', 'GBK OPF author must decode correctly');
+
+    // 章节（GBK）解码正确：标题与正文均无乱码
+    assert.equal(result.chapters.length, 2);
+    assert.equal(result.chapters[0].title, '第一章标题');
+    assert.ok(
+      result.chapters[0].htmlContent.includes('这是GBK编码的章节正文内容。'),
+      'GBK chapter body (XML declaration path) must decode correctly',
+    );
+    assert.equal(result.chapters[1].title, '第二章标题');
+    assert.ok(
+      result.chapters[1].htmlContent.includes('这段较长的中文正文'),
+      'GBK chapter body (detection fallback path) must decode correctly',
+    );
+  } finally {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  }
+});

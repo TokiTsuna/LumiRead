@@ -88,15 +88,16 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     }
 
     headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
-    const foldIndicator = headingEl.querySelector('.heading-fold-indicator');
-    if (foldIndicator) {
-      if (isFolded) {
-        foldIndicator.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.add('bg-swiss-red/5', 'rounded-sm');
-      } else {
-        foldIndicator.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
-      }
+    // The fold indicator is the .fold-icon svg rendered inside .heading-fold-btn
+    // by the markdownParser heading renderer (M7: the previous
+    // .heading-fold-indicator selector never matched any real element).
+    const foldIcon = headingEl.querySelector('.fold-icon');
+    if (isFolded) {
+      foldIcon?.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
+      headingEl.classList.add('bg-swiss-red/5', 'rounded-sm');
+    } else {
+      foldIcon?.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
+      headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
     }
   }, []);
 

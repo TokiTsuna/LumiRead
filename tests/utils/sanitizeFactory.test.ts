@@ -18,3 +18,13 @@ test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护
   // 3. Handles empty input
   assert.equal(sanitizeSafe(''), '');
 });
+
+test('96. [L12] createPurifier 返回跨调用单例且环境解析路径可用', async () => {
+  const { createPurifier } = await import('../../src/utils/sanitizeFactory.ts');
+
+  const first = createPurifier();
+  const second = createPurifier();
+  assert.equal(first, second, 'createPurifier must cache and return the same singleton');
+  assert.equal(typeof first.sanitize, 'function');
+  assert.equal(typeof first.addHook, 'function', 'purifier instance must expose hook API');
+});

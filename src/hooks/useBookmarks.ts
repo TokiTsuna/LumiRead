@@ -4,6 +4,7 @@ import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
 import { computeProgress, pollAndScrollContainer } from '../utils/readerNavigation';
+import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 
 export interface UseBookmarksOptions {
@@ -71,7 +72,7 @@ export function useBookmarks({
     };
   }, [currentBook?.id]);
 
-  const handleAddBookmark = useCallback(async () => {
+  const handleAddBookmark = useCallback(async (): Promise<void> => {
     if (!currentBook) return;
     const bookId = currentBook.id;
 
@@ -108,10 +109,22 @@ export function useBookmarks({
       createdAt: Date.now(),
     };
 
-    const res = await bookmarkGuard.run(() => StorageService.saveBookmark(newBookmark));
+    // H1：书签写入与删书级联/整书保存共用 serializedWriteQueue，同链串行。
+    let saved = true;
+    const res = await bookmarkGuard.run(async () => {
+      saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
+    });
     if (res.status === 'mutate_error') {
       alert('保存书签失败，请稍后重试');
-    } else if (res.status === 'refetch_error') {
+      return;
+    }
+    if (!saved) {
+      // 孤儿防御：书籍已删，saveBookmark 拒绝落库。
+      // 必须提示“未保存”而非误报成功。
+      alert('书籍不存在，书签未保存');
+      return;
+    }
+    if (res.status === 'refetch_error') {
       setBookmarks(prev => [...prev, newBookmark]);
     }
   }, [currentBook, epubParseResult, currentChapterIndex]);
@@ -120,7 +133,9 @@ export function useBookmarks({
     async (id: string) => {
       if (!currentBook) return;
 
-      const res = await bookmarkGuard.run(() => StorageService.deleteBookmark(id));
+      const res = await bookmarkGuard.run(() =>
+        serializedWriteQueue.run(() => StorageService.deleteBookmark(id)),
+      );
       if (res.status === 'mutate_error') {
         alert('删除书签失败，请稍后重试');
       } else if (res.status === 'refetch_error') {

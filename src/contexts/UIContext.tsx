@@ -35,6 +35,17 @@ export interface UIContextType {
 
 export const UIContext = createContext<UIContextType | undefined>(undefined);
 
+const THEME_CYCLE_ORDER: ThemeMode[] = ['paper', 'sepia', 'dark', 'forest', 'amber'];
+
+/**
+ * 主题循环纯函数：返回 current 的下一个主题；未知主题回退到首项 paper。
+ * 循环顺序抽成纯函数便于单测，也避免 cycleTheme 在 state updater 内计算。
+ */
+export function nextThemeInCycle(current: ThemeMode): ThemeMode {
+  const nextIndex = (THEME_CYCLE_ORDER.indexOf(current) + 1) % THEME_CYCLE_ORDER.length;
+  return THEME_CYCLE_ORDER[nextIndex];
+}
+
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const isLoadedRef = useRef(false);
@@ -84,17 +95,15 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   }, []);
 
   const cycleTheme = useCallback(() => {
-    const modes: ThemeMode[] = ['paper', 'sepia', 'dark', 'forest', 'amber'];
-    setSettings(prev => {
-      const currentIndex = modes.indexOf(prev.theme);
-      const nextIndex = (currentIndex + 1) % modes.length;
-      const nextTheme = modes[nextIndex];
-      if (!isLoadedRef.current) {
-        pendingRef.current = { ...pendingRef.current, theme: nextTheme };
-      }
-      return { ...prev, theme: nextTheme };
-    });
-  }, []);
+    // L1：state updater 必须是纯函数（React 可能丢弃/重放 updater，StrictMode
+    // 下还会双调用）。nextTheme 的计算与 pendingRef 的记录都放在事件处理函数
+    // 体内，setSettings 的 updater 只做纯状态推导。
+    const nextTheme = nextThemeInCycle(settings.theme);
+    if (!isLoadedRef.current) {
+      pendingRef.current = { ...pendingRef.current, theme: nextTheme };
+    }
+    setSettings(prev => ({ ...prev, theme: nextTheme }));
+  }, [settings]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {

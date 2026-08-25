@@ -5,6 +5,7 @@ import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
 import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
+import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 
 export interface UseHighlightsOptions {
@@ -137,9 +138,20 @@ export function useHighlights({
 
       pendingHighlightKeysRef.current.add(duplicateKey);
       try {
-        const res = await highlightGuard.run(() => StorageService.saveHighlight(newHighlight));
+        // H1：高亮写入与删书级联/整书保存共用 serializedWriteQueue，
+        // 与 ReaderContext 的 enqueueBookSave 同链串行，避免并发写库竞态。
+        let saved = true;
+        const res = await highlightGuard.run(async () => {
+          saved = await serializedWriteQueue.run(() => StorageService.saveHighlight(newHighlight));
+        });
         if (res.status === 'mutate_error') {
           alert('保存划线失败，请稍后重试');
+          return false;
+        }
+        if (!saved) {
+          // 孤儿防御：书籍已删，saveHighlight 拒绝落库。
+          // 必须提示“未保存”而非误报成功（此前会静默走到成功分支）。
+          alert('书籍不存在，高亮未保存');
           return false;
         }
 
@@ -168,7 +180,9 @@ export function useHighlights({
     async (id: string) => {
       if (!currentBook) return;
 
-      const res = await highlightGuard.run(() => StorageService.deleteHighlight(id));
+      const res = await highlightGuard.run(() =>
+        serializedWriteQueue.run(() => StorageService.deleteHighlight(id)),
+      );
       if (res.status === 'mutate_error') {
         alert('删除划线失败，请稍后重试');
       } else if (res.status === 'refetch_error') {

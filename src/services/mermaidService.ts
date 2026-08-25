@@ -98,7 +98,9 @@ export interface MermaidRenderResult {
 
 export const MERMAID_DOMPURIFY_CONFIG = {
   USE_PROFILES: { svg: true, svgFilters: true },
-  ADD_TAGS: ['foreignObject', 'style'],
+  // 'style' is intentionally NOT allowed: injected <style> is scoped to the
+  // diagram container instead (see sanitizeSvg) so CSS cannot leak document-wide.
+  ADD_TAGS: ['foreignObject'],
   ADD_ATTR: [
     'class',
     'viewBox',
@@ -131,22 +133,152 @@ export const MERMAID_DOMPURIFY_CONFIG = {
   ],
 };
 
+// --- Scoped <style> handling (M13) ---
+// Injected diagram CSS must only apply inside [data-lumi-diagram] containers,
+// and must never reference remote resources (offline reader: no callbacks).
+const LUMI_DIAGRAM_SCOPE_ATTR = 'data-lumi-diagram';
+const LUMI_DIAGRAM_SCOPE_SELECTOR = `[${LUMI_DIAGRAM_SCOPE_ATTR}]`;
+const STYLE_BLOCK_PATTERN = /<style[^>]*>([\s\S]*?)<\/style>/gi;
+
+/** Remove CSS comments, @import statements and declarations carrying remote url() references. */
+function stripDangerousCss(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/@import[^;{]*(?:;|$)/gi, '')
+    .replace(
+      /[a-zA-Z-]+\s*:\s*[^;{}]*url\(\s*['"]?\s*(?:(?:https?:)?\/\/|javascript:)[^;{}]*;?/gi,
+      '',
+    );
+}
+
+/** Prefix one selector with the diagram scope; ':root' becomes the scope itself. Idempotent. */
+function scopeSelector(selector: string): string {
+  if (selector === ':root') return LUMI_DIAGRAM_SCOPE_SELECTOR;
+  if (selector.startsWith(LUMI_DIAGRAM_SCOPE_SELECTOR)) return selector;
+  return `${LUMI_DIAGRAM_SCOPE_SELECTOR} ${selector}`;
+}
+
+function scopeSelectorList(selectorList: string): string {
+  return selectorList
+    .split(',')
+    .map(part => part.trim())
+    .filter(part => part.length > 0)
+    .map(scopeSelector)
+    .join(', ');
+}
+
+/**
+ * Prefix every rule selector with the diagram container attribute. @media/@supports
+ * blocks are scoped recursively; @keyframes/@font-face keep their inner content
+ * (their bodies are not selector-based). Defensive string transform, not a full
+ * CSS parser: mermaid emits plain rule blocks.
+ */
+function scopeCss(css: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const braceStart = css.indexOf('{', i);
+    if (braceStart === -1) {
+      break;
+    }
+    const prelude = css.slice(i, braceStart).trim();
+    let depth = 1;
+    let j = braceStart + 1;
+    while (j < css.length && depth > 0) {
+      const ch = css[j];
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      j++;
+    }
+    const bodyEnd = depth === 0 ? j - 1 : css.length;
+    const body = css.slice(braceStart + 1, bodyEnd);
+    if (prelude.startsWith('@')) {
+      if (/^@(?:media|supports)\b/i.test(prelude)) {
+        out += `${prelude} {${scopeCss(body)}}`;
+      } else {
+        out += `${prelude} {${body}}`;
+      }
+    } else {
+      const scoped = scopeSelectorList(prelude);
+      if (scoped) {
+        out += `${scoped} {${body}}`;
+      }
+    }
+    i = bodyEnd + 1;
+  }
+  return out;
+}
+
 export function sanitizeSvg(rawSvg: string): string {
-  return sanitizeSafe(rawSvg, MERMAID_DOMPURIFY_CONFIG);
+  // 1. Extract <style> blocks before DOMPurify (which no longer admits <style>),
+  //    so the CSS is handled by the scoping pipeline below instead.
+  const cssTexts: string[] = [];
+  const svgWithoutStyles = rawSvg.replace(STYLE_BLOCK_PATTERN, (_match, css: string) => {
+    cssTexts.push(css);
+    return '';
+  });
+
+  // 2. Sanitize the style-less SVG with the strict whitelist.
+  const sanitizedSvg = sanitizeSafe(svgWithoutStyles, MERMAID_DOMPURIFY_CONFIG);
+
+  // 3. Scope the extracted CSS and stitch it back into the sanitized SVG.
+  if (cssTexts.length === 0) return sanitizedSvg;
+
+  const scopedCss = cssTexts
+    .map(css => scopeCss(stripDangerousCss(css)))
+    .filter(css => css.trim().length > 0)
+    .join('\n');
+  if (!scopedCss) return sanitizedSvg;
+
+  // Escape closing-tag sequences so the CSS cannot terminate the <style> element early.
+  const safeCss = scopedCss.replace(/<\//g, '<\\/');
+  const styleBlock = `<style>${safeCss}</style>`;
+
+  const svgOpenMatch = sanitizedSvg.match(/<svg[^>]*>/i);
+  if (svgOpenMatch && typeof svgOpenMatch.index === 'number') {
+    const insertAt = svgOpenMatch.index + svgOpenMatch[0].length;
+    return sanitizedSvg.slice(0, insertAt) + styleBlock + sanitizedSvg.slice(insertAt);
+  }
+  return sanitizedSvg + styleBlock;
+}
+
+// --- Decoupled timeout knobs (M12) ---
+// Hard limit: how long ONE render slot may block the global mutex queue before
+// the queue abandons it (a hung render leaks once, the queue stays live).
+export const MERMAID_DEFAULT_HARD_LIMIT_MS = 15000;
+// Caller timeout: how long callers wait for their own result. A late success
+// still lands in cache and is delivered via `onLateSettled` (never dropped).
+export const MERMAID_DEFAULT_CALLER_TIMEOUT_MS = 15000;
+
+export interface MermaidRenderOptions {
+  hardLimitTimeoutMs?: number;
+  callerTimeoutMs?: number;
+  renderFn?: (id: string, code: string) => Promise<{ svg: string }>;
+  onLateSettled?: (result: MermaidRenderResult) => void;
 }
 
 /**
  * Concurrency-safe, mutex-queued Mermaid SVG renderer with memory cache & timeout protection
  * Guarantees strictly at most 1 active render is running globally even when callers time out.
- * Adds a 60s hard upper limit to unblock the mutex queue if mermaid.render hangs indefinitely.
+ * Hard limit (default 15s) unblocks the mutex queue if mermaid.render hangs indefinitely.
  */
 export async function renderMermaidSvgSafe(
   rawCode: string,
   theme: string,
-  hardLimitTimeoutMs: number = 60000,
-  customRenderFn?: (id: string, code: string) => Promise<{ svg: string }>,
+  options: MermaidRenderOptions = {},
 ): Promise<MermaidRenderResult> {
   initMermaidOnce();
+
+  const {
+    hardLimitTimeoutMs = MERMAID_DEFAULT_HARD_LIMIT_MS,
+    callerTimeoutMs = MERMAID_DEFAULT_CALLER_TIMEOUT_MS,
+    renderFn: customRenderFn,
+    onLateSettled,
+  } = options;
+  // The caller never waits past the hard limit: by then the queue slot is
+  // abandoned, so the caller settles with a timeout while a late success is
+  // still delivered afterwards (cache + onLateSettled).
+  const effectiveCallerTimeoutMs = Math.min(callerTimeoutMs, hardLimitTimeoutMs);
 
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) {
@@ -218,17 +350,16 @@ export async function renderMermaidSvgSafe(
       }
     })();
 
+    let callerTimedOut = false;
     let callerTimeoutId: ReturnType<typeof setTimeout> | null = null;
-    const callerTimeoutPromise = new Promise<string>((_, reject) => {
-      callerTimeoutId = setTimeout(
-        () => {
-          reject(new Error('render timed out'));
-        },
-        Math.min(4000, hardLimitTimeoutMs),
-      );
+    const callerTimeoutPromise = new Promise<never>((_, reject) => {
+      callerTimeoutId = setTimeout(() => {
+        callerTimedOut = true;
+        reject(new Error('render timed out'));
+      }, effectiveCallerTimeoutMs);
     });
 
-    // Caller result: race between underlying render and timeout
+    // Caller result: race between underlying render and caller timeout
     const callerResult = Promise.race([underlyingRenderPromise, callerTimeoutPromise])
       .then(rawSvg => {
         // Sanitize SVG to strip any residual XSS vectors
@@ -247,7 +378,29 @@ export async function renderMermaidSvgSafe(
         }
       });
 
-    // Queue advance condition: race between allSettled and hardLimitTimeoutMs (60s default) + DOM cleanup
+    // Late settlement (M12): the underlying render keeps running after the
+    // caller timed out. A late success is sanitized, cached and delivered via
+    // onLateSettled instead of being silently dropped.
+    underlyingRenderPromise.then(
+      rawSvg => {
+        if (!callerTimedOut) return;
+        try {
+          const svg = sanitizeSvg(rawSvg);
+          setCachedSvg(cacheKey, svg);
+          onLateSettled?.({ success: true, svg, code: cleanCode });
+        } catch (err: unknown) {
+          const errorMsg = err instanceof Error ? err.message : '图表语法解析异常';
+          onLateSettled?.({ success: false, error: errorMsg, code: cleanCode });
+        }
+      },
+      (err: unknown) => {
+        if (!callerTimedOut) return;
+        const errorMsg = err instanceof Error ? err.message : '图表语法解析异常';
+        onLateSettled?.({ success: false, error: errorMsg, code: cleanCode });
+      },
+    );
+
+    // Queue advance condition: race between allSettled and hardLimitTimeoutMs (15s default) + DOM cleanup
     let hardTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const hardLimitPromise = new Promise<'timeout'>(resolve => {
       hardTimeoutId = setTimeout(() => resolve('timeout'), hardLimitTimeoutMs);

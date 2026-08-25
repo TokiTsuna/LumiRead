@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
+import { decodeTextBuffer } from '../utils/encodingUtils';
 
 export { EPUB_DOMPURIFY_CONFIG };
 
@@ -23,10 +24,12 @@ export function safeDecodeURI(uri: string): string {
   }
 }
 
-// Utility: Normalize path relative to base directory
+// Utility: Normalize path relative to base directory.
+// Contract: `baseDir` MUST already be decoded (e.g. output of getDir/resolvePath);
+// only `relativePath` is decoded here (exactly once) — baseDir is never re-decoded (L8).
 export function resolvePath(baseDir: string, relativePath: string): string {
   const cleanRel = safeDecodeURI(relativePath);
-  const cleanBase = safeDecodeURI(baseDir);
+  const cleanBase = baseDir;
   if (cleanRel.startsWith('/')) return cleanRel.slice(1);
   const stack = cleanBase ? cleanBase.split('/').filter(Boolean) : [];
   const parts = cleanRel.split('/');
@@ -115,6 +118,46 @@ export function sanitizeEpubHtml(html: string): string {
   return sanitizeSafe(html, EPUB_DOMPURIFY_CONFIG);
 }
 
+/**
+ * Extract an encoding hint from the leading XML declaration / <meta charset>
+ * of a document. Both constructs are ASCII-safe, so scanning raw bytes works
+ * regardless of the actual encoding (M9).
+ */
+function extractXmlEncodingHint(bytes: Uint8Array): string | null {
+  const headLen = Math.min(bytes.length, 512);
+  let head = '';
+  for (let i = 0; i < headLen; i++) {
+    head += String.fromCharCode(bytes[i]);
+  }
+  const match = head.match(/encoding\s*=\s*["']([a-zA-Z0-9_.\-]+)["']/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Read a text entry (chapter XHTML, OPF, NAV, NCX…) from the EPUB zip and
+ * decode it with encoding awareness: XML declaration hint first, then the
+ * shared detection/decode pipeline in encodingUtils (M9).
+ */
+async function decodeZipText(file: JSZip.JSZipObject, label: string): Promise<string> {
+  const bytes = await file.async('uint8array');
+
+  const hint = extractXmlEncodingHint(bytes);
+  if (hint) {
+    try {
+      return new TextDecoder(hint, { fatal: true }).decode(bytes);
+    } catch {
+      // Invalid/lying hint or not a TextDecoder label — fall through to detection
+    }
+  }
+
+  const { text } = decodeTextBuffer(bytes);
+  const replacementCount = (text.match(/\uFFFD/g) || []).length;
+  if (replacementCount > 10) {
+    console.warn(`EPUB ${label} 解码出现 ${replacementCount} 个替换字符（U+FFFD），内容可能乱码`);
+  }
+  return text;
+}
+
 export async function parseEpub(
   fileOrBlob: File | Blob | ArrayBuffer | Uint8Array,
 ): Promise<EpubParseResult> {
@@ -124,7 +167,9 @@ export async function parseEpub(
 
     // 1. Read META-INF/container.xml to find OPF path
     const containerFile = getZipFile(zip, 'META-INF/container.xml');
-    const containerXmlStr = await containerFile?.async('text');
+    const containerXmlStr = containerFile
+      ? await decodeZipText(containerFile, 'META-INF/container.xml')
+      : undefined;
     if (!containerXmlStr) {
       throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
     }
@@ -143,7 +188,7 @@ export async function parseEpub(
 
     // 2. Read OPF file
     const opfFile = getZipFile(zip, opfPath);
-    const opfXmlStr = await opfFile?.async('text');
+    const opfXmlStr = opfFile ? await decodeZipText(opfFile, opfPath) : undefined;
     if (!opfXmlStr) {
       throw new Error(`无法读取 OPF 文件: ${opfPath}`);
     }
@@ -286,7 +331,7 @@ export async function parseEpub(
     if (navHref) {
       const fullNavPath = resolvePath(opfDir, navHref);
       const navFile = getZipFile(zip, fullNavPath);
-      const navXml = await navFile?.async('text');
+      const navXml = navFile ? await decodeZipText(navFile, fullNavPath) : undefined;
       if (navXml) {
         const navDoc = parser.parseFromString(navXml, 'text/html');
         const tocNav = pickTocNav(navDoc);
@@ -333,7 +378,7 @@ export async function parseEpub(
     if (toc.length === 0 && ncxHref) {
       const fullNcxPath = resolvePath(opfDir, ncxHref);
       const ncxFile = getZipFile(zip, fullNcxPath);
-      const ncxXml = await ncxFile?.async('text');
+      const ncxXml = ncxFile ? await decodeZipText(ncxFile, fullNcxPath) : undefined;
       if (ncxXml) {
         const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
         const navMap = ncxDoc.querySelector('navMap');
@@ -395,15 +440,21 @@ export async function parseEpub(
 
       let rawHtml: string;
       try {
-        rawHtml = await chapterFile.async('text');
+        rawHtml = await decodeZipText(chapterFile, fullChapterPath);
       } catch (err) {
         console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
         continue;
       }
       const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
 
-      // Extract title from chapter H1/H2/title tag
-      const chapterTitleEl = chapterDoc.querySelector('h1, h2, h3, title');
+      // Extract title from chapter body headings first; <title> (usually the book
+      // name or file name) is only a last-resort fallback. Document order would
+      // otherwise always pick <head><title> over body headings (M4).
+      const chapterTitleEl =
+        chapterDoc.querySelector('h1') ??
+        chapterDoc.querySelector('h2') ??
+        chapterDoc.querySelector('h3') ??
+        chapterDoc.querySelector('title');
       const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
 
       // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
@@ -579,6 +630,12 @@ export async function parseEpub(
         htmlContent: sanitizedHtml,
         order: order++,
       });
+    }
+
+    // Every spine chapter was missing or corrupt — surface an explicit error
+    // instead of silently rendering an empty book (L6).
+    if (chapters.length === 0) {
+      throw new Error('EPUB 中未找到有效章节（所有章节均缺失或损坏）');
     }
 
     // If no TOC was found from NAV/NCX, build default TOC from spine chapters

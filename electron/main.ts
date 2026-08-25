@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -342,6 +342,13 @@ ipcMain.handle('dialog:openFile', async () => {
 
 // App Lifecycle
 app.whenReady().then(() => {
+  // Security: fail-closed permission policy. The reader never needs geolocation,
+  // camera, notifications or similar web permissions, so deny every request by
+  // default instead of letting Electron grant them.
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
+    callback(false);
+  });
+
   // Windows / Linux cold start: double-clicking an associated file passes the
   // path via process.argv. Queue it so did-finish-load sends it to the renderer
   // and the reader opens directly instead of landing on the bookshelf.

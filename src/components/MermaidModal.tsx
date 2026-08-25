@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
 import { sanitizeSvg } from '../services/mermaidService';
 
@@ -16,6 +16,11 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [isCopied, setIsCopied] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Defense in depth: this component is an innerHTML sink, so sanitize again
+  // here instead of trusting every caller to pass pre-sanitized SVG.
+  // Memoized: drag/zoom re-renders must not re-run DOMPurify on the hot path.
+  const safeSvgHtml = useMemo(() => sanitizeSvg(svgHtml), [svgHtml]);
 
   // Reset zoom & pan on open
   useEffect(() => {
@@ -122,10 +127,6 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
 
   if (!isOpen) return null;
 
-  // Defense in depth: this component is an innerHTML sink, so sanitize again
-  // here instead of trusting every caller to pass pre-sanitized SVG.
-  const safeSvgHtml = sanitizeSvg(svgHtml);
-
   return (
     <div
       data-modal="mermaid"
@@ -220,6 +221,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
           }}
         >
           <div
+            data-lumi-diagram=""
             className="transition-transform duration-75 select-none"
             style={{
               transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,

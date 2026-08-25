@@ -1,10 +1,23 @@
 import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml, HTML_TAG_SPLIT_REGEX } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
-import { PROTECT_PATTERNS, SANITIZE_EXTRAS, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
-import { EPUB_DOMPURIFY_CONFIG } from './sanitizeConfig';
+import { PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
+import { EPUB_DOMPURIFY_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
+
+/**
+ * Rendered-only decorations emitted by the markdown renderer (heading anchor
+ * '#', the footnote section heading, back-reference '↩' arrows). They must
+ * never enter the search/match corpus (L7), on either side: markdownParser
+ * plainText/searchText extraction and the corpus built here. The rendered
+ * HTML itself always keeps them.
+ */
+export const RENDER_DECORATION_PATTERNS: RegExp[] = [
+  /<span\b[^>]*class="[^"]*(?<![\w-])heading-anchor(?![\w-])[^"]*"[^>]*>[^<]*<\/span>/gi,
+  /<a\b[^>]*class="[^"]*(?<![\w-])footnote-backref(?![\w-])[^"]*"[^>]*>[^<]*<\/a>/gi,
+  /<h4\b[^>]*>\s*脚注 \/ Footnotes\s*<\/h4>/gi,
+];
 
 interface MarkRange {
   start: number;
@@ -90,10 +103,18 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
 
   const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
   let protCounter = 0;
-  const protectedHtml = html.replace(
+  let protectedHtml = html.replace(
     protectRegex,
     () => `${SEARCH_BLOCK_SEPARATOR}<!--__LUMI_PROT_${protCounter++}__-->`,
   );
+
+  // L7: rendered decorations never enter the corpus (markdown only — the
+  // decorations are emitted by the markdown renderer).
+  if (format === 'markdown') {
+    for (const pattern of RENDER_DECORATION_PATTERNS) {
+      protectedHtml = protectedHtml.replace(pattern, '');
+    }
+  }
 
   const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   let corpus = '';
@@ -139,46 +160,10 @@ export function countMatchesInCorpus(corpus: string, targetText: string): number
   return count;
 }
 
-const MARKDOWN_SANITIZE_CONFIG = {
-  ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
-  ADD_ATTR: [
-    'id',
-    'class',
-    'style',
-    'data-code',
-    'data-mermaid-code',
-    'data-mermaid-rendered',
-    'data-line',
-    'fill',
-    'viewBox',
-    'stroke',
-    'stroke-width',
-    'stroke-linecap',
-    'stroke-linejoin',
-    'd',
-    'align',
-    'colspan',
-    'rowspan',
-    'title',
-    'open',
-    'type',
-    'checked',
-    'data-wikilink-doc',
-    'data-wikilink-heading',
-    'data-heading-level',
-    'data-heading-id',
-    'data-footnote-ref',
-    'data-footnote-backref',
-    ...SANITIZE_EXTRAS.ADD_ATTR,
-  ],
-  FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
-  FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
-  ALLOW_DATA_ATTR: true,
-  // Keep the same URI whitelist as parseMarkdown so data:/blob: links/images and
-  // non-URI attribute values (e.g. type="checkbox") are not stripped when
-  // highlights or search markers trigger re-sanitization.
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
-};
+// Markdown re-sanitization config comes from sanitizeConfig single source of
+// truth (M10), shared with markdownParser.parseMarkdown — do NOT inline a copy
+// here; historical drift between the two copies caused real regressions.
+const MARKDOWN_SANITIZE_CONFIG = MARKDOWN_DOMPURIFY_CONFIG;
 
 const EPUB_SANITIZE_CONFIG = {
   ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
@@ -226,8 +211,21 @@ export function injectHighlightsSafely(
     return `${SEARCH_BLOCK_SEPARATOR}${token}`;
   });
 
+  // 1.6 L7: lift rendered decorations out of the corpus while keeping them in
+  // the final output (symmetric to the protected blocks above).
+  const decorationBlocks: string[] = [];
+  let corpusHtml = protectedHtml;
+  if (format === 'markdown') {
+    for (const pattern of RENDER_DECORATION_PATTERNS) {
+      corpusHtml = corpusHtml.replace(pattern, match => {
+        decorationBlocks.push(match);
+        return `<!--__LUMI_DECOR_${decorationBlocks.length - 1}__-->`;
+      });
+    }
+  }
+
   // 2. Split HTML by robust tags pattern
-  const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
+  const segments = corpusHtml.split(HTML_TAG_SPLIT_REGEX);
   const textSegInfos: TextSegInfo[] = [];
   let fullDecodedDoc = '';
   let pendingTags: string[] = [];
@@ -446,6 +444,12 @@ export function injectHighlightsSafely(
   // 6. Restore protected blocks
   protectedBlocks.forEach((block, idx) => {
     const token = `<!--__LUMI_PROT_${idx}__-->`;
+    resultHtml = resultHtml.replace(token, () => block);
+  });
+
+  // 6.5 L7: restore rendered decorations that were lifted out of the corpus
+  decorationBlocks.forEach((block, idx) => {
+    const token = `<!--__LUMI_DECOR_${idx}__-->`;
     resultHtml = resultHtml.replace(token, () => block);
   });
 

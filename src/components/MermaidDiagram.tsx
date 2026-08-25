@@ -10,6 +10,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   const [svgContent, setSvgContent] = useState<string>('');
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [retryCount, setRetryCount] = useState(0);
 
   const requestIdRef = useRef(0);
 
@@ -18,7 +19,17 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
     const requestId = ++requestIdRef.current;
     setStatus('loading');
 
-    renderMermaidSvgSafe(code, theme)
+    renderMermaidSvgSafe(code, theme, {
+      // Late settlement (M12): a render that outlives the caller timeout may
+      // still succeed; accept it only if this request has not been superseded.
+      onLateSettled: lateResult => {
+        if (!isMounted || requestId !== requestIdRef.current) return;
+        if (lateResult.success && lateResult.svg) {
+          setSvgContent(lateResult.svg);
+          setStatus('success');
+        }
+      },
+    })
       .then(result => {
         if (!isMounted || requestId !== requestIdRef.current) return;
         if (result.success && result.svg) {
@@ -37,9 +48,11 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
 
     return () => {
       isMounted = false;
-      requestIdRef.current++;
+      // Invalidate the in-flight request. Assignment (not ++) avoids reading
+      // .current inside cleanup, where React lint warns the ref may be stale.
+      requestIdRef.current = requestId + 1;
     };
-  }, [code, theme]);
+  }, [code, theme, retryCount]);
 
   if (status === 'loading') {
     return (
@@ -54,12 +67,21 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
       <div className="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center">
         <span className="text-red-500 font-bold text-xs mb-1">图表渲染异常</span>
         <span className="text-[10px] text-red-500/70 font-mono break-all">{errorMsg}</span>
+        <button
+          type="button"
+          className="lumi-mermaid-retry-btn px-2.5 py-1 mt-2 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 rounded text-[11px] font-mono cursor-pointer transition-colors"
+          title="重新尝试渲染此图表"
+          onClick={() => setRetryCount(count => count + 1)}
+        >
+          重试渲染
+        </button>
       </div>
     );
   }
 
   return (
     <div
+      data-lumi-diagram=""
       className="mermaid-svg-container w-full overflow-x-auto flex justify-center p-4 border border-current/10 bg-current/2 rounded-md"
       dangerouslySetInnerHTML={{ __html: svgContent }}
     />
