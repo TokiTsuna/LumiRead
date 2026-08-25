@@ -1,0 +1,77 @@
+# LumiRead — AI Agent Rules
+# Adapted from Matt Pocock's engineering skills for the LumiRead project.
+# Tech stack: Electron + React 19 + TypeScript + Vite + Tailwind CSS
+
+## Core Principles
+
+- Write simple, readable code first. Optimize only when measured need.
+- Prefer standard library patterns over framework abstractions.
+- Keep functions short — past 30 lines, consider splitting.
+- Write tests for every public API. Test files live in `tests/`, mirroring `src/` structure.
+- Rendering is split by format (MarkdownViewer / EpubViewer); shared logic goes into `services/` or `utils/` as pure functions.
+
+## TypeScript
+
+- `strict: true` is always enabled. All strict sub-options are non-negotiable.
+- No `any` without an explicit justification comment. ESLint warns on `any` in `src/`, off in `tests/`.
+- Use named exports, not default exports.
+- Prefer `interface` for object shapes that may be extended; `type` for unions, intersections, and utility types.
+- All function return types must be explicit when inference is ambiguous or the function is part of a public API.
+- Generics must have complete constraints: `T extends Record<string, unknown>`, not `T extends object`.
+- Use `@/*` path alias for imports from `src/`.
+
+## React 19
+
+- Function components only. No class components.
+- Props defined via TypeScript `interface`, placed at the top of the file.
+- Hooks rules: never call inside conditions, loops, or nested functions.
+- `useEffect` must have an explicit dependency array. No missing deps.
+- Custom hooks start with `use` prefix, live in `src/hooks/`.
+- Avoid creating new objects/arrays/functions in render unless passed to a ref.
+- `useMemo` / `useCallback` only when there is a measurable performance reason.
+- Conditional rendering: prefer ternary operators over `&&` for clarity.
+- List items must have stable `key` props; never use array index as key.
+
+## Electron
+
+- `contextIsolation: true` and `nodeIntegration: false` are non-negotiable.
+- All IPC goes through the `electronAPI` bridge exposed by `preload.ts`.
+- Main process validates file extensions and external links before IPC response.
+- Never import Node.js APIs directly in `src/` — always go through the preload bridge.
+
+## Tailwind CSS
+
+- Use Tailwind utility classes for all styling. No inline `style` attributes.
+- Class names follow Tailwind conventions; custom values use bracket notation `w-[200px]`.
+- Reading settings (theme, font, size, line-height, width) are driven by `ReaderSettings` from context, not hardcoded.
+
+## Architecture
+
+- Domain state is managed by layered Context providers: `UIProvider`, `ReaderProvider`, `ProgressProvider`, `AnnotationsProvider`, `TTSProvider`, composed by `AppProviders`.
+- Never merge `MarkdownViewer` and `EpubViewer` into a single component (ADR-0002).
+- New formats get their own parser + Viewer; shared logic goes to `services/` or `utils/`.
+- IndexedDB writes go through `SerializedWriteQueue` to avoid concurrent write races.
+- All HTML content (Markdown/EPUB) must pass through `sanitizeFactory` / `sanitizeConfig` (DOMPurify).
+
+## Testing
+
+- Framework: Node Test Runner + `vite-node`. Test files in `tests/`.
+- New source files must be registered in `tests/index.test.ts`; the registration guard fails if a file is missing.
+- Test behavior through public interfaces, not implementation details.
+- Test names use domain vocabulary from `CONTEXT.md` glossary.
+- No `any` required in tests (ESLint rule is off for tests, but prefer explicit types).
+
+## Code Style
+
+- Prettier config: semi, singleQuote, trailingComma "all", printWidth 100, endOfLine "lf", arrowParens "avoid".
+- ESLint covers `src/`, `tests/`, `electron/`.
+- Naming: PascalCase for components/types/interfaces, camelCase for functions/variables, UPPER_SNAKE_CASE for constants.
+- Use the domain glossary vocabulary from `CONTEXT.md` — don't invent synonyms.
+
+## Communication
+
+- When asked to make a change, first explain what changed and why.
+- If something seems risky, flag it before executing.
+- If you need more context, ask. Don't guess.
+- Reference test evidence as "file + test name", not sequential numbers.
+- When touching an area covered by an ADR, respect the decision or explicitly flag a conflict.
