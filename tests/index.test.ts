@@ -46,6 +46,7 @@ const registeredTestFiles = [
   'hooks/useHighlights.test.ts',
   'hooks/useBookmarks.test.ts',
   'hooks/useMermaidHydration.test.ts',
+  'hooks/usePresence.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

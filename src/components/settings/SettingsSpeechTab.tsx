@@ -26,7 +26,7 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
   );
 
   return (
-    <div className="space-y-6 animate-fadeIn">
+    <div className="space-y-6 animate-fade-in">
       {/* Voice Selector */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">

@@ -75,7 +75,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   }, [restoreFoldState, restoreTaskState]);
 
   // Floating Toast State for WikiLinks or feedback
-  const { toastMessage, showToast } = useToast();
+  const { toastMessage, isLeaving, showToast } = useToast();
 
   // Fullscreen Mermaid modal state is owned by useMermaidModal.
   const { hydrateMermaidContainers } = useMermaidHydration({
@@ -160,7 +160,10 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     >
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
+        <div
+          data-leaving={isLeaving || undefined}
+          className="toast fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none"
+        >
           <svg
             className="w-3.5 h-3.5 text-swiss-red shrink-0"
             fill="none"

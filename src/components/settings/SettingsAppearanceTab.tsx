@@ -12,7 +12,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
   onUpdateSettings,
 }) => {
   return (
-    <div className="space-y-6 animate-fadeIn">
+    <div className="space-y-6 animate-fade-in">
       {/* Theme Color Cards */}
       <div className="space-y-3">
         <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">

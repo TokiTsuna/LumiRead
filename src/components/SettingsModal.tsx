@@ -15,6 +15,7 @@ import { getFontFamilyClass } from '../utils/typography';
 import { ttsService } from '../services/tts';
 
 import { useUI } from '../hooks/useUI';
+import { usePresence } from '../hooks/usePresence';
 import { useSettingsTts } from '../hooks/useSettingsTts';
 import { useSettingsReset } from '../hooks/useSettingsReset';
 import { fontFamilies } from './settings/SettingsTypographyTab';
@@ -41,6 +42,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const onUpdateSettings = props.onUpdateSettings || ui.updateSettings;
   const onResetSettings = props.onResetSettings || ui.resetSettings;
   const isLightTheme = settings.theme === 'paper' || settings.theme === 'sepia';
+  const { shouldRender, isExiting } = usePresence(isOpen);
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const { voices: systemVoices, ttsState } = useSettingsTts({ settings, isOpen });
@@ -61,12 +63,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
     }
   };
 
-  if (!isOpen) return null;
+  if (!shouldRender) return null;
 
   return (
     <div
       data-modal="settings"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60  select-none font-sans animate-fadeIn"
+      data-exiting={isExiting || undefined}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60  select-none font-sans animate-fade-in"
       onClick={onClose}
     >
       <div

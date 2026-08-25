@@ -2,7 +2,7 @@ import React from 'react';
 
 export const SettingsShortcutsTab: React.FC = () => {
   return (
-    <div className="space-y-5 animate-fadeIn">
+    <div className="space-y-5 animate-fade-in">
       <div className="space-y-2">
         <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
           // 全局键盘快捷键 (KEYBOARD SHORTCUTS)

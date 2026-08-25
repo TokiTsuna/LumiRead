@@ -3,6 +3,7 @@ import { Play, Pause, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
 import { TtsState } from '../services/tts';
 import { useTTS } from '../hooks/useTTS';
 import { useUI } from '../hooks/useUI';
+import { usePresence } from '../hooks/usePresence';
 
 interface TtsPlayerProps {
   ttsState?: TtsState;
@@ -25,11 +26,16 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
   const onStop = props.onStop || tts.stop;
   const rate = props.rate !== undefined ? props.rate : ui.settings.ttsRate;
   const onChangeRate = props.onChangeRate || tts.setRate;
+  const isVisible = ttsState.isPlaying || ttsState.isPaused;
+  const { shouldRender } = usePresence(isVisible, 120);
 
-  if (!ttsState.isPlaying && !ttsState.isPaused) return null;
+  if (!shouldRender) return null;
 
   return (
-    <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-neutral-950 text-white border-2 border-white px-4 py-3 shadow-2xl select-none font-mono">
+    <div
+      data-open={isVisible || undefined}
+      className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-neutral-950 text-white border-2 border-white px-4 py-3 shadow-2xl select-none font-mono"
+    >
       {/* Top Sentence Display */}
       <div className="flex items-center gap-2 mb-2">
         <Volume2 className="w-3.5 h-3.5 text-swiss-red shrink-0" />

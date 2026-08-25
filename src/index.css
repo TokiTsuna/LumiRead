@@ -66,6 +66,14 @@
   --color-amber-muted: #d97706;
   --color-amber-border: #3d3126;
   --color-amber-accent: #f59e0b;
+
+  /* Motion tokens —— 统一缓动与时长（阅读器动效单一事实源） */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
 }
 
 /* Base Theme Classes —— 每套主题在此暴露一组通用 token，供阅读面与高亮消费 */
@@ -343,5 +351,152 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* ===== 通用淡入/淡出（弹窗、Toast、设置页共用）===== */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fadeOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes fadeOpacity {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fadeOpacityReverse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.animate-fade-in {
+  animation: fadeIn 200ms var(--ease-out) both;
+}
+[data-modal][data-exiting='true'] {
+  animation: fadeOut 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.toast[data-leaving='true'] {
+  animation: fadeOut 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in {
+    animation: fadeOpacity 120ms var(--ease-out) both;
+  }
+  [data-modal][data-exiting='true'] {
+    animation: fadeOpacityReverse 120ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+  .toast[data-leaving='true'] {
+    animation: fadeOpacityReverse 120ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+}
+
+/* ===== 侧栏：移动端滑动 / 桌面端宽度折叠（usePresence 提供退出延迟）===== */
+.sidebar {
+  width: 18rem;
+  max-width: 85vw;
+  opacity: 0;
+  transform: translateX(-100%);
+  overflow: hidden;
+  transition:
+    transform 200ms var(--ease-drawer),
+    opacity 200ms var(--ease-drawer),
+    width 200ms var(--ease-drawer);
+}
+.sidebar[data-open='true'] {
+  opacity: 1;
+  transform: translateX(0);
+  @starting-style {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+}
+/* 桌面端：in-flow flex 子项，用宽度折叠（transform 会留下空白） */
+@media (min-width: 768px) {
+  .sidebar {
+    width: 0;
+    transform: none;
+    transition:
+      width 200ms var(--ease-drawer),
+      opacity 150ms var(--ease-out);
+  }
+  .sidebar[data-open='true'] {
+    width: 18rem;
+    @starting-style {
+      width: 0;
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: opacity 120ms var(--ease-out);
+  }
+}
+
+/* ===== TTS 播放条：上浮淡入（usePresence 提供退出延迟）===== */
+.tts-player {
+  opacity: 0;
+  translate: 0 8px;
+  transition:
+    opacity 200ms var(--ease-out),
+    translate 200ms var(--ease-out);
+}
+.tts-player[data-open='true'] {
+  opacity: 1;
+  translate: 0 0;
+  @starting-style {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tts-player {
+    translate: none;
+    transition: opacity 120ms var(--ease-out);
+  }
+}
+
+/* ===== 文档属性卡折叠：grid-template-rows 0fr↔1fr（不动 height）===== */
+.frontmatter-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+.frontmatter-body--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.frontmatter-body__inner {
+  overflow: hidden;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .frontmatter-body {
+    transition: opacity 120ms var(--ease-out);
   }
 }

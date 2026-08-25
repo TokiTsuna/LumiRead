@@ -2,12 +2,14 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { ChevronRight, ChevronDown, Trash2, Download, X } from 'lucide-react';
 import { TocItem, SidebarTab } from '../types/reader';
 import { useUI } from '../hooks/useUI';
+import { usePresence } from '../hooks/usePresence';
 import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { matchEpubHref } from '../services/epubParser';
 
 const SidebarComponent: React.FC = () => {
   const { isSidebarOpen, setIsSidebarOpen, sidebarTab, setSidebarTab } = useUI();
+  const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
   const {
     toc,
@@ -271,10 +273,13 @@ const SidebarComponent: React.FC = () => {
     );
   };
 
-  if (!isSidebarOpen) return null;
+  if (!shouldRenderSidebar) return null;
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col transition-transform duration-150 select-none md:relative font-sans">
+    <aside
+      data-open={isSidebarOpen || undefined}
+      className="sidebar fixed inset-y-0 left-0 z-40 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col select-none md:relative font-sans"
+    >
       {/* Top Header */}
       <div className="p-3 border-b border-current/15 flex items-center justify-between font-mono text-xs">
         <div className="flex items-center gap-2 font-bold tracking-wider">

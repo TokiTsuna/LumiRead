@@ -137,7 +137,7 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
     onUpdateSettings(preset.values);
   };
   return (
-    <div className="space-y-6 animate-fadeIn">
+    <div className="space-y-6 animate-fade-in">
       {/* 1. Quick Presets */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">

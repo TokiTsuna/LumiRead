@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
 import { sanitizeSvg } from '../services/mermaidService';
+import { usePresence } from '../hooks/usePresence';
 
 interface MermaidModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface MermaidModalProps {
 }
 
 export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svgHtml, code }) => {
+  const { shouldRender, isExiting } = usePresence(isOpen);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -128,12 +130,13 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
     }
   };
 
-  if (!isOpen) return null;
+  if (!shouldRender) return null;
 
   return (
     <div
       data-modal="mermaid"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none font-sans animate-fadeIn"
+      data-exiting={isExiting || undefined}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none font-sans animate-fade-in"
     >
       <div
         className="w-full max-w-5xl h-[85vh] bg-neutral-900 text-neutral-100 border border-neutral-700 shadow-2xl rounded-lg overflow-hidden flex flex-col relative"

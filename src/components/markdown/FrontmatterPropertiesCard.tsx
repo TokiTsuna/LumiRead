@@ -64,8 +64,8 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
         </svg>
       </button>
 
-      {isOpen && (
-        <div className="p-3.5 divide-y divide-current/10 space-y-2">
+      <div className={`frontmatter-body ${isOpen ? 'frontmatter-body--open' : ''}`}>
+        <div className="frontmatter-body__inner p-3.5 divide-y divide-current/10 space-y-2">
           {keys.map(key => {
             const val = frontmatter[key];
             const isTag = key.toLowerCase() === 'tags' || key.toLowerCase() === 'tag';
@@ -121,7 +121,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
             );
           })}
         </div>
-      )}
+      </div>
     </div>
   );
 };
