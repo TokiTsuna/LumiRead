@@ -380,7 +380,7 @@ export function injectHighlightsSafely(
         addMarkToSegments(
           match.start,
           match.end,
-          `<mark class="search-highlight bg-yellow-300 dark:bg-yellow-500/60 font-bold px-0.5 rounded-xs animate-pulse" data-search-index="${match.idx}">`,
+          `<mark class="search-highlight" data-search-index="${match.idx}">`,
           '</mark>',
           2,
         );

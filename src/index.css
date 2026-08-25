@@ -2,21 +2,45 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ===== 寒蝉锦书宋 Pro（Chill Jinshu Song Pro）衬线正文三体混排 ===== */
+/* Regular 正文 · Soft 标题 · Italic 强调/引文。 */
+@font-face {
+  font-family: 'Chill Jinshu Song Pro';
+  src: url('./assets/fonts/ChillJinshuSongPro_Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Chill Jinshu Song Pro';
+  src: url('./assets/fonts/ChillJinshuSongPro_Italic.otf') format('opentype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Chill Jinshu Song Pro Soft';
+  src: url('./assets/fonts/ChillJinshuSongPro_Soft.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  /* Swiss Pure Light */
-  --color-paper-bg: #ffffff;
-  --color-paper-surface: #f4f4f5;
-  --color-paper-text: #09090b;
-  --color-paper-muted: #71717a;
-  --color-paper-border: #e4e4e7;
+  /* Swiss Warm Editorial (纸白) */
+  --color-paper-bg: #fdfbf7;
+  --color-paper-surface: #f5f2ec;
+  --color-paper-text: #1c1917;
+  --color-paper-muted: #78716c;
+  --color-paper-border: #e7e5e4;
   --color-paper-accent: #e11d48;
 
-  /* Swiss Warm Editorial */
-  --color-sepia-bg: #f9f6f0;
-  --color-sepia-surface: #efe9de;
-  --color-sepia-text: #262320;
+  /* Swiss Warm Editorial (羊皮纸) */
+  --color-sepia-bg: #f4ecd8;
+  --color-sepia-surface: #ece2cc;
+  --color-sepia-text: #3d3425;
   --color-sepia-muted: #857b72;
-  --color-sepia-border: #e0d6c8;
+  --color-sepia-border: #d8ceb6;
   --color-sepia-accent: #b45309;
 
   /* Swiss Matte Dark */
@@ -44,26 +68,51 @@
   --color-amber-accent: #f59e0b;
 }
 
-/* Base Theme Classes */
+/* Base Theme Classes —— 每套主题在此暴露一组通用 token，供阅读面与高亮消费 */
 .theme-paper {
   background-color: var(--color-paper-bg);
   color: var(--color-paper-text);
+  --accent: var(--color-paper-accent);
+  --quote-rule: #b45309;
+  --search-highlight-bg: rgba(253, 224, 71, 0.5);
+  --search-highlight-text: #1c1917;
+  --hl-alpha: 0.35;
 }
 .theme-sepia {
   background-color: var(--color-sepia-bg);
   color: var(--color-sepia-text);
+  --accent: var(--color-sepia-accent);
+  --quote-rule: #b45309;
+  --search-highlight-bg: rgba(253, 224, 71, 0.5);
+  --search-highlight-text: #3d3425;
+  --hl-alpha: 0.35;
 }
 .theme-dark {
   background-color: var(--color-dark-bg);
   color: var(--color-dark-text);
+  --accent: var(--color-dark-accent);
+  --quote-rule: #f43f5e;
+  --search-highlight-bg: rgba(253, 224, 71, 0.32);
+  --search-highlight-text: #fafafa;
+  --hl-alpha: 0.5;
 }
 .theme-forest {
   background-color: var(--color-forest-bg);
   color: var(--color-forest-text);
+  --accent: var(--color-forest-accent);
+  --quote-rule: #10b981;
+  --search-highlight-bg: rgba(253, 224, 71, 0.32);
+  --search-highlight-text: #ecfdf5;
+  --hl-alpha: 0.5;
 }
 .theme-amber {
   background-color: var(--color-amber-bg);
   color: var(--color-amber-text);
+  --accent: var(--color-amber-accent);
+  --quote-rule: #f59e0b;
+  --search-highlight-bg: rgba(253, 224, 71, 0.32);
+  --search-highlight-text: #fef3c7;
+  --hl-alpha: 0.5;
 }
 
 /* Minimalist Swiss Hairline Scrollbar */
@@ -97,37 +146,32 @@
   -webkit-user-select: text;
 }
 
+/* 编辑部化标题层次：去掉通栏下划线，改用字重/字号/字距分层 */
 .reader-content h1 {
-  font-size: 2.25em;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  margin-top: 2em;
-  margin-bottom: 0.8em;
-  line-height: 1.15;
-  border-bottom: 2px solid currentColor;
-  padding-bottom: 0.4em;
+  font-size: 1.9em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-top: 1.6em;
+  margin-bottom: 0.7em;
+  line-height: 1.25;
 }
 
 .reader-content h2 {
-  font-size: 1.6em;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  margin-top: 1.8em;
+  font-size: 1.45em;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin-top: 1.5em;
   margin-bottom: 0.6em;
-  line-height: 1.25;
-  border-bottom: 1px solid currentColor;
-  opacity: 0.9;
-  padding-bottom: 0.2em;
+  line-height: 1.3;
 }
 
 .reader-content h3 {
-  font-size: 1.25em;
+  font-size: 1.2em;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  margin-top: 1.4em;
+  letter-spacing: -0.005em;
+  margin-top: 1.3em;
   margin-bottom: 0.5em;
   line-height: 1.35;
-  opacity: 0.85;
 }
 
 .reader-content h4,
@@ -135,9 +179,20 @@
 .reader-content h6 {
   font-size: 1.05em;
   font-weight: 600;
-  margin-top: 1.2em;
+  margin-top: 1.1em;
   margin-bottom: 0.4em;
-  opacity: 0.8;
+}
+
+/* 衬线正文时，标题改用寒蝉 Soft 显示体；sans 正文时标题用 Inter 重字重 */
+.reader-content.font-serif h1,
+.reader-content.font-serif h2 {
+  font-family: 'Chill Jinshu Song Pro Soft', 'Chill Jinshu Song Pro', 'Source Serif 4', serif;
+  font-weight: 700;
+}
+.reader-content.font-sans h1,
+.reader-content.font-sans h2 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .reader-content p {
@@ -167,11 +222,12 @@
 }
 
 .reader-content blockquote:not(.callout) {
-  border-left: 3px solid currentColor;
-  padding-left: 1.2rem;
-  margin: 1.5rem 0;
-  opacity: 0.85;
-  font-style: normal;
+  border-left: 1px solid var(--quote-rule, currentColor);
+  padding: 0.2em 0 0.2em 1.4em;
+  margin: 1.8em 0;
+  font-style: italic;
+  font-size: 1.05em;
+  line-height: 1.65;
 }
 
 .reader-content img {
@@ -179,8 +235,6 @@
   height: auto;
   margin: 2rem auto;
   display: block;
-  border: 1px solid currentColor;
-  opacity: 0.95;
 }
 
 /* Blocked remote resources (M14): the data-lumi-blocked-remote marker gets a
@@ -228,10 +282,10 @@
 }
 
 .reader-content mark.search-highlight {
-  background-color: #fef08a;
-  color: #000000;
+  background-color: var(--search-highlight-bg, #fef08a);
+  color: var(--search-highlight-text, #1c1917);
   padding: 0.1em 0.3em;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .reader-content code:not(pre code) {
@@ -254,25 +308,25 @@
   margin: 1.5rem 0;
 }
 
-/* Swiss Highlighters */
+/* Swiss Highlighters —— 透明度随主题走（浅色低、暗色高） */
 .hl-yellow {
-  background-color: rgba(253, 224, 71, 0.45) !important;
+  background-color: rgba(253, 224, 71, var(--hl-alpha, 0.45)) !important;
   color: inherit;
 }
 .hl-green {
-  background-color: rgba(110, 231, 183, 0.45) !important;
+  background-color: rgba(110, 231, 183, var(--hl-alpha, 0.45)) !important;
   color: inherit;
 }
 .hl-blue {
-  background-color: rgba(147, 197, 253, 0.45) !important;
+  background-color: rgba(147, 197, 253, var(--hl-alpha, 0.45)) !important;
   color: inherit;
 }
 .hl-pink {
-  background-color: rgba(244, 114, 182, 0.45) !important;
+  background-color: rgba(244, 114, 182, var(--hl-alpha, 0.45)) !important;
   color: inherit;
 }
 .hl-purple {
-  background-color: rgba(192, 132, 252, 0.45) !important;
+  background-color: rgba(192, 132, 252, var(--hl-alpha, 0.45)) !important;
   color: inherit;
 }
 

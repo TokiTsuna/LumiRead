@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
+import { applyCodeTheme } from '../utils/codeTheme';
 
 export interface UIContextType {
   settings: ReaderSettings;
@@ -155,6 +156,9 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       'transition-colors',
       'duration-150',
     );
+
+    // 代码高亮样式表随主题切换（浅色→github，暗色→github-dark）。
+    applyCodeTheme(settings.theme);
   }, [settings.theme]);
 
   const contextValue = useMemo<UIContextType>(

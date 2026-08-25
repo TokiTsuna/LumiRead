@@ -22,6 +22,7 @@ const registeredTestFiles = [
   'utils/writeQueue.test.ts',
   'utils/encodingUtils.test.ts',
   'utils/bookMetadata.test.ts',
+  'utils/codeTheme.test.ts',
   'utils/fileFingerprint.test.ts',
   'utils/linkUtils.test.ts',
   'utils/schemas.test.ts',
