@@ -21,6 +21,9 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
   // here instead of trusting every caller to pass pre-sanitized SVG.
   // Memoized: drag/zoom re-renders must not re-run DOMPurify on the hot path.
   const safeSvgHtml = useMemo(() => sanitizeSvg(svgHtml), [svgHtml]);
+  // Also memoize the innerHTML object: a new object per render would make React
+  // re-set innerHTML on every drag/zoom state update, causing SVG flicker.
+  const svgHtmlObject = useMemo(() => ({ __html: safeSvgHtml }), [safeSvgHtml]);
 
   // Reset zoom & pan on open
   useEffect(() => {
@@ -227,7 +230,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
               transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,
               transformOrigin: 'center center',
             }}
-            dangerouslySetInnerHTML={{ __html: safeSvgHtml }}
+            dangerouslySetInnerHTML={svgHtmlObject}
           />
         </div>
       </div>

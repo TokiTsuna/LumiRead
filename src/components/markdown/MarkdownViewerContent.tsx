@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { RefObject } from 'react';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
@@ -20,6 +20,12 @@ export function MarkdownViewerContent({
   safeSetTimeout,
   setPendingAnchor,
 }: MarkdownViewerContentProps) {
+  // React replaces innerHTML whenever the dangerouslySetInnerHTML object is a
+  // new reference, even if __html is unchanged. Memoizing the object prevents
+  // re-renders (e.g. progress persistence) from wiping hydrated Mermaid
+  // diagrams and causing layout thrash / scroll jumps.
+  const htmlObject = useMemo(() => ({ __html: processedHtml }), [processedHtml]);
+
   // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
   useEffect(() => {
     if (!pendingAnchor || !contentRef.current) return;
@@ -66,7 +72,7 @@ export function MarkdownViewerContent({
         textAlign: settings.textAlign,
         ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
       }}
-      dangerouslySetInnerHTML={{ __html: processedHtml }}
+      dangerouslySetInnerHTML={htmlObject}
     />
   );
 }

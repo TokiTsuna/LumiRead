@@ -85,6 +85,11 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     );
   }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount]);
 
+  // Keep the dangerouslySetInnerHTML object referentially stable: a fresh object
+  // on every render makes React re-set innerHTML even for identical HTML, which
+  // would wipe highlights/Mermaid and cause scroll/layout jumps on progress saves.
+  const htmlObject = useMemo(() => ({ __html: processedHtml }), [processedHtml]);
+
   // Extracted viewer concerns: scroll progress, in-content navigation, and text selection
   useEpubScrollProgress({
     containerRef,
@@ -152,7 +157,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
             textAlign: settings.textAlign,
             ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
           }}
-          dangerouslySetInnerHTML={{ __html: processedHtml }}
+          dangerouslySetInnerHTML={htmlObject}
         />
       </div>
 

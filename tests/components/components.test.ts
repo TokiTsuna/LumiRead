@@ -1092,3 +1092,55 @@ test('[复审-5] 被屏蔽远程资源携带可见占位样式（data-lumi-block
     'marker must match the reader-content placeholder selector',
   );
 });
+
+test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dangerouslySetInnerHTML 对象稳定）', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { MarkdownViewerContent } =
+      await import('../../src/components/markdown/MarkdownViewerContent.tsx');
+    const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const html = '<div id="marker">stable</div>';
+    const props = {
+      contentRef: { current: null as HTMLElement | null },
+      processedHtml: html,
+      settings: DEFAULT_SETTINGS,
+      pendingAnchor: null,
+      safeSetTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+      setPendingAnchor: () => {},
+    };
+    const render = () => React.createElement(MarkdownViewerContent, props);
+
+    await act(async () => {
+      root.render(render());
+    });
+    const marker = container.querySelector('#marker');
+    assert.ok(marker, '第一次渲染应生成内容节点');
+
+    // 同一 processedHtml 的父级重渲染：修复前每次都会生成新的
+    // dangerouslySetInnerHTML 对象，React 会重置 innerHTML 并替换节点；
+    // 修复后节点引用应保持不变。
+    await act(async () => {
+      root.render(render());
+    });
+    assert.equal(
+      container.querySelector('#marker'),
+      marker,
+      '同 HTML 重渲染不得替换 innerHTML 节点（否则 Mermaid 水合会被抹掉）',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});

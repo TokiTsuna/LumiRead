@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
 
 interface MermaidDiagramProps {
@@ -13,6 +13,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
   const [retryCount, setRetryCount] = useState(0);
 
   const requestIdRef = useRef(0);
+  const svgHtmlObject = useMemo(() => ({ __html: svgContent }), [svgContent]);
 
   useEffect(() => {
     let isMounted = true;
@@ -83,7 +84,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, theme }) =
     <div
       data-lumi-diagram=""
       className="mermaid-svg-container w-full overflow-x-auto flex justify-center p-4 border border-current/10 bg-current/2 rounded-md"
-      dangerouslySetInnerHTML={{ __html: svgContent }}
+      dangerouslySetInnerHTML={svgHtmlObject}
     />
   );
 };
