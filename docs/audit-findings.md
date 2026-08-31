@@ -373,6 +373,34 @@
   4. IndexedDB schema 变更须同步 `storage.test.ts` 的裸开库版本号，并在 upgrade 中为存量 store 补建新索引；
   5. `services/markdown/` 子模块各自对应预处理器，新增 Markdown 扩展语法时独立建文件并在 `parseMarkdown` 编排层接入，避免再次膨胀为巨型文件。
 
+### 第五轮对抗性安全复审（commit `8e4a09e`，2026-09-01）
+
+> 对第五轮全部修复的落地提交执行攻击者视角安全审查：以恶意 EPUB（OPF/spine/style url()）、恶意 .txt/.md 内容、恶意文件名/路径、渲染进程→主进程 IPC 消息、IndexedDB 存量脏数据为输入面，按「基线 → 偏离映射 → source→sink 追踪」三轮执行。
+
+**结论：✅ 未发现可被利用的安全问题；本次提交相对父提交为净安全增强**（CSP 外联面收缩、IPC 新增 sender 校验、解码行为统一），未引入可证实利用的新脆弱点。
+
+逐维度追踪结果：
+
+| 维度          | 攻击假设                                                               | 结果                                                                                                                                                                               |
+| ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| XSS/HTML 注入 | 恶意 .txt 含 `<script>`/`<img onerror>`                                | `parsePlainText` 的 `escapeHtml` 先于 `<br>` 插入执行，`& < > " '` 全覆盖且转义顺序正确（无二次解码链），攻击者无法产出裸标签语法；用例 98 已固化断言                              |
+| CSS/资源注入  | 恶意 EPUB `style="url('../../x')"` 或 `use href` 指向任意 zip 条目     | `resolvePath` 对 `..` 仅在栈非空时弹出，路径不可能越过 zip 根；`getZipFile` 仅归档内查表，无文件系统访问；无类型 blob 不满足脚本执行条件；净化与 `BLOCK_REMOTE_RESOURCES` 链路未变 |
+| IPC 权限      | 被注入 frame / 未来新窗口调用 `shell:openExternal` / `dialog:openFile` | 6 个 handler 的 `isMainWindowSender` 校验未发现可绕路径（`mainWindow` 销毁由 `isDestroyed()` 拦截，重赋值仅发生在 closed→null 与 activate 重建）；协议白名单保持                   |
+| 数据验证      | 恶意 OPF `idref` 注入特殊字符章节 id                                   | `${idref}-spine-${order}` 仅流向 Map 缓存键与 React key，无 `getElementById`/选择器/HTML 拼接 sink                                                                                 |
+| 加密/随机数   | 指纹可预测导致书架条目碰撞                                             | SHA-256 主路径未被触碰；`Math.random` 仅用于非安全上下文（toc 节点 id / Mermaid 图表 id），均为存量                                                                                |
+| 敏感数据暴露  | toast 携带解析错误信息外泄                                             | React 文本节点自动转义；离线应用 + `connect-src 'self'` 阻断外发通道                                                                                                               |
+| 网络边界回归  | CSP 收紧破坏功能                                                       | `parseEpub` 直接消费 IndexedDB Blob 对象，不经 `fetch(blob:)`，无 connect-src 依赖被破坏                                                                                           |
+| 依赖变更      | `iconv-lite` 转 devDep 运行时缺失                                      | 主进程已改用 Node 原生 `TextDecoder`（候选标签全支持），`jschardet` 仍为 runtime 依赖                                                                                              |
+
+候选发现处置（置信度 <0.8 或经硬排除丢弃）：
+
+1. **txt 早退路径未经 DOMPurify**（无高亮/搜索时 `injectHighlightsSafely` 直接返回原 html）——降级为咨询项：`escapeHtml` 完备覆盖文本上下文 HTML 元字符，输出恒为 `&lt;script&gt;`，不可利用。
+2. **按需解码使 style url() 可解码非 manifest 条目**——丢弃：img/use 同型路径为存量行为，非本次引入，且无执行语义。
+3. **chapterId 未过滤 OPF 字符串**——丢弃：无危险 sink。
+4. **devCspPlugin 开发态放宽 connect-src**——丢弃：仅 `apply:'serve'`，生产 HTML 恒为 `'self'`（electron.test.ts 用例断言锁定）。
+
+**防御纵深建议（非漏洞）**：若未来 txt 管线扩展（软换行样式、行号锚点等），`parsePlainText` 输出建议显式过一次 `sanitizeSafe`，将安全性从"依赖 escapeHtml 完备性"升级为纵深防御。
+
 ## 进一步增强：整书保存全量串行化
 
 - 位置：`src/contexts/ReaderContext.tsx`
