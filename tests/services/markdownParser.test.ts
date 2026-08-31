@@ -468,6 +468,29 @@ test('73. 嵌套 Obsidian Callout 能完整解析并保留内部内容', async (
   assert.ok(res.html.includes('inner content'), 'inner callout content must be preserved');
 });
 
+test('[M34] 超限嵌套 Callout 不再栈溢出，整篇文档降级可读', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { MAX_CALLOUT_NESTING_DEPTH } = await import('../../src/services/markdown/callouts.ts');
+
+  // 构造 200 层嵌套 callout（旧实现递归无上限，RangeError 后整篇无法打开）
+  const lines: string[] = [];
+  for (let i = 1; i <= 200; i++) {
+    lines.push('> '.repeat(i) + `[!note] 第 ${i} 层`);
+  }
+  const md = lines.join('\n');
+
+  const res = parseMarkdown(md); // 必须不抛异常
+  assert.ok(res.html.length > 0, '超限嵌套的文档仍必须可打开');
+
+  const calloutCount = (res.html.match(/obsidian-callout/g) || []).length;
+  assert.ok(
+    calloutCount <= MAX_CALLOUT_NESTING_DEPTH,
+    `callout 化必须止步于深度上限（${MAX_CALLOUT_NESTING_DEPTH}），实际 ${calloutCount}`,
+  );
+  assert.ok(calloutCount > 0, '上限内的正常嵌套仍应渲染为 callout');
+  assert.ok(res.html.includes('第 1 层'), '外层内容必须保留');
+});
+
 test('75. Frontmatter 支持行内注释剥离', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 

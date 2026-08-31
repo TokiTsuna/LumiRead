@@ -6,6 +6,20 @@ import { decodeTextBuffer } from '../../shared/textEncoding';
 
 export { EPUB_DOMPURIFY_CONFIG };
 
+// S4：解压炸弹防护。主进程只校验压缩包文件本身大小（500MB，main.ts），不校验
+// 解压后体积；ZIP 对高度重复内容的压缩比可达 1000:1，恶意 EPUB 可在解压阶段
+// 耗尽内存（OOM 崩溃渲染进程）。对每个待读取条目在解压前校验声明大小，并对
+// 解压总量做预算。
+export const EPUB_MAX_SINGLE_ENTRY_BYTES = 64 * 1024 * 1024; // 64 MB
+export const EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GB
+
+export interface EpubDecompressionLimits {
+  /** 单个 zip 条目解压后大小上限（默认 64MB）。 */
+  maxSingleEntryBytes?: number;
+  /** 全部已读取条目解压后总量上限（默认 1GB）。 */
+  maxTotalUncompressedBytes?: number;
+}
+
 export interface EpubParseResult {
   metadata: BookMetadata;
   chapters: EpubChapter[];
@@ -133,12 +147,46 @@ function extractXmlEncodingHint(bytes: Uint8Array): string | null {
   return match ? match[1] : null;
 }
 
+/** S4：读取 JSZip 条目声明的解压后大小（中央目录元数据，不触发解压）。 */
+function getDeclaredUncompressedSize(file: JSZip.JSZipObject): number {
+  const data = (file as unknown as { _data?: { uncompressedSize?: number } })._data;
+  return typeof data?.uncompressedSize === 'number' && data.uncompressedSize > 0
+    ? data.uncompressedSize
+    : 0;
+}
+
+/** S4：解压预算跟踪器。在解压前校验单条目声明大小，并累计总量。 */
+function createDecompressionBudget(limits: Required<EpubDecompressionLimits>) {
+  let uncompressedTotal = 0;
+  return function registerEntry(file: JSZip.JSZipObject, label: string): void {
+    const declared = getDeclaredUncompressedSize(file);
+    if (declared > limits.maxSingleEntryBytes) {
+      const sizeMb = (declared / (1024 * 1024)).toFixed(1);
+      const limitMb = (limits.maxSingleEntryBytes / (1024 * 1024)).toFixed(0);
+      throw new Error(
+        `EPUB 条目 "${label}" 解压后约 ${sizeMb} MB，超过单文件 ${limitMb}MB 上限，已中止解析`,
+      );
+    }
+    uncompressedTotal += declared;
+    if (uncompressedTotal > limits.maxTotalUncompressedBytes) {
+      const limitMb = (limits.maxTotalUncompressedBytes / (1024 * 1024)).toFixed(0);
+      throw new Error(`EPUB 解压后总体积超过 ${limitMb}MB 上限，已中止解析`);
+    }
+  };
+}
+
 /**
  * Read a text entry (chapter XHTML, OPF, NAV, NCX…) from the EPUB zip and
  * decode it with encoding awareness: XML declaration hint first, then the
  * shared detection/decode pipeline in shared/textEncoding (M9).
  */
-async function decodeZipText(file: JSZip.JSZipObject, label: string): Promise<string> {
+async function decodeZipText(
+  file: JSZip.JSZipObject,
+  label: string,
+  registerEntry?: (file: JSZip.JSZipObject, label: string) => void,
+): Promise<string> {
+  // S4：解压前先校验条目声明大小并计入总量预算（不触发解压）。
+  registerEntry?.(file, label);
   const bytes = await file.async('uint8array');
 
   const hint = extractXmlEncodingHint(bytes);
@@ -160,15 +208,23 @@ async function decodeZipText(file: JSZip.JSZipObject, label: string): Promise<st
 
 export async function parseEpub(
   fileOrBlob: File | Blob | ArrayBuffer | Uint8Array,
+  decompressionLimits?: EpubDecompressionLimits,
 ): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {
     const zip = await JSZip.loadAsync(fileOrBlob);
 
+    // S4：解压预算（默认 64MB 单条目 / 1GB 总量），注入小阈值便于测试。
+    const registerEntry = createDecompressionBudget({
+      maxSingleEntryBytes: decompressionLimits?.maxSingleEntryBytes ?? EPUB_MAX_SINGLE_ENTRY_BYTES,
+      maxTotalUncompressedBytes:
+        decompressionLimits?.maxTotalUncompressedBytes ?? EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES,
+    });
+
     // 1. Read META-INF/container.xml to find OPF path
     const containerFile = getZipFile(zip, 'META-INF/container.xml');
     const containerXmlStr = containerFile
-      ? await decodeZipText(containerFile, 'META-INF/container.xml')
+      ? await decodeZipText(containerFile, 'META-INF/container.xml', registerEntry)
       : undefined;
     if (!containerXmlStr) {
       throw new Error('无效的 EPUB 文件：未找到 META-INF/container.xml');
@@ -188,7 +244,7 @@ export async function parseEpub(
 
     // 2. Read OPF file
     const opfFile = getZipFile(zip, opfPath);
-    const opfXmlStr = opfFile ? await decodeZipText(opfFile, opfPath) : undefined;
+    const opfXmlStr = opfFile ? await decodeZipText(opfFile, opfPath, registerEntry) : undefined;
     if (!opfXmlStr) {
       throw new Error(`无法读取 OPF 文件: ${opfPath}`);
     }
@@ -289,6 +345,8 @@ export async function parseEpub(
       const imgZipFile = getZipFile(zip, resolvedPath) || getZipFile(zip, rawRef);
       if (!imgZipFile) return null;
       try {
+        // S4：图片条目同样计入解压预算（超限条目按解码失败处理，不拖垮整书）。
+        registerEntry(imgZipFile, resolvedPath);
         const blob = await imgZipFile.async('blob');
         const url = URL.createObjectURL(blob);
         blobUrls.push(url);
@@ -320,7 +378,7 @@ export async function parseEpub(
     if (navHref) {
       const fullNavPath = resolvePath(opfDir, navHref);
       const navFile = getZipFile(zip, fullNavPath);
-      const navXml = navFile ? await decodeZipText(navFile, fullNavPath) : undefined;
+      const navXml = navFile ? await decodeZipText(navFile, fullNavPath, registerEntry) : undefined;
       if (navXml) {
         const navDoc = parser.parseFromString(navXml, 'text/html');
         const tocNav = pickTocNav(navDoc);
@@ -367,7 +425,7 @@ export async function parseEpub(
     if (toc.length === 0 && ncxHref) {
       const fullNcxPath = resolvePath(opfDir, ncxHref);
       const ncxFile = getZipFile(zip, fullNcxPath);
-      const ncxXml = ncxFile ? await decodeZipText(ncxFile, fullNcxPath) : undefined;
+      const ncxXml = ncxFile ? await decodeZipText(ncxFile, fullNcxPath, registerEntry) : undefined;
       if (ncxXml) {
         const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
         const navMap = ncxDoc.querySelector('navMap');
@@ -430,7 +488,7 @@ export async function parseEpub(
 
       let rawHtml: string;
       try {
-        rawHtml = await decodeZipText(chapterFile, fullChapterPath);
+        rawHtml = await decodeZipText(chapterFile, fullChapterPath, registerEntry);
       } catch (err) {
         console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
         continue;

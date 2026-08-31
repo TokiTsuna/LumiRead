@@ -1,6 +1,94 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超限后彻底停止', async () => {
+  const { ttsService } = await import('../../src/services/tts.ts');
+
+  const origSynth = (ttsService as any).synth;
+  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
+
+  // 捕获 speak() 收到的 utterance，便于手动派发外部 cancel 错误
+  let lastSpoken: any = null;
+  let speakCallCount = 0;
+  (globalThis as any).SpeechSynthesisUtterance = class {
+    text: string;
+    rate = 1;
+    pitch = 1;
+    voice = null;
+    onstart: any = null;
+    onend: any = null;
+    onerror: any = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  };
+  (ttsService as any).synth = {
+    speak: (u: any) => {
+      speakCallCount++;
+      lastSpoken = u;
+    },
+    cancel: () => {},
+    pause: () => {},
+    resume: () => {},
+    speaking: false,
+    pending: false,
+    getVoices: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  try {
+    // 1. 开始朗读（三句话），首句 speak 一次
+    ttsService.startReading('第一句话。第二句话。第三句话。');
+    assert.equal(ttsService.getState().isPlaying, true);
+    assert.equal(speakCallCount, 1);
+
+    // 2. 模拟外部取消：当前 utterance 收到 canceled 错误（requestId 仍匹配）。
+    //    旧实现直接 return，状态机死锁在 isPlaying；新实现必须重播当前句。
+    lastSpoken.onerror({ error: 'canceled' } as SpeechSynthesisErrorEvent);
+    assert.equal(ttsService.getState().isPlaying, true, '外部取消后仍应处于播放态（恢复）');
+    assert.equal(speakCallCount, 2, '外部取消必须触发当前句重播');
+    assert.ok(lastSpoken.text.includes('第一句话'), '重播的应是当前句');
+
+    // 3. onstart 成功后恢复计数清零
+    lastSpoken.onstart();
+    assert.equal((ttsService as any).consecutiveRecoveries, 0);
+
+    // 4. 连续外部取消达到上限：不再重试，彻底停止。
+    //    onstart 已清零计数；每次错误消耗一次恢复（重播），上限 3 次，
+    //    第 4 次错误时计数已达上限 → stop()。
+    const speakCountBefore = speakCallCount;
+    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    assert.equal(speakCallCount - speakCountBefore, 3, '前三次外部取消各重播一次');
+    assert.equal(ttsService.getState().isPlaying, true, '三次重试内仍保持播放态');
+    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    assert.equal(
+      ttsService.getState().isPlaying,
+      false,
+      '连续恢复超过上限（3 次）后必须彻底停止，避免无限重试',
+    );
+
+    // 5. 暂停状态下的外部取消不得触发重播（由 resume() 处理边界）
+    ttsService.startReading('另一段话。继续。');
+    const baselineAfterStart = speakCallCount;
+    assert.ok(baselineAfterStart >= 1);
+    ttsService.pause();
+    lastSpoken.onerror({ error: 'canceled' } as SpeechSynthesisErrorEvent);
+    assert.equal(
+      speakCallCount,
+      baselineAfterStart,
+      '暂停中的外部取消不应立即重播（保持暂停，由 resume 处理）',
+    );
+    assert.equal(ttsService.getState().isPaused, true);
+  } finally {
+    ttsService.stop();
+    (ttsService as any).synth = origSynth;
+    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+  }
+});
+
 test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', async () => {
   const { splitTextIntoSentences } = await import('../../src/services/tts.ts');
 

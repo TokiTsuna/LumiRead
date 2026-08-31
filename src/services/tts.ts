@@ -92,6 +92,16 @@ class TtsService {
   private voice: SpeechSynthesisVoice | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
 
+  // S6：外部取消恢复与看门狗状态。
+  // - consecutiveRecoveries：连续恢复次数（onstart 成功后清零），超过上限视为
+  //   语音引擎不可用，彻底停止而非无限重试。
+  // - lastUtteranceActivityAt：最近一次 utterance 活动（speak/onstart/onend/
+  //   onerror）时间戳，看门狗据此区分"正常的句间空隙"与"静默死亡"。
+  private consecutiveRecoveries: number = 0;
+  private lastUtteranceActivityAt: number = 0;
+  private static readonly MAX_CONSECUTIVE_RECOVERIES = 3;
+  private static readonly WATCHDOG_IDLE_MS = 15000;
+
   private state: TtsState = {
     isPlaying: false,
     isPaused: false,
@@ -122,15 +132,49 @@ class TtsService {
     }
   }
 
-  // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback after ~15s
+  // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback after ~15s.
+  // S6：同时承载看门狗——引擎报告队列为空且距上次 utterance 活动超过阈值时，
+  // 说明 onend/onerror 均未送达（静默死亡），主动恢复而非永久卡在 isPlaying。
   private startKeepAlive() {
     this.stopKeepAlive();
     this.keepAliveTimer = setInterval(() => {
       if (this.synth && this.state.isPlaying && !this.state.isPaused) {
         this.synth.pause();
         this.synth.resume();
+
+        if (
+          !this.synth.speaking &&
+          !this.synth.pending &&
+          Date.now() - this.lastUtteranceActivityAt > TtsService.WATCHDOG_IDLE_MS
+        ) {
+          this.recoverPlayback('watchdog: silent queue');
+        }
       }
     }, 10000);
+  }
+
+  /**
+   * S6：utterance 被外部取消（非本服务主动触发）或引擎静默死亡后的恢复路径。
+   * 旧实现在外部 cancel 时直接 return，状态机停在 { isPlaying: true } 且无任何
+   * utterance 在运行——播放永久卡死，只能刷新应用恢复。
+   */
+  private recoverPlayback(reason: string): void {
+    if (this.isSampleMode) {
+      // 试听样例丢失：直接干净收尾，不重试。
+      console.warn(`TTS sample playback lost (${reason}); stopping.`);
+      this.stop();
+      return;
+    }
+    if (this.consecutiveRecoveries >= TtsService.MAX_CONSECUTIVE_RECOVERIES) {
+      console.warn(
+        `TTS recovery aborted after ${this.consecutiveRecoveries} consecutive attempts (${reason}); stopping.`,
+      );
+      this.stop();
+      return;
+    }
+    this.consecutiveRecoveries++;
+    console.warn(`TTS recovering from ${reason}; replaying sentence ${this.currentSentenceIndex}.`);
+    this.speakSentence(this.currentSentenceIndex);
   }
 
   private stopKeepAlive() {
@@ -238,13 +282,20 @@ class TtsService {
 
     const utterance = new SpeechSynthesisUtterance(sampleText);
     this.activeUtterance = utterance;
+    this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
     const selectedVoice = this.getPreferredVoiceForText(sampleText);
     if (selectedVoice) utterance.voice = selectedVoice;
 
+    utterance.onstart = () => {
+      if (this.currentRequestId !== reqId) return;
+      this.consecutiveRecoveries = 0;
+    };
+
     utterance.onend = () => {
       if (this.currentRequestId !== reqId) return;
+      this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
       this.isSampleMode = false;
       this.stopKeepAlive();
@@ -259,8 +310,22 @@ class TtsService {
 
     utterance.onerror = e => {
       if (this.currentRequestId !== reqId) return;
+      this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
-      if (e.error === 'canceled' || e.error === 'interrupted') return;
+      // S6：外部取消的样例不再静默卡在 isPlaying——干净收尾。
+      if (e.error === 'canceled' || e.error === 'interrupted') {
+        if (this.isSampleMode) {
+          this.isSampleMode = false;
+          this.stopKeepAlive();
+          this.updateState({
+            isPlaying: false,
+            isPaused: false,
+            currentText: '',
+            currentSentence: '',
+          });
+        }
+        return;
+      }
       this.isSampleMode = false;
       this.stopKeepAlive();
       this.updateState({
@@ -316,6 +381,7 @@ class TtsService {
     if (!this.synth) return;
     this.stop();
     this.isSampleMode = false;
+    this.consecutiveRecoveries = 0;
 
     this.sentences = splitTextIntoSentences(fullText);
 
@@ -354,13 +420,21 @@ class TtsService {
 
     const utterance = new SpeechSynthesisUtterance(text);
     this.activeUtterance = utterance;
+    this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
     const selectedVoice = this.getPreferredVoiceForText(text);
     if (selectedVoice) utterance.voice = selectedVoice;
 
+    utterance.onstart = () => {
+      if (this.currentRequestId !== requestId) return;
+      this.lastUtteranceActivityAt = Date.now();
+      this.consecutiveRecoveries = 0;
+    };
+
     utterance.onend = () => {
       if (this.currentRequestId !== requestId) return;
+      this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
       if (this.state.isPaused) {
         // Paused right around utterance completion: do not advance or drop, resume() will handle it
@@ -378,9 +452,18 @@ class TtsService {
 
     utterance.onerror = e => {
       if (this.currentRequestId !== requestId) return;
+      this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
-      // Speech cancellation creates 'interrupted' or 'canceled' errors; do not stop on intentional cancel
-      if (e.error === 'interrupted' || e.error === 'canceled') return;
+      // S6：requestId 仍匹配说明这不是本服务主动发起的取消（stop() 会先摘除
+      // 回调并递增 requestId；speakSentence 切句时旧 utterance 的 requestId
+      // 已过期）。外部取消（系统抢占语音通道、引擎异常中断）旧实现直接
+      // return，状态机死锁在 isPlaying——现在恢复播放（带重试上限）。
+      if (e.error === 'interrupted' || e.error === 'canceled') {
+        if (!this.state.isPaused) {
+          this.recoverPlayback(`utterance ${e.error}`);
+        }
+        return;
+      }
       this.stop();
     };
 
@@ -439,9 +522,11 @@ class TtsService {
   public stop() {
     this.currentRequestId++;
     this.isSampleMode = false;
+    this.consecutiveRecoveries = 0;
     if (this.activeUtterance) {
       this.activeUtterance.onend = null;
       this.activeUtterance.onerror = null;
+      this.activeUtterance.onstart = null;
       this.activeUtterance = null;
     }
     this.stopKeepAlive();

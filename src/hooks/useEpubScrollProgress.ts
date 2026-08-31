@@ -44,6 +44,12 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
   const scrollRafPendingRef = useRef<number | null>(null);
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // M28：initialLocation 冻结为挂载/换书时刻的值。若直接依赖 props，每次
+  // 进度落库（1.5s 节流）都会让 restoreInitialScroll 引用重建 → 其 effect
+  // 的 cleanup 反复清掉待执行的恢复定时器 → 定时器可能拿着旧位置执行，
+  // 把视图拽回用户早已滚过的位置。书切换时（chapters 引用变化）更新 ref。
+  const initialLocationRef = useRef(initialLocation);
+
   // Calculate cumulative character lengths for weighted EPUB reading progress
   const chapterLengths = useMemo(() => {
     return chapters.map(c => Math.max(1, (c.htmlContent || '').length));
@@ -55,6 +61,20 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
 
   // Handle scroll progress within current chapter and across the whole book with rAF throttling
   const handleScroll = useCallback(() => {
+    // M28：用户在恢复定时器触发前已主动滚动（scrollTop 为正值）——用户意图
+    // 优先，取消待执行的恢复，避免视图被拽回保存位置。恢复自身的 scrollTop
+    // 赋值发生在定时器执行后（timer 已清空）；切书流程的 scrollTop=0 赋值
+    // 不会命中 >0 判定，因此新书恢复不受影响。
+    if (
+      restoreTimerRef.current !== null &&
+      !isInitialScrollApplied.current &&
+      (containerRef.current?.scrollTop ?? 0) > 0
+    ) {
+      clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = null;
+      isInitialScrollApplied.current = true;
+    }
+
     if (scrollRafPendingRef.current !== null) return;
 
     scrollRafPendingRef.current = requestAnimationFrame(() => {
@@ -127,17 +147,20 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     };
   }, [currentChapterIndex]);
 
-  // Restore initial scroll position if specified, or mark as applied if not specified
+  // Restore initial scroll position if specified, or mark as applied if not specified.
+  // M28：读取冻结的 initialLocationRef（仅依赖 containerRef），引用稳定，调用
+  // 它的 effect 不会随进度落库反复重跑清理定时器。
   const restoreInitialScroll = useCallback(() => {
     if (isInitialScrollApplied.current) return;
 
-    if (!initialLocation) {
+    const frozenLocation = initialLocationRef.current;
+    if (!frozenLocation) {
       isInitialScrollApplied.current = true;
       return;
     }
 
     if (containerRef.current) {
-      const percent = parseFloat(initialLocation);
+      const percent = parseFloat(frozenLocation);
       if (!isNaN(percent)) {
         if (restoreTimerRef.current !== null) {
           clearTimeout(restoreTimerRef.current);
@@ -154,23 +177,26 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
         isInitialScrollApplied.current = true;
       }
     }
-  }, [containerRef, initialLocation]);
+  }, [containerRef]);
 
   // When a completely different book is loaded, the chapters array identity
   // changes. Even if currentChapterIndex stays the same (e.g. both books open
   // at chapter 0), the old book's "initial scroll applied" state must be reset
   // so the new book's saved location is restored instead of keeping old scroll.
+  // M28：换书时同步冻结位置 ref 为新书的保存位置（currentBook 与解析结果
+  // 在同一批更新中提交，此刻读取的 initialLocation 即新书位置）。
   useEffect(() => {
     if (prevChaptersRef.current !== chapters) {
       prevChaptersRef.current = chapters;
       prevChapterIndexRef.current = currentChapterIndex;
+      initialLocationRef.current = initialLocation;
       isInitialScrollApplied.current = false;
       if (containerRef.current) {
         containerRef.current.scrollTop = 0;
       }
       restoreInitialScroll();
     }
-  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef]);
+  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef, initialLocation]);
 
   useEffect(() => {
     restoreInitialScroll();

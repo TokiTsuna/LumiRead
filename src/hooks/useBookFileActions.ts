@@ -278,6 +278,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
               clearTombstone(bookId);
             } catch (e) {
               console.error('Failed to save EPUB to storage:', e);
+              showToast('书籍保存失败，本次打开不会被记录到书架');
             }
           } else {
             return;
@@ -293,6 +294,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
+            showToast('书籍保存失败，本次打开不会被记录到书架');
           }
         }
       }
@@ -382,6 +384,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
+            showToast('书籍保存失败，本次打开不会被记录到书架');
           }
         }
       } else if (blob) {
@@ -392,6 +395,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save EPUB to storage:', e);
+            showToast('书籍保存失败，本次打开不会被记录到书架');
           }
         } else {
           return;
@@ -416,17 +420,28 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
   );
 
   const handleOpenFilePicker = useCallback(async () => {
+    // M26：两个失败域必须分开——「原生对话框本身失败」（回退到 Web 文件
+    // 选择框）与「文件已选中但加载失败」（提示错误，不得再弹选择框）。
+    // 旧实现把 openFilePayload 包在同一个 try 里，加载失败会被误报成
+    // 对话框故障，并凭空弹出第二个文件选择框。
     if (window.electronAPI?.openNativeFileDialog) {
+      let payload: ElectronFilePayload | null = null;
       try {
-        const payload = await window.electronAPI.openNativeFileDialog();
-        if (payload) {
-          await openFilePayload(payload);
-        }
-        // Native dialog was shown; whether user selected a file or cancelled (null), return directly
-        return;
+        payload = await window.electronAPI.openNativeFileDialog();
       } catch (err) {
         console.error('Failed to open native file dialog, falling back to web file input:', err);
+        hiddenFileInputRef.current?.click();
+        return;
       }
+      // Native dialog was shown; whether user selected a file or cancelled (null), return directly
+      if (!payload) return;
+      try {
+        await openFilePayload(payload);
+      } catch (err) {
+        console.error('Failed to open selected file from native dialog:', err);
+        showToast('打开文件失败，请重试');
+      }
+      return;
     }
     hiddenFileInputRef.current?.click();
   }, [openFilePayload, hiddenFileInputRef]);
@@ -475,6 +490,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       clearTombstone(bookId);
     } catch (e) {
       console.error('Failed to save sample Markdown to storage:', e);
+      showToast('书籍保存失败，本次打开不会被记录到书架');
     }
     if (seq !== loadSeqRef.current) return;
     await refreshBooks(seq);
@@ -541,6 +557,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         clearTombstone(bookId);
       } catch (e) {
         console.error('Failed to save sample EPUB to storage:', e);
+        showToast('书籍保存失败，本次打开不会被记录到书架');
       }
     } else {
       return;

@@ -3,17 +3,11 @@ import hljs from 'highlight.js';
 import type { Config } from 'dompurify';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
-import { decodeHtmlEntities, HTML_TAG_REGEX } from '../utils/htmlUtils';
+import { decodeHtmlEntities } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
-import { RENDER_DECORATION_PATTERNS } from '../utils/documentStream';
-import {
-  makeProtectStart,
-  makeProtectEnd,
-  PLAIN_TEXT_STRIP_REGEX,
-  PROTECT_PATTERNS,
-  SEARCH_BLOCK_SEPARATOR,
-} from '../utils/protectTokens';
+import { RENDER_DECORATION_PATTERNS, buildMatchCorpus } from '../utils/documentStream';
+import { makeProtectStart, makeProtectEnd, PLAIN_TEXT_STRIP_REGEX } from '../utils/protectTokens';
 import { processMath } from './markdown/math';
 import { processObsidianHighlights } from './markdown/highlights';
 import { processWikiLinks } from './markdown/wikilinks';
@@ -273,7 +267,13 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   }
 
   // 7. Process Obsidian Callouts
-  rawHtml = processObsidianCallouts(rawHtml);
+  // M34：callout 处理异常（极端畸形嵌套）不得让整篇解析失败——降级为
+  // 原文渲染，文档仍可打开阅读。
+  try {
+    rawHtml = processObsidianCallouts(rawHtml);
+  } catch (err) {
+    console.warn('Callout 处理失败，按原文渲染:', err);
+  }
 
   // 8. Sanitize HTML safely preserving all custom data attributes, interactive details/summary, and footnotes.
   // Config comes from sanitizeConfig single source of truth (M10), shared with documentStream.
@@ -284,26 +284,29 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // characters never pollute plainText/searchText. The rendered HTML
   // (cleanHtml) keeps them; documentStream strips them symmetrically when
   // building its match corpus so search stays aligned.
-  let corpusHtml = rawHtml;
+  // M2：语料一律从净化后的 cleanHtml 派生（与 documentStream 的匹配语料同
+  // 源）。旧实现从未净化的 rawHtml 派生 plainText/searchText，而注入侧在
+  // cleanHtml 上匹配——两侧文本不同导致 searchDocument 的计数与
+  // injectHighlightsSafely 的注入数必然偏差（生产中的 mismatch 告警根因）。
+  let corpusHtml = cleanHtml;
   for (const pattern of RENDER_DECORATION_PATTERNS) {
     corpusHtml = corpusHtml.replace(pattern, '');
   }
 
-  // Extract plain text from rawHtml (stripping tags, protected blocks, mermaid containers, and decoding entities).
+  // Extract plain text from cleanHtml (stripping tags, protected blocks, mermaid containers, and decoding entities).
   // Decode entities exactly once: a sequential chain would turn "&amp;lt;" into
   // "<" instead of the rendered "&lt;", creating search results that cannot be highlighted.
   const plainText = decodeHtmlEntities(corpusHtml.replace(PLAIN_TEXT_STRIP_REGEX, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Search text uses a non-whitespace separator at protected-block boundaries so
-  // queries cannot match across code/math/Mermaid blocks. Display/TTS still uses
-  // plainText above.
-  const searchText = decodeHtmlEntities(
-    corpusHtml.replace(PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR).replace(HTML_TAG_REGEX, ' '),
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
+  // M2：searchText 必须与 injectHighlightsSafely 的注入语料字符级一致——
+  // 直接复用同一个语料构造函数 buildMatchCorpus（注入侧内联等价逻辑），
+  // 而非自己另写一套 tag→' ' 的剥离规则。旧规则对 inline 标签补空格、
+  // 注入语料不补，hello<b>world</b> 这类相邻行内标签会让两侧计数漂移。
+  // 保护块边界保留 \uE000 分隔符（跨块查询不可匹配），searchDocument 与
+  // 注入侧按同一套规则消费它。
+  const searchText = buildMatchCorpus(cleanHtml, 'markdown');
 
   // Calculate statistics
   const cjkCount = (plainText.match(/[\u4e00-\u9fa5]/g) || []).length;

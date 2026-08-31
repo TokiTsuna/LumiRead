@@ -235,6 +235,36 @@ test('65. Markdown data URI 图片在搜索/高亮重新净化后保留', async 
   assert.ok(injected.includes('src="data:image/png;base64,abc"'));
 });
 
+test('[M33] EPUB 高亮注入的二次净化剥离远程资源（BLOCK_REMOTE_RESOURCES 不丢失）', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  // 输入包含远程图片与远程视频源：二次净化（注入路径）必须剥离远程加载，
+  // 本地 blob:/data: URI 不受影响。
+  const html =
+    '<p>章节内容 hello</p>' +
+    '<img src="https://attacker.example/beacon.png">' +
+    '<video src="https://attacker.example/track.mp4"></video>' +
+    '<img src="blob:http://localhost/cover" alt="local">' +
+    '<img src="data:image/png;base64,abc" alt="inline">';
+
+  const injected = injectHighlightsSafely(html, [], 'hello', 'epub', 1);
+
+  assert.equal(
+    injected.includes('https://attacker.example/beacon.png'),
+    false,
+    '二次净化必须剥离远程 img src',
+  );
+  assert.equal(
+    injected.includes('https://attacker.example/track.mp4'),
+    false,
+    '二次净化必须剥离远程 video src',
+  );
+  assert.ok(injected.includes('data-lumi-blocked-remote'), '被剥离的远程元素必须携带屏蔽标记');
+  assert.ok(injected.includes('src="blob:http://localhost/cover"'), '本地 blob: URI 必须保留');
+  assert.ok(injected.includes('src="data:image/png;base64,abc"'), 'data: URI 必须保留');
+  assert.ok(injected.includes('data-search-index="0"'), '搜索注入仍正常工作');
+});
+
 test('70. 高亮/搜索注入二次净化后任务清单仍保留 checkbox type', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');

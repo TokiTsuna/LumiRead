@@ -5,7 +5,19 @@
 import { escapeHtml } from '../../utils/htmlUtils';
 import { OBSIDIAN_CALLOUT_STYLES } from './calloutStyles';
 
+/**
+ * M34：嵌套递归深度上限。畸形文档（数百层嵌套的 > [!note]）此前会让递归
+ * 无限制下探直至 RangeError: Maximum call stack size exceeded，且调用点
+ * 无兜底 → 整篇文档无法打开。超限后停止进一步 callout 化，按普通
+ * blockquote 原样输出。
+ */
+export const MAX_CALLOUT_NESTING_DEPTH = 50;
+
 export function processObsidianCallouts(html: string): string {
+  return processCalloutsAtDepth(html, 0);
+}
+
+function processCalloutsAtDepth(html: string, nestingDepth: number): string {
   const openTag = '<blockquote>';
   const closeTag = '</blockquote>';
   let result = '';
@@ -21,7 +33,9 @@ export function processObsidianCallouts(html: string): string {
 
     // Find the matching </blockquote> FIRST, counting nested blockquotes, so the
     // <p> probe below stays anchored inside this blockquote's own range.
-    let depth = 1;
+    // M34：本变量原名 depth 会遮蔽函数参数 nestingDepth，导致深度上限失效——
+    // 平衡计数与递归深度是两个概念，必须分开命名。
+    let blockDepth = 1;
     let j = start + openTag.length;
     let end = -1;
     while (j < html.length) {
@@ -29,12 +43,12 @@ export function processObsidianCallouts(html: string): string {
       const nextClose = html.indexOf(closeTag, j);
       if (nextClose === -1) break;
       if (nextOpen !== -1 && nextOpen < nextClose) {
-        depth++;
+        blockDepth++;
         j = nextOpen + openTag.length;
       } else {
-        depth--;
+        blockDepth--;
         j = nextClose + closeTag.length;
-        if (depth === 0) {
+        if (blockDepth === 0) {
           end = j;
           break;
         }
@@ -76,7 +90,11 @@ export function processObsidianCallouts(html: string): string {
     );
     const content = afterMarkerInFirstP + html.slice(contentStart, contentEnd);
     // Recursively process nested callouts inside the content.
-    const processedContent = processObsidianCallouts(content);
+    // M34：超过深度上限后不再递归 callout 化，内容按原样输出（防栈溢出）。
+    const processedContent =
+      nestingDepth + 1 >= MAX_CALLOUT_NESTING_DEPTH
+        ? content
+        : processCalloutsAtDepth(content, nestingDepth + 1);
 
     const typeRaw = markerMatch[1];
     const foldSign = markerMatch[2];

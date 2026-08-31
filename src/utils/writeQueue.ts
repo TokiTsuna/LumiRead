@@ -5,11 +5,53 @@
  * poisons the chain for later tasks. This is used to serialize IndexedDB
  * writes so a newer progress value cannot be overwritten by an older write.
  */
+
+/** M7：单个任务超过该时长视为 hang，超时后 reject 并让队列继续前进。 */
+export const DEFAULT_WRITE_TASK_TIMEOUT_MS = 30000;
+
+export interface SerializedWriteQueueOptions {
+  /** 单任务超时（默认 30s）。测试可注入更小值。 */
+  taskTimeoutMs?: number;
+}
+
 export class SerializedWriteQueue {
   private chain: Promise<void> = Promise.resolve();
+  private readonly taskTimeoutMs: number;
+
+  constructor(options: SerializedWriteQueueOptions = {}) {
+    this.taskTimeoutMs = options.taskTimeoutMs ?? DEFAULT_WRITE_TASK_TIMEOUT_MS;
+  }
 
   run<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.chain.catch(() => {}).then(task);
+    // M7：任务包装超时。此前某个任务永久 pending（IDB 事务被 blocked、
+    // 磁盘故障）会让整条队列无限停摆——进度、高亮、书签全部静默丢失。
+    // 超时后任务 reject（调用侧可感知），链条照常推进。
+    const timedTask = (): Promise<T> => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
+          () =>
+            reject(new Error(`SerializedWriteQueue task timed out after ${this.taskTimeoutMs}ms`)),
+          this.taskTimeoutMs,
+        );
+      });
+      const clear = () => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+      };
+      let taskPromise: Promise<T>;
+      try {
+        taskPromise = task();
+      } catch (err) {
+        clear();
+        return Promise.reject(err);
+      }
+      return Promise.race([taskPromise, timeout]).finally(clear);
+    };
+
+    const result = this.chain.catch(() => {}).then(timedTask);
     this.chain = result.then(
       () => undefined,
       () => undefined,

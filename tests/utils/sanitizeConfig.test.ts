@@ -253,3 +253,58 @@ test('[复审-2] 协议相对 //host 与 srcset/poster 自动加载属性同样�
   assert.ok(anchors.includes('href="https://ext.example/p"'), 'anchor https href survives');
   assert.ok(!anchors.includes('data-lumi-blocked-remote'), 'anchors must never be marked blocked');
 });
+
+test('[M10-2] MARKDOWN 与 EPUB 净化配置共享同一 FORBID 集合（防御深度一致）', async () => {
+  const sanitizeConfig = await import('../../src/utils/sanitizeConfig.ts');
+
+  // 1. 共享常量存在且内容固定
+  assert.deepEqual(sanitizeConfig.SHARED_FORBID_TAGS, [
+    'script',
+    'iframe',
+    'object',
+    'embed',
+    'form',
+  ]);
+  assert.deepEqual(sanitizeConfig.SHARED_FORBID_ATTR, [
+    'onerror',
+    'onload',
+    'onclick',
+    'onmouseover',
+    'onfocus',
+    'onblur',
+    'formaction',
+  ]);
+
+  // 2. 两份配置必须引用同一常量（防漂移），不得各自维护副本
+  assert.equal(
+    sanitizeConfig.MARKDOWN_DOMPURIFY_CONFIG.FORBID_TAGS,
+    sanitizeConfig.SHARED_FORBID_TAGS,
+    'MARKDOWN 配置必须引用共享 FORBID_TAGS',
+  );
+  assert.equal(
+    sanitizeConfig.EPUB_DOMPURIFY_CONFIG.FORBID_TAGS,
+    sanitizeConfig.SHARED_FORBID_TAGS,
+    'EPUB 配置必须引用共享 FORBID_TAGS（此前缺失，依赖默认值）',
+  );
+  assert.equal(
+    sanitizeConfig.MARKDOWN_DOMPURIFY_CONFIG.FORBID_ATTR,
+    sanitizeConfig.SHARED_FORBID_ATTR,
+  );
+  assert.equal(
+    sanitizeConfig.EPUB_DOMPURIFY_CONFIG.FORBID_ATTR,
+    sanitizeConfig.SHARED_FORBID_ATTR,
+    'EPUB 配置必须引用共享 FORBID_ATTR（此前缺失，依赖默认值）',
+  );
+
+  // 3. 行为验证：EPUB 路径对 FORBID 标签与事件属性硬拦截
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const dirty =
+    '<p>ok</p><form><input></form><iframe src="https://x"></iframe>' +
+    '<img src="blob:x/y" onerror="alert(1)" formaction="https://evil">';
+  const out = sanitizeSafe(dirty, sanitizeConfig.EPUB_DOMPURIFY_CONFIG);
+  assert.ok(!out.includes('<form'), 'EPUB 净化必须移除 form');
+  assert.ok(!out.includes('<iframe'), 'EPUB 净化必须移除 iframe');
+  assert.ok(!out.includes('onerror'), 'EPUB 净化必须移除 onerror');
+  assert.ok(!out.includes('formaction'), 'EPUB 净化必须移除 formaction');
+  assert.ok(out.includes('ok'), '正常内容保留');
+});

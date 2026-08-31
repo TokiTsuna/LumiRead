@@ -4,6 +4,23 @@
 
 import { SANITIZE_EXTRAS } from './protectTokens';
 
+/**
+ * M10：两份净化配置共享的 FORBID 集合。此前只有 MARKDOWN 配置显式声明
+ * FORBID_TAGS / FORBID_ATTR，EPUB 配置依赖 DOMPurify 默认白名单——两侧
+ * 防御深度不一致，一旦调整 ALLOWED_TAGS 或升级 DOMPurify 改变默认值，
+ * EPUB 路径会先失守。统一为单一来源，任何一侧不得再省略。
+ */
+export const SHARED_FORBID_TAGS = ['script', 'iframe', 'object', 'embed', 'form'];
+export const SHARED_FORBID_ATTR = [
+  'onerror',
+  'onload',
+  'onclick',
+  'onmouseover',
+  'onfocus',
+  'onblur',
+  'formaction',
+];
+
 // URI whitelist: standard protocols + blob: + embedded image data: URIs without disabling URI validation
 export const EPUB_ALLOWED_URI_REGEXP =
   /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
@@ -53,8 +70,8 @@ export const MARKDOWN_DOMPURIFY_CONFIG = {
     'data-footnote-backref',
     ...SANITIZE_EXTRAS.ADD_ATTR,
   ],
-  FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
-  FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'formaction'],
+  FORBID_TAGS: SHARED_FORBID_TAGS,
+  FORBID_ATTR: SHARED_FORBID_ATTR,
   ALLOW_DATA_ATTR: true,
   ALLOWED_URI_REGEXP: MARKDOWN_ALLOWED_URI_REGEXP,
   // M14: block auto-loading of remote http(s) resources (img/media/svg image)
@@ -95,6 +112,8 @@ export const EPUB_DOMPURIFY_CONFIG = {
     'height',
     'xmlns',
   ],
+  FORBID_TAGS: SHARED_FORBID_TAGS,
+  FORBID_ATTR: SHARED_FORBID_ATTR,
   ALLOWED_URI_REGEXP: EPUB_ALLOWED_URI_REGEXP,
   // M14: block auto-loading of remote http(s) resources; EPUB-internal resources
   // are rewritten to blob:/data: URIs before sanitization and stay untouched.

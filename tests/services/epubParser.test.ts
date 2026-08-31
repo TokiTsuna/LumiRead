@@ -1210,3 +1210,107 @@ test('97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不�
     restore();
   }
 });
+
+test('[S4] EPUB 解压炸弹防护：单条目超限硬中止，总量超限章节跳过', async () => {
+  const JSZip = (await import('jszip')).default;
+  const { parseEpub, EPUB_MAX_SINGLE_ENTRY_BYTES, EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES } =
+    await import('../../src/services/epubParser.ts');
+  const { mock } = await import('node:test');
+  const { JSDOM } = await import('jsdom');
+
+  const dom = new JSDOM('');
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+
+  try {
+    assert.equal(EPUB_MAX_SINGLE_ENTRY_BYTES, 64 * 1024 * 1024);
+    assert.equal(EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES, 1024 * 1024 * 1024);
+
+    const makeEpub = (files: Record<string, string | Uint8Array>) => {
+      const zip = new JSZip();
+      zip.file(
+        'META-INF/container.xml',
+        `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+      );
+      for (const [path, content] of Object.entries(files)) zip.file(path, content);
+      return zip.generateAsync({ type: 'uint8array' });
+    };
+
+    const makeOpf = (ids: string[]) => `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Bomb Test</dc:title>
+        </metadata>
+        <manifest>
+          ${ids.map(id => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join('\n          ')}
+        </manifest>
+        <spine>
+          ${ids.map(id => `<itemref idref="${id}"/>`).join('\n          ')}
+        </spine>
+      </package>`;
+
+    const bigText = 'x'.repeat(2 * 1024 * 1024); // 2MB，高压缩比
+    const chapter = (n: number, content: string) =>
+      `<!DOCTYPE html><html><head><title>第${n}章</title></head><body><h1>第${n}章</h1><p>${content}</p></body></html>`;
+
+    // 1. 单条目超限：OPF 2MB，单条目上限 1KB → 解压前硬中止（不触发解压）
+    const singleBomb = await makeEpub({
+      'OEBPS/content.opf': makeOpf(['ch1']) + `<!-- ${bigText} -->`,
+      'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
+    });
+    await assert.rejects(
+      parseEpub(singleBomb, { maxSingleEntryBytes: 1024 }),
+      /超过单文件/,
+      '单条目超过声明大小上限必须在解压前中止解析',
+    );
+
+    // 2. 总量超限：三个 2MB 章节，总量上限 5MB → 超限章节按损坏跳过，
+    //    已读取章节保留，告警中含预算错误
+    const warnMock = mock.method(console, 'warn', () => {});
+    try {
+      const totalBomb = await makeEpub({
+        'OEBPS/content.opf': makeOpf(['ch1', 'ch2', 'ch3']),
+        'OEBPS/ch1.xhtml': chapter(1, bigText),
+        'OEBPS/ch2.xhtml': chapter(2, bigText),
+        'OEBPS/ch3.xhtml': chapter(3, bigText),
+      });
+      const result = await parseEpub(totalBomb, {
+        maxSingleEntryBytes: 10 * 1024 * 1024,
+        maxTotalUncompressedBytes: 5 * 1024 * 1024,
+      });
+      assert.equal(result.chapters.length, 2, '总量预算内的章节保留，超限章节被跳过');
+      const warnMessages = warnMock.mock.calls.map(c => String(c.arguments[0])).join('\n');
+      assert.ok(
+        warnMessages.includes('解压后总体积超过') || warnMessages.includes('corrupt'),
+        '总量超限必须产生可观测告警',
+      );
+    } finally {
+      warnMock.mock.restore();
+    }
+
+    // 3. 正常 EPUB 不受默认预算影响（回归）：同样的结构不传 limits 可正常解析
+    const normal = await makeEpub({
+      'OEBPS/content.opf': makeOpf(['ch1']),
+      'OEBPS/ch1.xhtml': chapter(1, '普通章节内容'),
+    });
+    const normalResult = await parseEpub(normal);
+    assert.equal(normalResult.chapters.length, 1);
+  } finally {
+    (globalThis as any).document = origDoc;
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).URL = origURL;
+  }
+});

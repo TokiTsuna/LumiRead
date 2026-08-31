@@ -32,6 +32,176 @@ function makeMeta(overrides: Partial<BookMetadata> = {}): BookMetadata {
   };
 }
 
+test('[M26] 原生对话框选中文件但加载失败时不再弹出第二个选择框，对话框自身失败才回退 Web 选择框', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as any).window,
+    document: (globalThis as any).document,
+    HTMLElement: (globalThis as any).HTMLElement,
+    Node: (globalThis as any).Node,
+    MutationObserver: (globalThis as any).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useBookFileActions } = await import('../../src/hooks/useBookFileActions.ts');
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+
+    // 记录隐藏文件选择框是否被点击（= 弹出 Web 选择框）
+    const fakeInput = {
+      click: () => {
+        (fakeInput as any).clickCount++;
+      },
+      clickCount: 0,
+    };
+    const noop = () => {};
+    const noopSet = () => {};
+
+    function makeOptions(flushBehavior: 'ok' | 'throw') {
+      return {
+        flushPendingProgress:
+          flushBehavior === 'ok'
+            ? async () => {}
+            : async () => {
+                throw new Error('simulated load failure');
+              },
+        enqueueBookSave: async () => {},
+        loadMarkdownContent: () => true,
+        loadEpubBlob: async () => null,
+        loadSeqRef: { current: 0 },
+        deletedBookIdsRef: { current: new Set<string>() },
+        currentBookRef: { current: null },
+        activeBlobUrlsRef: { current: [] as string[] },
+        pendingProgressRef: { current: null },
+        hiddenFileInputRef: { current: fakeInput as unknown as HTMLInputElement },
+        setBooks: noopSet,
+        setCurrentBook: noopSet,
+        setMdParseResult: noopSet,
+        setEpubParseResult: noopSet,
+        setToc: noopSet,
+        setActiveTocId: noopSet,
+        setCurrentChapterIndex: noopSet,
+        setPendingAnchor: noopSet,
+        setIsLoading: noopSet,
+        maxWebEpubSizeBytes: 500 * 1024 * 1024,
+        maxWebTextSizeBytes: 50 * 1024 * 1024,
+      } as any;
+    }
+
+    const harnesses: Array<{
+      api: () => ReturnType<typeof useBookFileActions>;
+      unmount: () => Promise<void>;
+    }> = [];
+    const renderHarness = (options: ReturnType<typeof makeOptions>) => {
+      let api: ReturnType<typeof useBookFileActions> | null = null;
+      const Harness = () => {
+        api = useBookFileActions(options);
+        return null;
+      };
+      const container = dom.window.document.createElement('div');
+      dom.window.document.body.appendChild(container);
+      const root = createRoot(container);
+      return {
+        api: () => api!,
+        mount: async () => {
+          await act(async () => {
+            root.render(React.createElement(Harness));
+          });
+        },
+        unmount: async () => {
+          await act(async () => {
+            root.unmount();
+          });
+        },
+      };
+    };
+
+    const toasts: string[] = [];
+    const unsubscribe = subscribeToast(msg => toasts.push(msg));
+
+    // 场景 1：对话框成功返回 payload，但加载（openFilePayload 内的 flush）抛错。
+    // 期望：不弹第二个选择框（click 不触发），只提示一次打开失败。
+    (dom.window as any).electronAPI = {
+      openNativeFileDialog: async () => ({
+        name: 'bad.md',
+        content: '# broken',
+        isBinary: false,
+      }),
+    };
+    const h1 = renderHarness(makeOptions('throw'));
+    await h1.mount();
+    await act(async () => {
+      await h1.api().handleOpenFilePicker();
+    });
+    assert.equal(
+      fakeInput.clickCount,
+      0,
+      '文件已选中但加载失败时不得回退弹出第二个 Web 文件选择框',
+    );
+    assert.ok(
+      toasts.some(m => m.includes('打开文件失败')),
+      '加载失败必须给出用户可感知的错误提示',
+    );
+    await h1.unmount();
+
+    // 场景 2：对话框自身抛错 → 回退 Web 选择框
+    (dom.window as any).electronAPI = {
+      openNativeFileDialog: async () => {
+        throw new Error('dialog unavailable');
+      },
+    };
+    const h2 = renderHarness(makeOptions('ok'));
+    await h2.mount();
+    await act(async () => {
+      await h2.api().handleOpenFilePicker();
+    });
+    assert.equal(fakeInput.clickCount, 1, '原生对话框自身失败时必须回退到 Web 文件选择框');
+    await h2.unmount();
+
+    // 场景 3：用户取消（对话框返回 null）→ 不弹选择框、不报错
+    (dom.window as any).electronAPI = { openNativeFileDialog: async () => null };
+    const h3 = renderHarness(makeOptions('ok'));
+    await h3.mount();
+    await act(async () => {
+      await h3.api().handleOpenFilePicker();
+    });
+    assert.equal(fakeInput.clickCount, 1, '用户取消选择时不得回退弹出第二个选择框');
+    await h3.unmount();
+
+    // 场景 4：非 Electron 环境 → Web 选择框
+    delete (dom.window as any).electronAPI;
+    const h4 = renderHarness(makeOptions('ok'));
+    await h4.mount();
+    await act(async () => {
+      await h4.api().handleOpenFilePicker();
+    });
+    assert.equal(fakeInput.clickCount, 2, '非 Electron 环境必须走 Web 文件选择框');
+    await h4.unmount();
+
+    unsubscribe();
+    void harnesses;
+  } finally {
+    for (const [key, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) {
+        delete (globalThis as any)[key];
+      } else {
+        (globalThis as any)[key] = value;
+      }
+    }
+  }
+});
+
 test('applyBookMetaProgress 以 bookMeta 的最新进度覆盖 books 中的旧进度', () => {
   const fullBook = makeFullBook();
   const meta = makeMeta({

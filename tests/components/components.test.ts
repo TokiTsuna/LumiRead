@@ -1,6 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('[S5] resolveViewerSelection 按 format 显式分派，EPUB 解析结果缺失时不得回退渲染 Markdown 残留结果', async () => {
+  const { resolveViewerSelection } = await import('../../src/App.tsx');
+
+  // 1. 正常态：EPUB 书 + EPUB 解析结果
+  assert.equal(resolveViewerSelection({ format: 'epub' }, false, true), 'epub-viewer');
+  // 2. 正常态：Markdown 书 + Markdown 解析结果
+  assert.equal(resolveViewerSelection({ format: 'markdown' }, true, false), 'markdown-viewer');
+  assert.equal(resolveViewerSelection({ format: 'txt' }, true, false), 'markdown-viewer');
+  // 3. 无书：书架空态
+  assert.equal(resolveViewerSelection(null, false, false), 'dropzone');
+
+  // 4. S5 核心回归：当前书是 EPUB、epubParseResult 缺失、mdParseResult 残留——
+  //    旧 else-if 链会走到 MarkdownViewer 分支渲染出格式不匹配的错误内容。
+  //    显式分派必须返回 'unavailable' 占位，而非 'markdown-viewer'。
+  assert.equal(
+    resolveViewerSelection({ format: 'epub' }, true, false),
+    'unavailable',
+    'EPUB 书缺解析结果时必须显示占位，不得回退渲染 Markdown 残留结果',
+  );
+
+  // 5. 对称防御：当前书是 Markdown、mdParseResult 缺失、epubParseResult 残留
+  assert.equal(resolveViewerSelection({ format: 'markdown' }, false, true), 'unavailable');
+  assert.equal(resolveViewerSelection({ format: 'txt' }, false, true), 'unavailable');
+
+  // 6. currentBook 为 null 但残留解析结果：应回到书架空态而非渲染孤儿内容
+  assert.equal(resolveViewerSelection(null, true, false), 'dropzone');
+  assert.equal(resolveViewerSelection(null, false, true), 'dropzone');
+
+  // 7. 未知 format：按无书处理
+  assert.equal(
+    resolveViewerSelection({ format: 'pdf' } as unknown as { format: string }, true, true),
+    'dropzone',
+  );
+});
+
 test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高亮注入与跨块隔离行为断言 (L7 / 提示词 C)', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const { injectEpubHighlightsSafely } = await import('../../src/components/EpubViewer.tsx');

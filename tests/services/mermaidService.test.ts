@@ -169,3 +169,30 @@ test('[M13] sanitizeSvg 重复净化幂等（MermaidModal 二次净化不双重�
 
   assert.equal(twice, once, '已作用域化的 style 不应被二次加前缀');
 });
+
+test('[L27] sanitizeSvg 放行 foreignObject 但内部 HTML 负载被剥光（htmlLabels 通道锁定）', async () => {
+  const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
+
+  // Mermaid htmlLabels 会生成 foreignObject 内含 HTML。MERMAID_DOMPURIFY_CONFIG
+  // 显式放行 foreignObject 标签，但内部 HTML 元素与事件属性不得穿透。
+  const raw =
+    '<svg xmlns="http://www.w3.org/2000/svg">' +
+    '<foreignObject width="100" height="50">' +
+    '<div xmlns="http://www.w3.org/1999/xhtml">' +
+    '<img src="x" onerror="window.__xss=1">' +
+    '<a href="javascript:alert(1)">click</a>' +
+    '<script>window.__xss2=1</script>' +
+    '<span>safe label</span>' +
+    '</div>' +
+    '</foreignObject>' +
+    '</svg>';
+
+  const out = sanitizeSvg(raw);
+
+  assert.ok(!out.includes('onerror'), 'foreignObject 内的 onerror 必须被剥离');
+  assert.ok(!out.includes('javascript:'), 'foreignObject 内的 javascript: URI 必须被剥离');
+  assert.ok(!out.includes('<script'), 'foreignObject 内的 script 必须被剥离');
+  assert.ok(!out.includes('<img'), 'svg profile 下 foreignObject 内的 img 标签必须被移除');
+  assert.ok(out.includes('safe label'), '安全的标签文本应保留');
+  assert.ok(out.includes('foreignObject'), 'foreignObject 容器本身按白名单保留');
+});

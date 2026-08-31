@@ -162,6 +162,63 @@ async function getReaderContextModule() {
   return import('../../src/contexts/ReaderContext.tsx');
 }
 
+test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重（失败可见，非静默丢失）', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+
+  const book: BookMetadata & { rawContent: string } = {
+    id: 'book-m5-1',
+    title: 'M5 Book',
+    format: 'markdown',
+    fileSize: 30,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# M5\n\n内容',
+  };
+  await StorageService.saveBook(book);
+
+  const harness = await renderReaderHarness();
+  const toasts: string[] = [];
+  const unsubscribe = subscribeToast(msg => toasts.push(msg));
+  const origUpdateProgress = StorageService.updateProgress;
+  try {
+    await actWrap(async () => {
+      harness.api().loadMarkdownContent(book.rawContent, book);
+    });
+
+    // 模拟 IDB 故障：updateProgress 永久 reject
+    (StorageService as any).updateProgress = async () => {
+      throw new Error('simulated idb failure');
+    };
+
+    // 首次进度写（强刷阈值立即落库）→ 失败 → 必须 toast
+    await actWrap(async () => {
+      harness.api().persistProgress(42, '42', 0);
+      await sleep(300);
+    });
+    assert.ok(
+      toasts.some(m => m.includes('进度保存失败')),
+      '进度写库失败必须给出用户可感知的提示（此前仅 console.error）',
+    );
+
+    // 节流去重：10s 窗口内连续失败不再重复提示
+    await actWrap(async () => {
+      harness.api().persistProgress(43, '43', 0);
+      await sleep(250);
+      harness.api().persistProgress(44, '44', 0);
+      await sleep(250);
+    });
+    const failToastCount = toasts.filter(m => m.includes('进度保存失败')).length;
+    assert.equal(failToastCount, 1, '10s 窗口内连续失败只应提示一次（防滚动刷屏）');
+  } finally {
+    (StorageService as any).updateProgress = origUpdateProgress;
+    unsubscribe();
+    await harness.cleanup();
+  }
+});
+
 test('persistProgress 节流：窗口内连续调用只落一次最新值，强刷后首次调用立即落库', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');

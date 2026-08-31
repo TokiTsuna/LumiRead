@@ -13,6 +13,7 @@ import { StorageService } from '../services/storage';
 import type { MarkdownParseResult } from '../services/markdownParser';
 import { cleanupEpubBlobUrls, type EpubParseResult } from '../services/epubParser';
 import { serializedWriteQueue } from '../utils/writeQueue';
+import { showToast } from '../utils/toastBus';
 import { useTocNavigation } from '../hooks/useTocNavigation';
 import { useBookContentLoader } from '../hooks/useBookContentLoader';
 import { useBookFileActions } from '../hooks/useBookFileActions';
@@ -88,6 +89,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     chapterIndex?: number;
   } | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // M5：进度写失败 toast 节流（IDB 持续故障时防止滚动期间刷屏）
+  const lastProgressFailToastAtRef = useRef<number>(0);
   // H1：全部 IndexedDB 写共用 serializedWriteQueue 单例（含高亮/书签/删书），
   // 保证“先写后删”时删除级联必然看到该写入，避免孤儿数据在重开同一文件时复活。
 
@@ -138,6 +141,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       );
     } catch (err) {
       console.error('Failed to persist reading progress:', err);
+      // M5：进度写失败必须用户可感知（此前仅 console，用户以为已保存直到
+      // 下次打开回到旧位置）。节流 10s 防止 IDB 持续故障时滚动刷屏。
+      const now = Date.now();
+      if (now - lastProgressFailToastAtRef.current > 10000) {
+        lastProgressFailToastAtRef.current = now;
+        showToast('阅读进度保存失败，本次进度可能不会被记住');
+      }
     }
   }, []);
 

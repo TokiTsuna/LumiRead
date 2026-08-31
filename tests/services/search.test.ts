@@ -416,3 +416,99 @@ test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链
   );
   assert.ok(injectedLiteral.includes('C#</mark>') || injectedLiteral.includes('#</mark>'));
 });
+
+test('[M2] 相邻行内标签语料对齐：searchDocument 与注入计数一致且无 mismatch 告警', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  // 相邻行内标签（无空白分隔）：旧 searchText 对 tag 补空格、注入语料不补，
+  // 'hello world' 这类跨标签查询会让两侧计数漂移。M2 后 searchText 直接复用
+  // buildMatchCorpus，两侧字符级一致。
+  const parsed = parseMarkdown('hello**world** 相邻**行内**标签');
+  const book: BookMetadata = {
+    id: 'md-m2',
+    title: 'M2 Corpus',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    // 1. 紧贴形式查询：两侧各命中 1 次且注入对齐。
+    //    注意：跨行内标签的同一匹配会被拆成多个 mark 片段（共享同一
+    //    data-search-index），应统计去重后的索引数而非 mark 个数。
+    const results1 = searchDocument(
+      book,
+      parsed.plainText,
+      undefined,
+      'helloworld',
+      parsed.searchText,
+    );
+    assert.equal(results1.length, 1);
+    const injected1 = injectHighlightsSafely(
+      parsed.html,
+      [],
+      'helloworld',
+      'markdown',
+      results1.length,
+    );
+    assert.equal(warnMock.mock.callCount(), 0, 'M2 后语料同源，不得出现 mismatch 告警');
+    const marks1 = [...injected1.matchAll(/data-search-index="(\d+)"/g)].map(m => Number(m[1]));
+    assert.deepEqual([...new Set(marks1)], [0], '注入的去重匹配索引数必须等于 searchDocument 计数');
+    assert.ok(
+      injected1.includes('>hello</mark>') && injected1.includes('>world</mark>'),
+      '跨行内标签的同一匹配必须分段注入（hello 与 world 各自被标记）',
+    );
+
+    // 2. 带空格形式查询：两侧同为 0 命中（语料是 helloworld，不是 hello world），
+    //    不得出现 searchDocument 命中但注入找不到的错位
+    const results2 = searchDocument(
+      book,
+      parsed.plainText,
+      undefined,
+      'hello world',
+      parsed.searchText,
+    );
+    assert.equal(results2.length, 0, '相邻行内标签间不应凭空产生空格');
+    const injected2 = injectHighlightsSafely(
+      parsed.html,
+      [],
+      'hello world',
+      'markdown',
+      results2.length,
+    );
+    assert.equal((injected2.match(/data-search-index=/g) || []).length, 0);
+    assert.equal(warnMock.mock.callCount(), 0);
+
+    // 3. 跨行内标签查询（标签间无空白）：语料中相邻拼接，两侧对齐命中
+    const results3 = searchDocument(
+      book,
+      parsed.plainText,
+      undefined,
+      '相邻行内',
+      parsed.searchText,
+    );
+    assert.equal(results3.length, 1, '行内标签不产生分隔，相邻行内应可命中');
+    const injected3 = injectHighlightsSafely(
+      parsed.html,
+      [],
+      '相邻行内',
+      'markdown',
+      results3.length,
+    );
+    assert.equal(warnMock.mock.callCount(), 0, '跨行内标签查询两侧计数必须一致');
+    const marks3 = [...injected3.matchAll(/data-search-index="(\d+)"/g)].map(m => Number(m[1]));
+    assert.deepEqual([...new Set(marks3)], [0]);
+
+    const results4 = searchDocument(book, parsed.plainText, undefined, '相邻', parsed.searchText);
+    assert.equal(results4.length, 1);
+    const injected4 = injectHighlightsSafely(parsed.html, [], '相邻', 'markdown', results4.length);
+    assert.equal(warnMock.mock.callCount(), 0);
+    assert.equal((injected4.match(/data-search-index=/g) || []).length, 1);
+  } finally {
+    warnMock.mock.restore();
+  }
+});

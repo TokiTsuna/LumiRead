@@ -165,12 +165,17 @@ export function countMatchesInCorpus(corpus: string, targetText: string): number
 // here; historical drift between the two copies caused real regressions.
 const MARKDOWN_SANITIZE_CONFIG = MARKDOWN_DOMPURIFY_CONFIG;
 
+// EPUB 高亮注入后的二次净化配置（M33）：从 EPUB_DOMPURIFY_CONFIG 派生时
+// 必须保留 BLOCK_REMOTE_RESOURCES——旧派生丢失了该开关，二次净化会放行
+// 远程资源（违背"完全离线"承诺与 CSP img-src 限制）。当前首次净化已剥离
+// 远程资源所以暂无实际影响，但这是防御深度，必须有测试锁定。
 const EPUB_SANITIZE_CONFIG = {
   ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
   ADD_ATTR: Array.from(
     new Set([...EPUB_DOMPURIFY_CONFIG.ADD_ATTR, 'data-highlight-id', 'data-search-index', 'title']),
   ),
   ALLOWED_URI_REGEXP: EPUB_DOMPURIFY_CONFIG.ALLOWED_URI_REGEXP,
+  BLOCK_REMOTE_RESOURCES: true,
 };
 
 /**
@@ -366,7 +371,11 @@ export function injectHighlightsSafely(
         if (m[0].length === 0) break;
       }
 
-      // Requirement 2: Fallback check & truncation (宁缺勿错位)
+      // Requirement 2: Fallback check & truncation (宁缺勿错位)。
+      // 截断机制：expectedMatchCount 存在时 maxLimit 即为其值（L351），收集
+      // 与注入均被限制在该数量内；不一致时以 searchDocument 的计数为准。
+      // 告警是语料漂移的 tripwire：两侧语料自 M2 起同源（cleanHtml），
+      // 正常情况计数必然一致，出现不一致应排查对齐问题而非依赖截断兜底。
       if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
         console.warn(
           `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
