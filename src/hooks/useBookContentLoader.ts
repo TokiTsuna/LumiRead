@@ -1,8 +1,10 @@
 import { useCallback } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
+import { parsePlainText } from '../services/textParser';
 import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
+import { showToast } from '../utils/toastBus';
 
 export interface UseBookContentLoaderOptions {
   loadSeqRef: { current: number };
@@ -60,8 +62,9 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       setIsLoading(true);
       try {
         // Parse first so a failure does not destroy the currently displayed
-        // book's active assets (e.g. EPUB blob URLs).
-        const result = parseMarkdown(rawText);
+        // book's active assets (e.g. EPUB blob URLs). TXT books use the
+        // plain-text pipeline so Markdown syntax characters stay literal.
+        const result = metadata.format === 'txt' ? parsePlainText(rawText) : parseMarkdown(rawText);
         if (seq !== loadSeqRef.current) return false;
 
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
@@ -79,7 +82,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       } catch (err) {
         console.error('Markdown parse failed:', err);
         if (seq === loadSeqRef.current) {
-          alert('Markdown 解析失败，请检查文件内容');
+          showToast('Markdown 解析失败，请检查文件内容');
         }
         return false;
       } finally {
@@ -162,7 +165,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         return mergedMetadata;
       } catch (err) {
         if (seq === loadSeqRef.current) {
-          alert(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+          showToast(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
         }
         return null;
       } finally {

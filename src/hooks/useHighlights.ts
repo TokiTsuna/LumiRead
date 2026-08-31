@@ -7,6 +7,7 @@ import { createBookGuard } from '../utils/withBookGuard';
 import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
+import { showToast } from '../utils/toastBus';
 
 export interface UseHighlightsOptions {
   currentBook: BookMetadata | null;
@@ -114,7 +115,7 @@ export function useHighlights({
             h.color === color,
         ) || pendingHighlightKeysRef.current.has(duplicateKey);
       if (isDuplicate) {
-        alert('该段文字已存在相同颜色的高亮');
+        showToast('该段文字已存在相同颜色的高亮');
         return false;
       }
 
@@ -145,13 +146,13 @@ export function useHighlights({
           saved = await serializedWriteQueue.run(() => StorageService.saveHighlight(newHighlight));
         });
         if (res.status === 'mutate_error') {
-          alert('保存划线失败，请稍后重试');
+          showToast('保存划线失败，请稍后重试');
           return false;
         }
         if (!saved) {
           // 孤儿防御：书籍已删，saveHighlight 拒绝落库。
           // 必须提示“未保存”而非误报成功（此前会静默走到成功分支）。
-          alert('书籍不存在，高亮未保存');
+          showToast('书籍不存在，高亮未保存');
           return false;
         }
 
@@ -184,7 +185,7 @@ export function useHighlights({
         serializedWriteQueue.run(() => StorageService.deleteHighlight(id)),
       );
       if (res.status === 'mutate_error') {
-        alert('删除划线失败，请稍后重试');
+        showToast('删除划线失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
         setHighlights(prev => prev.filter(h => h.id !== id));
       }
@@ -285,12 +286,12 @@ export function useHighlights({
 
   const handleExportHighlights = useCallback(() => {
     if (!currentBook || highlights.length === 0) {
-      alert('暂无可导出的划线与批注');
+      showToast('暂无可导出的划线与批注');
       return false;
     }
     const success = exportHighlightsToMarkdown(currentBook, highlights);
     if (!success) {
-      alert('暂无可导出的划线与批注');
+      showToast('暂无可导出的划线与批注');
       return false;
     }
     return true;

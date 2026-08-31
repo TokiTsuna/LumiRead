@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 否则下方注册守卫会直接失败（避免新测试被静默跳过）。
 const registeredTestFiles = [
   'services/epubParser.test.ts',
+  'services/textParser.test.ts',
   'services/search.test.ts',
   'services/storage.test.ts',
   'services/markdownParser.test.ts',
@@ -20,11 +21,12 @@ const registeredTestFiles = [
   'utils/exporter.test.ts',
   'utils/withBookGuard.test.ts',
   'utils/writeQueue.test.ts',
-  'utils/encodingUtils.test.ts',
+  'shared/textEncoding.test.ts',
   'utils/bookMetadata.test.ts',
   'utils/codeTheme.test.ts',
   'utils/fileFingerprint.test.ts',
   'utils/linkUtils.test.ts',
+  'utils/toastBus.test.ts',
   'utils/schemas.test.ts',
   'contexts/ReaderContext.test.ts',
   'contexts/UIContext.test.ts',

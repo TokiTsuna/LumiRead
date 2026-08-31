@@ -6,6 +6,7 @@ import { usePresence } from '../hooks/usePresence';
 import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { matchEpubHref } from '../services/epubParser';
+import { showToast } from '../utils/toastBus';
 
 const SidebarComponent: React.FC = () => {
   const { isSidebarOpen, setIsSidebarOpen, sidebarTab, setSidebarTab } = useUI();
@@ -361,7 +362,7 @@ const SidebarComponent: React.FC = () => {
                     onClick={() => {
                       Promise.resolve(handleSelectBook(b.id)).catch(err => {
                         console.error('Failed to select book:', err);
-                        alert('打开书籍失败，请重试');
+                        showToast('打开书籍失败，请重试');
                       });
                     }}
                     className={`p-2.5 border transition-all cursor-pointer group flex items-start justify-between gap-2 ${
@@ -395,7 +396,7 @@ const SidebarComponent: React.FC = () => {
                         if (confirm(`从书架删除《${b.title}》？`)) {
                           Promise.resolve(handleDeleteBook(b.id)).catch(err => {
                             console.error('Failed to delete book:', err);
-                            alert('删除书籍失败，请重试');
+                            showToast('删除书籍失败，请重试');
                           });
                         }
                       }}

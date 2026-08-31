@@ -9,9 +9,10 @@ import { cleanupEpubBlobUrls } from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
-import { decodeTextBuffer } from '../utils/encodingUtils';
+import { decodeTextBuffer } from '../../shared/textEncoding';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '../utils/fileFingerprint';
 import { buildBookMetadata } from '../utils/bookMetadata';
+import { showToast } from '../utils/toastBus';
 
 /**
  * M1：进度节流写（updateProgress）只更新轻量 bookMeta，books 大记录的进度字段
@@ -151,15 +152,43 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     maxWebTextSizeBytes,
   } = options;
 
+  // M3：五个打开/删除动作共用的「刷新书架」收尾。传入 seq 时校验时序，
+  // 过期的异步刷新不得覆盖新一轮打开动作的状态。
+  const refreshBooks = useCallback(
+    async (seq?: number) => {
+      try {
+        const updatedBooks = await StorageService.getAllBooks();
+        if (seq === undefined || seq === loadSeqRef.current) {
+          setBooks(updatedBooks);
+        }
+      } catch (e) {
+        console.error('Failed to refresh books list:', e);
+      }
+    },
+    [loadSeqRef, setBooks],
+  );
+
+  // M3：文件重新打开并成功持久化后清除墓碑。墓碑只用于拦截「删除瞬间
+  // 仍在途的旧 select」，同一文件重新入库后必须恢复可选。
+  const clearTombstone = useCallback(
+    (bookId: string) => {
+      deletedBookIdsRef.current.delete(bookId);
+    },
+    [deletedBookIdsRef],
+  );
+
   const openFilePayload = useCallback(
     async (payload: ElectronFilePayload) => {
       await flushPendingProgress();
       const ext = payload.name.split('.').pop()?.toLowerCase() || '';
-      const isEpub = ext === 'epub' || (payload.isBinary && ext === '');
-      const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
+      // isBinary 是主判据：主进程按扩展名读取后打包，二进制 payload 必然是
+      // EPUB；文本 payload 再按扩展名细分 md/markdown/txt。旧写法
+      // `(payload.isBinary && ext === '')` 是不可达死分支。
+      const isEpub = payload.isBinary || ext === 'epub';
+      const isMd = !payload.isBinary && (ext === 'md' || ext === 'markdown' || ext === 'txt');
 
       if (!isEpub && !isMd) {
-        alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+        showToast('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
         return;
       }
 
@@ -181,12 +210,12 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             fingerprint = await computeBufferFingerprint(bytes);
             blob = new Blob([bytes], { type: 'application/epub+zip' });
           } else {
-            alert('无法读取 EPUB 文件内容');
+            showToast('无法读取 EPUB 文件内容');
             return;
           }
         } else {
           if (payload.content === undefined) {
-            alert('无法读取文本文件内容');
+            showToast('无法读取文本文件内容');
             return;
           }
           fingerprint = await computeTextFingerprintForFile(
@@ -197,7 +226,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         }
       } catch (e) {
         console.error('Failed to compute file fingerprint:', e);
-        alert('文件内容读取失败，无法打开');
+        showToast('文件内容读取失败，无法打开');
         return;
       }
 
@@ -206,10 +235,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       let bookId = `book-${fingerprint}`;
       let existing = await StorageService.getBookMeta(bookId);
       if (payload.path) {
-        // If we already have a shelf entry for this absolute path, reuse its id
-        // so the same file does not create a duplicate after content changes.
-        const allMetas = await StorageService.getAllBooks();
-        const byPath = allMetas.find(m => m.sourcePath === payload.path);
+        // v3 by-sourcePath 索引直查：同一路径复用书架条目 id，
+        // 文件内容变化后不再产生重复条目（此前为 getAllBooks 全表扫描）。
+        const byPath = await StorageService.getBookMetaByPath(payload.path);
         if (byPath) {
           bookId = byPath.id;
           existing = byPath;
@@ -230,7 +258,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       const metadata: BookMetadata = buildBookMetadata({
         id: bookId,
         title: payload.name.replace(/\.[^/.]+$/, ''),
-        format: isEpub ? 'epub' : 'markdown',
+        format: isEpub ? 'epub' : ext === 'txt' ? 'txt' : 'markdown',
         fileSize,
         existing,
         sourcePath: payload.path,
@@ -247,7 +275,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
               // A deleted book id is a tombstone only for stale in-flight selects.
               // Once this same file has been re-opened and persisted successfully,
               // the shelf entry is valid again and must be selectable.
-              deletedBookIdsRef.current.delete(bookId);
+              clearTombstone(bookId);
             } catch (e) {
               console.error('Failed to save EPUB to storage:', e);
             }
@@ -262,7 +290,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             await enqueueBookSave(() =>
               StorageService.saveBook({ ...metadata, rawContent: payload.content }),
             );
-            deletedBookIdsRef.current.delete(bookId);
+            clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
           }
@@ -270,14 +298,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
 
       if (seq !== loadSeqRef.current) return;
-      try {
-        const updatedBooks = await StorageService.getAllBooks();
-        if (seq === loadSeqRef.current) {
-          setBooks(updatedBooks);
-        }
-      } catch (e) {
-        console.error('Failed to refresh books list:', e);
-      }
+      await refreshBooks(seq);
     },
     [
       flushPendingProgress,
@@ -285,9 +306,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       loadEpubBlob,
       loadMarkdownContent,
       loadSeqRef,
-      deletedBookIdsRef,
       setPendingAnchor,
-      setBooks,
+      refreshBooks,
+      clearTombstone,
     ],
   );
 
@@ -299,16 +320,16 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
 
       if (!isEpub && !isMd) {
-        alert('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+        showToast('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
         return;
       }
 
       if (isEpub && file.size > maxWebEpubSizeBytes) {
-        alert('EPUB 文件过大（超过 500MB），无法打开');
+        showToast('EPUB 文件过大（超过 500MB），无法打开');
         return;
       }
       if (isMd && file.size > maxWebTextSizeBytes) {
-        alert('文本文件过大（超过 50MB），无法打开');
+        showToast('文本文件过大（超过 50MB），无法打开');
         return;
       }
 
@@ -333,7 +354,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         }
       } catch (e) {
         console.error('Failed to compute file fingerprint:', e);
-        alert('文件内容读取失败，无法打开');
+        showToast('文件内容读取失败，无法打开');
         return;
       }
 
@@ -346,7 +367,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       const metadata: BookMetadata = buildBookMetadata({
         id: bookId,
         title: file.name.replace(/\.[^/.]+$/, ''),
-        format: isEpub ? 'epub' : 'markdown',
+        format: isEpub ? 'epub' : ext === 'txt' ? 'txt' : 'markdown',
         fileSize: file.size,
         existing,
       });
@@ -358,7 +379,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             await enqueueBookSave(() =>
               StorageService.saveBook({ ...metadata, rawContent: rawText }),
             );
-            deletedBookIdsRef.current.delete(bookId);
+            clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save Markdown to storage:', e);
           }
@@ -368,7 +389,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         if (loadedMeta && seq === loadSeqRef.current) {
           try {
             await enqueueBookSave(() => StorageService.saveBook({ ...loadedMeta, epubBlob: blob }));
-            deletedBookIdsRef.current.delete(bookId);
+            clearTombstone(bookId);
           } catch (e) {
             console.error('Failed to save EPUB to storage:', e);
           }
@@ -378,14 +399,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
 
       if (seq !== loadSeqRef.current) return;
-      try {
-        const updatedBooks = await StorageService.getAllBooks();
-        if (seq === loadSeqRef.current) {
-          setBooks(updatedBooks);
-        }
-      } catch (e) {
-        console.error('Failed to refresh books list:', e);
-      }
+      await refreshBooks(seq);
     },
     [
       flushPendingProgress,
@@ -393,9 +407,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       loadEpubBlob,
       loadMarkdownContent,
       loadSeqRef,
-      deletedBookIdsRef,
       setPendingAnchor,
-      setBooks,
+      refreshBooks,
+      clearTombstone,
       maxWebEpubSizeBytes,
       maxWebTextSizeBytes,
     ],
@@ -458,27 +472,20 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       await enqueueBookSave(() =>
         StorageService.saveBook({ ...metadata, rawContent: SAMPLE_MARKDOWN }),
       );
-      deletedBookIdsRef.current.delete(bookId);
+      clearTombstone(bookId);
     } catch (e) {
       console.error('Failed to save sample Markdown to storage:', e);
     }
     if (seq !== loadSeqRef.current) return;
-    try {
-      const updatedBooks = await StorageService.getAllBooks();
-      if (seq === loadSeqRef.current) {
-        setBooks(updatedBooks);
-      }
-    } catch (e) {
-      console.error('Failed to refresh books list:', e);
-    }
+    await refreshBooks(seq);
   }, [
     flushPendingProgress,
     enqueueBookSave,
     loadMarkdownContent,
     loadSeqRef,
-    deletedBookIdsRef,
     setPendingAnchor,
-    setBooks,
+    refreshBooks,
+    clearTombstone,
   ]);
 
   const handleOpenSampleEpub = useCallback(async () => {
@@ -504,7 +511,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       epubBlob = await createSampleEpubBlob();
     } catch (err) {
       console.error('Failed to create sample EPUB blob:', err);
-      alert('示例 EPUB 生成失败，请重试');
+      showToast('示例 EPUB 生成失败，请重试');
       return;
     }
     if (seq !== loadSeqRef.current) return;
@@ -531,7 +538,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     if (savedMeta && seq === loadSeqRef.current) {
       try {
         await enqueueBookSave(() => StorageService.saveBook({ ...savedMeta, epubBlob }));
-        deletedBookIdsRef.current.delete(bookId);
+        clearTombstone(bookId);
       } catch (e) {
         console.error('Failed to save sample EPUB to storage:', e);
       }
@@ -539,22 +546,15 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       return;
     }
     if (seq !== loadSeqRef.current) return;
-    try {
-      const updatedBooks = await StorageService.getAllBooks();
-      if (seq === loadSeqRef.current) {
-        setBooks(updatedBooks);
-      }
-    } catch (e) {
-      console.error('Failed to refresh books list:', e);
-    }
+    await refreshBooks(seq);
   }, [
     flushPendingProgress,
     enqueueBookSave,
     loadEpubBlob,
     loadSeqRef,
-    deletedBookIdsRef,
     setPendingAnchor,
-    setBooks,
+    refreshBooks,
+    clearTombstone,
   ]);
 
   const handleSelectBook = useCallback(
@@ -576,7 +576,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         ]);
       } catch (err) {
         console.error('Failed to load book from storage:', err);
-        alert('打开书籍失败，请稍后重试');
+        showToast('打开书籍失败，请稍后重试');
         return;
       }
       if (seq !== loadSeqRef.current || !fullBook) return;
@@ -585,7 +585,10 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       fullBook = applyBookMetaProgress(fullBook, latestMeta);
 
       // 1. Load book content immediately so viewing is not blocked
-      if (fullBook.format === 'markdown' && typeof fullBook.rawContent === 'string') {
+      if (
+        (fullBook.format === 'markdown' || fullBook.format === 'txt') &&
+        typeof fullBook.rawContent === 'string'
+      ) {
         const mdLoaded = loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
         // Markdown parse failure is surfaced by loadMarkdownContent; do not mark
         // a failed open as the most recently read book.
@@ -624,14 +627,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
 
       if (seq !== loadSeqRef.current) return;
-      try {
-        const updatedBooks = await StorageService.getAllBooks();
-        if (seq === loadSeqRef.current) {
-          setBooks(updatedBooks);
-        }
-      } catch (e) {
-        console.error('Failed to refresh books list:', e);
-      }
+      await refreshBooks(seq);
     },
     [
       flushPendingProgress,
@@ -643,7 +639,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       currentBookRef,
       pendingProgressRef,
       setPendingAnchor,
-      setBooks,
+      refreshBooks,
     ],
   );
 
@@ -667,8 +663,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         console.error('Failed to delete book from storage:', err);
         // The delete failed, so the shelf entry still exists and must remain
         // selectable. Do not leave a permanent tombstone behind.
-        deletedBookIdsRef.current.delete(bookId);
-        alert('删除书籍失败，请稍后重试');
+        clearTombstone(bookId);
+        showToast('删除书籍失败，请稍后重试');
         return;
       }
 
@@ -684,12 +680,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         setCurrentChapterIndex(0);
       }
 
-      try {
-        const updatedBooks = await StorageService.getAllBooks();
-        setBooks(updatedBooks);
-      } catch (err) {
-        console.error('Failed to refresh books list after deletion:', err);
-      }
+      await refreshBooks();
     },
     [
       flushPendingProgress,
@@ -706,7 +697,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setToc,
       setActiveTocId,
       setCurrentChapterIndex,
-      setBooks,
+      refreshBooks,
+      clearTombstone,
     ],
   );
 

@@ -3,6 +3,7 @@ import { UploadCloud, ArrowRight } from 'lucide-react';
 import { BookMetadata } from '../types/reader';
 
 import { useReader } from '../hooks/useReader';
+import { showToast } from '../utils/toastBus';
 
 interface DropZoneProps {
   onFileLoaded?: (file: File) => void;
@@ -41,11 +42,11 @@ export const DropZone: React.FC<DropZoneProps> = props => {
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length === 0) return;
     if (files.length > 1) {
-      alert('一次仅支持打开一个文件，已打开第一个');
+      showToast('一次仅支持打开一个文件，已打开第一个');
     }
     Promise.resolve(onFileLoaded(files[0])).catch(err => {
       console.error('Failed to load dropped file:', err);
-      alert('文件读取失败，请重试');
+      showToast('文件读取失败，请重试');
     });
   };
 
@@ -53,7 +54,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
     if (e.target.files && e.target.files.length > 0) {
       Promise.resolve(onFileLoaded(e.target.files[0])).catch(err => {
         console.error('Failed to load selected file:', err);
-        alert('文件读取失败，请重试');
+        showToast('文件读取失败，请重试');
       });
     }
     e.target.value = '';
@@ -117,7 +118,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
             onClick={() => {
               Promise.resolve(onOpenSampleMd()).catch(err => {
                 console.error('Failed to open sample markdown:', err);
-                alert('打开 MD 示例失败，请重试');
+                showToast('打开 MD 示例失败，请重试');
               });
             }}
             className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
@@ -129,7 +130,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
             onClick={() => {
               Promise.resolve(onOpenSampleEpub()).catch(err => {
                 console.error('Failed to open sample EPUB:', err);
-                alert('打开 EPUB 示例失败，请重试');
+                showToast('打开 EPUB 示例失败，请重试');
               });
             }}
             className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
@@ -152,7 +153,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
                   onClick={() => {
                     Promise.resolve(onSelectBook(b.id)).catch(err => {
                       console.error('Failed to select recent book:', err);
-                      alert('打开书籍失败，请重试');
+                      showToast('打开书籍失败，请重试');
                     });
                   }}
                   className="p-2.5 border border-current/15 hover:border-current transition-all cursor-pointer flex items-center justify-between gap-2 text-xs"

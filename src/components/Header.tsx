@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
+import { showToast } from '../utils/toastBus';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
 import { useAnnotations } from '../hooks/useAnnotations';
@@ -111,7 +112,7 @@ const HeaderComponent: React.FC = () => {
               onClick={() => {
                 Promise.resolve(handleAddBookmark()).catch(err => {
                   console.error('Failed to add bookmark:', err);
-                  alert('保存书签失败，请重试');
+                  showToast('保存书签失败，请重试');
                 });
               }}
               title="添加书签"

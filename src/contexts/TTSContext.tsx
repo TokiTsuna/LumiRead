@@ -98,7 +98,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ttsService.stop();
     } else {
       let textToRead = '';
-      if (currentBook?.format === 'markdown' && mdParseResult) {
+      if ((currentBook?.format === 'markdown' || currentBook?.format === 'txt') && mdParseResult) {
         textToRead = mdParseResult.plainText;
       } else if (currentBook?.format === 'epub' && epubParseResult) {
         // Read from the current chapter to the end of the book.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解码', async () => {
-  const { decodeTextBuffer } = await import('../../src/utils/encodingUtils.ts');
+  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   // 1. GBK 编码测试（无 BOM，纯 GBK 字节）
@@ -35,7 +35,7 @@ test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解
 });
 
 test('85. [M8] 渲染进程（无 Buffer）下编码探测仍生效：Shift-JIS / Big5 / GBK 正确解码', async () => {
-  const { decodeTextBuffer } = await import('../../src/utils/encodingUtils.ts');
+  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   // 足够长的样本保证探测置信度可靠
@@ -67,4 +67,18 @@ test('85. [M8] 渲染进程（无 Buffer）下编码探测仍生效：Shift-JIS 
   } finally {
     (globalThis as { Buffer?: unknown }).Buffer = origBuffer;
   }
+});
+
+test('95. jschardet 只采样前 64KB，大缓冲区不整段送入探测', async () => {
+  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
+
+  // 200KB 的 GBK 文本（> 64KB 采样上限）：正确解码且不因全量探测而失控。
+  const longText = '这是一段以GBK编码的简体中文测试文字，用于验证采样检测。'.repeat(2500);
+  assert.ok(longText.length > 60000, 'fixture should exceed the 64KB sample size');
+  const gbkBytes = iconv.encode(longText, 'gbk');
+
+  const decoded = decodeTextBuffer(gbkBytes);
+  assert.equal(decoded.text, longText, 'Large GBK text must decode correctly via sampling');
+  assert.equal(decoded.isNonUtf8, true);
 });

@@ -11,7 +11,7 @@ interface LumiReadDB extends DBSchema {
   bookMeta: {
     key: string;
     value: BookMetadata;
-    indexes: { 'by-lastRead': number };
+    indexes: { 'by-lastRead': number; 'by-sourcePath': string };
   };
   highlights: {
     key: string;
@@ -30,7 +30,7 @@ interface LumiReadDB extends DBSchema {
 }
 
 const DB_NAME = 'lumiread_database';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
@@ -58,7 +58,7 @@ function toBookMetadata(book: BookData): BookMetadata {
 function getDB() {
   if (!dbPromise) {
     dbPromise = openDB<LumiReadDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, _oldVersion, _newVersion, transaction) {
         if (!db.objectStoreNames.contains('books')) {
           const bookStore = db.createObjectStore('books', { keyPath: 'id' });
           bookStore.createIndex('by-lastRead', 'lastReadAt');
@@ -66,6 +66,14 @@ function getDB() {
         if (!db.objectStoreNames.contains('bookMeta')) {
           const metaStore = db.createObjectStore('bookMeta', { keyPath: 'id' });
           metaStore.createIndex('by-lastRead', 'lastReadAt');
+          metaStore.createIndex('by-sourcePath', 'sourcePath');
+        } else {
+          // v2 → v3：为已存在的 bookMeta store 补建 by-sourcePath 索引，
+          // Electron 打开文件时按绝对路径直查书架条目，避免全表扫描。
+          const metaStore = transaction.objectStore('bookMeta');
+          if (!metaStore.indexNames.contains('by-sourcePath')) {
+            metaStore.createIndex('by-sourcePath', 'sourcePath');
+          }
         }
         if (!db.objectStoreNames.contains('highlights')) {
           const hlStore = db.createObjectStore('highlights', { keyPath: 'id' });
@@ -130,6 +138,12 @@ export const StorageService = {
   async getBookMeta(id: string): Promise<BookMetadata | undefined> {
     const db = await getDB();
     return db.get('bookMeta', id);
+  },
+
+  /** 按绝对路径直查书架条目（v3 by-sourcePath 索引），供 Electron 打开路径复用 id。 */
+  async getBookMetaByPath(sourcePath: string): Promise<BookMetadata | undefined> {
+    const db = await getDB();
+    return db.getFromIndex('bookMeta', 'by-sourcePath', sourcePath);
   },
 
   async getAllBooks(): Promise<BookMetadata[]> {

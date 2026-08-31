@@ -38,7 +38,7 @@ export function searchDocument(
   const lower = cleanQuery.toLowerCase();
   const displayText = (text: string) => text.split(SEARCH_BLOCK_SEPARATOR).join(' ');
 
-  if (book.format === 'markdown' && plainText) {
+  if ((book.format === 'markdown' || book.format === 'txt') && plainText) {
     // parseMarkdown already decodes entities into plainText; decoding again
     // turns literal entity sequences like "&amp;lt;" into phantom "<" matches.
     // mdSearchText is the search-oriented text with protected-block separators.

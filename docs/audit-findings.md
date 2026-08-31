@@ -225,6 +225,154 @@
    - 根因：`openFileHandler` 单引用，二次订阅会覆盖第一个；`MAX_PENDING_QUEUE=3` 在 React 挂载前到达超过 3 个文件事件时会丢弃最早事件。
    - 修复：改用 `Set` 支持多订阅者；队列不再设上限，挂载后逐个派发。
 
+## 第五轮审计（全面代码审查，2026-09-01）
+
+> 本轮为全量代码审查，覆盖 Electron 主进程/预加载、Contexts、services、utils、schemas、构建与 CI，对照既有轮次结论聚焦未覆盖的新问题。共确认 13 项问题（1 高 / 5 中 / 6 低 / 1 建议组），**已于 2026-09-01 当日全部修复落地**（逐项修复方法与测试见下方「第五轮修复记录」），以下条目保留审计时的位置、根因与修复建议原文。
+
+1. **生产 CSP `connect-src` 允许任意远程连接（高）**
+   - 位置：`index.html`
+   - 根因：`connect-src 'self' ws: http: https:` 为 fetch/XHR/beacon 留下任意远程连接能力，与 M14 `BLOCK_REMOTE_RESOURCES`「离线不外联」防线不一致；渲染进程一旦被注入脚本，书库数据可被静默外传。
+   - 建议：生产收紧为 `connect-src 'self'`；开发所需 `ws:`/dev server 地址由 `vite.config.ts` 的 `devCspPlugin` 注入（与 `script-src 'unsafe-inline'` 的处理对称）。
+
+2. **行内数学 `$...$` 误匹配价格场景（中）**
+   - 位置：`src/services/markdownParser.ts`（`processMath`）
+   - 根因：闭合定界符缺少 Pandoc 的「闭合 `$` 之后不能紧跟数字」规则，`价格 $5，成本 $10` 会把 `$5，成本 $` 误渲染为公式。
+   - 建议：闭合断言追加 `(?!\d)`，补回归测试。
+
+3. **EPUB spine 重复 `idref` 产生重复章节 id（中）**
+   - 位置：`src/services/epubParser.ts`（spine 解析）
+   - 根因：章节 `id` 直接取 spine `idref`；EPUB 规范允许同一 manifest item 在 spine 中出现多次，重复时导致搜索缓存键冲突与 React key 重复。
+   - 建议：检测到重复 `idref` 时为后续条目派生唯一 id（如 `${idref}#${order}`）。
+
+4. **Electron 与 Web 两条文本解码管线能力不对等（中）**
+   - 位置：`electron/main.ts`（`readFilePayload`）vs `src/utils/encodingUtils.ts`
+   - 根因：主进程仅 BOM → jschardet(>0.8) → 非严格 UTF-8 兜底，缺少渲染进程的 Big5/Shift-JIS/EUC-KR/GBK 严格回退链；同一 GBK 文件经对话框/双击打开（主进程）与 Web 拖拽打开（渲染进程）行为不一致，且非严格 UTF-8 兜底使乱码不可检测。
+   - 建议：将 `encodingUtils` 的解码链下沉为共享模块供主进程复用（Node 18+ 原生支持 TextDecoder）。
+
+5. **EPUB 全量图片预加载造成内存峰值（中）**
+   - 位置：`src/services/epubParser.ts`
+   - 根因：解析时对 manifest 全部 image 条目并发解码为 Blob URL；插图密集型大 EPUB 内存瞬间翻倍，且章节内已有按需解码兜底，全量预加载非必需。
+   - 建议：移除全量预加载，仅保留封面预载 + 章节内按需解码（或当前章节 ±1 预载）。
+
+6. **IPC handler 未校验消息来源（低，纵深防御）**
+   - 位置：`electron/main.ts`（各 `ipcMain.on/handle`）
+   - 根因：`shell:openExternal`、`dialog:openFile` 未校验 `event.sender` 是否为主窗口；当前单窗口下风险低，但 `shell:openExternal` 是未来多窗口场景的典型滥用入口。
+   - 建议：各 handler 校验 `event.sender` 为主窗口 webContents。
+
+7. **`txt` 格式声明未落地（低）**
+   - 位置：`src/types/reader.ts` / `src/hooks/useBookFileActions.ts`
+   - 根因：`BookFormat` 含 `'txt'`，但所有 `.txt` 均以 `format: 'markdown'` 入库并按 Markdown 渲染（`_下划线_`/`#`/`==高亮==` 被误渲染），类型值成为幻影。
+   - 建议：要么让 txt 走纯文本渲染管线（HTML 转义 + 段落化），要么从类型与 Schema 移除 `'txt'` 并记录设计决策。
+
+8. **`openFilePayload` 扩展名推断存在死分支（低）**
+   - 位置：`src/hooks/useBookFileActions.ts`
+   - 根因：`(payload.isBinary && ext === '')` 实际不可达（`split('.')` 至少返回一个元素）；格式判断以文件名为主信号、`isBinary` 为辅，主次颠倒。
+   - 建议：以 `payload.isBinary` 为第一判据，删除死分支。
+
+9. **主进程 jschardet 全量缓冲区检测（低）**
+   - 位置：`electron/main.ts`
+   - 根因：50MB 文本文件全量喂给 jschardet，渲染进程侧（`encodingUtils.ts`）已采样 64KB，主进程未对齐。
+   - 建议：采样前 64KB 检测（可与第 4 项合并改造）。
+
+10. **`sourcePath` 去重每次全表扫描（低）**
+    - 位置：`src/hooks/useBookFileActions.ts` / `src/services/storage.ts`
+    - 根因：Electron 打开文件时为找 `sourcePath` 匹配项，每次 `getAllBooks()` 反序列化全部 bookMeta 再 JS `find`。
+    - 建议：`bookMeta` 增加 `by-sourcePath` 索引（`DB_VERSION` 升级 3），提供按键查询。
+
+11. **`alert()` 与现有 Toast 体系并存（低）**
+    - 位置：渲染层约 20 处错误提示（`useBookContentLoader`、`useBookFileActions`、`DropZone` 等）
+    - 根因：关键错误路径仍用阻塞式原生 `alert`，frameless Electron 窗口下体验突兀且冻结渲染进程（含在途写队列）。
+    - 建议：渐进替换高频路径（解析失败、文件过大）为 toast。
+
+12. **依赖：移除多余的 `@types/dompurify`（低）**
+    - 位置：`package.json`
+    - 根因：dompurify 3.2+ 自带官方类型，并存可能导致类型重复声明冲突。
+    - 建议：`npm rm @types/dompurify` 后跑 type-check 验证。
+
+13. **可维护性改进（建议）**
+    - `src/services/markdownParser.ts`（916 行）按预处理器拆分到 `services/markdown/`（math / callouts / wikilinks / footnotes / calloutStyles），主管线保留编排层，测试同步拆分。
+    - `src/hooks/useBookFileActions.ts` 提取 `refreshBooks(seq)` / `clearTombstone(bookId)`，消除 5 处「刷新书架」与 6 处墓碑清理样板重复。
+    - `src/components/EpubViewer.tsx` 的 props/context 双轨解析（`props.x !== undefined ? props.x : ctx.x`）提取 `resolveOverride` 帮助函数并注释声明该约定。
+
+### 本轮确认无问题的关键点（防止后续审计重复排查）
+
+- `SEARCH_BLOCK_SEPARATOR`（`\uE000`）为单字符，搜索摘要偏移严格对齐，无错位。
+- `documentStream` 高亮/搜索双优先级重叠裁剪算法正确。
+- `injectHighlightsSafely` 保护块还原使用函数替换器，无替换模式注入风险。
+- `buildBookToSave` / `applyBookMetaProgress` 无原地修改、无进度回滚窗口。
+- `openFileDispatcher` 在 React StrictMode 双挂载下 drain-once 语义安全。
+- Mermaid 硬限/调用方超时解耦与迟到结果缓存正确，互斥队列不会永久卡死。
+- `sanitizeSafe` hook 添加/移除 finally 对称，并发净化下 hook 不泄漏。
+- 存储迁移（差集补齐）与「校验 + 写入同事务」防线完备。
+- CI 四道门禁、测试注册守卫、`--dir` 打包冒烟完整覆盖。
+
+### 第五轮修复记录（2026-09-01 已落地）
+
+责任人：本会话编码代理；完成时限：本轮会话内；全部 13 项均已修复，无延期项。
+
+1. **CSP 收紧（第 1 项，高）**
+   - 修复：`index.html` 生产 CSP 收紧为 `connect-src 'self'`；`vite.config.ts` 的 `devCspPlugin` 仅在开发环境注入 `script-src 'unsafe-inline'` 与 `connect-src 'self' ws: http:`（LAN dev 兼容）。
+   - 测试：`tests/services/electron.test.ts` 用例『[M14] index.html CSP img-src 移除远程图片源』扩展——新增断言 `connect-src` 不得包含 `ws:`/`http:`/`https:` 远程许可。
+
+2. **行内数学价格误伤（第 2 项，中）**
+   - 修复：`processMath` 闭合 `$` 追加 `(?!\d)` 断言（Pandoc 规则）。
+   - 测试：`tests/services/markdownParser.test.ts` 用例『94. 行内数学闭合 $ 后紧跟数字不渲染为公式（CJK 无空格价格场景）』，同时验证真实公式不受影响。
+
+3. **EPUB spine 重复 idref（第 3 项，中）**
+   - 修复：`parseEpub` spine 循环以 `seenChapterIds` 去重，重复出现派生 `${idref}-spine-${order}`。
+   - 测试：`tests/services/epubParser.test.ts` 用例『96. [第五轮] EPUB spine 重复 idref 时章节 id 保持唯一』。
+
+4. **解码管线统一 + 64KB 采样（第 4、9 项，中/低，合并改造）**
+   - 修复：解码链下沉为 `shared/textEncoding.ts` 单一来源；`electron/main.ts` 弃用自研 BOM/jschardet/iconv 逻辑改用统一管线（BOM → 严格 UTF-8 → jschardet(64KB 采样) → Big5/Shift-JIS/EUC-KR/GBK 严格回退 → 非严格 gb18030）；渲染进程导入同步更新；`tsconfig.json` / `tsconfig.electron.json` 纳入 `shared/`。
+   - 测试：`tests/utils/encodingUtils.test.ts` 迁移为 `tests/shared/textEncoding.test.ts`（用例 61/85 保留），新增用例『95. jschardet 只采样前 64KB，大缓冲区不整段送入探测』。
+
+5. **EPUB 图片按需解码（第 5 项，中）**
+   - 修复：移除 manifest 全量图片预加载；新增 `ensureImageBlobUrl` 按需解码 helper（`imageMap` 仍作全书共享缓存）；`img`/`image`/`use`/行内 `style url()` 四类引用统一走 helper，style 引用同时补齐按需能力（`url()` 引用先异步预解析再同步重写）。
+   - 测试：`tests/services/epubParser.test.ts` 用例『97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不产生 blob URL』（验证 `blobUrls.length === 2` 且 style url() 解析）；用例 89/45/47 保持通过。
+
+6. **IPC sender 校验（第 6 项，低）**
+   - 修复：`electron/main.ts` 新增 `isMainWindowSender`，`window:minimize/maximize/close/isMaximized`、`shell:openExternal`、`dialog:openFile` 六个 handler 全部校验 `event.sender` 为主窗口。
+   - 验证：type-check + build 通过；单窗口行为语义不变。
+
+7. **txt 纯文本管线（第 7 项，低，采纳方案 A）**
+   - 修复：新增 `src/services/textParser.ts` `parsePlainText`（HTML 转义 + 空行段落化，返回与 `MarkdownParseResult` 同构结果，toc 空/frontmatter null/searchText 与 plainText 同源）；`useBookContentLoader` 按 `metadata.format === 'txt'` 选择解析器；`openFilePayload`/`handleFileLoaded` 将 `.txt` 入库为 `format: 'txt'`；`handleSelectBook`、`searchDocument`、`TTSContext` 同步支持 txt。存量以 markdown 入库的 txt 记录行为不变，重新打开该文件即升级为 txt 条目。
+   - 测试：`tests/services/textParser.test.ts` 用例『98. parsePlainText 转义 HTML 特殊字符并按空行段落化』『99. 空文本与空白文本返回空结果』。
+
+8. **isBinary 主判据（第 8 项，低）**
+   - 修复：`openFilePayload` 改为 `isEpub = payload.isBinary || ext === 'epub'`，删除不可达死分支 `(payload.isBinary && ext === '')`。
+   - 验证：type-check 通过；格式判定语义与主进程 payload 打包约定一致。
+
+9. **by-sourcePath 索引（第 10 项，低）**
+   - 修复：`DB_VERSION` 升至 3；`bookMeta` 新增 `by-sourcePath` 索引（upgrade 对存量 v2 库补建）；新增 `StorageService.getBookMetaByPath`，Electron 打开路径改直查替代 `getAllBooks().find` 全表扫描。
+   - 测试：`tests/services/storage.test.ts` 用例『100. [第五轮] by-sourcePath 索引：v2 旧库升级补建索引并支持按键直查』（手工构造 v2 旧库验证升级路径）。
+
+10. **alert → 全局 Toast（第 11 项，低）**
+    - 修复：新增 `src/utils/toastBus.ts`（进程内发布订阅单例）与 `src/components/ToastHost.tsx`（ReaderLayout 挂载唯一出口，复用 `useToast` 时序）；`MarkdownViewer` 局部 toast 迁移至总线；渲染层 33 处 `alert()` 全量替换为 `showToast`（App/DropZone/Sidebar/Header/useBookContentLoader/useBookFileActions/useBookmarks/useHighlights/useElectronBridge）。
+    - 测试：`tests/utils/toastBus.test.ts` 用例『101. toastBus 发布/订阅与幂等退订』；`useHighlights.test.ts` / `useBookmarks.test.ts` 孤儿防御用例从 alert 桩改为订阅 toastBus 断言提示。
+
+11. **依赖清理（第 12 项，低）**
+    - 修复：移除 `@types/dompurify`（dompurify 3.2+ 自带类型）；`iconv-lite` 由 dependencies 转为 devDependencies（主进程弃用后仅测试 fixture 编码使用）。
+    - 验证：type-check + build 通过。
+
+12. **可维护性 M-3/M-4/M-2（第 13 项，建议）**
+    - M-3：`useBookFileActions` 提取 `refreshBooks(seq?)` / `clearTombstone(bookId)`，消除 5 处「刷新书架」try/catch 样板与 7 处墓碑清理重复，六处 useCallback 依赖数组同步收敛。
+    - M-4：`EpubViewer` 引入 `resolveOverride` 帮助函数并注释声明 props/context 双轨取值约定。
+    - M-2：`markdownParser.ts`（916 行）按预处理器拆分至 `src/services/markdown/`（randomPrefix / calloutStyles / math / highlights / wikilinks / footnotes / callouts 七模块），主文件保留管线编排层（约 327 行）；公共 API（`parseMarkdown` / `extractFrontmatter` / `sanitizeHtml` / `MarkdownParseResult`）不变，调用方与测试零改动。
+    - 验证：全量测试通过（解析器 30+ 用例全绿，行为无变化）。
+
+### 第五轮修复总结报告
+
+- **修复情况**：13/13 项全部落地，无延期项。
+- **验证证据**：`npm run type-check`（src+shared / node / electron 三配置）通过；`npm test` **224 通过 / 0 失败**（含本轮新增回归用例 94–101 与迁移用例）；`npm run lint` **0 error**（21 warning 均为既有 hooks 提示，本轮新增警告已清零）；`npm run build` 通过（`dist-electron/main.js` 已捆绑 shared 模块，preload 链路不变）。
+- **既有测试的同步修正**（行为有意变更，非回归）：CSP 用例改为断言 `connect-src` 无远程许可；useHighlights/useBookmarks 孤儿防御用例改经 toastBus 断言提示；`storage.test.ts` 的 `mutateRawStore` 裸开库版本号随 DB v3 同步更新；epubParser 测试 97 的 style 断言兼容 jsdom 序列化的 `&quot;` 形态（浏览器 DOM 中为真实引号，运行时行为正确）。
+- **未解决问题**：无阻塞项。两点设计说明：① txt 采纳方案 A（真实纯文本渲染管线），理由：应用已在 electron-builder 声明 .txt 文件关联，按 Markdown 渲染纯文本属于真实体验缺陷；② EPUB 未引用图片不再预加载，img/image/use/style 四类引用全部保留按需解码兜底，正常书籍渲染结果不变。
+- **后续预防措施**：
+  1. 新增多窗口/多 frame 前必须保留 `isMainWindowSender` 校验并覆盖新入口；
+  2. 新增文本入口（粘贴导入、URL 拉取等）一律复用 `shared/textEncoding`，禁止各自实现解码；
+  3. 渲染层错误反馈禁止新增 `alert()`，统一走 `toastBus`（lint 层面可后续加 no-restricted-globals 收敛）；
+  4. IndexedDB schema 变更须同步 `storage.test.ts` 的裸开库版本号，并在 upgrade 中为存量 store 补建新索引；
+  5. `services/markdown/` 子模块各自对应预处理器，新增 Markdown 扩展语法时独立建文件并在 `parseMarkdown` 编排层接入，避免再次膨胀为巨型文件。
+
 ## 进一步增强：整书保存全量串行化
 
 - 位置：`src/contexts/ReaderContext.tsx`

@@ -7,7 +7,7 @@ import { injectHighlightsSafely } from '../utils/documentStream';
 import { useReader } from '../hooks/useReader';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useSafeTimeout } from '../hooks/useSafeTimeout';
-import { useToast } from '../hooks/useToast';
+import { showToast } from '../utils/toastBus';
 import { useMarkdownFolding } from '../hooks/useMarkdownFolding';
 import { useMarkdownTaskList } from '../hooks/useMarkdownTaskList';
 import { useMermaidHydration } from '../hooks/useMermaidHydration';
@@ -74,8 +74,8 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     restoreTaskState();
   }, [restoreFoldState, restoreTaskState]);
 
-  // Floating Toast State for WikiLinks or feedback
-  const { toastMessage, isLeaving, showToast } = useToast();
+  // Toast 反馈走全局 toastBus（ToastHost 统一渲染）；WikiLink 跳转、
+  // Mermaid 渲染失败等就地提示复用同一出口。
 
   // Fullscreen Mermaid modal state is owned by useMermaidModal.
   const { hydrateMermaidContainers } = useMermaidHydration({
@@ -158,28 +158,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
       ref={containerRef}
       className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150 relative"
     >
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div
-          data-leaving={isLeaving || undefined}
-          className="toast fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none"
-        >
-          <svg
-            className="w-3.5 h-3.5 text-swiss-red shrink-0"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      {/* Toast Notification 由 ReaderLayout 中的 <ToastHost/> 全局渲染 */}
 
       <div
         className="mx-auto"

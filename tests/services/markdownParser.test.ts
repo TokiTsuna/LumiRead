@@ -272,6 +272,29 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
   assert.ok(parsedSafeFn.html.includes('id="fn-safe_id"'));
 });
 
+test('94. 行内数学闭合 $ 后紧跟数字不渲染为公式（CJK 无空格价格场景）', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  // Pandoc 规则：闭合 $ 不能紧跟数字。无空格 CJK 文本中 成本$5，售价$10
+  // 的第二个 $ 前是非空白（售价）且后是数字（1），不能作为公式闭合定界符。
+  const priceText = '成本$5，售价$10，均为人民币。';
+  const parsedPrice = parseMarkdown(priceText);
+  assert.ok(
+    !parsedPrice.html.includes('katex'),
+    'CJK price text without spaces should not be rendered as math',
+  );
+  assert.ok(parsedPrice.html.includes('$5'), 'Should preserve $5 literal text');
+  assert.ok(parsedPrice.html.includes('$10'), 'Should preserve $10 literal text');
+
+  // 真实公式不受影响（闭合 $ 后不是数字）
+  const mathText = '质能方程为$E=mc^2$，动量为$p=mv$。';
+  const parsedMath = parseMarkdown(mathText);
+  assert.ok(
+    parsedMath.html.includes('katex-inline-wrapper'),
+    'Real math with CJK surroundings should still render',
+  );
+});
+
 test('41. Markdown 预处理唯一 Token 防字面量占位符冲突 (Item 12)', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 

@@ -1066,3 +1066,147 @@ test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不�
     (globalThis as any).URL = origURL;
   }
 });
+
+// —— 第五轮审计（2026-09-01）回归测试 ——
+
+async function installBrowserStubs(): Promise<() => void> {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
+    revokeObjectURL: () => {},
+  };
+  return () => {
+    (globalThis as any).DOMParser = origDOMParser;
+    (globalThis as any).document = origDoc;
+    (globalThis as any).URL = origURL;
+  };
+}
+
+test('96. [第五轮] EPUB spine 重复 idref 时章节 id 保持唯一', async () => {
+  const restore = await installBrowserStubs();
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const zip = new JSZip();
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Duplicate Spine Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine>
+          <itemref idref="cover-page"/>
+          <itemref idref="ch1"/>
+          <itemref idref="cover-page"/>
+        </spine>
+      </package>`,
+    );
+    zip.file(
+      'OEBPS/cover.xhtml',
+      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>扉页</h1><p>重复出现的扉页。</p></body></html>`,
+    );
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>正文。</p></body></html>`,
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+
+    assert.equal(result.chapters.length, 3, 'all three spine entries must become chapters');
+    const ids = result.chapters.map(c => c.id);
+    assert.equal(new Set(ids).size, 3, 'chapter ids must be unique across duplicate idref');
+    assert.equal(ids[0], 'cover-page', 'first occurrence keeps the manifest id');
+    assert.equal(ids[2], 'cover-page-spine-2', 'duplicate occurrence gets a unique derived id');
+  } finally {
+    restore();
+  }
+});
+
+test('97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不产生 blob URL', async () => {
+  const restore = await installBrowserStubs();
+
+  try {
+    const JSZip = (await import('jszip')).default;
+    const { parseEpub } = await import('../../src/services/epubParser.ts');
+
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const zip = new JSZip();
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>On-Demand Image Book</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="img-a" href="images/a.png" media-type="image/png"/>
+          <item id="img-b" href="images/b.png" media-type="image/png"/>
+          <item id="img-c" href="images/c.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+        </spine>
+      </package>`,
+    );
+    zip.file('OEBPS/images/a.png', pngBytes);
+    zip.file('OEBPS/images/b.png', pngBytes);
+    zip.file('OEBPS/images/c.png', pngBytes);
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
+        <img src="images/a.png" alt="a"/>
+        <div style="background-image: url('images/b.png')">styled</div>
+      </body></html>`,
+    );
+
+    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    // 被引用的两张图（img 标签 + style url()）按需解码；未引用的 c.png 不加载
+    assert.equal(result.blobUrls.length, 2, 'only referenced images must be decoded to blob URLs');
+    assert.ok(/<img[^>]+src="blob:/.test(html), 'img tag image resolves on demand');
+    // style 属性内层引号会被 HTML 序列化为 &quot;（浏览器 DOM 中为真实引号），
+    // 断言需兼容两种形态
+    assert.ok(
+      /background-image:\s*url\((?:&quot;|"|')?blob:/i.test(html),
+      'style url() image resolves on demand',
+    );
+  } finally {
+    restore();
+  }
+});

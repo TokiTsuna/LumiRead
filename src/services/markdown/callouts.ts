@@ -1,0 +1,125 @@
+/**
+ * Obsidian Callout（> [!TYPE] 语法）HTML 后处理：基于平衡块引用扫描，
+ * 支持嵌套 Callout 递归处理与 +/- 折叠语法（M5：仅锚定段首的 [!TYPE]）。
+ */
+import { escapeHtml } from '../../utils/htmlUtils';
+import { OBSIDIAN_CALLOUT_STYLES } from './calloutStyles';
+
+export function processObsidianCallouts(html: string): string {
+  const openTag = '<blockquote>';
+  const closeTag = '</blockquote>';
+  let result = '';
+  let searchFrom = 0;
+
+  while (searchFrom < html.length) {
+    const start = html.indexOf(openTag, searchFrom);
+    if (start === -1) {
+      result += html.slice(searchFrom);
+      break;
+    }
+    result += html.slice(searchFrom, start);
+
+    // Find the matching </blockquote> FIRST, counting nested blockquotes, so the
+    // <p> probe below stays anchored inside this blockquote's own range.
+    let depth = 1;
+    let j = start + openTag.length;
+    let end = -1;
+    while (j < html.length) {
+      const nextOpen = html.indexOf(openTag, j);
+      const nextClose = html.indexOf(closeTag, j);
+      if (nextClose === -1) break;
+      if (nextOpen !== -1 && nextOpen < nextClose) {
+        depth++;
+        j = nextOpen + openTag.length;
+      } else {
+        depth--;
+        j = nextClose + closeTag.length;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+
+    if (end === -1) {
+      result += html.slice(start);
+      break;
+    }
+
+    // Only treat this blockquote as a callout if its first <p> starts with [!TYPE].
+    // The probe is restricted to [start, end): a blockquote without a <p> (e.g.
+    // code fence / table only) must never borrow the next blockquote's paragraph.
+    const pOpen = html.indexOf('<p>', start + openTag.length);
+    const pClose = pOpen !== -1 && pOpen < end ? html.indexOf('</p>', pOpen) : -1;
+    if (pOpen === -1 || pOpen >= end || pClose === -1 || pClose > end) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
+    }
+
+    const firstPSource = html.slice(pOpen, pClose);
+    // 锚定段首：仅当 <p> 开标签后（允许空白）紧跟 [!TYPE] 才视为 callout，
+    // 段中出现的 [!XXX] 只是普通文本（M5）
+    const markerMatch = firstPSource.match(
+      /^<p(?:\s[^>]*)?>\s*\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\r\n<]+))?/,
+    );
+    if (!markerMatch) {
+      result += openTag;
+      searchFrom = start + openTag.length;
+      continue;
+    }
+
+    const contentStart = pClose + '</p>'.length;
+    const contentEnd = end - closeTag.length;
+    const afterMarkerInFirstP = firstPSource.slice(
+      (markerMatch.index ?? 0) + markerMatch[0].length,
+    );
+    const content = afterMarkerInFirstP + html.slice(contentStart, contentEnd);
+    // Recursively process nested callouts inside the content.
+    const processedContent = processObsidianCallouts(content);
+
+    const typeRaw = markerMatch[1];
+    const foldSign = markerMatch[2];
+    const customTitle = markerMatch[3];
+    const type = typeRaw.toUpperCase();
+    const style = OBSIDIAN_CALLOUT_STYLES[type] || OBSIDIAN_CALLOUT_STYLES.NOTE;
+    const isFoldable = foldSign === '+' || foldSign === '-';
+    const isDefaultOpen = foldSign !== '-';
+    const displayTitle = customTitle?.trim() || style.title;
+
+    if (isFoldable) {
+      result += `
+        <details class="obsidian-callout my-5 border-l-4 rounded-r-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-xs transition-all" ${isDefaultOpen ? 'open' : ''}>
+          <summary class="callout-header flex items-center justify-between px-3.5 py-2 cursor-pointer select-none font-bold text-xs ${style.text} hover:opacity-90">
+            <div class="flex items-center gap-2">
+              ${style.icon}
+              <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
+            </div>
+            <span class="callout-fold-indicator text-[10px] opacity-60 font-mono transition-transform duration-200">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            </span>
+          </summary>
+          <div class="callout-content px-4 pb-3.5 pt-1 text-xs leading-relaxed opacity-90 border-t border-current/10">
+            ${processedContent}
+          </div>
+        </details>
+      `;
+    } else {
+      result += `
+        <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-xs transition-all">
+          <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
+            ${style.icon}
+            <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
+          </div>
+          <div class="callout-content text-xs leading-relaxed opacity-90">
+            ${processedContent}
+          </div>
+        </div>
+      `;
+    }
+
+    searchFrom = end;
+  }
+
+  return result;
+}

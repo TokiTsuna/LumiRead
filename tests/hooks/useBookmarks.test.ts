@@ -157,15 +157,21 @@ test('书籍已删时 handleAddBookmark 返回未保存并提示，不误报成�
     // 模拟用户已删书（孤儿防御拦截写入），但界面仍在途的添加书签。
     await StorageService.deleteBook(book.id);
 
-    const alerts: string[] = [];
-    (globalThis as { alert?: unknown }).alert = (msg: string) => alerts.push(String(msg));
+    // 提示通道已从 alert 迁移到全局 toastBus（第五轮审计第 11 项）
+    const toasts: string[] = [];
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+    const unsubscribeToast = subscribeToast(msg => toasts.push(msg));
 
-    await harness.run(async () => {
-      await harness.api().handleAddBookmark();
-    });
+    try {
+      await harness.run(async () => {
+        await harness.api().handleAddBookmark();
+      });
+    } finally {
+      unsubscribeToast();
+    }
 
     assert.ok(
-      alerts.some(a => a.includes('不存在')),
+      toasts.some(a => a.includes('不存在')),
       '调用侧必须提示书籍不存在未保存，而非静默或报成功',
     );
     assert.equal((await StorageService.getBookmarks(book.id)).length, 0, '书签不得落库');

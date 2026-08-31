@@ -15,5 +15,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["electron/**/*.ts", "src/types/electron.d.ts"]
+  "include": ["electron/**/*.ts", "shared/**/*.ts", "src/types/electron.d.ts"]
 }

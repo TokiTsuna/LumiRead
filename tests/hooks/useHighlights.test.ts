@@ -358,19 +358,25 @@ test('书籍已删时 handleAddHighlight 返回未保存并提示，不误报成
     // 模拟用户已删书（孤儿防御拦截写入），但界面仍在途的划词保存。
     await StorageService.deleteBook(book.id);
 
-    const alerts: string[] = [];
-    (globalThis as { alert?: unknown }).alert = (msg: string) => alerts.push(String(msg));
+    // 提示通道已从 alert 迁移到全局 toastBus（第五轮审计第 11 项）
+    const toasts: string[] = [];
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+    const unsubscribeToast = subscribeToast(msg => toasts.push(msg));
 
     let result: boolean | undefined;
-    await harness.run(async () => {
-      result = await harness
-        .api()
-        .handleAddHighlight('yellow', undefined, makeSelection('删书后的语料'));
-    });
+    try {
+      await harness.run(async () => {
+        result = await harness
+          .api()
+          .handleAddHighlight('yellow', undefined, makeSelection('删书后的语料'));
+      });
+    } finally {
+      unsubscribeToast();
+    }
 
     assert.equal(result, false, '书籍不存在时添加路径必须返回“未保存”语义');
     assert.ok(
-      alerts.some(a => a.includes('不存在')),
+      toasts.some(a => a.includes('不存在')),
       '调用侧必须提示书籍不存在未保存，而非静默或报成功',
     );
     assert.equal((await StorageService.getHighlights(book.id)).length, 0, '高亮不得落库');

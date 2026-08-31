@@ -32,11 +32,14 @@ function devCspPlugin() {
     name: 'dev-csp-plugin',
     apply: 'serve' as const,
     transformIndexHtml(html: string) {
-      // In development mode only, permit 'unsafe-inline' in script-src for Vite HMR / React Fast Refresh preamble
-      return html.replace(
-        /content="default-src 'self'; script-src 'self';/i,
-        "content=\"default-src 'self'; script-src 'self' 'unsafe-inline';",
-      );
+      // Development-only relaxations, mirroring the production CSP in index.html:
+      // 1. 'unsafe-inline' in script-src for Vite HMR / React Fast Refresh preamble
+      // 2. ws:/http: in connect-src so the HMR websocket and dev server work
+      //    regardless of which LAN host the dev server is reached through
+      //    (server.host is enabled). Production stays strict: connect-src 'self'.
+      return html
+        .replace(/script-src 'self';/i, "script-src 'self' 'unsafe-inline';")
+        .replace(/connect-src 'self';/i, "connect-src 'self' ws: http:;");
     },
   };
 }

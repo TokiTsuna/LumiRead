@@ -190,13 +190,13 @@ test('[M14] index.html CSP img-src 移除远程图片源（离线阅读器阻断
     'img-src 只允许本地资源（self/data/blob，EPUB 资源走 blob:），不得放行远程图片',
   );
 
-  // 其余 CSP 指令保持不动
+  // 其余 CSP 指令保持不动；connect-src 按第五轮审计 S-1 收紧为 'self'
   const expectedDirectives = [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    "connect-src 'self' ws: http: https:",
+    "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'none'",
@@ -204,6 +204,11 @@ test('[M14] index.html CSP img-src 移除远程图片源（离线阅读器阻断
   for (const directive of expectedDirectives) {
     assert.ok(csp.includes(directive), `CSP 指令应保持不变: ${directive}`);
   }
+  // 第五轮审计 S-1：离线阅读器的 connect-src 不得放行任意远程连接
+  assert.ok(
+    !/connect-src[^;]*\b(?:https?:|ws:)\b/i.test(csp),
+    'connect-src 不得包含 ws:/http:/https: 等远程连接许可',
+  );
 });
 
 test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不拖垮其他订阅者', async () => {

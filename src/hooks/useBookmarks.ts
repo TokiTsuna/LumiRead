@@ -6,6 +6,7 @@ import { createBookGuard } from '../utils/withBookGuard';
 import { computeProgress, pollAndScrollContainer } from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
+import { showToast } from '../utils/toastBus';
 
 export interface UseBookmarksOptions {
   currentBook: BookMetadata | null;
@@ -115,13 +116,13 @@ export function useBookmarks({
       saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
     });
     if (res.status === 'mutate_error') {
-      alert('保存书签失败，请稍后重试');
+      showToast('保存书签失败，请稍后重试');
       return;
     }
     if (!saved) {
       // 孤儿防御：书籍已删，saveBookmark 拒绝落库。
       // 必须提示“未保存”而非误报成功。
-      alert('书籍不存在，书签未保存');
+      showToast('书籍不存在，书签未保存');
       return;
     }
     if (res.status === 'refetch_error') {
@@ -137,7 +138,7 @@ export function useBookmarks({
         serializedWriteQueue.run(() => StorageService.deleteBookmark(id)),
       );
       if (res.status === 'mutate_error') {
-        alert('删除书签失败，请稍后重试');
+        showToast('删除书签失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
         setBookmarks(prev => prev.filter(b => b.id !== id));
       }

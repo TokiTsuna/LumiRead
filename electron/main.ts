@@ -2,8 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import iconv from 'iconv-lite';
-import jschardet from 'jschardet';
+import { decodeTextBuffer } from '../shared/textEncoding';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,6 +13,16 @@ const ALLOWED_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.epub', '.tx
 function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+// IPC 纵深防御（第五轮审计 S-2）：仅接受来自主窗口 webContents 的消息。
+// 当前为单窗口应用，但 shell:openExternal / dialog:openFile 一旦被未来新增
+// 窗口（或被注入的 iframe webContents）调用，即可打开任意 URL 或文件对话框。
+function isMainWindowSender(event: { sender: Electron.WebContents }): boolean {
+  return (
+    mainWindow !== null && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+  );
+}
+
 const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
 const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -66,29 +75,12 @@ async function readFilePayload(filePath: string) {
     }
 
     const buffer = await fs.promises.readFile(filePath);
-    let content: string;
-
-    // Detect BOM
-    if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
-      content = buffer.subarray(3).toString('utf-8');
-    } else if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-      content = iconv.decode(buffer.subarray(2), 'utf16le');
-    } else if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
-      content = iconv.decode(buffer.subarray(2), 'utf16be');
-    } else {
-      // No BOM: detect encoding using jschardet
-      const detected = jschardet.detect(buffer);
-      if (
-        detected &&
-        detected.confidence > 0.8 &&
-        detected.encoding &&
-        iconv.encodingExists(detected.encoding)
-      ) {
-        content = iconv.decode(buffer, detected.encoding);
-      } else {
-        content = buffer.toString('utf-8');
-      }
-    }
+    // Decode with the same strict-validation pipeline as the renderer
+    // (shared/textEncoding): BOM → strict UTF-8 → jschardet (64KB sample) →
+    // CJK fallbacks → non-fatal gb18030. Keeps the Electron open path (dialog,
+    // argv, open-file) behaviorally identical to the web drag-and-drop path
+    // and avoids feeding the full buffer to charset detection.
+    const { text: content } = decodeTextBuffer(buffer);
 
     return buildTextPayload(filePath, content);
   }
@@ -251,36 +243,37 @@ function createWindow() {
 
 // Register IPC Handlers
 ipcMain.on('window:minimize', event => {
-  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
-  if (targetWin && !targetWin.isDestroyed()) {
-    targetWin.minimize();
+  if (!isMainWindowSender(event)) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.minimize();
   }
 });
 
 ipcMain.on('window:maximize', event => {
-  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
-  if (targetWin && !targetWin.isDestroyed()) {
-    if (targetWin.isMaximized()) {
-      targetWin.unmaximize();
+  if (!isMainWindowSender(event)) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
     } else {
-      targetWin.maximize();
+      mainWindow.maximize();
     }
   }
 });
 
 ipcMain.on('window:close', event => {
-  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
-  if (targetWin && !targetWin.isDestroyed()) {
-    targetWin.close();
+  if (!isMainWindowSender(event)) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
   }
 });
 
 ipcMain.handle('window:isMaximized', event => {
-  const targetWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
-  return targetWin ? targetWin.isMaximized() : false;
+  if (!isMainWindowSender(event)) return false;
+  return mainWindow ? mainWindow.isMaximized() : false;
 });
 
-ipcMain.handle('shell:openExternal', async (_, url: string) => {
+ipcMain.handle('shell:openExternal', async (event, url: string) => {
+  if (!isMainWindowSender(event)) return;
   // Only allow http/https/mailto/tel URLs for security via strict URL parsing
   if (typeof url === 'string') {
     try {
@@ -303,7 +296,8 @@ ipcMain.handle('shell:openExternal', async (_, url: string) => {
   }
 });
 
-ipcMain.handle('dialog:openFile', async () => {
+ipcMain.handle('dialog:openFile', async event => {
+  if (!isMainWindowSender(event)) return null;
   if (!mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '打开电子书或文档',

@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
-import { decodeTextBuffer } from '../utils/encodingUtils';
+import { decodeTextBuffer } from '../../shared/textEncoding';
 
 export { EPUB_DOMPURIFY_CONFIG };
 
@@ -136,7 +136,7 @@ function extractXmlEncodingHint(bytes: Uint8Array): string | null {
 /**
  * Read a text entry (chapter XHTML, OPF, NAV, NCX…) from the EPUB zip and
  * decode it with encoding awareness: XML declaration hint first, then the
- * shared detection/decode pipeline in encodingUtils (M9).
+ * shared detection/decode pipeline in shared/textEncoding (M9).
  */
 async function decodeZipText(file: JSZip.JSZipObject, label: string): Promise<string> {
   const bytes = await file.async('uint8array');
@@ -268,60 +268,49 @@ export async function parseEpub(
       }
     }
 
+    // 4. Image assets are decoded on demand (per reference found in chapters
+    // below) instead of eagerly preloading every manifest image: illustration-
+    // heavy EPUBs (up to the 500MB cap) would otherwise balloon memory with
+    // blob URLs for images the reader may never open. The map stays the shared
+    // cache across chapters, so each unique image decodes at most once.
+    const imageMap = new Map<string, string>(); // resolved/raw path -> blob URL
+
+    const ensureImageBlobUrl = async (
+      resolvedPath: string,
+      rawRef: string,
+    ): Promise<string | null> => {
+      const cached =
+        imageMap.get(resolvedPath) ||
+        imageMap.get(rawRef) ||
+        imageMap.get(safeDecodeURI(resolvedPath)) ||
+        imageMap.get(safeDecodeURI(rawRef));
+      if (cached) return cached;
+
+      const imgZipFile = getZipFile(zip, resolvedPath) || getZipFile(zip, rawRef);
+      if (!imgZipFile) return null;
+      try {
+        const blob = await imgZipFile.async('blob');
+        const url = URL.createObjectURL(blob);
+        blobUrls.push(url);
+        imageMap.set(resolvedPath, url);
+        imageMap.set(rawRef, url);
+        imageMap.set(safeDecodeURI(resolvedPath), url);
+        imageMap.set(safeDecodeURI(rawRef), url);
+        return url;
+      } catch (err) {
+        console.warn(`Failed to decode image resource "${resolvedPath}" from EPUB zip:`, err);
+        return null;
+      }
+    };
+
     // Extract cover image
     let coverBlobUrl: string | undefined;
     if (coverId && manifestItems.has(coverId)) {
       const item = manifestItems.get(coverId)!;
       if (item.mediaType.startsWith('image/')) {
         const fullCoverPath = resolvePath(opfDir, item.href);
-        const coverZipFile = getZipFile(zip, fullCoverPath);
-        if (coverZipFile) {
-          try {
-            const coverBlob = await coverZipFile.async('blob');
-            coverBlobUrl = URL.createObjectURL(coverBlob);
-            blobUrls.push(coverBlobUrl);
-          } catch (err) {
-            console.warn(`Failed to decode cover image "${fullCoverPath}" from EPUB:`, err);
-          }
-        }
+        coverBlobUrl = (await ensureImageBlobUrl(fullCoverPath, item.href)) ?? undefined;
       }
-    }
-
-    // 4. Preload all image assets into Object URLs map concurrently with Promise.all
-    const imageMap = new Map<string, string>(); // relative/full path -> blob URL
-    const imageEntries: { itemHref: string; fullPath: string; zipFile: JSZip.JSZipObject }[] = [];
-
-    for (const [, item] of manifestItems.entries()) {
-      if (item.mediaType.startsWith('image/')) {
-        const fullPath = resolvePath(opfDir, item.href);
-        const imgFile = getZipFile(zip, fullPath);
-        if (imgFile) {
-          imageEntries.push({ itemHref: item.href, fullPath, zipFile: imgFile });
-        }
-      }
-    }
-
-    const loadedImages = await Promise.all(
-      imageEntries.map(async entry => {
-        try {
-          const blob = await entry.zipFile.async('blob');
-          const url = URL.createObjectURL(blob);
-          blobUrls.push(url);
-          return { ...entry, url };
-        } catch (err) {
-          console.warn(`Failed to decode image resource "${entry.fullPath}" from EPUB zip:`, err);
-          return null;
-        }
-      }),
-    );
-
-    for (const item of loadedImages) {
-      if (!item) continue;
-      const { itemHref, fullPath, url } = item;
-      imageMap.set(fullPath, url);
-      imageMap.set(itemHref, url);
-      imageMap.set(safeDecodeURI(fullPath), url);
-      imageMap.set(safeDecodeURI(itemHref), url);
     }
 
     // 5. Parse TOC (EPUB 3 NAV or EPUB 2 NCX)
@@ -425,6 +414,7 @@ export async function parseEpub(
         : opfDoc.getElementsByTagName('itemref'),
     );
     const chapters: EpubChapter[] = [];
+    const seenChapterIds = new Set<string>();
     let order = 0;
 
     for (const itemref of spineEls) {
@@ -475,30 +465,7 @@ export async function parseEpub(
 
         if (src && !isExternalOrBlob) {
           const resolved = resolvePath(chapterDir, src);
-          let blobUrl =
-            imageMap.get(resolved) ||
-            imageMap.get(src) ||
-            imageMap.get(rawSrc) ||
-            imageMap.get(safeDecodeURI(resolved)) ||
-            imageMap.get(safeDecodeURI(src));
-
-          if (!blobUrl) {
-            const imgZipFile = getZipFile(zip, resolved) || getZipFile(zip, src);
-            if (imgZipFile) {
-              try {
-                const blob = await imgZipFile.async('blob');
-                blobUrl = URL.createObjectURL(blob);
-                blobUrls.push(blobUrl);
-                imageMap.set(resolved, blobUrl);
-                imageMap.set(src, blobUrl);
-              } catch (err) {
-                console.warn(
-                  `Failed to dynamically decode image "${resolved}" from EPUB zip:`,
-                  err,
-                );
-              }
-            }
-          }
+          const blobUrl = await ensureImageBlobUrl(resolved, src);
 
           if (blobUrl) {
             if (isSvgImage) {
@@ -537,29 +504,7 @@ export async function parseEpub(
           const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
 
           const resolvedFile = resolvePath(chapterDir, filePath);
-          let blobUrl =
-            imageMap.get(resolvedFile) ||
-            imageMap.get(filePath) ||
-            imageMap.get(safeDecodeURI(resolvedFile)) ||
-            imageMap.get(safeDecodeURI(filePath));
-
-          if (!blobUrl) {
-            const svgZipFile = getZipFile(zip, resolvedFile) || getZipFile(zip, filePath);
-            if (svgZipFile) {
-              try {
-                const blob = await svgZipFile.async('blob');
-                blobUrl = URL.createObjectURL(blob);
-                blobUrls.push(blobUrl);
-                imageMap.set(resolvedFile, blobUrl);
-                imageMap.set(filePath, blobUrl);
-              } catch (err) {
-                console.warn(
-                  `Failed to dynamically decode SVG resource "${resolvedFile}" from EPUB zip:`,
-                  err,
-                );
-              }
-            }
-          }
+          const blobUrl = await ensureImageBlobUrl(resolvedFile, filePath);
 
           if (blobUrl) {
             useEl.setAttribute('href', `${blobUrl}${hashPart}`);
@@ -572,29 +517,33 @@ export async function parseEpub(
       }
 
       // Rewrite inline style url() references to zip images. Resolved images
-      // become blob URLs; unresolved relative paths are neutralized so they do
-      // not resolve against the app origin.
+      // become blob URLs (decoded on demand); unresolved relative paths are
+      // neutralized so they do not resolve against the app origin.
       const styledElements = Array.from(chapterDoc.querySelectorAll('[style]'));
       for (const el of styledElements) {
         const style = el.getAttribute('style') || '';
-        const rewrittenStyle = style.replace(
-          /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi,
-          (match, _quote, ref) => {
-            const trimmed = (ref || '').trim();
-            if (!trimmed) return match;
-            if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
+        // Pre-resolve refs asynchronously, then rewrite synchronously: the
+        // on-demand decode needs await, which replace() callbacks cannot do.
+        const urlRefPattern = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+        const localRefs = new Set<string>();
+        for (const m of style.matchAll(urlRefPattern)) {
+          const trimmed = (m[2] || '').trim();
+          if (trimmed && !/^(?:data:|blob:|https?:|#)/i.test(trimmed)) {
+            localRefs.add(trimmed);
+          }
+        }
+        const resolvedUrlByRef = new Map<string, string | null>();
+        for (const ref of localRefs) {
+          resolvedUrlByRef.set(ref, await ensureImageBlobUrl(resolvePath(chapterDir, ref), ref));
+        }
+        const rewrittenStyle = style.replace(urlRefPattern, (match, _quote, ref) => {
+          const trimmed = (ref || '').trim();
+          if (!trimmed) return match;
+          if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
 
-            const resolved = resolvePath(chapterDir, trimmed);
-            const blobUrl =
-              imageMap.get(resolved) ||
-              imageMap.get(trimmed) ||
-              imageMap.get(safeDecodeURI(resolved)) ||
-              imageMap.get(safeDecodeURI(trimmed));
-
-            if (blobUrl) return `url("${blobUrl}")`;
-            return 'url("")';
-          },
-        );
+          const blobUrl = resolvedUrlByRef.get(trimmed);
+          return blobUrl ? `url("${blobUrl}")` : 'url("")';
+        });
         if (rewrittenStyle !== style) {
           el.setAttribute('style', rewrittenStyle);
         }
@@ -623,8 +572,13 @@ export async function parseEpub(
       // Sanitize chapter body HTML using URI whitelist with blob: protocol support
       const sanitizedHtml = sanitizeEpubHtml(bodyContent);
 
+      // EPUB 允许同一 manifest item 在 spine 中出现多次（重排扉页、重复版权页）。
+      // 章节 id 必须唯一，否则搜索缓存键与 React key 冲突。
+      const chapterId = seenChapterIds.has(idref) ? `${idref}-spine-${order}` : idref;
+      seenChapterIds.add(chapterId);
+
       chapters.push({
-        id: idref,
+        id: chapterId,
         title: chapterTitle,
         href: fullChapterPath,
         htmlContent: sanitizedHtml,

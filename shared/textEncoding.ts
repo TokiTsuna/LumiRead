@@ -1,3 +1,14 @@
+/**
+ * shared/textEncoding.ts — 单一来源的文本解码管线，Electron 主进程与渲染进程共用。
+ *
+ * 此前渲染进程（原 src/utils/encodingUtils.ts）与主进程（electron/main.ts 的
+ * readFilePayload）各持一套解码逻辑，能力不对等：主进程缺少 Big5/Shift-JIS/
+ * EUC-KR/GBK 严格回退链，且最终兜底为非严格 UTF-8，同一 GBK 文件经对话框打开
+ * 与 Web 拖拽打开行为不一致，乱码不可检测。统一后两侧行为一致（第五轮审计第 4 项）。
+ *
+ * 依赖：jschardet + WHATWG TextDecoder（Electron 主进程的 Node 与渲染进程
+ * 均原生支持所需编码标签，无需 iconv-lite）。
+ */
 import jschardet from 'jschardet';
 
 export interface DecodedTextResult {
@@ -39,7 +50,8 @@ const STRICT_FALLBACK_ENCODINGS = [
  * Decodes a raw ArrayBuffer or Uint8Array to string with:
  * 1. BOM detection (UTF-8, UTF-16LE, UTF-16BE)
  * 2. Strict UTF-8 validation
- * 3. jschardet charset detection
+ * 3. jschardet charset detection (64KB sample — never feeds the full buffer
+ *    to the detector, so 50MB files do not stall the Electron main process)
  * 4. Fallback CJK decoders (GB18030, GBK, Big5, Shift-JIS, etc.)
  */
 export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextResult {
@@ -91,11 +103,11 @@ export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextR
   }
 
   // 3. Charset detection with jschardet (binary string input — works in the
-  // renderer process where global Buffer is unavailable, M8)
+  //    renderer process where global Buffer is unavailable, M8). Sample at
+  //    most 64KB so large text files do not stall charset detection.
   let detectedEncoding = '';
   try {
     if (typeof jschardet !== 'undefined' && jschardet.detect) {
-      // Sample up to 64KB for faster detection
       const sample = bytes.length > 65536 ? bytes.subarray(0, 65536) : bytes;
       const detected = jschardet.detect(toBinaryString(sample));
       if (detected && detected.encoding && detected.confidence >= 0.5) {

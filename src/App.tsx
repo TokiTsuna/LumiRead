@@ -10,12 +10,14 @@ import { Sidebar } from './components/Sidebar';
 import { MarkdownViewer } from './components/MarkdownViewer';
 import { EpubViewer } from './components/EpubViewer';
 import { TextSelectionMenu } from './components/TextSelectionMenu';
+import { ToastHost } from './components/ToastHost';
 import { TtsPlayer } from './components/TtsPlayer';
 import { BottomBar } from './components/BottomBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { showToast } from './utils/toastBus';
 
 const ReaderLayout: React.FC = () => {
   useHotkeys();
@@ -78,6 +80,7 @@ const ReaderLayout: React.FC = () => {
 
           <TextSelectionMenu />
           <TtsPlayer />
+          <ToastHost />
         </main>
       </div>
 
@@ -93,7 +96,7 @@ const ReaderLayout: React.FC = () => {
           if (e.target.files && e.target.files.length > 0) {
             handleFileLoaded(e.target.files[0]).catch(err => {
               console.error('Failed to load file:', err);
-              alert('文件读取失败，请重试');
+              showToast('文件读取失败，请重试');
             });
           }
           e.target.value = '';

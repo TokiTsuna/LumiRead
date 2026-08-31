@@ -48,21 +48,25 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   } = useReader();
   const setReadingProgress = useProgressSetter();
 
+  // 双轨取值约定（M4）：props 显式传入（!== undefined）优先，否则回退
+  // ReaderContext。该模式服务于测试注入与story级复用；新增 prop 时必须
+  // 走 resolveOverride，禁止散落的内联三目。
+  const resolveOverride = <T,>(override: T | undefined, fallback: T): T =>
+    override !== undefined ? override : fallback;
+
   const chapters = props.chapters || epubParseResult?.chapters || [];
-  const currentChapterIndex =
-    props.currentChapterIndex !== undefined ? props.currentChapterIndex : readerChapterIndex;
+  const currentChapterIndex = resolveOverride(props.currentChapterIndex, readerChapterIndex);
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || DEFAULT_SETTINGS;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
   const onActiveTocChange = props.onActiveTocChange || setActiveTocId;
   const onTextSelected = props.onTextSelected || (() => {});
-  const highlights = props.highlights !== undefined ? props.highlights : [];
+  const highlights = resolveOverride(props.highlights, []);
   const activeSearchQuery = props.activeSearchQuery;
   const expectedMatchCount = props.expectedMatchCount;
 
   const initialLocation = props.initialLocation;
-  const pendingAnchor =
-    props.pendingAnchor !== undefined ? props.pendingAnchor : contextPendingAnchor;
+  const pendingAnchor = resolveOverride(props.pendingAnchor, contextPendingAnchor);
   const setPendingAnchor = props.onPendingAnchorChange || contextSetPendingAnchor;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);

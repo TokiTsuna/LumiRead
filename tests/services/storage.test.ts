@@ -112,6 +112,66 @@ test('saveBookmark 拒绝写入 bookMeta 不存在的孤儿书签', async () => 
   );
 });
 
+test('100. [第五轮] by-sourcePath 索引：v2 旧库升级补建索引并支持按键直查', async () => {
+  await resetDatabase();
+
+  // 1. 手工构造 v2 旧库（无 by-sourcePath 索引），写入一条含 sourcePath 的 meta
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('lumiread_database', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      const books = db.createObjectStore('books', { keyPath: 'id' });
+      books.createIndex('by-lastRead', 'lastReadAt');
+      const metas = db.createObjectStore('bookMeta', { keyPath: 'id' });
+      metas.createIndex('by-lastRead', 'lastReadAt');
+      const hl = db.createObjectStore('highlights', { keyPath: 'id' });
+      hl.createIndex('by-bookId', 'bookId');
+      const bm = db.createObjectStore('bookmarks', { keyPath: 'id' });
+      bm.createIndex('by-bookId', 'bookId');
+      db.createObjectStore('settings');
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('bookMeta', 'readwrite');
+      tx.objectStore('bookMeta').put({
+        id: 'book-legacy-path',
+        title: 'Legacy Path Book',
+        format: 'markdown',
+        fileSize: 10,
+        addedAt: 1,
+        lastReadAt: 1,
+        readingProgress: 0,
+        sourcePath: 'C:\\books\\legacy.md',
+      });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    req.onerror = () => reject(req.error);
+  });
+
+  // 2. StorageService 以 v3 打开触发 upgrade，补建索引
+  const byPath = await StorageService.getBookMetaByPath('C:\\books\\legacy.md');
+  assert.equal(byPath?.id, 'book-legacy-path', 'v2→v3 upgrade must build by-sourcePath index');
+
+  // 3. 新写入的记录同样可按路径直查；无 sourcePath 的记录不影响索引
+  await StorageService.saveBook({
+    id: 'book-new-path',
+    title: 'New Path Book',
+    format: 'epub',
+    fileSize: 20,
+    addedAt: 2,
+    lastReadAt: 2,
+    readingProgress: 0,
+    sourcePath: 'C:\\books\\new.epub',
+  } as BookData);
+  const newPathHit = await StorageService.getBookMetaByPath('C:\\books\\new.epub');
+  assert.equal(newPathHit?.id, 'book-new-path');
+  assert.equal(await StorageService.getBookMetaByPath('C:\\books\\missing.md'), undefined);
+});
+
 test('updateProgress 连续节流写只更新 bookMeta，不重写含大内容的 books 记录', async () => {
   const book: BookData = {
     id: 'book-progress-light',
@@ -256,8 +316,8 @@ test('数据库被外部连接删除时自动关闭连接并在下次调用重�
 /** 用原生 IndexedDB 事务直接操作任意 store（模拟旧版迁移中途崩溃等脏状态）。 */
 function mutateRawStore(storeName: string, fn: (store: IDBObjectStore) => void): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    // 指定版本 2：若库已被删除，裸开库会建出不含 store 的 v1 库导致后续操作挂死。
-    const openReq = indexedDB.open('lumiread_database', 2);
+    // 指定当前版本（3）：若库已被删除，裸开库会建出不含 store 的空库导致后续操作挂死。
+    const openReq = indexedDB.open('lumiread_database', 3);
     openReq.onupgradeneeded = () => {
       // 库被删除后重开时补齐与 StorageService 一致的 schema。
       const db = openReq.result;
