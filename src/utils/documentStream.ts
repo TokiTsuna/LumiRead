@@ -1,8 +1,11 @@
 import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml, HTML_TAG_SPLIT_REGEX } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
-import { PROTECT_PATTERNS, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
+import { replaceProtectedBlocks, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
 import { EPUB_DOMPURIFY_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
+import { generateRandomPrefix } from '@/services/markdown/randomPrefix';
+import type { EntityOffsetMap } from './htmlUtils';
+import { forEachTextMatch } from './textMatches';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
@@ -31,7 +34,7 @@ interface TextSegInfo {
   segIndex: number;
   raw: string;
   decoded: string;
-  map: { start: number; end: number }[];
+  map: EntityOffsetMap;
   docStart: number;
   docEnd: number;
 }
@@ -91,9 +94,6 @@ function containsBlockTag(tags: string[]): boolean {
   return false;
 }
 
-const EPUB_PROTECT_REGEX =
-  /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
-
 /**
  * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
  * while keeping inline tags contiguous, and stripping protected verbatim blocks.
@@ -101,12 +101,7 @@ const EPUB_PROTECT_REGEX =
 export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'markdown'): string {
   if (!html) return '';
 
-  const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
-  let protCounter = 0;
-  let protectedHtml = html.replace(
-    protectRegex,
-    () => `${SEARCH_BLOCK_SEPARATOR}<!--__LUMI_PROT_${protCounter++}__-->`,
-  );
+  let protectedHtml = replaceProtectedBlocks(html, format, () => SEARCH_BLOCK_SEPARATOR);
 
   // L7: rendered decorations never enter the corpus (markdown only — the
   // decorations are emitted by the markdown renderer).
@@ -170,6 +165,7 @@ const MARKDOWN_SANITIZE_CONFIG = MARKDOWN_DOMPURIFY_CONFIG;
 // 远程资源（违背"完全离线"承诺与 CSP img-src 限制）。当前首次净化已剥离
 // 远程资源所以暂无实际影响，但这是防御深度，必须有测试锁定。
 const EPUB_SANITIZE_CONFIG = {
+  ...EPUB_DOMPURIFY_CONFIG,
   ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
   ADD_ATTR: Array.from(
     new Set([...EPUB_DOMPURIFY_CONFIG.ADD_ATTR, 'data-highlight-id', 'data-search-index', 'title']),
@@ -208,10 +204,10 @@ export function injectHighlightsSafely(
   }
 
   // 1. Protect special verbatim blocks
-  const protectRegex = format === 'epub' ? EPUB_PROTECT_REGEX : PROTECT_PATTERNS;
+  const tokenPrefix = generateRandomPrefix();
   const protectedBlocks: string[] = [];
-  const protectedHtml = html.replace(protectRegex, match => {
-    const token = `<!--__LUMI_PROT_${protectedBlocks.length}__-->`;
+  const protectedHtml = replaceProtectedBlocks(html, format, match => {
+    const token = `<!--__LUMI_${tokenPrefix}_PROT_${protectedBlocks.length}__-->`;
     protectedBlocks.push(match);
     return `${SEARCH_BLOCK_SEPARATOR}${token}`;
   });
@@ -224,7 +220,7 @@ export function injectHighlightsSafely(
     for (const pattern of RENDER_DECORATION_PATTERNS) {
       corpusHtml = corpusHtml.replace(pattern, match => {
         decorationBlocks.push(match);
-        return `<!--__LUMI_DECOR_${decorationBlocks.length - 1}__-->`;
+        return `<!--__LUMI_${tokenPrefix}_DECOR_${decorationBlocks.length - 1}__-->`;
       });
     }
   }
@@ -277,7 +273,16 @@ export function injectHighlightsSafely(
     tagClose: string,
     priority: number,
   ) => {
-    for (const segInfo of textSegInfos) {
+    let low = 0;
+    let high = textSegInfos.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (textSegInfos[middle].docEnd <= matchDocStart) low = middle + 1;
+      else high = middle;
+    }
+    for (let index = low; index < textSegInfos.length; index++) {
+      const segInfo = textSegInfos[index];
+      if (segInfo.docStart >= matchDocEnd) break;
       if (segInfo.docEnd <= matchDocStart || segInfo.docStart >= matchDocEnd) {
         continue;
       }
@@ -287,8 +292,8 @@ export function injectHighlightsSafely(
       const localEnd = overlapDocEnd - segInfo.docStart;
 
       if (localStart < localEnd && localStart >= 0 && localEnd <= segInfo.map.length) {
-        const rawStart = segInfo.map[localStart].start;
-        const rawEnd = segInfo.map[localEnd - 1].end;
+        const rawStart = segInfo.map.starts[localStart];
+        const rawEnd = segInfo.map.ends[localEnd - 1];
         if (rawStart < rawEnd) {
           if (!segMarksMap.has(segInfo.segIndex)) {
             segMarksMap.set(segInfo.segIndex, []);
@@ -306,41 +311,24 @@ export function injectHighlightsSafely(
   };
 
   // 3. Match User Annotations / Highlights
-  const highlightOccurrenceTracker = new Map<string, number>();
-  for (const h of validHighlights) {
-    const decodedTarget = decodeHtmlEntities(h.text.trim());
-    if (decodedTarget) {
-      const escapedTarget = decodedTarget
-        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        .replace(/\s+/g, '\\s+');
-      const targetRegex = new RegExp(escapedTarget, 'gi');
-      let m: RegExpExecArray | null;
-
-      while ((m = targetRegex.exec(fullDecodedDoc)) !== null) {
-        const matchDocStart = m.index;
-        const matchDocEnd = matchDocStart + m[0].length;
-        const currentOccur = highlightOccurrenceTracker.get(h.id) || 0;
-        highlightOccurrenceTracker.set(h.id, currentOccur + 1);
-
-        const shouldInject =
-          h.occurrenceIndex !== undefined ? currentOccur === h.occurrenceIndex : true;
-
-        if (shouldInject) {
-          const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
-          const safeNote = escapeHtml(h.note || '高亮标记');
-          const safeId = escapeHtml(h.id);
-          addMarkToSegments(
-            matchDocStart,
-            matchDocEnd,
-            `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${safeId}" title="${safeNote}">`,
-            '</mark>',
-            1,
-          );
-        }
-        if (m[0].length === 0) break;
-      }
-    }
-  }
+  const occurrences = new Int32Array(validHighlights.length);
+  forEachTextMatch(
+    fullDecodedDoc,
+    validHighlights.map(h => decodeHtmlEntities(h.text.trim())),
+    (pattern, start, end) => {
+      const h = validHighlights[pattern];
+      const occurrence = occurrences[pattern]++;
+      if (h.occurrenceIndex !== undefined && occurrence !== h.occurrenceIndex) return;
+      const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
+      addMarkToSegments(
+        start,
+        end,
+        `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${escapeHtml(h.id)}" title="${escapeHtml(h.note || '高亮标记')}">`,
+        '</mark>',
+        1,
+      );
+    },
+  );
 
   // 4. Match Search Query
   let searchIndex = 0;
@@ -450,17 +438,13 @@ export function injectHighlightsSafely(
 
   let resultHtml = segments.join('');
 
-  // 6. Restore protected blocks
-  protectedBlocks.forEach((block, idx) => {
-    const token = `<!--__LUMI_PROT_${idx}__-->`;
-    resultHtml = resultHtml.replace(token, () => block);
-  });
-
-  // 6.5 L7: restore rendered decorations that were lifted out of the corpus
-  decorationBlocks.forEach((block, idx) => {
-    const token = `<!--__LUMI_DECOR_${idx}__-->`;
-    resultHtml = resultHtml.replace(token, () => block);
-  });
+  // Restore only this invocation's tokens in one pass. Callback replacements
+  // preserve literal '$&' and never interpret restored content as more tokens.
+  resultHtml = resultHtml.replace(
+    new RegExp(`<!--__LUMI_${tokenPrefix}_(PROT|DECOR)_(\\d+)__-->`, 'g'),
+    (token, kind: string, index: string) =>
+      (kind === 'PROT' ? protectedBlocks : decorationBlocks)[Number(index)] ?? token,
+  );
 
   // The separator only exists to keep search matches from crossing protected
   // blocks; it must never appear in the rendered output.

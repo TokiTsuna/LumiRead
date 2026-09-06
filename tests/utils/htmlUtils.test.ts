@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('长正文实体偏移映射使用有界连续内存并保留 UTF-16 边界', () => {
+  const { decoded, map } = buildEntityMap('x'.repeat(100000) + '&#x1F600;&amp;');
+  assert.equal(decoded.slice(-3), '😀&');
+  assert.ok(map.starts.byteLength + map.ends.byteLength <= decoded.length * 8);
+  assert.equal(map.starts[100000], 100000);
+  assert.equal(map.ends[100001], 100009);
+  assert.equal(map.ends[100002], 100014);
+});
+
 import {
   decodeHtmlEntities,
   decodeSingleEntity,
@@ -33,23 +42,23 @@ test('2. HTML 实体解码与单字符映射 (decodeHtmlEntities & buildEntityMa
   assert.equal(decoded, 'A&B’C');
   assert.equal(map.length, 5);
   // 'A' at index 0
-  assert.deepEqual(map[0], { start: 0, end: 1 });
+  assert.deepEqual([map.starts[0], map.ends[0]], [0, 1]);
   // '&' from '&amp;' (span 1 to 6)
-  assert.deepEqual(map[1], { start: 1, end: 6 });
+  assert.deepEqual([map.starts[1], map.ends[1]], [1, 6]);
   // 'B' at index 6
-  assert.deepEqual(map[2], { start: 6, end: 7 });
+  assert.deepEqual([map.starts[2], map.ends[2]], [6, 7]);
   // '’' from '&rsquo;' (span 7 to 14)
-  assert.deepEqual(map[3], { start: 7, end: 14 });
+  assert.deepEqual([map.starts[3], map.ends[3]], [7, 14]);
   // 'C' at index 14
-  assert.deepEqual(map[4], { start: 14, end: 15 });
+  assert.deepEqual([map.starts[4], map.ends[4]], [14, 15]);
 
   // PROMPT-3: Emoji surrogate pair support (&#x1F600; -> 😀)
   const rawEmoji = 'Hi &#x1F600;!';
   const emojiResult = buildEntityMap(rawEmoji);
   assert.equal(emojiResult.decoded.includes('😀'), true);
   assert.equal(emojiResult.map.length, emojiResult.decoded.length);
-  assert.deepEqual(emojiResult.map[3], { start: 3, end: 12 }); // &#x1F600; span is 3 to 12
-  assert.deepEqual(emojiResult.map[4], { start: 3, end: 12 }); // &#x1F600; surrogate pair second code unit
+  assert.deepEqual([emojiResult.map.starts[3], emojiResult.map.ends[3]], [3, 12]);
+  assert.deepEqual([emojiResult.map.starts[4], emojiResult.map.ends[4]], [3, 12]);
 });
 
 test('3. EPUB 纯文本提取与 XSS 转义 (getEpubPlainText & escapeHtml)', () => {

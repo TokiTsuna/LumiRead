@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('Markdown 只保留图片 data URI，剥离可执行文档链接', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+  const html = sanitizeSafe(
+    '<a href="data:text/html;base64,PHNjcmlwdD4=">bad</a><a href="data:application/xhtml+xml,evil">bad2</a><img src="data:image/png;base64,aGVsbG8=">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!html.includes('data:text/html'));
+  assert.ok(!html.includes('data:application'));
+  assert.ok(html.includes('data:image/png'));
+});
+
 test('94. [M10] 净化配置单一事实源：markdownParser 与 sanitizeConfig 使用同一常量（防漂移）', async () => {
   const sanitizeConfig = await import('../../src/utils/sanitizeConfig.ts');
   const { MARKDOWN_ALLOWED_URI_REGEXP } = await import('../../src/services/markdownParser.ts');

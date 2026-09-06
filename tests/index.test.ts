@@ -15,6 +15,7 @@ const registeredTestFiles = [
   'services/tts.test.ts',
   'services/electron.test.ts',
   'utils/htmlUtils.test.ts',
+  'utils/textMatches.test.ts',
   'utils/readerNavigation.test.ts',
   'utils/sanitizeFactory.test.ts',
   'utils/documentStream.test.ts',
@@ -49,6 +50,7 @@ const registeredTestFiles = [
   'hooks/useBookmarks.test.ts',
   'hooks/useMermaidHydration.test.ts',
   'hooks/usePresence.test.ts',
+  'hooks/useHotkeys.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));
@@ -85,13 +87,8 @@ if (unregistered.length > 0 || stale.length > 0) {
   throw new Error(`测试注册守卫失败：\n${lines.join('\n')}`);
 }
 
-for (const file of registeredTestFiles) {
-  await import(pathToFileURL(join(testsRoot, file)).href);
-}
-
-test.after(() => {
-  // Ensure clean process termination for test runners
-  setTimeout(() => {
-    process.exit(0);
-  }, 100).unref();
+await test('LumiRead regression suite', async () => {
+  for (const file of registeredTestFiles) {
+    await import(pathToFileURL(join(testsRoot, file)).href);
+  }
 });

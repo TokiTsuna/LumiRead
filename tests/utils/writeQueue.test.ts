@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SerializedWriteQueue } from '../../src/utils/writeQueue';
 
+test('flush 报告已发生的写入失败且确认后允许恢复', async () => {
+  const queue = new SerializedWriteQueue();
+  await assert.rejects(
+    queue.run(async () => {
+      throw new Error('disk full');
+    }),
+    /disk full/,
+  );
+  await queue.run(async () => 'later write');
+  await assert.rejects(queue.flush(), /disk full/);
+  await queue.flush();
+});
+
 test('SerializedWriteQueue runs tasks strictly in order', async () => {
   const queue = new SerializedWriteQueue();
   const order: string[] = [];
@@ -51,8 +64,8 @@ test('[M7] 任务 hang 住时超时 reject 且队列继续前进，后续任务�
   });
   assert.deepEqual(order, ['after-hang'], '超时任务不得阻塞后续任务');
 
-  // 3. flush() 在超时后照常 resolve（不悬挂）
-  await queue.flush();
+  // 3. flush() 必须报告之前的超时，不能把失败误报为写入成功。
+  await assert.rejects(queue.flush(), /timed out/);
 
   // 4. 正常任务不受超时包装影响
   const queue2 = new SerializedWriteQueue({ taskTimeoutMs: 500 });

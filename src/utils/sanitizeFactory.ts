@@ -116,8 +116,13 @@ export function createPurifier(): DOMPurifyInstance {
     }
   }
 
-  // 3. Node test runner without a global window: explicit JSDOM window (see
-  //    the environment resolution comment above — test-only active path).
+  // This constant production guard also lets Rollup remove the test-only
+  // require below. A missing DOM in production must fail closed.
+  if (import.meta.env.PROD) {
+    throw new Error('DOMPurify initialization failed: no DOM environment available');
+  }
+
+  // 3. Node test runner without a global window: explicit JSDOM window.
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { JSDOM } = require('jsdom');

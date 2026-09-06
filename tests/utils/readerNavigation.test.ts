@@ -1,6 +1,25 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+test('Highlight 导航安全处理选择器元字符及不存在的 ID', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { queryHighlightElement } = await import('../../src/utils/readerNavigation.ts');
+  const dom = new JSDOM('<mark></mark>');
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: dom.window.document, configurable: true });
+  try {
+    const mark = dom.window.document.querySelector('mark')!;
+    const id = 'quote"\\][data-other="x';
+    mark.setAttribute('data-highlight-id', id);
+    assert.equal(queryHighlightElement(id), mark);
+    assert.equal(queryHighlightElement('missing"\\]'), null);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'document', original);
+    else Reflect.deleteProperty(globalThis, 'document');
+    dom.window.close();
+  }
+});
+
 test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () => {
   // 3 chapters with lengths 1000, 3000, 6000 (total: 10000)
   const chapterLengths = [1000, 3000, 6000];

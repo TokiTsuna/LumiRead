@@ -2,7 +2,7 @@
  * HTML utility functions for entity decoding, plain text extraction,
  * safe highlight offset mapping, and text escaping.
  */
-import { SEARCH_BLOCK_SEPARATOR } from './protectTokens';
+import { replaceProtectedBlocks, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
 
 // In-memory cache for resolved entity strings
 const entityCache = new Map<string, string>([
@@ -184,46 +184,48 @@ export function decodeHtmlEntities(text: string): string {
  * Build character-by-character mapping from decoded text back to raw entity-encoded HTML offsets.
  * Used by highlighter to inject <mark> tags into raw HTML without corrupting entity spans.
  */
-export function buildEntityMap(raw: string): {
-  decoded: string;
-  map: { start: number; end: number }[];
-} {
-  let decoded = '';
-  const map: { start: number; end: number }[] = [];
+export interface EntityOffsetMap {
+  length: number;
+  starts: Int32Array;
+  ends: Int32Array;
+}
+
+export function buildEntityMap(raw: string): { decoded: string; map: EntityOffsetMap } {
+  const decoded = decodeHtmlEntities(raw);
+  const starts = new Int32Array(decoded.length);
+  const ends = new Int32Array(decoded.length);
+  let offset = 0;
   const entityRegex = /&(?:[a-zA-Z0-9]+|#\d+|#[xX][0-9a-fA-F]+);/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = entityRegex.exec(raw)) !== null) {
     for (let i = lastIndex; i < match.index; i++) {
-      map.push({ start: i, end: i + 1 });
-      decoded += raw[i];
+      starts[offset] = i;
+      ends[offset++] = i + 1;
     }
 
     const decodedChar = decodeSingleEntity(match[0]);
 
     for (let c = 0; c < decodedChar.length; c++) {
-      map.push({ start: match.index, end: match.index + match[0].length });
-      decoded += decodedChar[c];
+      starts[offset] = match.index;
+      ends[offset++] = match.index + match[0].length;
     }
 
     lastIndex = match.index + match[0].length;
   }
 
   for (let i = lastIndex; i < raw.length; i++) {
-    map.push({ start: i, end: i + 1 });
-    decoded += raw[i];
+    starts[offset] = i;
+    ends[offset++] = i + 1;
   }
 
-  return { decoded, map };
+  return { decoded, map: { length: decoded.length, starts, ends } };
 }
 
 function extractEpubText(html: string, protectedReplacement: string): string {
   if (!html) return '';
-  const withoutProtected = html.replace(
-    /<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<svg[\s\S]*?<\/svg>/gi,
-    protectedReplacement,
-  );
+  const withoutProtected = replaceProtectedBlocks(html, 'epub', () => protectedReplacement);
 
   const segments = withoutProtected.split(HTML_TAG_SPLIT_REGEX);
   let text = '';

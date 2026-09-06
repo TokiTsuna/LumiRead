@@ -368,7 +368,7 @@ test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
   assert.ok(parsed.html.includes('href="https://example.com"'));
   assert.ok(parsed.html.includes('href="mailto:test@example.com"'));
   assert.ok(parsed.html.includes('href="tel:+123456789"'));
-  assert.ok(parsed.html.includes('href="data:text/html,test"'));
+  assert.ok(!parsed.html.includes('href="data:text/html,test"'), 'data 文档链接不得放行');
   assert.ok(parsed.html.includes('href="blob:http://localhost/test"'));
   assert.ok(parsed.html.includes('href="#section-1"'));
   // [M14] Remote http(s) img src is now stripped (offline-first: no auto-loading);

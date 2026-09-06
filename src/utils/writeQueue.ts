@@ -16,6 +16,7 @@ export interface SerializedWriteQueueOptions {
 
 export class SerializedWriteQueue {
   private chain: Promise<void> = Promise.resolve();
+  private failure: { error: unknown } | null = null;
   private readonly taskTimeoutMs: number;
 
   constructor(options: SerializedWriteQueueOptions = {}) {
@@ -54,13 +55,23 @@ export class SerializedWriteQueue {
     const result = this.chain.catch(() => {}).then(timedTask);
     this.chain = result.then(
       () => undefined,
-      () => undefined,
+      error => {
+        this.failure ??= { error };
+      },
     );
     return result;
   }
 
   flush(): Promise<void> {
-    return this.chain;
+    // Insert a barrier so writes enqueued after flush belong to the next
+    // acknowledgement. Reporting a failure must not poison subsequent tasks.
+    const result = this.chain.then(() => {
+      const failure = this.failure;
+      this.failure = null;
+      if (failure) throw failure.error;
+    });
+    this.chain = result.catch(() => {});
+    return result;
   }
 }
 

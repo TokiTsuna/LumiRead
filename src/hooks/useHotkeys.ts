@@ -37,15 +37,15 @@ export function useHotkeys() {
       }
 
       // 2. Ignore plain character shortcuts when typing in inputs/controls (except Escape)
-      const target = e.target as HTMLElement;
+      const target = e.target instanceof Element ? e.target : null;
       const isInputControl = Boolean(
-        target.closest('input, textarea, select, [contenteditable="true"]') ||
-        target.isContentEditable,
+        target?.closest('input, textarea, select, [contenteditable="true"]') ||
+        (target instanceof HTMLElement && target.isContentEditable),
       );
 
       if (isInputControl) {
         if (e.key === 'Escape') {
-          target.blur();
+          if (target instanceof HTMLElement) target.blur();
           // Fall through to execute modal/selection close
         } else {
           return;
@@ -116,7 +116,7 @@ export function useHotkeys() {
             break;
           }
           const isInteractive = Boolean(
-            target.closest('button, a, select, [role="button"], [role="tab"]'),
+            target?.closest('button, a, select, [role="button"], [role="tab"]'),
           );
 
           if (!isInteractive && !isSettingsOpen && !isHelpOpen && ttsState.isPlaying) {

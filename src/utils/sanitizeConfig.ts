@@ -26,12 +26,12 @@ export const EPUB_ALLOWED_URI_REGEXP =
   /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 /**
- * Markdown URI whitelist: standard protocols + anchors + data:/blob: URIs.
+ * Markdown URI whitelist: standard protocols + anchors + image data:/blob: URIs.
  * Single Source of Truth shared by markdownParser and documentStream (M10) —
  * previously duplicated verbatim in both files, which caused config drift regressions.
  */
 export const MARKDOWN_ALLOWED_URI_REGEXP =
-  /^(?:(?:https?|mailto|tel|data|blob):|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:(?:https?|mailto|tel|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 /**
  * Shared DOMPurify config for the markdown pipeline (parseMarkdown and the

@@ -373,6 +373,13 @@ export async function parseEpub(
 
     // 5. Parse TOC (EPUB 3 NAV or EPUB 2 NCX)
     let toc: TocItem[] = [];
+    const tocIdCounts = new Map<string, number>();
+    const makeTocId = (kind: string, href: string, hash: string, title: string): string => {
+      const identity = `${kind}-${encodeURIComponent(JSON.stringify([href, hash, title]))}`;
+      const occurrence = tocIdCounts.get(identity) ?? 0;
+      tocIdCounts.set(identity, occurrence + 1);
+      return `${identity}-${occurrence}`;
+    };
 
     // Try EPUB 3 NAV
     if (navHref) {
@@ -402,7 +409,7 @@ export async function parseEpub(
               const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
 
               items.push({
-                id: `toc-nav-${level}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                id: makeTocId('toc-nav', normalizedHref, rawHash, title),
                 title,
                 level,
                 href: normalizedHref,
@@ -448,9 +455,7 @@ export async function parseEpub(
                 : undefined;
 
             return {
-              id:
-                pointEl.getAttribute('id') ||
-                `ncx-${level}-${Math.random().toString(36).slice(2, 6)}`,
+              id: makeTocId('toc-ncx', normalizedHref, rawHash, title),
               title,
               level,
               href: normalizedHref,

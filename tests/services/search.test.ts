@@ -4,6 +4,26 @@ import assert from 'node:assert/strict';
 import { searchDocument } from '../../src/services/search.ts';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
 
+test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容变更后刷新', async () => {
+  const { getCachedChapterPlainText, clearChapterSearchCache } =
+    await import('../../src/services/search.ts');
+  clearChapterSearchCache();
+  const first: EpubChapter = {
+    id: 'c',
+    title: '',
+    href: '',
+    order: 0,
+    htmlContent: '<p>first</p>',
+  };
+  const second = { ...first, id: 'b:c', htmlContent: '<p>second</p>' };
+  assert.equal(getCachedChapterPlainText(first, 'a:b'), 'first');
+  assert.equal(getCachedChapterPlainText(second, 'a'), 'second');
+  assert.equal(
+    getCachedChapterPlainText({ ...first, htmlContent: '<p>changed</p>' }, 'a:b'),
+    'changed',
+  );
+});
+
 test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', () => {
   const dummyBook: BookMetadata = {
     id: 'book-1',

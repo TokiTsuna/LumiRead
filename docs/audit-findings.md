@@ -3,6 +3,38 @@
 > 审计目标：阅读项目当前代码，寻找 bug 和业务逻辑漏洞并提出解决方案。
 > 状态：进行中 / 已覆盖核心模块并落地多项修复。
 
+## 2026-09-07 代码质量报告后续修复
+
+本轮依据 `docs/code-review-2026-09-01.md`，以当前代码与可复现行为确认问题；保留 ADR-0002 的双 Viewer 与共享纯函数管线。逐项状态及未处理建议见原报告新增的后续修复表。
+
+### 已修复与回归证据
+
+- **内容错位与大文档风险（S1/S2/S3/M11/L40）**：随机占位符与单次回填；连续数组存储实体偏移；多模式扫描保留各 Highlight 独立出现序号；线性保护块扫描正确处理嵌套与未闭合输入。
+  - `tests/utils/documentStream.test.ts`：『保护占位符字面量不能移动代码块或标题装饰』『嵌套代码 wrapper 整体退出搜索语料，未闭合保护块按剩余内容保护』『多个 Highlight 的出现序号独立计数且跨标签实体偏移不损坏正文』。
+  - `tests/utils/htmlUtils.test.ts`：『长正文实体偏移映射使用有界连续内存并保留 UTF-16 边界』。
+  - `tests/utils/textMatches.test.ts`：『多高亮匹配保留重叠、出现次数、空白与非 ASCII 大小写语义』；与原生正则独立对照，验证多模式扫描结果。
+- **持久化与书架（M5/M6/L29）**：写队列 flush 显式报告失败，调用侧提示后允许导航恢复；失败进度在没有更新值时保留，后续生命周期 flush 可重试；初始化迟到快照不能复活已删除书籍。
+  - `tests/utils/writeQueue.test.ts`：『flush 报告已发生的写入失败且确认后允许恢复』。
+  - `tests/contexts/ReaderContext.test.ts`：『初始化书架的迟到快照不能复活已删除 BookMetadata』；既有 M5 测试增加存储恢复后重试最新进度的真实 IndexedDB 断言。
+- **目录与搜索（M4/L17/L18/L38）**：NAV/NCX 目录身份稳定且重复节点唯一；搜索缓存使用无歧义的书籍/章节键并校验章节内容；限制章节缓存总量与单项体积；结果携带归一化查询。
+  - `tests/services/epubParser.test.ts`：『parseEpub 最小完整 EPUB 真实解析链路与资源释放』扩展覆盖 NAV 重开与重复 NCX 节点。
+  - `tests/services/search.test.ts`：『章节搜索缓存隔离含分隔符的书籍身份，并在同章内容变更后刷新』。
+- **安全边界（L35/L36/L24/L25/L37/M8）**：剥离非图片 data 链接；安全定位含选择器元字符的 Highlight ID；净化结果没有 SVG 根节点时不回填孤立样式，CSS 使用字符转义；生产构建排除 jsdom 测试兜底分支；EPUB 二次净化完整继承共享禁止配置。
+  - `tests/utils/sanitizeConfig.test.ts`：『Markdown 只保留图片 data URI，剥离可执行文档链接』。
+  - `tests/utils/readerNavigation.test.ts`：『Highlight 导航安全处理选择器元字符及不存在的 ID』。
+  - `tests/services/mermaidService.test.ts`：『Mermaid 净化无 SVG 根节点时不重新注入孤立 style』。
+- **快捷键（L28）**：键盘事件目标为 document 时不抛异常，输入控件与模态打开时仍隔离全局快捷键。
+  - `tests/hooks/useHotkeys.test.ts`：『阅读快捷键接受 document 目标并在输入框和模态打开时保持隔离』。
+- **测试失败不可掩盖**：删除 `tests/index.test.ts` 的无条件 `process.exit(0)`，等待汇总测试并自然退出。独立故意失败探针返回退出码 1，确认失败能传到门禁。
+
+### 验证与性能边界
+
+- 完整测试、三组 TypeScript 类型检查、生产构建通过；ESLint 为 0 error、21 条存量 warning；改动文件通过 Prettier 与 `git diff --check`。构建产物扫描无 jsdom 引用。
+- 本机 Node/vite-node 下，同进程预热后对比修改前版本：1 MiB 正文、200 条不存在的高亮，三次用时分别为修改前 227/224/189 ms、修改后 198/200/194 ms；中位数 224 → 198 ms。
+- 2 万个未闭合 `<pre>` 的保护语料处理：289 → 4 ms。1 MiB 纯文本实体映射原实现观测到约 77 MiB 堆增量；现实现的两组偏移数组固定为每个 UTF-16 单元 8 字节，该样本约 8 MiB 数组存储。堆增量与 ArrayBuffer 存储统计不同，不将两者直接视作同一口径。
+- 以上是指定合成样本的本地测量，未验证 50 MiB 整书极限、Electron 实机长时阅读、帧率或安装包运行；不据此宣称所有文档均已达到性能目标。
+- 本轮没有提交、推送或发布。原报告未标记完成的架构、无障碍、其他缓存、依赖与性能建议仍待后续处理。
+
 ## 审计范围
 
 已覆盖模块：

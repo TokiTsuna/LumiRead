@@ -78,10 +78,15 @@ export function pollUntil<T>(
  */
 export function queryHighlightElement(highlightId: string): Element | null {
   if (typeof document === 'undefined') return null;
-  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(highlightId) : highlightId;
+  if (typeof CSS !== 'undefined' && CSS.escape) {
+    return document.querySelector(`mark[data-highlight-id="${CSS.escape(highlightId)}"]`);
+  }
+  // DOM shims without CSS.escape still require exact matching, never raw
+  // interpolation into a selector that persisted IDs can break out of.
   return (
-    document.querySelector(`mark[data-highlight-id="${escaped}"]`) ||
-    document.querySelector(`mark[data-highlight-id="${highlightId}"]`)
+    Array.from(document.querySelectorAll('mark[data-highlight-id]')).find(
+      mark => mark.getAttribute('data-highlight-id') === highlightId,
+    ) ?? null
   );
 }
 

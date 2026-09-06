@@ -3,11 +3,11 @@ import hljs from 'highlight.js';
 import type { Config } from 'dompurify';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
-import { decodeHtmlEntities } from '../utils/htmlUtils';
+import { decodeHtmlEntities, HTML_TAG_REGEX } from '../utils/htmlUtils';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
 import { RENDER_DECORATION_PATTERNS, buildMatchCorpus } from '../utils/documentStream';
-import { makeProtectStart, makeProtectEnd, PLAIN_TEXT_STRIP_REGEX } from '../utils/protectTokens';
+import { makeProtectStart, makeProtectEnd, replaceProtectedBlocks } from '../utils/protectTokens';
 import { processMath } from './markdown/math';
 import { processObsidianHighlights } from './markdown/highlights';
 import { processWikiLinks } from './markdown/wikilinks';
@@ -262,9 +262,10 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   let rawHtml = marked.parse(withFootnotes) as string;
 
   // Restore Math placeholders
-  for (const [placeholder, katexHtml] of mathMap.entries()) {
-    rawHtml = rawHtml.replace(placeholder, () => katexHtml);
-  }
+  rawHtml = rawHtml.replace(
+    /%%KATEX_(?:BLOCK|INLINE)_[^%]+%%/g,
+    token => mathMap.get(token) ?? token,
+  );
 
   // 7. Process Obsidian Callouts
   // M34：callout 处理异常（极端畸形嵌套）不得让整篇解析失败——降级为
@@ -296,7 +297,9 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // Extract plain text from cleanHtml (stripping tags, protected blocks, mermaid containers, and decoding entities).
   // Decode entities exactly once: a sequential chain would turn "&amp;lt;" into
   // "<" instead of the rendered "&lt;", creating search results that cannot be highlighted.
-  const plainText = decodeHtmlEntities(corpusHtml.replace(PLAIN_TEXT_STRIP_REGEX, ' '))
+  const plainText = decodeHtmlEntities(
+    replaceProtectedBlocks(corpusHtml, 'markdown', () => ' ').replace(HTML_TAG_REGEX, ' '),
+  )
     .replace(/\s+/g, ' ')
     .trim();
 

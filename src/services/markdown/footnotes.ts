@@ -9,6 +9,11 @@ export function processFootnotes(markdown: string): string {
   const randPrefix = generateRandomPrefix();
   // Protect fenced code (``` or ~~~) and inline code (`...`) from footnote matching
   const codeBlocks: string[] = [];
+  const restoreCode = (text: string): string =>
+    text.replace(
+      new RegExp(`%%LUMI_FN_CODE_${randPrefix}_(\\d+)%%`, 'g'),
+      (token, index: string) => codeBlocks[Number(index)] ?? token,
+    );
   const temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
     const token = `%%LUMI_FN_CODE_${randPrefix}_${codeBlocks.length}%%`;
     codeBlocks.push(match);
@@ -35,10 +40,7 @@ export function processFootnotes(markdown: string): string {
   );
 
   if (footnoteDefs.size === 0) {
-    codeBlocks.forEach((code, idx) => {
-      cleaned = cleaned.replace(`%%LUMI_FN_CODE_${randPrefix}_${idx}%%`, () => code);
-    });
-    return cleaned;
+    return restoreCode(cleaned);
   }
 
   // Replace inline footnote references: [^1]
@@ -66,13 +68,7 @@ export function processFootnotes(markdown: string): string {
     .map(([id, rawDefText]) => {
       const idx = noteIndexMap.get(id) || 1;
       const escapedId = escapeHtml(id);
-      let textWithCode = rawDefText;
-      codeBlocks.forEach((code, codeIdx) => {
-        textWithCode = textWithCode.replace(
-          `%%LUMI_FN_CODE_${randPrefix}_${codeIdx}%%`,
-          () => code,
-        );
-      });
+      const textWithCode = restoreCode(rawDefText);
       let parsedText = '';
       try {
         parsedText = inlineMarked.parseInline(textWithCode) as string;
@@ -86,9 +82,5 @@ export function processFootnotes(markdown: string): string {
   cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
 
   // Restore protected code blocks
-  codeBlocks.forEach((code, idx) => {
-    cleaned = cleaned.replace(`%%LUMI_FN_CODE_${randPrefix}_${idx}%%`, () => code);
-  });
-
-  return cleaned;
+  return restoreCode(cleaned);
 }

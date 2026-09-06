@@ -220,6 +220,8 @@ export function sanitizeSvg(rawSvg: string): string {
 
   // 2. Sanitize the style-less SVG with the strict whitelist.
   const sanitizedSvg = sanitizeSafe(svgWithoutStyles, MERMAID_DOMPURIFY_CONFIG);
+  const svgOpenMatch = sanitizedSvg.match(/<svg\b[^>]*>/i);
+  if (!svgOpenMatch || typeof svgOpenMatch.index !== 'number') return sanitizedSvg;
 
   // 3. Scope the extracted CSS and stitch it back into the sanitized SVG.
   if (cssTexts.length === 0) return sanitizedSvg;
@@ -231,15 +233,11 @@ export function sanitizeSvg(rawSvg: string): string {
   if (!scopedCss) return sanitizedSvg;
 
   // Escape closing-tag sequences so the CSS cannot terminate the <style> element early.
-  const safeCss = scopedCss.replace(/<\//g, '<\\/');
+  const safeCss = scopedCss.replace(/</g, '\\3c ');
   const styleBlock = `<style>${safeCss}</style>`;
 
-  const svgOpenMatch = sanitizedSvg.match(/<svg[^>]*>/i);
-  if (svgOpenMatch && typeof svgOpenMatch.index === 'number') {
-    const insertAt = svgOpenMatch.index + svgOpenMatch[0].length;
-    return sanitizedSvg.slice(0, insertAt) + styleBlock + sanitizedSvg.slice(insertAt);
-  }
-  return sanitizedSvg + styleBlock;
+  const insertAt = svgOpenMatch.index + svgOpenMatch[0].length;
+  return sanitizedSvg.slice(0, insertAt) + styleBlock + sanitizedSvg.slice(insertAt);
 }
 
 // --- Decoupled timeout knobs (M12) ---

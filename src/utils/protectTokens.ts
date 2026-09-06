@@ -33,26 +33,107 @@ export function makeProtectEnd(kind: ProtectKind): string {
   return `<span class="lumi-protect-end" data-lumi-protect-end="${kind}" style="display:none"></span>`;
 }
 
-/**
- * Raw regex source string matching all protected verbatim/code/math blocks.
- * Single Source of Truth for PROTECT_PATTERNS and PLAIN_TEXT_STRIP_REGEX.
- */
-export const PROTECT_SOURCE =
-  '<!--LUMI_(?:MERMAID|CODE|KATEX)_START-->[\\s\\S]*?<!--LUMI_(?:MERMAID|CODE|KATEX)_END-->|<span[^>]*data-lumi-protect-start="[^"]+"[^>]*>[\\s\\S]*?<span[^>]*data-lumi-protect-end="[^"]+"[^>]*><\\/span>|<div class="lumi-mermaid-container[\\s\\S]*?<\\/div>\\s*<\\/div>\\s*<\\/div>|<div class="code-block-wrapper[\\s\\S]*?<\\/div>|<pre[\\s\\S]*?<\\/pre>|<svg[\\s\\S]*?<\\/svg>|<style[\\s\\S]*?<\\/style>|<script[\\s\\S]*?<\\/script>';
+interface Protection {
+  start: number;
+  tag?: string;
+  marker?: string;
+  depth: number;
+}
 
-/**
- * Universal regular expression matching all protected verbatim/code/math blocks.
- * Unified between markdownParser plainText extraction and documentStream protection.
+/** Scan tags once, respecting nested wrappers and quoted attributes. Unclosed
+ * protected blocks consume the remainder instead of retrying at every opener.
+ * This is text segmentation only; sanitizeFactory remains the security boundary.
  */
-export const PROTECT_PATTERNS = new RegExp('(' + PROTECT_SOURCE + ')', 'gi');
-
-/**
- * PlainText strip pattern (matches PROTECT_PATTERNS or any HTML tag with quoted attributes).
- */
-export const PLAIN_TEXT_STRIP_REGEX = new RegExp(
-  '(' + PROTECT_SOURCE + '|<(?:"[^"]*"|\'[^\']*\'|[^\'">])*>)',
-  'gi',
-);
+export function replaceProtectedBlocks(
+  html: string,
+  format: 'markdown' | 'epub',
+  replacement: (block: string) => string,
+): string {
+  const parts: string[] = [];
+  let active: Protection | null = null;
+  let cursor = 0;
+  let offset = 0;
+  const finish = (end: number) => {
+    if (!active) return;
+    parts.push(html.slice(cursor, active.start), replacement(html.slice(active.start, end)));
+    cursor = end;
+    active = null;
+  };
+  while (offset < html.length) {
+    let start = html.indexOf('<', offset);
+    if (start < 0) break;
+    let end = start + 1;
+    if (html.startsWith('<!--', start)) {
+      const close = html.indexOf('-->', end);
+      end = close < 0 ? html.length : close + 3;
+    } else {
+      let quote = '';
+      for (; end < html.length; end++) {
+        const char = html[end];
+        if (quote) {
+          if (char === quote) quote = '';
+        } else if (char === '"' || char === "'") {
+          quote = char;
+        } else if (char === '>') {
+          end++;
+          break;
+        } else if (char === '<') {
+          start = end;
+        }
+      }
+    }
+    const token = html.slice(start, end);
+    offset = end;
+    const legacy = token.match(/^<!--LUMI_(MERMAID|CODE|KATEX)_(START|END)-->$/i);
+    if (format === 'markdown' && legacy) {
+      const marker = legacy[1].toLowerCase();
+      if (!active && legacy[2].toUpperCase() === 'START') {
+        active = { start, marker: `comment-${marker}`, depth: 1 };
+      } else if (active?.marker === `comment-${marker}` && legacy[2].toUpperCase() === 'END') {
+        finish(end);
+      }
+      continue;
+    }
+    const tagMatch = token.match(/^<(\/?)\s*([a-z][\w:-]*)\b/i);
+    if (!tagMatch) continue;
+    const closing = tagMatch[1] === '/';
+    const tag = tagMatch[2].toLowerCase();
+    const selfClosing = /\/\s*>$/.test(token);
+    const markerMatch =
+      format === 'markdown' && tag === 'span' && !closing
+        ? token.match(/\bdata-lumi-protect-(start|end)\s*=\s*["']([^"']+)["']/i)
+        : null;
+    if (active) {
+      if (markerMatch?.[1].toLowerCase() === 'end' && active.marker === markerMatch[2]) {
+        active.tag = 'span';
+        active.marker = undefined;
+        active.depth = 1;
+        if (selfClosing) finish(end);
+      } else if (!active.marker && tag === active.tag) {
+        if (closing) active.depth--;
+        else if (!selfClosing) active.depth++;
+        if (active.depth === 0) finish(end);
+      }
+      continue;
+    }
+    if (closing) continue;
+    if (markerMatch?.[1].toLowerCase() === 'start') {
+      active = { start, marker: markerMatch[2], depth: 1 };
+    } else if (
+      ['pre', 'svg', 'style', 'script'].includes(tag) ||
+      (format === 'epub' && tag === 'code') ||
+      (format === 'markdown' &&
+        tag === 'div' &&
+        /\bclass\s*=\s*["'][^"']*\b(?:code-block-wrapper|lumi-mermaid-container)\b/i.test(token))
+    ) {
+      active = { start, tag, depth: 1 };
+      if (selfClosing) finish(end);
+    }
+  }
+  if (active) finish(html.length);
+  parts.push(html.slice(cursor));
+  return parts.join('');
+}
 
 /**
  * Extra tags and attributes to whitelist in DOMPurify for protected tokens.

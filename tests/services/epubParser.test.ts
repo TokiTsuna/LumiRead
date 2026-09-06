@@ -279,6 +279,41 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
       result.blobUrls,
       'revokeObjectURL must be called exactly once per blob URL',
     );
+    const reopened = await parseEpub(epubBuffer);
+    try {
+      assert.deepEqual(reopened.toc, result.toc, '同一 EPUB 重开后的 TOC 身份必须稳定');
+    } finally {
+      cleanupEpubBlobUrls(reopened.blobUrls);
+    }
+
+    // Exercise the NCX fallback too, including duplicate destinations and
+    // source IDs: every TOC node must have a stable, unique runtime identity.
+    const opf = await zip.file('OEBPS/content.opf')!.async('string');
+    zip.file(
+      'OEBPS/content.opf',
+      opf.replace(
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+        '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+      ),
+    );
+    zip.file(
+      'OEBPS/toc.ncx',
+      '<ncx><navMap>' +
+        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/>' +
+        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint></navPoint>' +
+        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint>' +
+        '</navMap></ncx>',
+    );
+    const ncxBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    const ncxFirst = await parseEpub(ncxBuffer);
+    const ncxSecond = await parseEpub(ncxBuffer);
+    try {
+      assert.deepEqual(ncxSecond.toc, ncxFirst.toc);
+      const ids = [ncxFirst.toc[0].id, ncxFirst.toc[0].children![0].id, ncxFirst.toc[1].id];
+      assert.equal(new Set(ids).size, 3);
+    } finally {
+      cleanupEpubBlobUrls([...ncxFirst.blobUrls, ...ncxSecond.blobUrls]);
+    }
   } finally {
     (globalThis as any).DOMParser = origDOMParser;
     (globalThis as any).document = origDoc;

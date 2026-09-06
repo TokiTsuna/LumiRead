@@ -162,6 +162,47 @@ async function getReaderContextModule() {
   return import('../../src/contexts/ReaderContext.tsx');
 }
 
+test('初始化书架的迟到快照不能复活已删除 BookMetadata', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage');
+  const book: BookMetadata = {
+    id: 'init-delete',
+    title: 'Old',
+    format: 'markdown',
+    fileSize: 1,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  await StorageService.saveBook({ ...book, rawContent: 'text' });
+  const original = StorageService.getAllBooks;
+  let release!: (books: BookMetadata[]) => void;
+  let first = true;
+  StorageService.getAllBooks = () => {
+    if (!first) return original();
+    first = false;
+    return new Promise(resolve => {
+      release = resolve;
+    });
+  };
+  const harness = await renderReaderHarness();
+  try {
+    await actWrap(async () => {
+      await harness.api().handleDeleteBook(book.id);
+    });
+    assert.deepEqual(harness.api().books, []);
+    await actWrap(async () => {
+      release([book]);
+      await sleep(20);
+    });
+    assert.deepEqual(harness.api().books, []);
+  } finally {
+    release([]);
+    StorageService.getAllBooks = original;
+    await harness.cleanup();
+  }
+});
+
 test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重（失败可见，非静默丢失）', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
@@ -212,6 +253,15 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
     });
     const failToastCount = toasts.filter(m => m.includes('进度保存失败')).length;
     assert.equal(failToastCount, 1, '10s 窗口内连续失败只应提示一次（防滚动刷屏）');
+
+    // Storage recovery followed by a lifecycle flush must retry the latest
+    // failed progress even when the user has stopped scrolling.
+    StorageService.updateProgress = origUpdateProgress;
+    await actWrap(async () => {
+      window.dispatchEvent(new window.Event('pagehide'));
+      await sleep(100);
+    });
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 44);
   } finally {
     (StorageService as any).updateProgress = origUpdateProgress;
     unsubscribe();

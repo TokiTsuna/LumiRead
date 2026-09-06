@@ -4,25 +4,42 @@ import { SEARCH_BLOCK_SEPARATOR } from '../utils/protectTokens';
 
 export { decodeHtmlEntities };
 
-const chapterPlainTextCache = new Map<string, string>();
+const chapterPlainTextCache = new Map<string, { html: string; text: string; bytes: number }>();
 const MAX_SEARCH_CACHE_SIZE = 500;
+const MAX_SEARCH_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_SEARCH_ENTRY_BYTES = 512 * 1024;
+let searchCacheBytes = 0;
 
-export function getCachedChapterPlainText(chapter: EpubChapter, bookId?: string): string {
-  const cacheKey = bookId ? `${bookId}:${chapter.id}` : chapter.id;
-  if (chapterPlainTextCache.has(cacheKey)) {
-    return chapterPlainTextCache.get(cacheKey)!;
+export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
+  const cacheKey = JSON.stringify([bookId, chapter.id]);
+  const cached = chapterPlainTextCache.get(cacheKey);
+  if (cached?.html === chapter.htmlContent) {
+    return cached.text;
+  }
+  if (cached) {
+    searchCacheBytes -= cached.bytes;
+    chapterPlainTextCache.delete(cacheKey);
   }
   const text = getEpubSearchText(chapter.htmlContent);
-  if (chapterPlainTextCache.size >= MAX_SEARCH_CACHE_SIZE) {
+  const bytes = (text.length + chapter.htmlContent.length + cacheKey.length) * 2;
+  if (bytes > MAX_SEARCH_ENTRY_BYTES) return text;
+  while (
+    chapterPlainTextCache.size >= MAX_SEARCH_CACHE_SIZE ||
+    searchCacheBytes + bytes > MAX_SEARCH_CACHE_BYTES
+  ) {
     const firstKey = chapterPlainTextCache.keys().next().value;
-    if (firstKey) chapterPlainTextCache.delete(firstKey);
+    if (firstKey === undefined) break;
+    searchCacheBytes -= chapterPlainTextCache.get(firstKey)!.bytes;
+    chapterPlainTextCache.delete(firstKey);
   }
-  chapterPlainTextCache.set(cacheKey, text);
+  chapterPlainTextCache.set(cacheKey, { html: chapter.htmlContent, text, bytes });
+  searchCacheBytes += bytes;
   return text;
 }
 
 export function clearChapterSearchCache(): void {
   chapterPlainTextCache.clear();
+  searchCacheBytes = 0;
 }
 
 export function searchDocument(
@@ -59,7 +76,7 @@ export function searchDocument(
         id: `search-md-${idx}`,
         snippet,
         matchIndex: idx,
-        rawText: query,
+        rawText: cleanQuery,
       });
       pos += Math.max(1, cleanQuery.length);
       if (results.length >= 60) break;
@@ -86,7 +103,7 @@ export function searchDocument(
           chapterTitle: ch.title,
           snippet,
           matchIndex: idx,
-          rawText: query,
+          rawText: cleanQuery,
         });
         pos += Math.max(1, cleanQuery.length);
         if (results.length >= 60) break;

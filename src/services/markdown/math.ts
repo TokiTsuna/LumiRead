@@ -68,10 +68,10 @@ export function processMath(markdown: string): { processed: string; mathMap: Map
   );
 
   // 3. Restore protected code blocks
-  protectedCodeBlocks.forEach((codeBlock, idx) => {
-    const token = `%%LUMI_CODE_PROT_${randPrefix}_${idx}%%`;
-    processed = processed.replace(token, () => codeBlock);
-  });
+  processed = processed.replace(
+    new RegExp(`%%LUMI_CODE_PROT_${randPrefix}_(\\d+)%%`, 'g'),
+    (token, index: string) => protectedCodeBlocks[Number(index)] ?? token,
+  );
 
   return { processed, mathMap };
 }

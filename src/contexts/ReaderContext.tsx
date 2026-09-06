@@ -94,6 +94,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   // H1：全部 IndexedDB 写共用 serializedWriteQueue 单例（含高亮/书签/删书），
   // 保证“先写后删”时删除级联必然看到该写入，避免孤儿数据在重开同一文件时复活。
 
+  const reportWriteFailure = useCallback((err: unknown) => {
+    console.error('Failed to persist reading data:', err);
+    const now = Date.now();
+    if (now - lastProgressFailToastAtRef.current > 10000) {
+      lastProgressFailToastAtRef.current = now;
+      showToast('阅读进度保存失败，部分更改可能未保存，请稍后重试');
+    }
+  }, []);
+
   const writePendingProgress = useCallback(async () => {
     const pending = pendingProgressRef.current;
     if (!pending) return;
@@ -140,14 +149,16 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         ),
       );
     } catch (err) {
-      console.error('Failed to persist reading progress:', err);
-      // M5：进度写失败必须用户可感知（此前仅 console，用户以为已保存直到
-      // 下次打开回到旧位置）。节流 10s 防止 IDB 持续故障时滚动刷屏。
-      const now = Date.now();
-      if (now - lastProgressFailToastAtRef.current > 10000) {
-        lastProgressFailToastAtRef.current = now;
-        showToast('阅读进度保存失败，本次进度可能不会被记住');
+      // Retry failed progress on a later flush without replacing newer updates
+      // or resurrecting a deleted book.
+      if (
+        !pendingProgressRef.current &&
+        currentBookRef.current?.id === pending.bookId &&
+        !deletedBookIdsRef.current.has(pending.bookId)
+      ) {
+        pendingProgressRef.current = pending;
       }
+      throw err;
     }
   }, []);
 
@@ -156,9 +167,10 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    serializedWriteQueue.run(writePendingProgress);
-    return serializedWriteQueue.flush();
-  }, [writePendingProgress]);
+    void serializedWriteQueue.run(writePendingProgress).catch(reportWriteFailure);
+    // Acknowledge the failure visibly while permitting navigation to recover.
+    return serializedWriteQueue.flush().catch(reportWriteFailure);
+  }, [writePendingProgress, reportWriteFailure]);
 
   // Whole-book saves share the same serialized queue as progress writes, so a
   // full BookData write can never overtake or be overtaken by a newer progress
@@ -196,15 +208,22 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   // Initialize books from IndexedDB
   useEffect(() => {
+    let cancelled = false;
+    const initialSeq = loadSeqRef.current;
     const initBooks = async () => {
       try {
         const allBooks = await StorageService.getAllBooks();
-        setBooks(allBooks);
+        if (!cancelled && initialSeq === loadSeqRef.current) {
+          setBooks(allBooks.filter(book => !deletedBookIdsRef.current.has(book.id)));
+        }
       } catch (err) {
         console.error('Failed to load initial books:', err);
       }
     };
     initBooks();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const persistProgress = useCallback(
@@ -229,7 +248,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           clearTimeout(persistTimerRef.current);
           persistTimerRef.current = null;
         }
-        serializedWriteQueue.run(writePendingProgress);
+        void serializedWriteQueue.run(writePendingProgress).catch(reportWriteFailure);
       };
 
       // Throttling: if continuous scrolling lasts >= 1500ms, force flush.
@@ -244,7 +263,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         persistTimerRef.current = setTimeout(scheduleSave, 200);
       }
     },
-    [currentBook, writePendingProgress],
+    [currentBook, writePendingProgress, reportWriteFailure],
   );
 
   const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({

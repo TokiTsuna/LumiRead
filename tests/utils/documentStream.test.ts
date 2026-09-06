@@ -1,6 +1,42 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+test('多个 Highlight 的出现序号独立计数且跨标签实体偏移不损坏正文', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const html = '<p>ababa</p><p>ababa</p><p>A&amp;<em>B</em> 😀</p>';
+  const result = injectHighlightsSafely(html, [
+    { id: 'second-aba', text: 'aba', occurrenceIndex: 1, color: 'yellow', createdAt: 0 },
+    { id: 'first-bab', text: 'bab', occurrenceIndex: 0, color: 'blue', createdAt: 0 },
+    { id: 'entity', text: 'A&B 😀', color: 'green', createdAt: 0 },
+  ]);
+  assert.match(result, /<p>a<mark[^>]*data-highlight-id="first-bab"[^>]*>bab<\/mark>a<\/p>/);
+  assert.match(result, /<p><mark[^>]*data-highlight-id="second-aba"[^>]*>aba<\/mark>ba<\/p>/);
+  assert.match(result, /data-highlight-id="entity"[^>]*>A&amp;<\/mark><em>/);
+});
+
+test('嵌套代码 wrapper 整体退出搜索语料，未闭合保护块按剩余内容保护', async () => {
+  const { buildMatchCorpus } = await import('../../src/utils/documentStream.ts');
+  const html =
+    '<p>before</p><div class="code-block-wrapper"><div>header</div>secret<pre>code</pre></div><p>after</p>';
+  const corpus = buildMatchCorpus(html);
+  assert.ok(!corpus.includes('secret'));
+  assert.ok(corpus.includes('before') && corpus.includes('after'));
+  assert.ok(
+    !buildMatchCorpus('<p>before</p>' + '<pre>'.repeat(20000) + 'secret').includes('secret'),
+  );
+});
+
+test('保护占位符字面量不能移动代码块或标题装饰', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const html =
+    '<p>before<!--__LUMI_PROT_0__--><!--__LUMI_DECOR_0__--></p>' +
+    '<pre><code>$& protected</code></pre><h1>Title<span class="heading-anchor">#</span></h1><p>after</p>';
+  const result = injectHighlightsSafely(html, [], 'after');
+  assert.ok(result.indexOf('</p>') < result.indexOf('<pre>'), '代码块必须留在正文段落之后');
+  assert.match(result, /<h1>Title<span class="heading-anchor">#<\/span><\/h1>/);
+  assert.equal((result.match(/protected/g) || []).length, 1);
+});
+
 test('20. 搜索结果数 mismatch 护栏告警与截断兜底 (Search Mismatch Guard & Truncation / 要求 ①)', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
