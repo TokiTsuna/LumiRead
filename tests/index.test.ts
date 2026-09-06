@@ -1,6 +1,6 @@
-import test from 'node:test';
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { describe } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // 测试文件注册表：顺序即执行顺序。新增测试文件必须在此登记，
@@ -87,7 +87,7 @@ if (unregistered.length > 0 || stale.length > 0) {
   throw new Error(`测试注册守卫失败：\n${lines.join('\n')}`);
 }
 
-await test('LumiRead regression suite', async () => {
+await describe('LumiRead regression suite', async () => {
   for (const file of registeredTestFiles) {
     await import(pathToFileURL(join(testsRoot, file)).href);
   }
