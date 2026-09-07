@@ -57,13 +57,14 @@ export function useHighlights({
   const pendingHighlightKeysRef = useRef<Set<string>>(new Set());
 
   // Sync highlights on currentBook change with race condition protection
+  const currentBookId = currentBook?.id;
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
     setHighlights([]);
-    if (!currentBook) return;
+    if (!currentBookId) return;
 
-    const bookId = currentBook.id;
+    const bookId = currentBookId;
     let isCancelled = false;
 
     StorageService.getHighlights(bookId)
@@ -79,7 +80,7 @@ export function useHighlights({
     return () => {
       isCancelled = true;
     };
-  }, [currentBook?.id]);
+  }, [currentBookId, cancelPendingScroll]);
 
   const handleAddHighlight = useCallback(
     async (
@@ -174,6 +175,7 @@ export function useHighlights({
       currentChapterIndex,
       setTextSelection,
       highlights,
+      highlightGuard,
     ],
   );
 
@@ -190,7 +192,7 @@ export function useHighlights({
         setHighlights(prev => prev.filter(h => h.id !== id));
       }
     },
-    [currentBook],
+    [currentBook, highlightGuard],
   );
 
   const handleSelectHighlight = useCallback(

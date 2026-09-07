@@ -266,6 +266,9 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     openMermaidModal,
     showToast,
     handleTaskChange,
+    contentRef,
+    safeSetTimeout,
+    toggleFold,
   ]);
 
   // Intercept standard external and internal anchor links
@@ -331,5 +334,5 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     const el = contentRef.current;
     el.addEventListener('click', handleLinkClick);
     return () => el.removeEventListener('click', handleLinkClick);
-  }, [showToast]);
+  }, [showToast, contentRef]);
 }

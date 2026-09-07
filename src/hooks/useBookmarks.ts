@@ -49,13 +49,14 @@ export function useBookmarks({
   );
 
   // Sync bookmarks on currentBook change with race condition protection
+  const currentBookId = currentBook?.id;
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
     setBookmarks([]);
-    if (!currentBook) return;
+    if (!currentBookId) return;
 
-    const bookId = currentBook.id;
+    const bookId = currentBookId;
     let isCancelled = false;
 
     StorageService.getBookmarks(bookId)
@@ -71,7 +72,7 @@ export function useBookmarks({
     return () => {
       isCancelled = true;
     };
-  }, [currentBook?.id]);
+  }, [currentBookId, cancelPendingScroll]);
 
   const handleAddBookmark = useCallback(async (): Promise<void> => {
     if (!currentBook) return;
@@ -128,7 +129,7 @@ export function useBookmarks({
     if (res.status === 'refetch_error') {
       setBookmarks(prev => [...prev, newBookmark]);
     }
-  }, [currentBook, epubParseResult, currentChapterIndex]);
+  }, [currentBook, epubParseResult, currentChapterIndex, bookmarkGuard]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
@@ -143,7 +144,7 @@ export function useBookmarks({
         setBookmarks(prev => prev.filter(b => b.id !== id));
       }
     },
-    [currentBook],
+    [currentBook, bookmarkGuard],
   );
 
   const handleSelectBookmark = useCallback(

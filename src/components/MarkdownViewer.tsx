@@ -31,6 +31,8 @@ interface MarkdownViewerProps {
   initialScrollPosition?: string;
 }
 
+const EMPTY_HIGHLIGHTS: Highlight[] = [];
+
 const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   const {
     books,
@@ -50,7 +52,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
   const onTextSelected = props.onTextSelected || (() => {});
-  const highlights = props.highlights !== undefined ? props.highlights : [];
+  const highlights = props.highlights ?? EMPTY_HIGHLIGHTS;
   const activeSearchQuery = props.activeSearchQuery;
   const expectedMatchCount = props.expectedMatchCount;
   const initialScrollPosition = props.initialScrollPosition;

@@ -39,7 +39,7 @@ export function useDocumentSearch({
     clearChapterSearchCache();
     setSearchQuery('');
     setSearchResults([]);
-  }, [currentBook?.id]);
+  }, [currentBook?.id, cancelPendingScroll]);
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {

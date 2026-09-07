@@ -116,26 +116,26 @@ const SidebarComponent: React.FC = () => {
     setSearchResults(results);
   };
 
-  // Filter TOC by keyword
-  const filterTocTree = (items: TocItem[], query: string): TocItem[] => {
-    if (!query) return items;
-    const lower = query.toLowerCase();
-    const result: TocItem[] = [];
-
-    for (const item of items) {
-      const match = item.title.toLowerCase().includes(lower);
-      const filteredChildren = item.children ? filterTocTree(item.children, query) : [];
-      if (match || filteredChildren.length > 0) {
-        result.push({
-          ...item,
-          children: filteredChildren.length > 0 ? filteredChildren : item.children,
-        });
-      }
-    }
-    return result;
-  };
-
   const filteredToc = useMemo(() => {
+    // Filter TOC by keyword. Keep recursion inside the memoized calculation.
+    const filterTocTree = (items: TocItem[], query: string): TocItem[] => {
+      if (!query) return items;
+      const lower = query.toLowerCase();
+      const result: TocItem[] = [];
+
+      for (const item of items) {
+        const match = item.title.toLowerCase().includes(lower);
+        const filteredChildren = item.children ? filterTocTree(item.children, query) : [];
+        if (match || filteredChildren.length > 0) {
+          result.push({
+            ...item,
+            children: filteredChildren.length > 0 ? filteredChildren : item.children,
+          });
+        }
+      }
+      return result;
+    };
+
     return filterTocTree(toc, tocFilter);
   }, [toc, tocFilter]);
 

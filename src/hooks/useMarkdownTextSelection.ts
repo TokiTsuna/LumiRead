@@ -126,5 +126,5 @@ export function useMarkdownTextSelection(options: UseMarkdownTextSelectionOption
 
     document.addEventListener('mouseup', handleMouseUp);
     return () => document.removeEventListener('mouseup', handleMouseUp);
-  }, [onTextSelected]);
+  }, [onTextSelected, contentRef]);
 }

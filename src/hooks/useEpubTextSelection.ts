@@ -116,5 +116,5 @@ export function useEpubTextSelection(options: UseEpubTextSelectionOptions): void
 
     document.addEventListener('mouseup', handleMouseUp);
     return () => document.removeEventListener('mouseup', handleMouseUp);
-  }, [currentChapter, onTextSelected]);
+  }, [currentChapter, onTextSelected, contentRef]);
 }

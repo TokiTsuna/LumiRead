@@ -181,7 +181,7 @@ export function useMermaidHydration(
           container.setAttribute('data-mermaid-theme', settings.theme);
         });
     }
-  }, [settings.theme, settings.enableMermaid]);
+  }, [settings.theme, settings.enableMermaid, contentRef]);
 
   // Initial and reactive hydration + MutationObserver guardian
   useEffect(() => {

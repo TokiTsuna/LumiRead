@@ -183,6 +183,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
+  // Read the latest owned URLs at cleanup time: the loader replaces this array
+  // whenever a different book opens, so an effect-time snapshot would leak URLs.
+  const releaseActiveBlobUrls = useCallback(() => {
+    cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    activeBlobUrlsRef.current = [];
+  }, []);
+
   // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload/visibilitychange
   useEffect(() => {
     const handleUnload = () => {
@@ -202,9 +209,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       window.removeEventListener('beforeunload', handleUnload);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       flushPendingProgress();
-      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      releaseActiveBlobUrls();
     };
-  }, [flushPendingProgress]);
+  }, [flushPendingProgress, releaseActiveBlobUrls]);
 
   // Initialize books from IndexedDB
   useEffect(() => {

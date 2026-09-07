@@ -145,6 +145,27 @@ async function renderHighlightsHarness(initialBook: BookMetadata | null): Promis
   };
 }
 
+test('同书进度更新保留高亮列表，切书后清空旧书高亮', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-progress-stability');
+  await StorageService.saveBook(book);
+  const harness = await renderHighlightsHarness(book);
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddHighlight('yellow', undefined, makeSelection('保留划线'));
+    });
+    const loaded = harness.api().highlights;
+    assert.equal(loaded.length, 1);
+    await harness.switchBook({ ...book, readingProgress: 50 });
+    assert.equal(harness.api().highlights, loaded, '进度更新不能清空或重新加载高亮');
+    await harness.switchBook(null);
+    assert.deepEqual(harness.api().highlights, []);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('handleAddHighlight 的写经 serializedWriteQueue 串行：被先入队任务阻塞直至其完成（H1 回归锚点）', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');

@@ -107,7 +107,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
         if (timerId) clearTimeout(timerId);
       };
     },
-    [setPendingAnchor],
+    [setPendingAnchor, contentRef, containerRef],
   );
 
   // Clean up pending in-chapter hash polling on unmount

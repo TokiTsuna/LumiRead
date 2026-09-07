@@ -59,19 +59,21 @@ export function MarkdownViewerContent({
       setPendingAnchor(null);
     }, 150);
     return () => clearTimeout(timer);
-  }, [pendingAnchor, processedHtml, safeSetTimeout, setPendingAnchor]);
+  }, [pendingAnchor, processedHtml, safeSetTimeout, setPendingAnchor, contentRef]);
+
+  const contentStyle: React.CSSProperties & { '--paragraph-spacing': string } = {
+    fontSize: `${settings.fontSize}px`,
+    lineHeight: settings.lineHeight,
+    letterSpacing: `${settings.letterSpacing || 0}px`,
+    textAlign: settings.textAlign,
+    '--paragraph-spacing': `${settings.paragraphSpacing || 1.2}rem`,
+  };
 
   return (
     <article
       ref={contentRef}
       className={`reader-content select-text ${getFontFamilyClass(settings.fontFamily)}`}
-      style={{
-        fontSize: `${settings.fontSize}px`,
-        lineHeight: settings.lineHeight,
-        letterSpacing: `${settings.letterSpacing || 0}px`,
-        textAlign: settings.textAlign,
-        ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
-      }}
+      style={contentStyle}
       dangerouslySetInnerHTML={htmlObject}
     />
   );

@@ -129,6 +129,14 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   }, [currentChapter, onActiveTocChange]);
 
   const isPaginated = settings.readingMode === 'paginated';
+  const contentStyle: React.CSSProperties & { '--paragraph-spacing': string } = {
+    maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
+    fontSize: `${settings.fontSize}px`,
+    lineHeight: settings.lineHeight,
+    letterSpacing: `${settings.letterSpacing || 0}px`,
+    textAlign: settings.textAlign,
+    '--paragraph-spacing': `${settings.paragraphSpacing || 1.2}rem`,
+  };
 
   return (
     <div
@@ -153,14 +161,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           className={`reader-content epub-content select-text mx-auto ${getFontFamilyClass(settings.fontFamily)} ${
             isPaginated ? 'columns-1 md:columns-2 gap-8 md:gap-12' : ''
           }`}
-          style={{
-            maxWidth: settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
-            fontSize: `${settings.fontSize}px`,
-            lineHeight: settings.lineHeight,
-            letterSpacing: `${settings.letterSpacing || 0}px`,
-            textAlign: settings.textAlign,
-            ['--paragraph-spacing' as any]: `${settings.paragraphSpacing || 1.2}rem`,
-          }}
+          style={contentStyle}
           dangerouslySetInnerHTML={htmlObject}
         />
       </div>

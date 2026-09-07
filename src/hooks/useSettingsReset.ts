@@ -15,7 +15,7 @@ export interface UseSettingsResetResult {
  */
 export function useSettingsReset(onReset?: () => void): UseSettingsResetResult {
   const ui = useContext(UIContext);
-  const reset = onReset || ui?.resetSettings || (() => {});
+  const reset = onReset ?? ui?.resetSettings;
   const [resetToast, setResetToast] = useState(false);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -28,7 +28,7 @@ export function useSettingsReset(onReset?: () => void): UseSettingsResetResult {
   }, []);
 
   const handleReset = useCallback(() => {
-    reset();
+    reset?.();
     setResetToast(true);
     if (resetTimerRef.current) {
       clearTimeout(resetTimerRef.current);

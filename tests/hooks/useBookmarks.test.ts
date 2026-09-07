@@ -39,6 +39,7 @@ async function resetDatabase(): Promise<void> {
 async function renderBookmarksHarness(initialBook: BookMetadata | null): Promise<{
   api: () => BookmarksApi;
   run: (fn: () => Promise<void>) => Promise<void>;
+  switchBook: (book: BookMetadata | null) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
   const { JSDOM } = await import('jsdom');
@@ -98,6 +99,11 @@ async function renderBookmarksHarness(initialBook: BookMetadata | null): Promise
 
   return {
     api: () => currentApi as unknown as BookmarksApi,
+    switchBook: async book => {
+      await act(async () => {
+        root.render(React.createElement(Harness, { book }));
+      });
+    },
     /** 在 React act 内执行会触发状态更新的异步回调。 */
     run: async (fn: () => Promise<void>) => {
       await act(async () => {
@@ -118,6 +124,27 @@ async function renderBookmarksHarness(initialBook: BookMetadata | null): Promise
     },
   };
 }
+
+test('同书进度更新保留书签列表，切书后清空旧书书签', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('bm-progress-stability');
+  await StorageService.saveBook(book);
+  const harness = await renderBookmarksHarness(book);
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddBookmark();
+    });
+    const loaded = harness.api().bookmarks;
+    assert.equal(loaded.length, 1);
+    await harness.switchBook({ ...book, readingProgress: 50 });
+    assert.equal(harness.api().bookmarks, loaded, '进度更新不能清空或重新加载书签');
+    await harness.switchBook(null);
+    assert.deepEqual(harness.api().bookmarks, []);
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('handleAddBookmark 正常保存书签并同步状态（不报失败）', async () => {
   await resetDatabase();
