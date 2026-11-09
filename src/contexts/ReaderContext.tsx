@@ -9,13 +9,13 @@ import React, {
 } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
-import { StorageService } from '../services/storage';
+import { StorageService, StorageUnavailableError } from '../services/storage';
 import type { MarkdownParseResult } from '../services/markdownParser';
 import { cleanupEpubBlobUrls, type EpubParseResult } from '../services/epubParser';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { showToast } from '../utils/toastBus';
 import { useTocNavigation } from '../hooks/useTocNavigation';
-import { useBookContentLoader } from '../hooks/useBookContentLoader';
+import { useBookContentLoader, type LatestBookProgress } from '../hooks/useBookContentLoader';
 import { useBookFileActions } from '../hooks/useBookFileActions';
 
 export interface ReaderContextType {
@@ -206,6 +206,34 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
+  /**
+   * B-18：解析期间可能已产生更新进度（persistProgress → pendingProgressRef，或
+   * 已落库后更新的 currentBook）。打开/重开书时 loaders 在提交 currentBook 前用
+   * 该回调覆盖点击时的快照，避免 Viewer 按旧位置重挂载并再次写回旧进度。
+   */
+  const resolveLatestProgress = useCallback(
+    (bookId: string): LatestBookProgress | null => {
+      const pending = pendingProgressRef.current;
+      if (pending && pending.bookId === bookId) {
+        return {
+          readingProgress: pending.progress,
+          currentLocation: pending.currentLocation,
+          currentChapterIndex: pending.chapterIndex,
+        };
+      }
+      const live = currentBookRef.current;
+      if (live && live.id === bookId) {
+        return {
+          readingProgress: live.readingProgress,
+          currentLocation: live.currentLocation,
+          currentChapterIndex: live.currentChapterIndex,
+        };
+      }
+      return null;
+    },
+    [],
+  );
+
   // Read the latest owned URLs at cleanup time: the loader replaces this array
   // whenever a different book opens, so an effect-time snapshot would leak URLs.
   const releaseActiveBlobUrls = useCallback(() => {
@@ -247,6 +275,11 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           setBooks(allBooks.filter(book => !deletedBookIdsRef.current.has(book.id)));
         }
       } catch (err) {
+        // B-09：存储不可用（开库超时等）与普通读取失败区分提示，避免书架永远空白而
+        // 用户不知道原因；StorageService 其余方法的行为不变。
+        if (err instanceof StorageUnavailableError) {
+          showToast('本地存储不可用，无法读取书架，请重启应用后重试');
+        }
         console.error('Failed to load initial books:', err);
       }
     };
@@ -303,6 +336,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
     loadSeqRef,
     activeBlobUrlsRef,
+    // B-18：解析期间的最新进度来源（覆盖点击时快照，防止进度回退）。
+    resolveLatestProgress,
     setPendingAnchor,
     setIsLoading,
     setMdParseResult,

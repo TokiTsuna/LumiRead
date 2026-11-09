@@ -340,3 +340,50 @@ test('unload flush 后最后一次改动已持久化', async () => {
     env.restore();
   }
 });
+
+test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改不落库', async () => {
+  await resetDatabase();
+  const { StorageService, DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const env = await installDomEnvironment();
+
+  const originalGetSettingsResult = StorageService.getSettingsResult;
+  const originalSaveSettings = StorageService.saveSettings;
+  const toasts: string[] = [];
+  const saveCalls: ReaderSettings[] = [];
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  StorageService.getSettingsResult = async () => ({
+    status: 'error' as const,
+    settings: DEFAULT_SETTINGS,
+    error: new Error('simulated settings read failure'),
+  });
+  StorageService.saveSettings = async (settings: ReaderSettings) => {
+    saveCalls.push(settings);
+  };
+
+  let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+  try {
+    harness = await renderUiProvider(env.dom);
+
+    assert.deepEqual(toasts, ['设置读取失败，本次修改可能不会保存'], '读取失败必须给出用户可见提示');
+    assert.deepEqual(
+      harness.api().settings,
+      DEFAULT_SETTINGS,
+      '读取失败时不得把默认值冒充为“库中已读取”的设置',
+    );
+
+    // error 状态下用户仍可调整（内存生效），但不得写库覆盖未知的库中设置。
+    await actWrap(async () => {
+      harness!.api().updateSettings({ theme: 'dark' });
+      await sleep(400);
+    });
+    assert.equal(harness.api().settings.theme, 'dark', 'error 状态下内存修改仍应应用');
+    assert.equal(saveCalls.length, 0, 'error 状态下本次会话不得把设置写回 IndexedDB');
+  } finally {
+    unsubscribeToast();
+    StorageService.getSettingsResult = originalGetSettingsResult;
+    StorageService.saveSettings = originalSaveSettings;
+    if (harness) await harness.unmount();
+    env.restore();
+  }
+});

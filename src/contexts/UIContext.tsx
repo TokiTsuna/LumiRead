@@ -10,6 +10,7 @@ import React, {
 import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../types/reader';
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 import { applyCodeTheme } from '../utils/codeTheme';
+import { showToast } from '../utils/toastBus';
 
 export interface UIContextType {
   settings: ReaderSettings;
@@ -90,7 +91,13 @@ function persistSettings(settings: ReaderSettings): void {
 
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
-  const isLoadedRef = useRef(false);
+  /**
+   * B-09：显式加载状态，替代原来用 isLoadedRef 布尔值判断“是否已加载成功”。
+   * - pending：读取中，用户改动先记入 pendingRef 等加载后合并；
+   * - ok / empty：读取成功（库里有值 / 空库），允许持久化；
+   * - error：读取失败，不把默认值冒充为已读取，也不在本次会话写回设置。
+   */
+  const loadStatusRef = useRef<'pending' | 'ok' | 'empty' | 'error'>('pending');
   const pendingRef = useRef<Partial<ReaderSettings> | null>(null);
   // 最后一次已提交到 IndexedDB 的快照：等值时短路，加载结果也不会被回写。
   const lastPersistedRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
@@ -132,9 +139,17 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Initial load from IndexedDB
   useEffect(() => {
     let cancelled = false;
-    StorageService.getSettings()
-      .then(loaded => {
+    StorageService.getSettingsResult()
+      .then(result => {
         if (cancelled) return;
+        if (result.status === 'error') {
+          // B-09：读取失败不得把 DEFAULT_SETTINGS 当成“库里的设置”写回或作为持久化基线；
+          // 本次会话的设置改动可能无法保存，明确告知用户（错误细节已在 storage 层 warn）。
+          loadStatusRef.current = 'error';
+          showToast('设置读取失败，本次修改可能不会保存');
+          return;
+        }
+        const loaded = result.status === 'ok' ? result.settings : DEFAULT_SETTINGS;
         const merged = pendingRef.current ? { ...loaded, ...pendingRef.current } : loaded;
         pendingRef.current = null;
         // 持久化基线取“库中读到的值”而不是 merged：无 pending 时两者是同一引用，
@@ -142,13 +157,15 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
         // merged 与基线不同，防抖 effect 会把“库值 + 用户改动”补写一次，确保
         // cycleTheme 等早期改动最终落库。
         lastPersistedRef.current = loaded;
-        isLoadedRef.current = true;
+        loadStatusRef.current = result.status === 'ok' ? 'ok' : 'empty';
         setSettings(merged);
       })
       .catch(err => {
         if (cancelled) return;
+        // getSettingsResult 契约上不 reject；这里只做最后一层防御，语义同 error 分支。
         console.error('Failed to load settings:', err);
-        isLoadedRef.current = true;
+        loadStatusRef.current = 'error';
+        showToast('设置读取失败，本次修改可能不会保存');
       });
     // StrictMode 双挂载容忍：卸载后忽略上一次加载结果，防止旧快照覆盖新状态。
     return () => {
@@ -159,6 +176,11 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // 设置写库：250ms 防抖合并连续变更（滑块每步一次全量写），并与已持久化快照等值短路。
   // 每次 settings 变化时上一轮 effect 的 cleanup 会清掉旧定时器，再按最新值重排。
   useEffect(() => {
+    // B-09：加载未完成或读取失败时不得写库（error 时 settings 仍是默认值，
+    // 写回会把用户的库设置覆盖成默认值）。
+    if (loadStatusRef.current !== 'ok' && loadStatusRef.current !== 'empty') {
+      return;
+    }
     if (isEqualSettings(settings, lastPersistedRef.current)) {
       // 回退到已持久化值（或加载完成后的首次提交）时取消未决写入，避免写回旧快照。
       pendingSettingsRef.current = null;
@@ -212,14 +234,14 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   }, []);
 
   const updateSettings = useCallback((partial: Partial<ReaderSettings>) => {
-    if (!isLoadedRef.current) {
+    if (loadStatusRef.current === 'pending') {
       pendingRef.current = { ...pendingRef.current, ...partial };
     }
     setSettings(prev => ({ ...prev, ...partial }));
   }, []);
 
   const resetSettings = useCallback(() => {
-    if (!isLoadedRef.current) {
+    if (loadStatusRef.current === 'pending') {
       pendingRef.current = { ...DEFAULT_SETTINGS };
     }
     setSettings(DEFAULT_SETTINGS);
@@ -230,7 +252,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     // 下还会双调用）。nextTheme 的计算与 pendingRef 的记录都放在事件处理函数
     // 体内，setSettings 的 updater 只做纯状态推导。
     const nextTheme = nextThemeInCycle(settings.theme);
-    if (!isLoadedRef.current) {
+    if (loadStatusRef.current === 'pending') {
       pendingRef.current = { ...pendingRef.current, theme: nextTheme };
     }
     setSettings(prev => ({ ...prev, theme: nextTheme }));

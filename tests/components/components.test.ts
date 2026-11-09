@@ -144,20 +144,29 @@ test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () 
     assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
     assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
 
-    // 重新启用：disabled 容器不得被当作 error 跳过，必须进入真实渲染流程
+    // 重新启用：disabled 容器不得被当作 error 跳过，必须进入真实渲染流程。
+    // 注意：重新 render 时 dangerouslySetInnerHTML 会重建容器子树，必须重新查询
+    // DOM 节点（不能复用旧引用，否则断言的是被替换掉的旧节点）。
     settings = { enableMermaid: true, theme: 'light' };
     await act(async () => {
       root.render(React.createElement(Harness));
     });
     await act(async () => {});
 
+    const reenabledContainer = dom.window.document.querySelector<HTMLElement>(
+      '.lumi-mermaid-container',
+    )!;
+    const reenabledBody = reenabledContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
     assert.equal(
-      mermaidContainer.getAttribute('data-mermaid-rendered'),
+      reenabledContainer.getAttribute('data-mermaid-rendered'),
       'rendered',
       'disabled → enabled 必须进入渲染流程，不得被跳过',
     );
-    assert.match(bodyEl.textContent ?? '', /REENABLED_MARKER/);
-    assert.ok(bodyEl.querySelector('[data-lumi-diagram] svg'), '启用后必须注入作用域 SVG wrapper');
+    assert.match(reenabledBody.textContent ?? '', /REENABLED_MARKER/);
+    assert.ok(
+      reenabledBody.querySelector('[data-lumi-diagram] svg'),
+      '启用后必须注入作用域 SVG wrapper',
+    );
 
     await act(async () => {
       root.unmount();
