@@ -1,15 +1,175 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import iconv from 'iconv-lite';
+import { JSDOM } from 'jsdom';
 
+import { createSampleEpubBlob } from '../../src/assets/sampleEpub.ts';
 import {
   resolvePath,
   getDir,
   normalizeEpubHref,
   matchEpubHref,
+  pickTocNav,
+  sanitizeEpubHtml,
+  parseEpub,
+  cleanupEpubBlobUrls,
+  EpubBudgetExceededError,
+  EPUB_MAX_SINGLE_ENTRY_BYTES,
+  EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES,
+  EPUB_DOMPURIFY_CONFIG,
 } from '../../src/services/epubParser.ts';
 
+// —— C-53：EPUB 夹具 helper ——
+// 此前 10 个用例逐字复制 META-INF/container.xml 与 OEBPS/content.opf，字段已经开始
+// 漂移。统一用 buildEpub() 只声明差异；浏览器桩统一用 installEpubBrowserStubs()。
+interface EpubManifestItem {
+  id: string;
+  href: string;
+  mediaType: string;
+  properties?: string;
+}
+
+interface BuildEpubOptions {
+  /** null 表示故意省略 dc:title，用于断言“未知书名”回退。 */
+  title?: string | null;
+  author?: string;
+  description?: string;
+  language?: string;
+  version?: string;
+  manifestItems?: EpubManifestItem[];
+  spineIdrefs?: string[];
+  /** 额外插入 <metadata> 的原始 XML（如 EPUB2 <meta name="cover" .../>）。 */
+  metadataExtra?: string;
+  /** 追加到 </package> 之后的原始 XML（S4 用注释撑大声明大小）。 */
+  opfExtra?: string;
+  /** 额外 zip 文件；同名文件覆盖 helper 生成的默认内容。 */
+  files?: Record<string, string | Uint8Array>;
+  includeMimetype?: boolean;
+  compression?: 'STORE' | 'DEFLATE';
+}
+
+const EPUB_CONTAINER_XML = `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`;
+
+/** 1x1 透明 PNG（真实可解码图片字节）。 */
+const VALID_PNG_BYTES = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
+
+async function buildEpub(options: BuildEpubOptions = {}): Promise<Uint8Array> {
+  const manifestItems = options.manifestItems ?? [
+    { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+  ];
+  const spineIdrefs = options.spineIdrefs ?? manifestItems.map(item => item.id);
+  const zip = new JSZip();
+
+  if (options.includeMimetype !== false) {
+    zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  }
+  zip.file('META-INF/container.xml', EPUB_CONTAINER_XML);
+
+  const metadataLines: string[] = [];
+  if (options.title !== null) {
+    metadataLines.push(`<dc:title>${options.title ?? 'Fixture Book'}</dc:title>`);
+  }
+  if (options.author) metadataLines.push(`<dc:creator>${options.author}</dc:creator>`);
+  if (options.description) {
+    metadataLines.push(`<dc:description>${options.description}</dc:description>`);
+  }
+  metadataLines.push(`<dc:language>${options.language ?? 'zh-CN'}</dc:language>`);
+  if (options.metadataExtra) metadataLines.push(options.metadataExtra);
+
+  const manifestXml = manifestItems
+    .map(item => {
+      const propertiesAttr = item.properties ? ` properties="${item.properties}"` : '';
+      return `<item id="${item.id}" href="${item.href}" media-type="${item.mediaType}"${propertiesAttr}/>`;
+    })
+    .join('\n      ');
+  const spineXml = spineIdrefs.map(idref => `<itemref idref="${idref}"/>`).join('\n      ');
+
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="${options.version ?? '3.0'}" unique-identifier="pub-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="pub-id">test-epub-fixture</dc:identifier>
+    ${metadataLines.join('\n    ')}
+  </metadata>
+  <manifest>
+    ${manifestXml}
+  </manifest>
+  <spine>
+    ${spineXml}
+  </spine>
+</package>${options.opfExtra ?? ''}`,
+  );
+
+  // 自定义覆盖文件最后写入：同名路径覆盖 helper 生成的默认内容。
+  for (const [path, content] of Object.entries(options.files ?? {})) {
+    zip.file(path, content);
+  }
+
+  return zip.generateAsync({
+    type: 'uint8array',
+    compression: options.compression ?? 'STORE',
+  });
+}
+
+interface EpubBrowserStubs {
+  restore: () => void;
+  createdUrls: string[];
+  /** blob URL -> Blob 大小，用于断言解出来的是哪个 zip 资源。 */
+  createdBlobSizes: Map<string, number>;
+  revokedUrls: string[];
+}
+
+async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
+  const origDoc = (globalThis as any).document;
+  const origDOMParser = (globalThis as any).DOMParser;
+  const origURL = (globalThis as any).URL;
+  const dom = new JSDOM('');
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+  (globalThis as any).document = dom.window.document;
+
+  const createdUrls: string[] = [];
+  const createdBlobSizes = new Map<string, number>();
+  const revokedUrls: string[] = [];
+  (globalThis as any).URL = {
+    ...(globalThis as any).URL,
+    createObjectURL: (blob: Blob) => {
+      const url = `blob:http://localhost/${Math.random()}`;
+      createdUrls.push(url);
+      createdBlobSizes.set(url, blob.size);
+      return url;
+    },
+    revokeObjectURL: (url: string) => {
+      revokedUrls.push(url);
+    },
+  };
+
+  return {
+    restore: () => {
+      (globalThis as any).DOMParser = origDOMParser;
+      (globalThis as any).document = origDoc;
+      (globalThis as any).URL = origURL;
+    },
+    createdUrls,
+    createdBlobSizes,
+    revokedUrls,
+  };
+}
+
 // —— [S4] 测试工具：解压预算绕过场景 ——
-// 在生成好的 zip 字节里篡改中央目录声明的 uncompressedSize，模拟“伪造/置小声明
+// 在生成的 zip 字节里篡改中央目录声明的 uncompressedSize，模拟“伪造/置小声明
 // 但实际数据很大”的恶意 EPUB。JSZip 只信任中央目录，读载荷时不校验本地头部。
 const ZIP_CENTRAL_FILE_HEADER_SIGNATURE = [0x50, 0x4b, 0x01, 0x02];
 const ZIP_END_OF_CENTRAL_DIR_SIGNATURE = [0x50, 0x4b, 0x05, 0x06];
@@ -105,8 +265,6 @@ test('9. EPUB 路径与百分号 URL 解码安全性 (safeDecodeURI & resolvePat
 });
 
 test('13. EPUB DOMPurify URI 白名单协议防回归 (XSS javascript: 拦截与 blob: 图片保留)', async () => {
-  const { sanitizeEpubHtml } = await import('../../src/services/epubParser.ts');
-
   // 1. javascript: link must be stripped (no XSS bypass)
   const xssInput = '<a href="javascript:alert(1)">x</a>';
   const sanitizedXss = sanitizeEpubHtml(xssInput);
@@ -125,9 +283,6 @@ test('13. EPUB DOMPurify URI 白名单协议防回归 (XSS javascript: 拦截与
 });
 
 test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gradients 等)', async () => {
-  const { sanitizeEpubHtml, EPUB_DOMPURIFY_CONFIG } =
-    await import('../../src/services/epubParser.ts');
-
   // Verify all required SVG tags are present in ADD_TAGS
   const expectedSvgTags = [
     'rect',
@@ -185,10 +340,8 @@ test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gr
 });
 
 test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DOMException)', async () => {
-  const { JSDOM } = await import('jsdom');
   const dom = new JSDOM('');
   const parser = new dom.window.DOMParser();
-  const { pickTocNav } = await import('../../src/services/epubParser.ts');
 
   const navHtml = `
     <nav epub:type="landmarks">
@@ -221,75 +374,11 @@ test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DO
 });
 
 test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEpub integration)', async () => {
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
+  const stubs = await installEpubBrowserStubs();
+  const { revokedUrls } = stubs;
 
   try {
-    const { JSDOM } = await import('jsdom');
-    const dom = new JSDOM('');
-    (globalThis as any).DOMParser = dom.window.DOMParser;
-    (globalThis as any).document = dom.window.document;
-    const revokedUrls: string[] = [];
-    (globalThis as any).URL = {
-      ...(globalThis as any).URL,
-      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-      revokeObjectURL: (url: string) => {
-        revokedUrls.push(url);
-      },
-    };
-
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub, cleanupEpubBlobUrls } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    // 1. Container XML
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-
-    // 2. OPF Package
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:title>Integration Test Book</dc:title>
-          <dc:creator>Test Author</dc:creator>
-        </metadata>
-        <manifest>
-          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-          <item id="cover-image" href="cover.png" media-type="image/png" properties="cover-image"/>
-          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-        </spine>
-      </package>`,
-    );
-
-    // 2b. Cover image (1x1 transparent PNG)
-    zip.file(
-      'OEBPS/cover.png',
-      Uint8Array.from([
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
-        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
-        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
-        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
-        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-      ]),
-    );
-
-    // 3. EPUB 3 NAV document with <nav epub:type="toc">
-    zip.file(
-      'OEBPS/nav.xhtml',
-      `<!DOCTYPE html>
+    const navXhtml = `<!DOCTYPE html>
       <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
         <head><title>Navigation</title></head>
         <body>
@@ -304,23 +393,36 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
             </ol>
           </nav>
         </body>
-      </html>`,
-    );
-
-    // 4. Chapter 1
-    zip.file(
-      'OEBPS/ch1.xhtml',
-      `<!DOCTYPE html>
+      </html>`;
+    const chapter1Xhtml = `<!DOCTYPE html>
       <html>
         <head><title>第一章：测试章节</title></head>
         <body>
           <h1>第一章：测试章节</h1>
           <p>这是真实 EPUB 解析集成测试正文内容。</p>
         </body>
-      </html>`,
-    );
+      </html>`;
 
-    const epubBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    const epubBuffer = await buildEpub({
+      title: 'Integration Test Book',
+      author: 'Test Author',
+      manifestItems: [
+        { id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' },
+        {
+          id: 'cover-image',
+          href: 'cover.png',
+          mediaType: 'image/png',
+          properties: 'cover-image',
+        },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/cover.png': VALID_PNG_BYTES,
+        'OEBPS/nav.xhtml': navXhtml,
+        'OEBPS/ch1.xhtml': chapter1Xhtml,
+      },
+    });
     const result = await parseEpub(epubBuffer);
 
     assert.equal(result.metadata.title, 'Integration Test Book');
@@ -330,6 +432,10 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
     assert.equal(result.chapters.length, 1);
     assert.equal(result.chapters[0].title, '第一章：测试章节');
     assert.equal(result.chapters[0].htmlContent.includes('真实 EPUB 解析集成测试'), true);
+
+    // B-39：封面必须走真实解码链路，metadata.coverUrl 与 coverBlobUrl 一致且为 blob URL。
+    assert.equal(result.metadata.coverUrl, result.coverBlobUrl);
+    assert.ok(result.metadata.coverUrl?.startsWith('blob:'), 'cover URL must be a blob: URL');
 
     // Resource release: every blob URL handed out by the parser must be revoked
     assert.ok(result.blobUrls.length > 0, 'parser should have produced at least one blob URL');
@@ -348,23 +454,31 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
 
     // Exercise the NCX fallback too, including duplicate destinations and
     // source IDs: every TOC node must have a stable, unique runtime identity.
-    const opf = await zip.file('OEBPS/content.opf')!.async('string');
-    zip.file(
-      'OEBPS/content.opf',
-      opf.replace(
-        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
-        '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-      ),
-    );
-    zip.file(
-      'OEBPS/toc.ncx',
-      '<ncx><navMap>' +
-        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/>' +
-        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint></navPoint>' +
-        '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint>' +
-        '</navMap></ncx>',
-    );
-    const ncxBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    const ncxBuffer = await buildEpub({
+      title: 'Integration Test Book',
+      author: 'Test Author',
+      manifestItems: [
+        {
+          id: 'cover-image',
+          href: 'cover.png',
+          mediaType: 'image/png',
+          properties: 'cover-image',
+        },
+        { id: 'ncx', href: 'toc.ncx', mediaType: 'application/x-dtbncx+xml' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/cover.png': VALID_PNG_BYTES,
+        'OEBPS/ch1.xhtml': chapter1Xhtml,
+        'OEBPS/toc.ncx':
+          '<ncx><navMap>' +
+          '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/>' +
+          '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint></navPoint>' +
+          '<navPoint id="same"><navLabel><text>Chapter</text></navLabel><content src="ch1.xhtml"/></navPoint>' +
+          '</navMap></ncx>',
+      },
+    });
     const ncxFirst = await parseEpub(ncxBuffer);
     const ncxSecond = await parseEpub(ncxBuffer);
     try {
@@ -375,15 +489,11 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
       cleanupEpubBlobUrls([...ncxFirst.blobUrls, ...ncxSecond.blobUrls]);
     }
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 (Navigation Fixes)', async () => {
-  const { matchEpubHref, safeDecodeURI } = await import('../../src/services/epubParser.ts');
-
   // 1. safeDecodeURI / decodeURIComponent on Chinese percent-encoded anchors
   const rawChineseHash = '%E7%AC%AC%E4%B8%80%E7%AB%A0';
   const decoded = decodeURIComponent(rawChineseHash);
@@ -448,97 +558,131 @@ test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 
   assert.equal(pureHash, 'sub-section-1');
 });
 
-test('36. [M6] EPUB 封面提取防 XHTML 误认与 cover-image 优先级', async () => {
-  const { getZipFile } = await import('../../src/services/epubParser.ts');
-  assert.ok(typeof getZipFile === 'function');
+test('36. [M6] EPUB 封面提取真实行为：cover-image 顺序、EPUB2 meta 与 XHTML 误认防护', async () => {
+  const stubs = await installEpubBrowserStubs();
 
-  // Verify cover identification logic logic rules:
-  // 1. properties.includes('cover-image') takes priority over id='cover' XHTML page
-  const items = [
-    { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml', properties: '' },
-    {
-      id: 'img-cover',
-      href: 'images/cover.jpg',
-      mediaType: 'image/jpeg',
-      properties: 'cover-image',
-    },
-    { id: 'back-cover', href: 'images/back.jpg', mediaType: 'image/jpeg', properties: '' },
-  ];
+  try {
+    const firstCoverBytes = VALID_PNG_BYTES;
+    const secondCoverBytes = Uint8Array.from([...VALID_PNG_BYTES, 0xde, 0xad]);
+    const epub2CoverBytes = Uint8Array.from([...VALID_PNG_BYTES, 0xbe, 0xef, 0x01]);
+    const coverXhtml =
+      '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>封面</h1></body></html>';
+    const chapterXhtml =
+      '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>正文</h1></body></html>';
 
-  let coverId: string | null = null;
-  items.forEach(el => {
-    if (el.properties.includes('cover-image') && !coverId) {
-      coverId = el.id;
-    }
-  });
+    // 1. 两个 properties="cover-image"：EPUB 规范不允许重复声明，实现按 manifest
+    //    顺序“后者覆盖前者”（last-wins）。锁定该行为：改成 first-wins 会让用例变红。
+    const epub3Buffer = await buildEpub({
+      title: 'Cover Priority Book',
+      manifestItems: [
+        { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' },
+        {
+          id: 'first-cover',
+          href: 'images/first.png',
+          mediaType: 'image/png',
+          properties: 'cover-image',
+        },
+        {
+          id: 'second-cover',
+          href: 'images/second.png',
+          mediaType: 'image/png',
+          properties: 'cover-image',
+        },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['cover-page', 'ch1'],
+      files: {
+        'OEBPS/cover.xhtml': coverXhtml,
+        'OEBPS/images/first.png': firstCoverBytes,
+        'OEBPS/images/second.png': secondCoverBytes,
+        'OEBPS/ch1.xhtml': chapterXhtml,
+      },
+    });
+    const epub3 = await parseEpub(epub3Buffer);
+    assert.equal(epub3.metadata.coverUrl, epub3.coverBlobUrl);
+    assert.ok(epub3.metadata.coverUrl?.startsWith('blob:'), 'cover must decode to a blob URL');
+    assert.equal(
+      stubs.createdBlobSizes.get(epub3.metadata.coverUrl!),
+      secondCoverBytes.length,
+      'duplicate cover-image items must resolve in manifest order (last wins)',
+    );
+    assert.equal(
+      stubs.createdUrls.length,
+      1,
+      '封面 XHTML 页面不得被当作图片解码（只允许解码一个真实封面图片）',
+    );
 
-  assert.equal(coverId, 'img-cover', 'Should match cover-image property and not get overwritten');
+    // 2. EPUB2 约定：<meta name="cover" content="..."> 指向 manifest 中的图片项。
+    stubs.createdUrls.length = 0;
+    stubs.createdBlobSizes.clear();
+    const epub2Buffer = await buildEpub({
+      title: 'EPUB2 Cover Book',
+      version: '2.0',
+      metadataExtra: '<meta name="cover" content="epub2-cover"/>',
+      manifestItems: [
+        { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'epub2-cover', href: 'images/epub2-cover.png', mediaType: 'image/png' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['cover-page', 'ch1'],
+      files: {
+        'OEBPS/cover.xhtml': coverXhtml,
+        'OEBPS/images/epub2-cover.png': epub2CoverBytes,
+        'OEBPS/ch1.xhtml': chapterXhtml,
+      },
+    });
+    const epub2 = await parseEpub(epub2Buffer);
+    assert.equal(epub2.metadata.coverUrl, epub2.coverBlobUrl);
+    assert.ok(epub2.metadata.coverUrl?.startsWith('blob:'));
+    assert.equal(
+      stubs.createdBlobSizes.get(epub2.metadata.coverUrl!),
+      epub2CoverBytes.length,
+      'EPUB2 meta name="cover" must point at the referenced image item',
+    );
+
+    // 3. 只有名为 cover 的 XHTML 页面、没有任何图片封面时，不得把 XHTML 当图片解码。
+    stubs.createdUrls.length = 0;
+    stubs.createdBlobSizes.clear();
+    const noCoverBuffer = await buildEpub({
+      title: 'No Cover Book',
+      manifestItems: [
+        { id: 'cover', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['cover', 'ch1'],
+      files: {
+        'OEBPS/cover.xhtml': coverXhtml,
+        'OEBPS/ch1.xhtml': chapterXhtml,
+      },
+    });
+    const noCover = await parseEpub(noCoverBuffer);
+    assert.equal(noCover.metadata.coverUrl, undefined);
+    assert.equal(noCover.coverBlobUrl, undefined);
+    assert.deepEqual(stubs.createdUrls, [], '无图片封面时不得创建任何 blob URL');
+  } finally {
+    stubs.restore();
+  }
 });
 
 test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安全清空防护 (Issue A)', async () => {
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
+  const stubs = await installEpubBrowserStubs();
+  const { revokedUrls } = stubs;
 
   try {
-    const { JSDOM } = await import('jsdom');
-    const dom = new JSDOM('');
-    (globalThis as any).DOMParser = dom.window.DOMParser;
-    (globalThis as any).document = dom.window.document;
-    const revokedUrls: string[] = [];
-    (globalThis as any).URL = {
-      ...(globalThis as any).URL,
-      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-      revokeObjectURL: (url: string) => {
-        revokedUrls.push(url);
-      },
-    };
-
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub, cleanupEpubBlobUrls } = await import('../../src/services/epubParser.ts');
-
     // Build a test EPUB with SVG <image src="...">, <image href="...">, and <use href="...">
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-svg-security</dc:identifier>
-          <dc:title>SVG Security Test</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="local-img" href="images/valid.png" media-type="image/png"/>
-          <item id="local-svg" href="images/icons.svg" media-type="image/svg+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-        </spine>
-      </package>`,
-    );
-
-    // Fake png and svg content
-    zip.file('OEBPS/images/valid.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
-    zip.file(
-      'OEBPS/images/icons.svg',
-      `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`,
-    );
-
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'SVG Security Test',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'local-img', href: 'images/valid.png', mediaType: 'image/png' },
+        { id: 'local-svg', href: 'images/icons.svg', mediaType: 'image/svg+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/images/valid.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        'OEBPS/images/icons.svg':
+          `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`,
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <!DOCTYPE html>
       <html xmlns="http://www.w3.org/1999/xhtml">
         <head><title>Chapter 1</title></head>
@@ -565,9 +709,8 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
           </svg>
         </body>
       </html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+      },
+    });
     const result = await parseEpub(epubUint8);
 
     const ch1Html = result.chapters[0].htmlContent;
@@ -610,73 +753,32 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
       'unresolved external SVG file in use xlink:href must be cleared',
     );
 
-    // Clean up blob URLs
+    // C-52：已建立但从未断言的 revokedUrls 接上断言 —— 每个 blob URL 恰好回收一次。
     cleanupEpubBlobUrls(result.blobUrls);
+    assert.deepEqual(revokedUrls, result.blobUrls, '每个 blob URL 必须被恰好回收一次');
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清空 (New Bug 4)', async () => {
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const { JSDOM } = await import('jsdom');
-    const dom = new JSDOM('');
-    (globalThis as any).DOMParser = dom.window.DOMParser;
-    (globalThis as any).document = dom.window.document;
-    (globalThis as any).URL = {
-      ...(globalThis as any).URL,
-      createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-      revokeObjectURL: () => {},
-    };
-
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-corrupted-img</dc:identifier>
-          <dc:title>Fault Tolerant Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="broken-img" href="images/broken.png" media-type="image/png"/>
-          <item id="good-img" href="images/good.png" media-type="image/png"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-        </spine>
-      </package>`,
-    );
-
-    // Provide valid good image
-    zip.file('OEBPS/images/good.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
-    // Broken image entry：解析时通过 DataLengthProbe 长度校验失败模拟解压损坏
-    zip.file('OEBPS/images/broken.png', new Uint8Array([0, 0, 0]));
-
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'Fault Tolerant Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'broken-img', href: 'images/broken.png', mediaType: 'image/png' },
+        { id: 'good-img', href: 'images/good.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        // Provide valid good image
+        'OEBPS/images/good.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        // Broken image entry：解析时通过 DataLengthProbe 长度校验失败模拟解压损坏
+        'OEBPS/images/broken.png': new Uint8Array([0, 0, 0]),
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <!DOCTYPE html>
       <html xmlns="http://www.w3.org/1999/xhtml">
         <head><title>Chapter 1</title></head>
@@ -686,11 +788,10 @@ test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清�
           <img src="images/broken.png" alt="broken" />
         </body>
       </html>`,
-    );
+      },
+    });
 
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
-
-    // 让 parseEpub 加载到的 broken.png 条目解压后长度校验失败
+    // 让 parseEpub 加载到的 broken.png 条目解压后长度校验失败。
     const originalLoadAsync = JSZip.loadAsync;
     JSZip.loadAsync = (async (...args: any[]) => {
       const loaded = await originalLoadAsync.apply(JSZip, args as any);
@@ -710,76 +811,32 @@ test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清�
     const ch1 = result.chapters[0].htmlContent;
     assert.ok(ch1.includes('blob:'), 'good image should still be resolved to blob URL');
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('66. EPUB data URI 图片在 sanitizeEpubHtml 后保留', async () => {
-  const { sanitizeEpubHtml } = await import('../../src/services/epubParser.ts');
-
   const out = sanitizeEpubHtml('<img src="data:image/png;base64,abc">');
   assert.ok(out.includes('data:image/png;base64,abc'));
 });
 
 test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origDoc = (globalThis as any).document;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-corrupted-chapter</dc:identifier>
-          <dc:title>Corrupt Chapter Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-          <itemref idref="ch2"/>
-        </spine>
-      </package>`,
-    );
-
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'Corrupt Chapter Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'chapter2.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1', 'ch2'],
+      files: {
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Good</title></head><body><h1>Good Chapter</h1></body></html>`,
-    );
-
-    zip.file('OEBPS/chapter2.xhtml', new Uint8Array([0, 0, 0]));
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+        'OEBPS/chapter2.xhtml': new Uint8Array([0, 0, 0]),
+      },
+    });
 
     // Simulate a real decompression failure inside the zip that parseEpub loads:
     // make the chapter2 entry fail JSZip's DataLengthProbe length check.
@@ -801,70 +858,30 @@ test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', asy
     assert.equal(result.chapters.length, 1, 'valid chapters must survive a corrupt sibling');
     assert.ok(result.chapters[0].htmlContent.includes('Good Chapter'));
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('89. EPUB 行内 style url() 相对图片路径会重写为 blob 或清空', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origDoc = (globalThis as any).document;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-css-url</dc:identifier>
-          <dc:title>CSS URL Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="bg" href="images/bg.png" media-type="image/png"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-        </spine>
-      </package>`,
-    );
-
-    zip.file('OEBPS/images/bg.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'CSS URL Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'bg', href: 'images/bg.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/images/bg.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml"><head><title>CSS</title></head><body>
         <div style="background-image: url('images/bg.png'); color: red;">ok</div>
         <div style="background-image: url('images/missing.png');">bad</div>
       </body></html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+      },
+    });
     const result = await parseEpub(epubUint8);
     const html = result.chapters[0].htmlContent;
 
@@ -872,81 +889,36 @@ test('89. EPUB 行内 style url() 相对图片路径会重写为 blob 或清空'
     assert.ok(html.includes('background-image'), 'style attribute should survive');
     assert.ok(!html.includes('missing.png'), 'unresolved relative CSS url() must be neutralized');
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('90. [M4] 章节标题优先取正文 h1/h2/h3，<title> 仅作最后回退', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origDoc = (globalThis as any).document;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-title-priority</dc:identifier>
-          <dc:title>Priority Title Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-          <itemref idref="ch2"/>
-        </spine>
-      </package>`,
-    );
-
-    // ch1: <title> 与正文 h2 文本不同，且无 h1 —— h2 必须胜出
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'Priority Title Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'chapter2.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1', 'ch2'],
+      files: {
+        // ch1: <title> 与正文 h2 文本不同，且无 h1 —— h2 必须胜出
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml">
         <head><title>整本书的书名</title></head>
         <body><h2>真实的章节标题</h2><p>正文内容。</p></body>
       </html>`,
-    );
-
-    // ch2: 无任何正文标题 —— <title> 仍作为最后回退生效
-    zip.file(
-      'OEBPS/chapter2.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+        // ch2: 无任何正文标题 —— <title> 仍作为最后回退生效
+        'OEBPS/chapter2.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml">
         <head><title>仅标题回退章</title></head>
         <body><p>无标题章正文。</p></body>
       </html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+      },
+    });
     const result = await parseEpub(epubUint8);
 
     assert.equal(
@@ -960,72 +932,37 @@ test('90. [M4] 章节标题优先取正文 h1/h2/h3，<title> 仅作最后回退
     assert.equal(result.toc[0].title, '真实的章节标题');
     assert.equal(result.toc[1].title, '仅标题回退章');
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 test('91. [L6] 所有章节均损坏时 parseEpub 抛出无有效章节错误而非静默空白', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origDoc = (globalThis as any).document;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:identifier id="pub-id">test-epub-all-corrupt</dc:identifier>
-          <dc:title>All Corrupt Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-          <itemref idref="ch2"/>
-        </spine>
-      </package>`,
-    );
-
-    zip.file(
-      'OEBPS/chapter1.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body><p>一</p></body></html>`,
-    );
-    zip.file(
-      'OEBPS/chapter2.xhtml',
-      `<?xml version="1.0" encoding="utf-8"?>
+    const epubUint8 = await buildEpub({
+      title: 'All Corrupt Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'chapter2.xhtml', mediaType: 'application/xhtml+xml' },
+        {
+          id: 'cover-image',
+          href: 'cover.png',
+          mediaType: 'image/png',
+          properties: 'cover-image',
+        },
+        { id: 'ch1-image', href: 'images/ch1.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1', 'ch2'],
+      files: {
+        'OEBPS/cover.png': VALID_PNG_BYTES,
+        'OEBPS/images/ch1.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body><p>一</p><img src="images/ch1.png"/></body></html>`,
+        'OEBPS/chapter2.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <html xmlns="http://www.w3.org/1999/xhtml"><head><title>C2</title></head><body><p>二</p></body></html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+      },
+    });
 
     // 让所有章节在 JSZip DataLengthProbe 长度校验时失败，模拟全部损坏
     const originalLoadAsync = JSZip.loadAsync;
@@ -1053,16 +990,80 @@ test('91. [L6] 所有章节均损坏时 parseEpub 抛出无有效章节错误而
     } finally {
       JSZip.loadAsync = originalLoadAsync;
     }
+
+    // C-52：封面在章节解析前已经解码出 blob URL。失败回收路径必须把它恰好回收一次。
+    // —— 删除 parseEpub catch 中的 cleanupEpubBlobUrls 会让本用例失败。
+    assert.ok(
+      stubs.createdUrls.length > 0,
+      '夹具必须先产生 blob URL（封面），才能覆盖“已产生 blob 后失败”的回收路径',
+    );
+    assert.deepEqual(
+      new Set(stubs.revokedUrls),
+      new Set(stubs.createdUrls),
+      '解析失败后所有已创建的 blob URL 必须被回收',
+    );
+    assert.equal(
+      stubs.revokedUrls.length,
+      stubs.createdUrls.length,
+      '每个 blob URL 必须恰好回收一次',
+    );
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
+  }
+});
+
+test('[C-52] 章节图片已生成 blob 后预算中止，失败路径仍回收全部 blob URL', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const bigText = 'x'.repeat(300 * 1024);
+    const epubUint8 = await buildEpub({
+      title: 'Blob Cleanup Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'chapter2.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch1-image', href: 'images/ch1.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1', 'ch2'],
+      files: {
+        'OEBPS/images/ch1.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        'OEBPS/chapter1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head><body><h1>第一章</h1><img src="images/ch1.png"/></body></html>`,
+        'OEBPS/chapter2.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第二章</title></head><body><h1>第二章</h1><p>${bigText}</p></body></html>`,
+      },
+    });
+
+    await assert.rejects(
+      parseEpub(epubUint8, {
+        maxSingleEntryBytes: 10 * 1024 * 1024,
+        maxTotalUncompressedBytes: 64 * 1024,
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof EpubBudgetExceededError, `expected budget error, got ${String(err)}`);
+        return true;
+      },
+      '第二章解压超总量预算必须中止整书',
+    );
+
+    assert.ok(
+      stubs.createdUrls.length > 0,
+      '第一章图片必须在预算中止前已解码出 blob URL',
+    );
+    assert.deepEqual(
+      new Set(stubs.revokedUrls),
+      new Set(stubs.createdUrls),
+      '预算中止路径必须回收所有已创建的 blob URL',
+    );
+    assert.equal(
+      stubs.revokedUrls.length,
+      stubs.createdUrls.length,
+      '每个 blob URL 必须恰好回收一次',
+    );
+  } finally {
+    stubs.restore();
   }
 });
 
 test('92. [L8] resolvePath 契约：baseDir 不二次解码，relativePath 单次解码', async () => {
-  const { resolvePath } = await import('../../src/services/epubParser.ts');
-
   // 契约：baseDir 必须已解码，含合法百分号序列时也不得被再次解码
   assert.equal(resolvePath('OEBPS/a%20b', 'c.xhtml'), 'OEBPS/a%20b/c.xhtml');
   // 双重转义边界：%2520 只解码一次为 %20，不会继续解成空格
@@ -1075,36 +1076,9 @@ test('92. [L8] resolvePath 契约：baseDir 不二次解码，relativePath 单�
 });
 
 test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不乱码', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origDoc = (globalThis as any).document;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file('mimetype', 'application/epub+zip');
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-
     // OPF 以 GBK 编码（XML 声明标注 gbk），书名为中文
     const opfXml = `<?xml version="1.0" encoding="gbk"?>
       <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
@@ -1122,7 +1096,6 @@ test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不�
           <itemref idref="ch2"/>
         </spine>
       </package>`;
-    zip.file('OEBPS/content.opf', iconv.encode(opfXml, 'gbk'));
 
     // ch1：GBK 编码且带 XML 声明（声明提示路径）
     const ch1Xml = `<?xml version="1.0" encoding="gbk"?>
@@ -1130,16 +1103,21 @@ test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不�
         <head><title>第一章标题</title></head>
         <body><h1>第一章标题</h1><p>这是GBK编码的章节正文内容。</p></body>
       </html>`;
-    zip.file('OEBPS/chapter1.xhtml', iconv.encode(ch1Xml, 'gbk'));
 
     // ch2：GBK 编码但无 XML 声明（探测回退路径）
     const ch2Xml = `<html xmlns="http://www.w3.org/1999/xhtml">
       <head><title>第二章标题</title></head>
       <body><h1>第二章标题</h1><p>这段较长的中文正文用于验证编码探测回退链路可以正确识别GBK字节，避免整章乱码。</p></body>
     </html>`;
-    zip.file('OEBPS/chapter2.xhtml', iconv.encode(ch2Xml, 'gbk'));
 
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    // buildEpub 先写标准 UTF-8 夹具，再用 GBK 字节覆盖 OPF 与章节（同名覆盖）。
+    const epubUint8 = await buildEpub({
+      files: {
+        'OEBPS/content.opf': iconv.encode(opfXml, 'gbk'),
+        'OEBPS/chapter1.xhtml': iconv.encode(ch1Xml, 'gbk'),
+        'OEBPS/chapter2.xhtml': iconv.encode(ch2Xml, 'gbk'),
+      },
+    });
     const result = await parseEpub(epubUint8);
 
     // OPF 元数据（GBK）解码正确
@@ -1159,79 +1137,28 @@ test('93. [M9] GBK 编码 EPUB（OPF 元数据与章节正文）正确解码不�
       'GBK chapter body (detection fallback path) must decode correctly',
     );
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
+    stubs.restore();
   }
 });
 
 // —— 第五轮审计（2026-09-01）回归测试 ——
 
-async function installBrowserStubs(): Promise<() => void> {
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('');
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
-  return () => {
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).document = origDoc;
-    (globalThis as any).URL = origURL;
-  };
-}
-
 test('96. [第五轮] EPUB spine 重复 idref 时章节 id 保持唯一', async () => {
-  const restore = await installBrowserStubs();
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
-    const zip = new JSZip();
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:title>Duplicate Spine Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>
-          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-        </manifest>
-        <spine>
-          <itemref idref="cover-page"/>
-          <itemref idref="ch1"/>
-          <itemref idref="cover-page"/>
-        </spine>
-      </package>`,
-    );
-    zip.file(
-      'OEBPS/cover.xhtml',
-      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>扉页</h1><p>重复出现的扉页。</p></body></html>`,
-    );
-    zip.file(
-      'OEBPS/ch1.xhtml',
-      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>正文。</p></body></html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+    const epubUint8 = await buildEpub({
+      title: 'Duplicate Spine Book',
+      manifestItems: [
+        { id: 'cover-page', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['cover-page', 'ch1', 'cover-page'],
+      files: {
+        'OEBPS/cover.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>扉页</h1><p>重复出现的扉页。</p></body></html>`,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>正文。</p></body></html>`,
+      },
+    });
     const result = await parseEpub(epubUint8);
 
     assert.equal(result.chapters.length, 3, 'all three spine entries must become chapters');
@@ -1240,58 +1167,34 @@ test('96. [第五轮] EPUB spine 重复 idref 时章节 id 保持唯一', async 
     assert.equal(ids[0], 'cover-page', 'first occurrence keeps the manifest id');
     assert.equal(ids[2], 'cover-page-spine-2', 'duplicate occurrence gets a unique derived id');
   } finally {
-    restore();
+    stubs.restore();
   }
 });
 
 test('97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不产生 blob URL', async () => {
-  const restore = await installBrowserStubs();
+  const stubs = await installEpubBrowserStubs();
 
   try {
-    const JSZip = (await import('jszip')).default;
-    const { parseEpub } = await import('../../src/services/epubParser.ts');
-
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-    const zip = new JSZip();
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:title>On-Demand Image Book</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="img-a" href="images/a.png" media-type="image/png"/>
-          <item id="img-b" href="images/b.png" media-type="image/png"/>
-          <item id="img-c" href="images/c.png" media-type="image/png"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-        </spine>
-      </package>`,
-    );
-    zip.file('OEBPS/images/a.png', pngBytes);
-    zip.file('OEBPS/images/b.png', pngBytes);
-    zip.file('OEBPS/images/c.png', pngBytes);
-    zip.file(
-      'OEBPS/ch1.xhtml',
-      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
+    const epubUint8 = await buildEpub({
+      title: 'On-Demand Image Book',
+      manifestItems: [
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'img-a', href: 'images/a.png', mediaType: 'image/png' },
+        { id: 'img-b', href: 'images/b.png', mediaType: 'image/png' },
+        { id: 'img-c', href: 'images/c.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/images/a.png': pngBytes,
+        'OEBPS/images/b.png': pngBytes,
+        'OEBPS/images/c.png': pngBytes,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
         <img src="images/a.png" alt="a"/>
         <div style="background-image: url('images/b.png')">styled</div>
       </body></html>`,
-    );
-
-    const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
+      },
+    });
     const result = await parseEpub(epubUint8);
     const html = result.chapters[0].htmlContent;
 
@@ -1305,19 +1208,12 @@ test('97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不�
       'style url() image resolves on demand',
     );
   } finally {
-    restore();
+    stubs.restore();
   }
 });
 
 test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止整书', async () => {
-  const JSZip = (await import('jszip')).default;
-  const {
-    parseEpub,
-    EpubBudgetExceededError,
-    EPUB_MAX_SINGLE_ENTRY_BYTES,
-    EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES,
-  } = await import('../../src/services/epubParser.ts');
-  const restore = await installBrowserStubs();
+  const stubs = await installEpubBrowserStubs();
 
   const isBudgetError =
     (scope: 'single-entry' | 'total', trigger: 'actual-bytes' | 'declared-hint') =>
@@ -1337,44 +1233,18 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
     assert.equal(EPUB_MAX_SINGLE_ENTRY_BYTES, 64 * 1024 * 1024);
     assert.equal(EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES, 1024 * 1024 * 1024);
 
-    const makeEpub = (files: Record<string, string | Uint8Array>) => {
-      const zip = new JSZip();
-      zip.file(
-        'META-INF/container.xml',
-        `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-      );
-      for (const [path, content] of Object.entries(files)) zip.file(path, content);
-      // 显式 DEFLATE：解压炸弹依赖高压缩比，同时让测试夹具保持很小
-      return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
-    };
-
-    const makeOpf = (chapterIds: string[], extraManifest = '') => `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:title>Bomb Test</dc:title>
-        </metadata>
-        <manifest>
-          ${chapterIds.map(id => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join('\n          ')}
-          ${extraManifest}
-        </manifest>
-        <spine>
-          ${chapterIds.map(id => `<itemref idref="${id}"/>`).join('\n          ')}
-        </spine>
-      </package>`;
-
+    // 显式 DEFLATE：解压炸弹依赖高压缩比，同时让测试夹具保持很小
+    const compression = 'DEFLATE' as const;
     const bigText = 'x'.repeat(2 * 1024 * 1024); // 2MB，高压缩比
     const chapter = (n: number, content: string) =>
       `<!DOCTYPE html><html><head><title>第${n}章</title></head><body><h1>第${n}章</h1><p>${content}</p></body></html>`;
 
     // 1. 声明值快速失败（仅作提示）：OPF 声明 2MB、单条目上限 1KB → 解压前中止
-    const singleBomb = await makeEpub({
-      'OEBPS/content.opf': makeOpf(['ch1']) + `<!-- ${bigText} -->`,
-      'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
+    const singleBomb = await buildEpub({
+      title: 'Bomb Test',
+      compression,
+      opfExtra: `<!-- ${bigText} -->`,
+      files: { 'OEBPS/ch1.xhtml': chapter(1, '正常内容') },
     });
     await assert.rejects(
       parseEpub(singleBomb, { maxSingleEntryBytes: 1024 }),
@@ -1385,11 +1255,20 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
     // 2. 诚实总量超限：三个 2MB 章节、总量上限 5MB。
     //    新语义：预算超限是整书安全中止（EpubBudgetExceededError），不再跳过超限章节
     //    返回“部分书籍”。
-    const totalBomb = await makeEpub({
-      'OEBPS/content.opf': makeOpf(['ch1', 'ch2', 'ch3']),
-      'OEBPS/ch1.xhtml': chapter(1, bigText),
-      'OEBPS/ch2.xhtml': chapter(2, bigText),
-      'OEBPS/ch3.xhtml': chapter(3, bigText),
+    const totalBomb = await buildEpub({
+      title: 'Bomb Test',
+      compression,
+      manifestItems: [
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'ch2.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch3', href: 'ch3.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1', 'ch2', 'ch3'],
+      files: {
+        'OEBPS/ch1.xhtml': chapter(1, bigText),
+        'OEBPS/ch2.xhtml': chapter(2, bigText),
+        'OEBPS/ch3.xhtml': chapter(3, bigText),
+      },
     });
     await assert.rejects(
       parseEpub(totalBomb, {
@@ -1408,9 +1287,10 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
     // 3. 篡改中央目录声明为小值 + 实际大条目：声明值不可信，预算必须按实际字节中止。
     //    单条目预算：声明 512B、实际约 2MB、上限 64KB。
     const tamperedChapterZip = tamperCentralDirectoryUncompressedSize(
-      await makeEpub({
-        'OEBPS/content.opf': makeOpf(['ch1']),
-        'OEBPS/ch1.xhtml': chapter(1, bigText),
+      await buildEpub({
+        title: 'Bomb Test',
+        compression,
+        files: { 'OEBPS/ch1.xhtml': chapter(1, bigText) },
       }),
       'OEBPS/ch1.xhtml',
       512,
@@ -1460,13 +1340,23 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
 
     // 3d. 封面图片不得被 catch 静默降级：伪造封面声明小值 + 实际大图 → 整书中止
     const coverBombZip = tamperCentralDirectoryUncompressedSize(
-      await makeEpub({
-        'OEBPS/content.opf': makeOpf(
-          ['ch1'],
-          '<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>',
-        ),
-        'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
-        'OEBPS/images/cover.png': new Uint8Array(2 * 1024 * 1024).fill(7),
+      await buildEpub({
+        title: 'Bomb Test',
+        compression,
+        manifestItems: [
+          { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+          {
+            id: 'cover',
+            href: 'images/cover.png',
+            mediaType: 'image/png',
+            properties: 'cover-image',
+          },
+        ],
+        spineIdrefs: ['ch1'],
+        files: {
+          'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
+          'OEBPS/images/cover.png': new Uint8Array(2 * 1024 * 1024).fill(7),
+        },
       }),
       'OEBPS/images/cover.png',
       512,
@@ -1488,9 +1378,10 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
     //    按 isCompressedEmpty 直接当空文件短路，根本不会解压 —— 不存在 OOM 绕过，
     //    这里断言解析不会拿到 2MB 内容。
     const zeroDeclaredZip = tamperCentralDirectoryUncompressedSize(
-      await makeEpub({
-        'OEBPS/content.opf': makeOpf(['ch1']),
-        'OEBPS/ch1.xhtml': chapter(1, bigText),
+      await buildEpub({
+        title: 'Bomb Test',
+        compression,
+        files: { 'OEBPS/ch1.xhtml': chapter(1, bigText) },
       }),
       'OEBPS/ch1.xhtml',
       0,
@@ -1510,76 +1401,50 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
     );
 
     // 5. 正常 EPUB 不受默认预算影响（回归）：同样的结构不传 limits 可正常解析
-    const normal = await makeEpub({
-      'OEBPS/content.opf': makeOpf(['ch1']),
-      'OEBPS/ch1.xhtml': chapter(1, '普通章节内容'),
+    const normal = await buildEpub({
+      title: 'Bomb Test',
+      files: { 'OEBPS/ch1.xhtml': chapter(1, '普通章节内容') },
     });
     const normalResult = await parseEpub(normal);
     assert.equal(normalResult.chapters.length, 1);
   } finally {
-    restore();
+    stubs.restore();
   }
 });
 
 test('[S4] 失败图片重复引用不重复记账：损坏条目字节回滚，不误触发总量预算', async () => {
-  const JSZip = (await import('jszip')).default;
-  const { parseEpub, EpubBudgetExceededError } = await import('../../src/services/epubParser.ts');
-  const restore = await installBrowserStubs();
+  const stubs = await installEpubBrowserStubs();
 
   try {
     const brokenImageBytes = new Uint8Array(300 * 1024).fill(7);
     const goodImageBytes = new Uint8Array(200 * 1024).fill(9);
 
-    const zip = new JSZip();
-    zip.file(
-      'META-INF/container.xml',
-      `<?xml version="1.0"?>
-      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-        <rootfiles>
-          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-        </rootfiles>
-      </container>`,
-    );
-    zip.file(
-      'OEBPS/content.opf',
-      `<?xml version="1.0" encoding="utf-8"?>
-      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-          <dc:title>Accounting Test</dc:title>
-        </metadata>
-        <manifest>
-          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-          <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
-          <item id="broken" href="images/broken.png" media-type="image/png"/>
-          <item id="good" href="images/good.png" media-type="image/png"/>
-        </manifest>
-        <spine>
-          <itemref idref="ch1"/>
-          <itemref idref="ch2"/>
-        </spine>
-      </package>`,
-    );
     // 失败图片：实际 300KB；解析时把声明大小改成 300KB+1 → JSZip 解压结束时
     // 长度校验失败（真实损坏条目语义，且声明值约等于实际值，能守住“按实际字节
     // 记账”的实现：旧实现按声明值累计两次 300KB 就会误触发总量预算）。
-    zip.file('OEBPS/images/broken.png', brokenImageBytes);
-    zip.file('OEBPS/images/good.png', goodImageBytes);
-    zip.file(
-      'OEBPS/ch1.xhtml',
-      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
+    const epubBytes = await buildEpub({
+      title: 'Accounting Test',
+      compression: 'DEFLATE',
+      manifestItems: [
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'ch2', href: 'ch2.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'broken', href: 'images/broken.png', mediaType: 'image/png' },
+        { id: 'good', href: 'images/good.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1', 'ch2'],
+      files: {
+        'OEBPS/images/broken.png': brokenImageBytes,
+        'OEBPS/images/good.png': goodImageBytes,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
         <h1>重复引用</h1>
         <img src="images/broken.png" alt="broken-1"/>
         <img src="images/broken.png" alt="broken-2"/>
         <img src="images/good.png" alt="good-1"/>
         <img src="images/good.png" alt="good-2"/>
       </body></html>`,
-    );
-    zip.file(
-      'OEBPS/ch2.xhtml',
-      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C2</title></head><body><h1>第二章</h1><p>${'y'.repeat(150 * 1024)}</p><p>CH2_MARKER</p></body></html>`,
-    );
-
-    const epubBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+        'OEBPS/ch2.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C2</title></head><body><h1>第二章</h1><p>${'y'.repeat(150 * 1024)}</p><p>CH2_MARKER</p></body></html>`,
+      },
+    });
     const originalLoadAsync = JSZip.loadAsync;
     const originalWarn = console.warn;
     const warnMessages: string[] = [];
@@ -1626,7 +1491,63 @@ test('[S4] 失败图片重复引用不重复记账：损坏条目字节回滚，
       '后续章节必须在预算内正常解析（失败条目不占用总量）',
     );
   } finally {
-    restore();
+    stubs.restore();
   }
 });
 
+// —— 2026-11-09 审计修复（B-16/B-17/B-26/B-39/C-02/C-09/C-21/C-52/C-53/C-71）——
+
+test('[C-53] 缺 dc:title 时元数据回退为「未知书名」', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const epubUint8 = await buildEpub({
+      title: null,
+      files: {
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>无题</title></head><body><h1>第一章</h1></body></html>`,
+      },
+    });
+    const result = await parseEpub(epubUint8);
+
+    assert.equal(result.metadata.title, '未知书名', '缺少 dc:title 时必须回退到未知书名');
+    assert.equal(result.metadata.author, '未知作者', '缺少 dc:creator 时必须回退到未知作者');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('B-16/B-17 示例 EPUB 样式内联生效（无 head <link>、含 border-left）', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const sampleBlob = await createSampleEpubBlob();
+    const sampleBytes = new Uint8Array(await sampleBlob.arrayBuffer());
+    const result = await parseEpub(sampleBytes);
+
+    assert.equal(result.chapters.length, 5, '示例 EPUB 必须解析出 5 章');
+    assert.equal(result.chapters[0].title, '第一篇 始计篇');
+
+    const firstHtml = result.chapters[0].htmlContent;
+    // B-16：全部排版改为内联 style（.original 的边框底色、.commentary 弱化、首行缩进）
+    assert.ok(
+      firstHtml.includes('border-left:4px solid #d97706'),
+      '示例书 .original 边框必须以内联样式出现在章节 HTML 中',
+    );
+    assert.ok(firstHtml.includes('class="original"'), '.original 类名保留');
+    assert.ok(firstHtml.includes('font-size:0.95em'), '.commentary 弱化样式必须内联');
+    assert.ok(firstHtml.includes('text-indent:2em'), '段落首行缩进必须内联');
+    // 不再依赖 head <link> 与 style.css（死代码已删除）
+    assert.ok(!firstHtml.includes('<link'), '章节不再包含 head <link> 样式表引用');
+    assert.ok(!firstHtml.includes('style.css'), 'style.css 不再被引用');
+
+    // C-21：第四篇引文全部改为“不可胜”，不得再出现“赢”
+    const chapter4Html = result.chapters[3].htmlContent;
+    assert.ok(chapter4Html.includes('先为不可胜'), '第四篇引文必须是原文「先为不可胜」');
+    assert.ok(!chapter4Html.includes('不可赢'));
+    assert.ok(!chapter4Html.includes('可赢'));
+  } finally {
+    stubs.restore();
+  }
+});
+
+// __NEXT_CHUNK__

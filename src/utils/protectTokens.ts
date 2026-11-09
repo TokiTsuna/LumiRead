@@ -4,7 +4,7 @@
  * 【双标记并存去留说明 / Belt-and-Braces Strategy】:
  * 当前系统中同时保留了两种保护标记机制：
  * 1. 旧注释标记: <!--LUMI_(MERMAID|CODE|KATEX)_START-->...<!--LUMI_(MERMAID|CODE|KATEX)_END-->
- * 2. 新结构化占位: <span class="lumi-protect-start" data-lumi-protect-start="kind" style="display:none"></span>...<span class="lumi-protect-end" data-lumi-protect-end="kind" style="display:none"></span>
+ * 2. 新结构化占位: <span class="lumi-protect-start" data-lumi-protect-start="kind" hidden></span>...<span class="lumi-protect-end" data-lumi-protect-end="kind" hidden></span>
  *
  * 保留原因：
  * - DOMPurify 在净化时会剥离所有 HTML 注释，因此 DOM 流（cleanHtml）必须依赖通过白名单的 <span> 结构化标记进行内容保护；

@@ -11,7 +11,7 @@ import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
 // 静态 import（vite-node 直跑限制）：测试回调/before 内的首次 await import(src 模块)
 // 会让进程在用例全部通过后挂起。所有生产模块必须在文件顶部静态载入。
-import { StorageService } from '../../src/services/storage';
+import { StorageService, WriteAbortedError } from '../../src/services/storage';
 import { useBookFileActions } from '../../src/hooks/useBookFileActions';
 import { useBookContentLoader } from '../../src/hooks/useBookContentLoader';
 import { subscribeToast } from '../../src/utils/toastBus';
@@ -1435,6 +1435,166 @@ test(
       },
       async () => {
         await modules.StorageService.saveBook(bookB);
+      },
+    );
+  },
+);
+
+// ============================================================================
+// B-46 补充：handleSelectBook 的墓碑/过期 seq/解析失败，以及 C-28 删除超时分支
+// ============================================================================
+
+test(
+  '[目标 B-46] select 墓碑：删除留下的墓碑阻止在途 select 写回 lastReadAt',
+  { timeout: 10000 },
+  async () => {
+    const book = makeBook({ id: 'book-tombstone-select' });
+    await runHarness(
+      async ({ harness }) => {
+        // 模拟「删除动作已把 bookId 加入墓碑，而在途 select 尚未检查」的窗口。
+        harness.refs().deletedBookIdsRef.current.add(book.id);
+        await actRun(() => harness.actions.handleSelectBook(book.id));
+
+        assert.equal(harness.state().currentBook, null, '墓碑书的 select 必须静默放弃');
+        assert.equal(harness.state().mdParseResult, null, '墓碑书不得提交解析结果');
+        const meta = await modules.StorageService.getBookMeta(book.id);
+        assert.equal(meta?.lastReadAt, 1000, '墓碑书不得被写回 lastReadAt');
+      },
+      async () => {
+        await modules.StorageService.saveBook(book);
+      },
+    );
+  },
+);
+
+test(
+  '[目标 B-46] select 过期 seq：更晚的打开已开始后，旧 select 不得写 lastReadAt',
+  { timeout: 10000 },
+  async () => {
+    const bookA = makeBook({ id: 'book-stale-seq-a', rawContent: '# Stale A\n\ncontent a' });
+    const bookB = makeBook({ id: 'book-stale-seq-b', rawContent: '# Newer B\n\ncontent b' });
+    await runHarness(
+      async ({ harness }) => {
+        const realGetBook = modules.StorageService.getBook;
+        let releaseGate: () => void = () => {};
+        const gate = new Promise<void>(resolve => {
+          releaseGate = resolve;
+        });
+        let signalEntered: () => void = () => {};
+        const entered = new Promise<void>(resolve => {
+          signalEntered = resolve;
+        });
+        const restoreGetBook = replaceStorageMethod('getBook', async (id: string) => {
+          if (id === bookA.id) {
+            signalEntered();
+            await gate;
+            return realGetBook.call(modules.StorageService, id);
+          }
+          return realGetBook.call(modules.StorageService, id);
+        });
+
+        let staleSelect: Promise<void> = Promise.resolve();
+        try {
+          await actRun(async () => {
+            staleSelect = harness.actions.handleSelectBook(bookA.id);
+            await entered;
+          });
+          // 更晚的一次打开（B）推高 loadSeqRef：A 的 seq 立即过期。
+          await actRun(() => harness.actions.handleSelectBook(bookB.id));
+          assert.equal(harness.state().currentBook?.id, bookB.id, '更晚的打开必须生效');
+
+          await actRun(async () => {
+            releaseGate();
+            await staleSelect;
+          });
+        } finally {
+          releaseGate();
+          restoreGetBook();
+        }
+
+        assert.equal(
+          harness.state().currentBook?.id,
+          bookB.id,
+          '过期 seq 的 select 不得覆盖当前书',
+        );
+        const metaA = await modules.StorageService.getBookMeta(bookA.id);
+        assert.equal(metaA?.lastReadAt, 1000, '过期 seq 的旧 select 不得写 lastReadAt');
+      },
+      async () => {
+        await modules.StorageService.saveBook(bookA);
+        await modules.StorageService.saveBook(bookB);
+      },
+    );
+  },
+);
+
+test(
+  '[目标 B-46] select 解析失败：EPUB 解析失败不得刷新 lastReadAt',
+  { timeout: 10000 },
+  async () => {
+    const book = makeBook({
+      id: 'book-parse-fail-select',
+      format: 'epub',
+      fileSize: 16,
+      rawContent: undefined,
+      epubBlob: new Blob(['this-is-not-an-epub-file'], { type: 'application/epub+zip' }),
+    });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        await actRun(() => harness.actions.handleSelectBook(book.id));
+
+        assert.ok(
+          toasts.some(message => message.includes('EPUB 解析失败')),
+          `解析失败必须有 toast；observed: ${JSON.stringify(toasts)}`,
+        );
+        assert.equal(harness.state().currentBook, null, '解析失败不得假装打开成功');
+        const meta = await modules.StorageService.getBookMeta(book.id);
+        assert.equal(meta?.lastReadAt, 1000, '解析失败不得把书标记为最近阅读');
+      },
+      async () => {
+        await modules.StorageService.saveBook(book);
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-28] 删除超时：保留墓碑、提示结果未知并 refreshBooks 重同步',
+  { timeout: 10000 },
+  async () => {
+    const book = makeBook({ id: 'book-delete-timeout' });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        // 模拟底层 deleteBook 事务超时被 abort（WriteAbortedError）。
+        const restore = replaceStorageMethod('deleteBook', async () => {
+          throw new WriteAbortedError(25000);
+        });
+        try {
+          await actRun(() => harness.actions.handleDeleteBook(book.id));
+        } finally {
+          restore();
+        }
+
+        assertToast(toasts, '删除超时，结果未知');
+        assert.ok(
+          !toasts.some(message => message.includes('删除书籍失败')),
+          '超时分支不得被误报成普通删除失败',
+        );
+        assert.ok(
+          harness.refs().deletedBookIdsRef.current.has(book.id),
+          'C-28：超时后结果未知，墓碑必须保留（防止已删书被在途 select 复活）',
+        );
+        assert.ok(
+          await modules.StorageService.getBook(book.id),
+          'sanity: 模拟超时时书籍实际未被删除',
+        );
+        assert.ok(
+          harness.state().books.some(item => item.id === book.id),
+          'refreshBooks 必须把真实存储状态重新同步回书架',
+        );
+      },
+      async () => {
+        await modules.StorageService.saveBook(book);
       },
     );
   },

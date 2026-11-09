@@ -243,6 +243,24 @@ test('[B-12] Markdown 包含式重叠（整句 → 句中词）在落库前被�
     });
     assert.equal(disjoint, true, 'disjoint range in the same target must persist');
     assert.equal((await StorageService.getHighlights(book.id)).length, 2);
+
+    // 不同段落（不同 targetId）即使 range 偏移相同也互不影响，不得误判重叠。
+    let otherParagraph = false;
+    await harness.run(async () => {
+      otherParagraph = await harness
+        .api()
+        .handleAddHighlight(
+          'pink',
+          undefined,
+          makeSelection('Hello World', { targetId: 'sec-2', startOffset: 0, endOffset: 11 }),
+        );
+    });
+    assert.equal(
+      otherParagraph,
+      true,
+      'same offsets in a different target must not be treated as an overlap',
+    );
+    assert.equal((await StorageService.getHighlights(book.id)).length, 3);
   } finally {
     unsubscribe();
     await harness.cleanup();

@@ -1,10 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// Static top-level import: vite-node direct runs hang when the src module is first
+// loaded through a dynamic import inside a test callback. The tests below still
+// use dynamic imports; they resolve from this module cache.
+import {
+  renderMermaidSvgSafe,
+  getCachedMermaidSvg,
+  clearMermaidCache,
+} from '../../src/services/mermaidService.ts';
+
+const C30_FILLER_1_9MB = 'x'.repeat(1_900_000);
+
+/** Render one cacheable SVG of a controlled byte size (filler text survives sanitize). */
+async function renderLargeSvg(code: string, theme = 'light', filler = C30_FILLER_1_9MB) {
+  return renderMermaidSvgSafe(code, theme, {
+    renderFn: async () => ({ svg: `<svg xmlns="http://www.w3.org/2000/svg">${filler}</svg>` }),
+  });
+}
 
 test('Mermaid 净化无 SVG 根节点时不重新注入孤立 style', async () => {
   const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
   assert.equal(sanitizeSvg('<style>.node { fill: red; }</style><script>bad()</script>'), '');
 });
+
 
 test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cache)', async () => {
   const { renderMermaidSvgSafe, getCachedMermaidSvg, clearMermaidCache } =
@@ -200,4 +218,73 @@ test('[L27] sanitizeSvg 放行 foreignObject 但内部 HTML 负载被剥光（ht
   assert.ok(!out.includes('<img'), 'svg profile 下 foreignObject 内的 img 标签必须被移除');
   assert.ok(out.includes('safe label'), '安全的标签文本应保留');
   assert.ok(out.includes('foreignObject'), 'foreignObject 容器本身按白名单保留');
+});
+
+test('[C-30] 缓存超出 24MB 字节预算时按 LRU 淘汰，最近读取的条目保留', async () => {
+  clearMermaidCache();
+  try {
+    // 13 条 × ~1.9MB ≈ 24.7MB（十进制）= 23.6MiB，仍在 24MiB（25,165,824 字节）预算内。
+    const codes = Array.from({ length: 13 }, (_, index) => `graph TD; C30-->${index};`);
+    for (const code of codes) {
+      await renderLargeSvg(code);
+    }
+    for (const code of codes) {
+      assert.ok(getCachedMermaidSvg(code, 'light'), '预算内的条目必须全部缓存');
+    }
+
+    // 读取最旧条目，把它移到 LRU 的最近使用端。
+    assert.ok(getCachedMermaidSvg(codes[0], 'light'));
+
+    // 第 14 条使总量超过 24MiB → 必须淘汰最久未使用的 codes[1]（而不是刚读过的 codes[0]）。
+    const newestCode = 'graph TD; C30-->newest;';
+    await renderLargeSvg(newestCode);
+
+    assert.equal(getCachedMermaidSvg(codes[1], 'light'), null, '最久未使用的条目必须被淘汰');
+    assert.ok(getCachedMermaidSvg(codes[0], 'light'), '刚读取过的条目必须保留（LRU 而非 FIFO）');
+    assert.ok(getCachedMermaidSvg(newestCode, 'light'), '新条目必须进入缓存');
+  } finally {
+    clearMermaidCache();
+  }
+});
+
+test('[C-30] 单条超过 2MB 上限的 SVG 不进入缓存，也不淘汰已有条目', async () => {
+  clearMermaidCache();
+  try {
+    const oversizedCode = 'graph TD; C30-->oversized;';
+    const oversized = await renderLargeSvg(oversizedCode, 'light', 'x'.repeat(2_100_000));
+    assert.equal(oversized.success, true);
+    assert.equal(getCachedMermaidSvg(oversizedCode, 'light'), null, '超 2MB 的单条不得缓存');
+
+    const normalCode = 'graph TD; C30-->normal;';
+    await renderLargeSvg(normalCode, 'light', 'x'.repeat(1_000_000));
+    assert.ok(getCachedMermaidSvg(normalCode, 'light'), '未超上限的条目必须缓存');
+  } finally {
+    clearMermaidCache();
+  }
+});
+
+test('[C-30] clearMermaidCache 后 getCachedMermaidSvg 返回 null', async () => {
+  clearMermaidCache();
+  const code = 'graph TD; C30-->clear;';
+  await renderMermaidSvgSafe(code, 'light', {
+    renderFn: async () => ({ svg: '<svg id="c30-clear"><g/></svg>' }),
+  });
+  assert.ok(getCachedMermaidSvg(code, 'light'), '渲染成功后必须命中缓存');
+
+  clearMermaidCache();
+  assert.equal(getCachedMermaidSvg(code, 'light'), null);
+});
+
+test('[C-30] 同一源码在浅色/深色主题下分别缓存（cacheKey 含 theme）', async () => {
+  clearMermaidCache();
+  try {
+    const code = 'graph TD; C30-->theme;';
+    await renderLargeSvg(code, 'light', 'x'.repeat(16));
+    await renderLargeSvg(code, 'dark', 'x'.repeat(16));
+    assert.ok(getCachedMermaidSvg(code, 'light'));
+    assert.ok(getCachedMermaidSvg(code, 'dark'));
+    assert.ok(getCachedMermaidSvg(code, 'forest'), 'forest 归一化为深色主题缓存键');
+  } finally {
+    clearMermaidCache();
+  }
 });

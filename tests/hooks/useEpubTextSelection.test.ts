@@ -150,7 +150,7 @@ test('[B-11] EPUB 普通跨段落选区（浏览器 toString 含空行）仍正�
   }
 });
 
-test('[B-07] EPUB 跨行内 <code> 保护块的选区不触发回调', async () => {
+test('[B-07/B-11] EPUB 跨行内 <code> 保护块的选区不触发回调', async () => {
   const harness = await renderEpubSelectionHarness('<p>before <code>mid</code> after</p>');
   try {
     const paragraph = harness.content.querySelector('p')!;

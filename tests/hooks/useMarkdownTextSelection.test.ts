@@ -153,7 +153,25 @@ test('[B-25/C-06] Markdown 第二处出现的高亮 occurrenceIndex 与前缀偏
   }
 });
 
-test('[B-07] Markdown 跨 <pre> 保护块的选区不触发回调', async () => {
+test('[B-07] Markdown 跨普通内联标签（em/strong）的选区仍正常触发回调', async () => {
+  await preloadMarkdownSelectionModules();
+  const harness = await renderMarkdownSelectionHarness(
+    '<p>Hello <em>World</em> of <strong>Reading</strong>!</p>',
+  );
+  try {
+    const paragraph = harness.content.querySelector('p')!;
+    const leading = paragraph.firstChild!;
+    const trailing = paragraph.lastChild!;
+    await harness.select(leading, 0, trailing, '!'.length, 'Hello World of Reading!');
+    assert.equal(harness.selections.length, 1, 'plain inline tags must not block highlighting');
+    assert.equal(harness.selections[0].text, 'Hello World of Reading!');
+    assert.equal(harness.selections[0].range?.startOffset, 0);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('[B-07/B-11] Markdown 跨 <pre> 保护块的选区不触发回调', async () => {
   await preloadMarkdownSelectionModules();
   const harness = await renderMarkdownSelectionHarness(
     '<p id="before">before</p><pre>secret</pre><p id="after">after</p>',

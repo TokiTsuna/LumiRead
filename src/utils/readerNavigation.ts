@@ -141,6 +141,10 @@ export function pollAndScrollToElement(
  */
 export function revealFoldScope(target: Element): boolean {
   if (typeof document === 'undefined') return false;
+  // Defensive: tests and callers may pass a non-Element placeholder (e.g. when
+  // simulating a missing document); never throw, just report "not revealed".
+  if (!target || typeof target.getClientRects !== 'function') return false;
+  if (typeof target.closest !== 'function') return false;
   if (target.getClientRects().length > 0) return true;
 
   const scope = target.closest('.reader-content');

@@ -340,10 +340,12 @@ export async function renderMermaidSvgSafe(
   }
 
   const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
-  const cacheKey = `${isDark ? 'dark' : 'light'}:${cleanCode}`;
+  // C-30：缓存键与 getCachedMermaidSvg 必须同源（theme:fnvHash(cleanCode)），
+  // 否则写入与读取使用不同键，晚到/常驻结果永远不会命中缓存。
+  const cacheKey = buildCacheKey(cleanCode, isDark);
 
   // 1. Check in-memory cache (0ms instant return)
-  const cachedSvg = svgCache.get(cacheKey);
+  const cachedSvg = readCachedSvg(cacheKey);
   if (cachedSvg) {
     return { success: true, svg: cachedSvg, code: cleanCode };
   }
@@ -351,7 +353,7 @@ export async function renderMermaidSvgSafe(
   // 2. Schedule in Mutex Queue with decoupled caller timeout vs queue advance
   return scheduleRender(() => {
     // Re-check cache in case another queued task just rendered the same diagram
-    const doubleCheck = svgCache.get(cacheKey);
+    const doubleCheck = readCachedSvg(cacheKey);
     if (doubleCheck) {
       const immediateResult = Promise.resolve<MermaidRenderResult>({
         success: true,
@@ -485,4 +487,6 @@ export async function renderMermaidSvgSafe(
  */
 export function clearMermaidCache(): void {
   svgCache.clear();
+  // C-30：清空时同步归零字节记账，否则后续淘汰会按陈旧总量误删新条目。
+  cachedBytes = 0;
 }

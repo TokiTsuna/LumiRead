@@ -1,7 +1,12 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { searchDocument, searchDocumentOutcome } from '../../src/services/search.ts';
+import {
+  searchDocument,
+  searchDocumentOutcome,
+  getCachedChapterPlainText,
+  clearChapterSearchCache,
+} from '../../src/services/search.ts';
 import { parseMarkdown } from '../../src/services/markdownParser.ts';
 import { injectHighlightsSafely } from '../../src/utils/documentStream.ts';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
@@ -22,8 +27,6 @@ function makeSearchBook(
 }
 
 test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容变更后刷新', async () => {
-  const { getCachedChapterPlainText, clearChapterSearchCache } =
-    await import('../../src/services/search.ts');
   clearChapterSearchCache();
   const first: EpubChapter = {
     id: 'c',
@@ -106,9 +109,6 @@ test('12. 全文搜索 (searchDocument) 大小写与连续匹配稳定性', () =
 });
 
 test('19. 端到端搜索编号一致性与公式区排除去掩蔽验证 (Math Exclusion & Parity Unmasking / 要求 ①)', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { searchDocument } = await import('../../src/services/search.ts');
-  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   // Multi-paragraph document containing both inline $...$ and block $$...$$ formulas,
   // where the word 'energy' appears in formula and in prose.
@@ -183,8 +183,6 @@ $$
 });
 
 test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
-  const { getCachedChapterPlainText, clearChapterSearchCache, searchDocument } =
-    await import('../../src/services/search.ts');
 
   clearChapterSearchCache();
 
@@ -232,9 +230,6 @@ test('44. EPUB 搜索缓存跨书隔离与清理机制 (Item 6)', async () => {
 });
 
 test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { searchDocument } = await import('../../src/services/search.ts');
-  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   const book = {
     id: 'b-whitespace',
@@ -273,7 +268,6 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
 });
 
 test('86. 保护块不参与搜索文本边界，不产生跨块幽灵匹配', async () => {
-  const { searchDocument } = await import('../../src/services/search.ts');
   const book: BookMetadata = {
     id: 'epub-prot',
     title: 'Protected Blocks',
@@ -296,8 +290,6 @@ test('86. 保护块不参与搜索文本边界，不产生跨块幽灵匹配', a
 });
 
 test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解码实体', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { searchDocument } = await import('../../src/services/search.ts');
 
   const parsed = parseMarkdown('&amp;lt;');
   const book: BookMetadata = {
@@ -317,8 +309,6 @@ test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解
 });
 
 test('90. Markdown 搜索不应跨代码块匹配 foo bar', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { searchDocument } = await import('../../src/services/search.ts');
 
   const parsed = parseMarkdown('foo\n```\ncode\n```\nbar');
   const book: BookMetadata = {
@@ -336,7 +326,6 @@ test('90. Markdown 搜索不应跨代码块匹配 foo bar', async () => {
 });
 
 test('91. EPUB 搜索不应跨保护块匹配 foobar', async () => {
-  const { searchDocument } = await import('../../src/services/search.ts');
   const book: BookMetadata = {
     id: 'epub-prot-contig',
     title: 'Protected',
@@ -359,9 +348,6 @@ test('91. EPUB 搜索不应跨保护块匹配 foobar', async () => {
 });
 
 test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链↩ 不进入语料且注入对齐', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { searchDocument } = await import('../../src/services/search.ts');
-  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   const docMarkdown =
     '# 标题甲\n\n正文开头[^1]提到锚点。\n\n## 小节乙\n\n小节正文。\n\n[^1]: 这是脚注定义内容。';
@@ -464,8 +450,6 @@ test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链
 });
 
 test('[M2] 相邻行内标签语料对齐：searchDocument 与注入计数一致且无 mismatch 告警', async () => {
-  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
   // 相邻行内标签（无空白分隔）：旧 searchText 对 tag 补空格、注入语料不补，
   // 'hello world' 这类跨标签查询会让两侧计数漂移。M2 后 searchText 直接复用
@@ -623,7 +607,6 @@ test('B-05 EPUB 每章上限 20 条且 chapterIndex/matchIndex 正确', () => {
 });
 
 test('B-05 截断章节注入的 data-search-index 与本章结果 matchIndex 一一对应', async () => {
-  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const book = makeSearchBook('b05-injection-contract');
   const html = `<p>${Array.from({ length: 30 }, () => 'target').join(' ')}</p>`;
   const chapter: EpubChapter = {

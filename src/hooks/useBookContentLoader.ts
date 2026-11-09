@@ -9,6 +9,7 @@ import {
   type EpubParseResult,
 } from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
+import { clearMermaidCache } from '../services/mermaidService';
 import { showToast } from '../utils/toastBus';
 
 export interface UseBookContentLoaderOptions {
@@ -75,7 +76,10 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = [];
 
+        // C-30: the previous book's cached Mermaid SVGs are useless for the next
+        // book and can pin tens of MB — drop them together with the search cache.
         clearChapterSearchCache();
+        clearMermaidCache();
         setMdParseResult(result);
         setEpubParseResult(null);
         setToc(result.toc);
@@ -157,7 +161,10 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
 
         if (seq !== loadSeqRef.current) return null;
 
+        // C-30: drop the previous book's Mermaid SVG cache together with the
+        // search cache (both are keyed to content that is no longer displayed).
         clearChapterSearchCache();
+        clearMermaidCache();
         setEpubParseResult(result);
         setMdParseResult(null);
         setToc(result.toc);
