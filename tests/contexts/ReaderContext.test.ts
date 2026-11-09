@@ -2,66 +2,466 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ContextType } from 'react';
-import type { BookMetadata } from '../../src/types/reader';
+import type {
+  BookMetadata,
+  Bookmark,
+  EpubChapter,
+  Highlight,
+  SearchMatch,
+  TextSelectionData,
+} from '../../src/types/reader';
+import type { EpubParseResult } from '../../src/services/epubParser';
+import { StorageService } from '../../src/services/storage.ts';
+import { subscribeToast } from '../../src/utils/toastBus.ts';
+import { useBookmarks } from '../../src/hooks/useBookmarks.ts';
+import { useDocumentSearch } from '../../src/hooks/useDocumentSearch.ts';
+import { useHighlights } from '../../src/hooks/useHighlights.ts';
+import {
+  MAX_WEB_EPUB_SIZE_BYTES,
+  MAX_WEB_TEXT_SIZE_BYTES,
+} from '../../src/contexts/ReaderContext.tsx';
 
-test('48. 跨章节导航 navigationId 乱序与手动切章失效机制验证 (New Bug 5)', async () => {
-  let navCounter = 0;
-  let pendingNav: { targetChapter: number; navigationId: number; matchIndex: number } | null = null;
+test('48. 跨章节导航 pendingNavigation 真实 hooks：同章直滚、手动切章失效、重新搜索失效 (New Bug 5)', async () => {
+  await resetDatabase();
+  const book = makeNavigationBook('reader-nav-48');
+  const chapters = makeNavigationChapters(4);
+  const epubParseResult: EpubParseResult = { metadata: book, chapters, toc: [], blobUrls: [] };
+  const harness = await renderReaderNavigationHarness(book, epubParseResult, 0);
+  const scroll = installScrollSpy(harness.win);
+  const restoreRects = installVisibleClientRects(harness.win);
+  try {
+    const doc = harness.win.document;
+    const scope = doc.createElement('div');
+    scope.className = 'reader-content';
+    doc.body.appendChild(scope);
 
-  // 1. 用户触发跨章节搜索跳转至第 3 章
-  const navId1 = ++navCounter;
-  pendingNav = { targetChapter: 3, navigationId: navId1, matchIndex: 10 };
+    const sameChapterSearchMark = doc.createElement('mark');
+    sameChapterSearchMark.className = 'search-highlight';
+    sameChapterSearchMark.setAttribute('data-search-index', '0');
+    scope.appendChild(sameChapterSearchMark);
 
-  // 2. 模拟用户在切章完成前又手动点击目录跳往第 1 章
-  const currentChapter = 1;
-  if (pendingNav.targetChapter !== currentChapter) {
-    // 应当判定为已失效并置空
-    pendingNav = null;
+    const crossChapterSearchMark = doc.createElement('mark');
+    crossChapterSearchMark.className = 'search-highlight';
+    crossChapterSearchMark.setAttribute('data-search-index', '5');
+    scope.appendChild(crossChapterSearchMark);
+
+    const sameChapterHighlightMark = doc.createElement('mark');
+    sameChapterHighlightMark.setAttribute('data-highlight-id', 'hl-same');
+    scope.appendChild(sameChapterHighlightMark);
+
+    const scrollContainer = doc.createElement('div');
+    scrollContainer.id = 'reader-scroll-container';
+    Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(scrollContainer, 'clientHeight', { value: 500, configurable: true });
+    doc.body.appendChild(scrollContainer);
+
+    // 1) 同章直接定位：真实 useDocumentSearch/useHighlights/useBookmarks 都不得请求切章。
+    await harness.run(() => {
+      harness
+        .search()
+        .handleSelectSearchResult(makeSearchMatch({ matchIndex: 0, chapterIndex: 0 }));
+    });
+    await harness.flush();
+    assert.deepEqual(harness.chapterChangeCalls, [], '同章搜索选择不得请求切章');
+    assert.equal(scroll.calls.length, 1, '同章搜索命中必须直接滚动目标 mark');
+    assert.equal(
+      scroll.calls[0],
+      sameChapterSearchMark,
+      '滚动的必须是 data-search-index=0 的 mark',
+    );
+
+    await harness.run(() => {
+      harness
+        .highlights()
+        .handleSelectHighlight(makeTestHighlight({ id: 'hl-same', chapterHref: chapters[0].href }));
+    });
+    assert.equal(scroll.calls.length, 2, '同章高亮 mark 命中必须直接滚动一次');
+    assert.equal(
+      scroll.calls[1],
+      sameChapterHighlightMark,
+      '滚动的必须是 data-highlight-id=hl-same 的 mark',
+    );
+    assert.deepEqual(harness.chapterChangeCalls, [], '同章高亮不得请求切章');
+
+    await harness.run(() => {
+      harness
+        .bookmarks()
+        .handleSelectBookmark(
+          makeTestBookmark(book.id, { chapterIndex: 0, chapterLocalPercent: 50 }),
+        );
+    });
+    await harness.flush();
+    assert.equal(
+      scrollContainer.scrollTop,
+      250,
+      '同章书签必须按 (scrollHeight-clientHeight)*50% 滚动阅读容器',
+    );
+    assert.deepEqual(harness.chapterChangeCalls, [], '同章书签不得请求切章');
+
+    // 2) 正向锚点：跨章搜索选择只登记 pending + 请求切章；目标章成为当前章后才滚动。
+    scroll.calls.length = 0;
+    scrollContainer.scrollTop = 0;
+    await harness.run(() => {
+      harness
+        .search()
+        .handleSelectSearchResult(makeSearchMatch({ matchIndex: 5, chapterIndex: 2 }));
+    });
+    assert.deepEqual(harness.chapterChangeCalls, [2], '跨章搜索必须请求切到第 3 章一次');
+    assert.equal(scroll.calls.length, 0, '目标章渲染前不得提前滚动');
+    await harness.switchChapter(2);
+    assert.equal(scroll.calls.length, 1, '到达目标章后待执行导航必须滚动一次');
+    assert.equal(scroll.calls[0], crossChapterSearchMark, '滚动的必须是目标章的跨章搜索 mark');
+    await harness.switchChapter(0);
+    scroll.calls.length = 0;
+
+    // 3) 手动切章失效（搜索）：先切去第 4 章，再回到原目标第 3 章也不得补滚。
+    await harness.run(() => {
+      harness
+        .search()
+        .handleSelectSearchResult(makeSearchMatch({ matchIndex: 5, chapterIndex: 2 }));
+    });
+    assert.deepEqual(harness.chapterChangeCalls, [2, 2], '第二次跨章选择必须再次请求第 3 章');
+    await harness.switchChapter(3);
+    assert.equal(scroll.calls.length, 0, '手动切章时不得滚动旧目标');
+    await harness.switchChapter(2);
+    assert.equal(scroll.calls.length, 0, '手动切章必须清除 pending，到达原目标章不得补滚');
+    await harness.switchChapter(0);
+
+    // 4) 手动切章失效（高亮）：跨章选中第 2 章高亮（mark 尚未渲染），手动切到第 4 章后再到第 2 章不得补滚。
+    scroll.calls.length = 0;
+    await harness.run(() => {
+      harness
+        .highlights()
+        .handleSelectHighlight(
+          makeTestHighlight({ id: 'hl-cross-manual', chapterHref: chapters[1].href }),
+        );
+    });
+    assert.deepEqual(harness.chapterChangeCalls.slice(-1), [1], '跨章高亮必须请求切到第 2 章');
+    assert.equal(scroll.calls.length, 0, '跨章高亮目标章渲染前不得滚动');
+    await harness.switchChapter(3);
+    const lateHighlightMark = doc.createElement('mark');
+    lateHighlightMark.setAttribute('data-highlight-id', 'hl-cross-manual');
+    scope.appendChild(lateHighlightMark);
+    await harness.switchChapter(1);
+    assert.equal(scroll.calls.length, 0, '手动切章后旧的跨章高亮导航不得补滚');
+    assert.ok(!scroll.calls.includes(lateHighlightMark), '迟到的目标 mark 不得被滚动');
+
+    // 5) 手动切章失效（书签）：跨章选中第 4 章书签，手动切到第 2 章后再到第 4 章不得补滚。
+    await harness.switchChapter(0);
+    scrollContainer.scrollTop = 0;
+    await harness.run(() => {
+      harness
+        .bookmarks()
+        .handleSelectBookmark(
+          makeTestBookmark(book.id, { chapterIndex: 3, chapterLocalPercent: 50 }),
+        );
+    });
+    assert.deepEqual(harness.chapterChangeCalls.slice(-1), [3], '跨章书签必须请求切到第 4 章');
+    await harness.switchChapter(1);
+    await harness.switchChapter(3);
+    assert.equal(scrollContainer.scrollTop, 0, '手动切章必须清除书签 pending，到达目标章不得补滚');
+
+    // 6) 重新搜索失效：新搜索清除待执行跨章导航，之后到达旧目标章不得补滚。
+    await harness.switchChapter(0);
+    scroll.calls.length = 0;
+    await harness.run(() => {
+      harness
+        .search()
+        .handleSelectSearchResult(makeSearchMatch({ matchIndex: 5, chapterIndex: 2 }));
+    });
+    assert.equal(scroll.calls.length, 0, 'sanity：跨章选择在切章前不滚动');
+    await harness.run(() => {
+      harness.search().handleSearch('zzz-not-present');
+    });
+    assert.deepEqual(
+      harness.search().searchResults,
+      [],
+      'sanity：新查询无命中（真实 handleSearch 搜索路径）',
+    );
+    await harness.switchChapter(2);
+    assert.equal(scroll.calls.length, 0, '重新搜索后旧的跨章导航不得在到达目标章时补滚');
+  } finally {
+    restoreRects();
+    scroll.restore();
+    await harness.cleanup();
   }
-
-  assert.equal(
-    pendingNav,
-    null,
-    'Pending navigation must be invalidated when user navigates to another chapter',
-  );
-
-  // 3. 用户再次触发跳转至第 2 章并顺利到达
-  const navId2 = ++navCounter;
-  pendingNav = { targetChapter: 2, navigationId: navId2, matchIndex: 20 };
-  const arrivedChapter = 2;
-
-  let executed = false;
-  if (
-    pendingNav &&
-    pendingNav.targetChapter === arrivedChapter &&
-    pendingNav.navigationId === navCounter
-  ) {
-    executed = true;
-    pendingNav = null;
-  }
-
-  assert.equal(
-    executed,
-    true,
-    'Matching navigationId and chapter must execute and clear pending state',
-  );
-  assert.equal(pendingNav, null);
 });
 
-test('57. Web 回退模式超大文件拦截防护 (New Bug 4.5)', async () => {
-  const { MAX_WEB_EPUB_SIZE_BYTES, MAX_WEB_TEXT_SIZE_BYTES } =
-    await import('../../src/contexts/ReaderContext.tsx');
-
+test('57. Web 回退模式超大文件拦截：真实 handleFileLoaded 提示且不落库 (New Bug 4.5)', async () => {
+  await resetDatabase();
   assert.equal(MAX_WEB_EPUB_SIZE_BYTES, 500 * 1024 * 1024);
   assert.equal(MAX_WEB_TEXT_SIZE_BYTES, 50 * 1024 * 1024);
 
-  // 模拟超大文件
-  const oversizeMd = { name: 'huge.md', size: 60 * 1024 * 1024 };
-  const oversizeEpub = { name: 'huge.epub', size: 600 * 1024 * 1024 };
+  const harness = await renderReaderHarness();
+  const toasts: string[] = [];
+  const unsubscribe = subscribeToast(message => {
+    toasts.push(message);
+  });
+  try {
+    await actWrap(async () => {
+      await harness.api().handleFileLoaded({
+        name: 'huge.epub',
+        size: 600 * 1024 * 1024,
+      } as unknown as File);
+    });
+    assert.deepEqual(
+      toasts,
+      ['EPUB 文件过大（超过 500MB），无法打开'],
+      '超过 500MB 的 EPUB 必须由真实 handleFileLoaded 给出明确拦截提示',
+    );
 
-  assert.ok(oversizeMd.size > MAX_WEB_TEXT_SIZE_BYTES, 'Oversize MD must exceed threshold');
-  assert.ok(oversizeEpub.size > MAX_WEB_EPUB_SIZE_BYTES, 'Oversize EPUB must exceed threshold');
+    await actWrap(async () => {
+      await harness.api().handleFileLoaded({
+        name: 'huge.md',
+        size: 60 * 1024 * 1024,
+      } as unknown as File);
+    });
+    assert.deepEqual(
+      toasts,
+      ['EPUB 文件过大（超过 500MB），无法打开', '文本文件过大（超过 50MB），无法打开'],
+      '超过 50MB 的文本文件必须由真实 handleFileLoaded 给出明确拦截提示',
+    );
+
+    // 拦截发生在读文件/落库之前：假 File 未实现 arrayBuffer，且不得产生任何书架记录。
+    await sleep(50);
+    assert.equal(
+      (await StorageService.getAllBooks()).length,
+      0,
+      '超大文件被拦截后不得写入 IndexedDB（书架必须保持为空）',
+    );
+  } finally {
+    unsubscribe();
+    await harness.cleanup();
+  }
 });
+
+function makeNavigationBook(id: string): BookMetadata {
+  return {
+    id,
+    title: `导航书籍 ${id}`,
+    format: 'epub',
+    fileSize: 100,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+}
+
+function makeNavigationChapters(count: number): EpubChapter[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `nav-ch-${index}`,
+    title: `第${index + 1}章`,
+    href: `OEBPS/nav-ch${index + 1}.xhtml`,
+    htmlContent: `<p>needle chapter ${index}</p>`,
+    order: index,
+  }));
+}
+
+function makeSearchMatch(overrides: Partial<SearchMatch> & { matchIndex: number }): SearchMatch {
+  return {
+    id: `search-${overrides.matchIndex}`,
+    snippet: `match ${overrides.matchIndex}`,
+    rawText: 'needle',
+    ...overrides,
+  };
+}
+
+function makeTestHighlight(overrides: Partial<Highlight> & Pick<Highlight, 'id'>): Highlight {
+  return {
+    bookId: 'reader-nav-48',
+    text: '导航目标文本',
+    color: 'yellow',
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function makeTestBookmark(bookId: string, overrides: Partial<Bookmark> = {}): Bookmark {
+  return {
+    id: `bm-${bookId}-${Math.random().toString(36).slice(2, 8)}`,
+    bookId,
+    title: '书签',
+    location: '0',
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+type TestWindow = Window & typeof globalThis;
+
+/** 用真实 DOM 记录 scrollIntoView 的调用者（jsdom 未实现滚动）。 */
+function installScrollSpy(win: TestWindow): { calls: Element[]; restore: () => void } {
+  const calls: Element[] = [];
+  const original = win.HTMLElement.prototype.scrollIntoView;
+  win.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
+    calls.push(this);
+  };
+  return {
+    calls,
+    restore: () => {
+      win.HTMLElement.prototype.scrollIntoView = original;
+    },
+  };
+}
+
+/**
+ * jsdom 对所有元素返回空 DOMRectList，revealFoldScope 会误判「目标被折叠隐藏」。
+ * 本测试无折叠内容，统一返回一个可见矩形即可让真实 hook 的可见性判定走通。
+ */
+function installVisibleClientRects(win: TestWindow): () => void {
+  const original = win.Element.prototype.getClientRects;
+  win.Element.prototype.getClientRects = function (this: Element): DOMRectList {
+    return [
+      { width: 1, height: 1, x: 0, y: 0, top: 0, left: 0, right: 1, bottom: 1 } as DOMRect,
+    ] as unknown as DOMRectList;
+  };
+  return () => {
+    win.Element.prototype.getClientRects = original;
+  };
+}
+
+interface ReaderNavigationHarness {
+  win: TestWindow;
+  search: () => ReturnType<typeof useDocumentSearch>;
+  highlights: () => ReturnType<typeof useHighlights>;
+  bookmarks: () => ReturnType<typeof useBookmarks>;
+  chapterChangeCalls: number[];
+  switchChapter: (index: number) => Promise<void>;
+  run: (fn: () => void) => Promise<void>;
+  flush: (ms?: number) => Promise<void>;
+  cleanup: () => Promise<void>;
+}
+
+/**
+ * 挂载真实的 useDocumentSearch / useHighlights / useBookmarks 三组导航 hook，
+ * 共享 currentChapterIndex 与 recording 版 setCurrentChapterIndex（与阅读器一致：
+ * 切章由父级 state 决定，hook 只登记请求）。pendingNavigation 全部走生产实现。
+ */
+async function renderReaderNavigationHarness(
+  book: BookMetadata | null,
+  epubParseResult: EpubParseResult | null,
+  initialChapterIndex = 0,
+): Promise<ReaderNavigationHarness> {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+
+  const previousGlobals = {
+    window: (globalThis as { window?: unknown }).window,
+    document: (globalThis as { document?: unknown }).document,
+    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
+    Node: (globalThis as { Node?: unknown }).Node,
+    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
+      .IS_REACT_ACT_ENVIRONMENT,
+    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
+      .requestAnimationFrame,
+    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
+    alert: (globalThis as { alert?: unknown }).alert,
+  };
+  (globalThis as { window: unknown }).window = dom.window;
+  (globalThis as { document: unknown }).document = dom.window.document;
+  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
+  (globalThis as { Node?: unknown }).Node = dom.window.Node;
+  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
+  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
+  (globalThis as { alert?: unknown }).alert = () => {};
+
+  const React = (await import('react')).default;
+  const { createRoot } = await import('react-dom/client');
+  const { act } = React;
+
+  const chapterChangeCalls: number[] = [];
+  // 稳定回调身份：父级 setState 在真实阅读器中跨渲染保持同一函数。
+  function handleChapterChange(index: number): void {
+    chapterChangeCalls.push(index);
+  }
+
+  let currentChapterIndex = initialChapterIndex;
+  let searchApi: ReturnType<typeof useDocumentSearch> | null = null;
+  let highlightsApi: ReturnType<typeof useHighlights> | null = null;
+  let bookmarksApi: ReturnType<typeof useBookmarks> | null = null;
+
+  const Harness = ({ chapterIndex }: { chapterIndex: number }) => {
+    const [textSelection, setTextSelection] = React.useState<TextSelectionData | null>(null);
+    searchApi = useDocumentSearch({
+      currentBook: book,
+      epubChapters: epubParseResult?.chapters,
+      currentChapterIndex: chapterIndex,
+      setCurrentChapterIndex: handleChapterChange,
+    });
+    highlightsApi = useHighlights({
+      currentBook: book,
+      epubParseResult,
+      currentChapterIndex: chapterIndex,
+      setCurrentChapterIndex: handleChapterChange,
+      textSelection,
+      setTextSelection,
+    });
+    bookmarksApi = useBookmarks({
+      currentBook: book,
+      epubParseResult,
+      currentChapterIndex: chapterIndex,
+      setCurrentChapterIndex: handleChapterChange,
+    });
+    return React.createElement('div');
+  };
+
+  const container = dom.window.document.createElement('div');
+  dom.window.document.body.appendChild(container);
+  const root = createRoot(container);
+
+  const render = () =>
+    root.render(React.createElement(Harness, { chapterIndex: currentChapterIndex }));
+
+  await act(async () => {
+    render();
+  });
+  // 等待挂载时的 getHighlights/getBookmarks 初始加载完成
+  await act(async () => {
+    await sleep(20);
+  });
+
+  const flush = async (ms = 20) => {
+    await act(async () => {
+      await sleep(ms);
+    });
+  };
+
+  return {
+    win: dom.window as unknown as TestWindow,
+    search: () => searchApi as ReturnType<typeof useDocumentSearch>,
+    highlights: () => highlightsApi as ReturnType<typeof useHighlights>,
+    bookmarks: () => bookmarksApi as ReturnType<typeof useBookmarks>,
+    chapterChangeCalls,
+    switchChapter: async index => {
+      currentChapterIndex = index;
+      await act(async () => {
+        render();
+      });
+      await flush();
+    },
+    run: async fn => {
+      await act(async () => {
+        fn();
+      });
+    },
+    flush,
+    cleanup: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+      for (const [key, value] of Object.entries(previousGlobals)) {
+        if (value === undefined) {
+          delete (globalThis as Record<string, unknown>)[key];
+        } else {
+          (globalThis as Record<string, unknown>)[key] = value;
+        }
+      }
+    },
+  };
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -489,4 +889,3 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     await harness.cleanup();
   }
 });
-

@@ -33,7 +33,7 @@ rating: 5
 [^1]: 这是第一条尾注的详细说明。
 `;
 
-  const { content, frontmatter } = extractFrontmatter(testDoc);
+  const { frontmatter } = extractFrontmatter(testDoc);
   assert.notEqual(frontmatter, null);
   assert.equal(frontmatter?.title, '测试 Obsidian 笔记');
   assert.deepEqual(frontmatter?.tags, ['Obsidian', '阅读器', '技术']);
@@ -559,8 +559,11 @@ meta:
   assert.equal(res.frontmatter?.title, '复杂文档');
   assert.equal(res.frontmatter?.description, '第一行\n第二行\n');
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
-  assert.equal(res.frontmatter?.meta.author, 'Lumi');
-  assert.equal(res.frontmatter?.meta.nested.enabled, true);
+  const meta = res.frontmatter?.['meta'] as
+    | { author?: unknown; nested?: { enabled?: unknown } }
+    | undefined;
+  assert.equal(meta?.author, 'Lumi');
+  assert.equal(meta?.nested?.enabled, true);
 });
 
 test('82. Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mark 结构', async () => {

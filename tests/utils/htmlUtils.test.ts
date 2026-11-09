@@ -12,7 +12,6 @@ test('长正文实体偏移映射使用有界连续内存并保留 UTF-16 边界
 
 import {
   decodeHtmlEntities,
-  decodeSingleEntity,
   buildEntityMap,
   getEpubPlainText,
   escapeHtml,

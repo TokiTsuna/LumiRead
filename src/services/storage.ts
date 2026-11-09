@@ -67,6 +67,26 @@ export class WriteAbortedError extends Error {
 }
 
 /**
+ * B-09：IndexedDB 首次开库超时错误。
+ *
+ * openDB() 在「被其他窗口/标签页阻塞」时可能永远 pending。此错误表示本地存储
+ * 当前不可用（区别于「没有存过」或「记录损坏」），调用方必须显式降级并提示用户，
+ * 不能把默认值当作已读取的数据。
+ */
+export class StorageUnavailableError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(message: string, timeoutMs: number) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/** B-09：首次开库的一次性超时（10s），超时后 reject StorageUnavailableError。 */
+export const OPEN_DB_TIMEOUT_MS = 10_000;
+
+/**
  * 单个 IndexedDB 写事务的基础超时。略小于写队列的 30s 默认超时，使
  * tx.abort() 先于队列层 WriteTimeoutError 发生，结果因此是确定的。
  */
@@ -141,55 +161,103 @@ function toBookMetadata(book: BookData): BookMetadata {
   return coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta;
 }
 
-function getDB() {
-  if (!dbPromise) {
-    dbPromise = openDB<LumiReadDB>(DB_NAME, DB_VERSION, {
-      upgrade(db, _oldVersion, _newVersion, transaction) {
-        if (!db.objectStoreNames.contains('books')) {
-          const bookStore = db.createObjectStore('books', { keyPath: 'id' });
-          bookStore.createIndex('by-lastRead', 'lastReadAt');
-        }
-        if (!db.objectStoreNames.contains('bookMeta')) {
-          const metaStore = db.createObjectStore('bookMeta', { keyPath: 'id' });
-          metaStore.createIndex('by-lastRead', 'lastReadAt');
+/** B-09：设置读取结果的显式三态（ok=读到了；empty=确实没存过；error=读取失败）。 */
+export interface SettingsReadResult {
+  status: 'ok' | 'empty' | 'error';
+  settings: ReaderSettings;
+  error?: unknown;
+}
+
+/** B-09：打开数据库并施加一次性开库超时；超时/失败后清空缓存以便下次重试。 */
+function openDatabaseWithTimeout(): Promise<IDBPDatabase<LumiReadDB>> {
+  const openPromise = openDB<LumiReadDB>(DB_NAME, DB_VERSION, {
+    upgrade(db, _oldVersion, _newVersion, transaction) {
+      if (!db.objectStoreNames.contains('books')) {
+        const bookStore = db.createObjectStore('books', { keyPath: 'id' });
+        bookStore.createIndex('by-lastRead', 'lastReadAt');
+      }
+      if (!db.objectStoreNames.contains('bookMeta')) {
+        const metaStore = db.createObjectStore('bookMeta', { keyPath: 'id' });
+        metaStore.createIndex('by-lastRead', 'lastReadAt');
+        metaStore.createIndex('by-sourcePath', 'sourcePath');
+      } else {
+        // v2 → v3：为已存在的 bookMeta store 补建 by-sourcePath 索引，
+        // Electron 打开文件时按绝对路径直查书架条目，避免全表扫描。
+        const metaStore = transaction.objectStore('bookMeta');
+        if (!metaStore.indexNames.contains('by-sourcePath')) {
           metaStore.createIndex('by-sourcePath', 'sourcePath');
-        } else {
-          // v2 → v3：为已存在的 bookMeta store 补建 by-sourcePath 索引，
-          // Electron 打开文件时按绝对路径直查书架条目，避免全表扫描。
-          const metaStore = transaction.objectStore('bookMeta');
-          if (!metaStore.indexNames.contains('by-sourcePath')) {
-            metaStore.createIndex('by-sourcePath', 'sourcePath');
-          }
         }
-        if (!db.objectStoreNames.contains('highlights')) {
-          const hlStore = db.createObjectStore('highlights', { keyPath: 'id' });
-          hlStore.createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('highlights')) {
+        const hlStore = db.createObjectStore('highlights', { keyPath: 'id' });
+        hlStore.createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        const bmStore = db.createObjectStore('bookmarks', { keyPath: 'id' });
+        bmStore.createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings');
+      }
+    },
+    blocked() {
+      // 本连接要打开的版本被磁盘上更高的版本阻塞（如另一窗口已升级数据库）。
+      console.warn(
+        'LumiRead storage: opening the database is blocked by another connection. Close other LumiRead windows and retry.',
+      );
+    },
+    blocking() {
+      // 另一个连接请求升级或删除本数据库：立即关闭当前连接解除阻塞，
+      // 并置空 dbPromise，让下一次 StorageService 调用重新建立连接。
+      void dbPromise?.then(db => db.close()).catch(() => {});
+      dbPromise = null;
+    },
+    terminated() {
+      // 浏览器异常终止了连接（非 db.close()）：置空缓存以便下次调用重连。
+      dbPromise = null;
+    },
+  });
+
+  return new Promise<IDBPDatabase<LumiReadDB>>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      // 允许后续调用重新尝试开库（一次性超时，不是永久熔断）。
+      dbPromise = null;
+      reject(
+        new StorageUnavailableError(
+          `Opening IndexedDB timed out after ${OPEN_DB_TIMEOUT_MS}ms`,
+          OPEN_DB_TIMEOUT_MS,
+        ),
+      );
+      // 超时后才成功的底层 open 不能泄漏连接：成功即关闭（升级事务已跑完）。
+      void openPromise.then(db => db.close()).catch(() => {});
+    }, OPEN_DB_TIMEOUT_MS);
+
+    openPromise.then(
+      db => {
+        if (settled) {
+          db.close();
+          return;
         }
-        if (!db.objectStoreNames.contains('bookmarks')) {
-          const bmStore = db.createObjectStore('bookmarks', { keyPath: 'id' });
-          bmStore.createIndex('by-bookId', 'bookId');
-        }
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings');
-        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(db);
       },
-      blocked() {
-        // 本连接要打开的版本被磁盘上更高的版本阻塞（如另一窗口已升级数据库）。
-        console.warn(
-          'LumiRead storage: opening the database is blocked by another connection. Close other LumiRead windows and retry.',
-        );
+      err => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
       },
-      blocking() {
-        // 另一个连接请求升级或删除本数据库：立即关闭当前连接解除阻塞，
-        // 并置空 dbPromise，让下一次 StorageService 调用重新建立连接。
-        void dbPromise?.then(db => db.close()).catch(() => {});
-        dbPromise = null;
-      },
-      terminated() {
-        // 浏览器异常终止了连接（非 db.close()）：置空缓存以便下次调用重连。
-        dbPromise = null;
-      },
-    }).catch(err => {
+    );
+  });
+}
+
+function getDB(): Promise<IDBPDatabase<LumiReadDB>> {
+  if (!dbPromise) {
+    dbPromise = openDatabaseWithTimeout().catch(err => {
       dbPromise = null;
       throw err;
     });
@@ -442,14 +510,38 @@ export const StorageService = {
   // saveSettings 无需走 serializedWriteQueue：settings 是独立单键 store，
   // 不参与 books/bookMeta 的级联删除或覆盖链，不存在“孤儿写入”或新旧覆盖竞态；
   // 入队反而会让轻量的设置写排在可能耗时的大书整存之后。
-  async getSettings(): Promise<ReaderSettings> {
+  /**
+   * B-09：设置读取的显式失败语义。
+   *
+   * 旧实现 `getSettings()` 吞掉所有错误并返回 DEFAULT_SETTINGS，调用方无法区分
+   * “从没存过设置”与“读库失败”——会把默认值当成已读取值并可能回写覆盖用户设置。
+   * 本方法三态返回：ok=读到了；empty=确实没有记录；error=读取失败（已 console.warn，
+   * settings 只是兜底默认值，绝不能当“已读取”使用）。
+   */
+  async getSettingsResult(): Promise<SettingsReadResult> {
     try {
       const db = await getDB();
       const saved = await db.get('settings', 'current');
-      return saved ? { ...DEFAULT_SETTINGS, ...parseSettings(saved) } : DEFAULT_SETTINGS;
-    } catch {
-      return DEFAULT_SETTINGS;
+      if (!saved) {
+        return { status: 'empty', settings: DEFAULT_SETTINGS };
+      }
+      return { status: 'ok', settings: { ...DEFAULT_SETTINGS, ...parseSettings(saved) } };
+    } catch (error) {
+      // 失败必须可观测，且不得伪装成“读到默认设置”。
+      console.warn(
+        'LumiRead storage: failed to read settings (defaults are NOT persisted state)',
+        error,
+      );
+      return { status: 'error', settings: DEFAULT_SETTINGS, error };
     }
+  },
+
+  /**
+   * B-09：兼容包装——保留旧调用方的返回形状（失败时回退默认值）。
+   * 需要区分失败语义的调用方（如 UIContext）必须改用 getSettingsResult()。
+   */
+  async getSettings(): Promise<ReaderSettings> {
+    return (await StorageService.getSettingsResult()).settings;
   },
 
   async saveSettings(settings: ReaderSettings): Promise<void> {

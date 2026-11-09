@@ -31,7 +31,6 @@ function makeBook(id: string, overrides: Partial<BookMetadata> = {}): BookMetada
     addedAt: 1,
     lastReadAt: 1,
     readingProgress: 0,
-    rawContent: '# content',
     ...overrides,
   };
 }
@@ -156,7 +155,7 @@ async function renderHighlightsHarness(
     HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
     Node: (globalThis as { Node?: unknown }).Node,
     MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
       .IS_REACT_ACT_ENVIRONMENT,
     requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
       .requestAnimationFrame,
@@ -168,7 +167,7 @@ async function renderHighlightsHarness(
   (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
   (globalThis as { Node?: unknown }).Node = dom.window.Node;
   (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
   // useHighlights 的重复添加/失败路径以裸 alert 提示；Node 环境下无原生 alert

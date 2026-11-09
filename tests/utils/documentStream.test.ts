@@ -5,9 +5,9 @@ test('多个 Highlight 的出现序号独立计数且跨标签实体偏移不损
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const html = '<p>ababa</p><p>ababa</p><p>A&amp;<em>B</em> 😀</p>';
   const result = injectHighlightsSafely(html, [
-    { id: 'second-aba', text: 'aba', occurrenceIndex: 1, color: 'yellow', createdAt: 0 },
-    { id: 'first-bab', text: 'bab', occurrenceIndex: 0, color: 'blue', createdAt: 0 },
-    { id: 'entity', text: 'A&B 😀', color: 'green', createdAt: 0 },
+    { id: 'second-aba', bookId: 'book-1', text: 'aba', occurrenceIndex: 1, color: 'yellow', createdAt: 0 },
+    { id: 'first-bab', bookId: 'book-1', text: 'bab', occurrenceIndex: 0, color: 'blue', createdAt: 0 },
+    { id: 'entity', bookId: 'book-1', text: 'A&B 😀', color: 'green', createdAt: 0 },
   ]);
   assert.match(result, /<p>a<mark[^>]*data-highlight-id="first-bab"[^>]*>bab<\/mark>a<\/p>/);
   assert.match(result, /<p><mark[^>]*data-highlight-id="second-aba"[^>]*>aba<\/mark>ba<\/p>/);
@@ -82,7 +82,7 @@ test('25. 高亮与搜索流边界安全检查 (injectHighlightsSafely bounds ch
   const html = '<p>Start <strong>Middle</strong> End</p>';
   const result = injectHighlightsSafely(
     html,
-    [{ id: 'hl-1', text: 'Middle', color: 'yellow', createdAt: Date.now() }],
+    [{ id: 'hl-1', bookId: 'book-1', text: 'Middle', color: 'yellow', createdAt: Date.now() }],
     'Start',
   );
 
@@ -109,6 +109,7 @@ test('34. [M2 & M3] 语料对齐与跨行内标签高亮 (buildMatchCorpus, coun
   const highlights = [
     {
       id: 'hl-1',
+      bookId: 'book-1',
       text: 'World of Reading',
       color: 'yellow' as const,
       createdAt: Date.now(),
@@ -138,6 +139,7 @@ test('40. Emoji 与 HTML 实体组合文本高亮及搜索精准对齐 (Item 9)'
   const highlights = [
     {
       id: 'hl-emoji-1',
+      bookId: 'book-1',
       text: 'world 😃',
       color: 'blue' as const,
       createdAt: Date.now(),
@@ -176,7 +178,7 @@ test('43. EPUB 高亮注入与搜索流 SVG 完整子结构保留 (Item 3)', asy
 
   const injected = injectHighlightsSafely(
     epubHtmlWithSvg,
-    [{ id: 'hl-svg-1', text: 'Overview', color: 'yellow' as const, createdAt: Date.now() }],
+    [{ id: 'hl-svg-1', bookId: 'book-1', text: 'Overview', color: 'yellow' as const, createdAt: Date.now() }],
     'paragraph',
     'epub',
   );
@@ -214,7 +216,15 @@ test('53. HTML 属性值包含 > 时语料提取、搜索与高亮精准防护 (
 
   // 3. 搜索匹配与高亮注入
   const searchResults = searchDocument(
-    { id: 'b1', title: 'Test', format: 'markdown' },
+    {
+      id: 'b1',
+      title: 'Test',
+      format: 'markdown',
+      fileSize: 0,
+      addedAt: 0,
+      lastReadAt: 0,
+      readingProgress: 0,
+    },
     plainText,
     undefined,
     'Hello',
@@ -251,6 +261,7 @@ test('64. 搜索命中高亮内部时搜索 mark 仍注入 (search priority over
   const highlights = [
     {
       id: 'hl-overlap',
+      bookId: 'book-1',
       text: 'foo bar',
       color: 'yellow' as const,
       createdAt: Date.now(),
@@ -323,6 +334,7 @@ test('83. 搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀', 
   const highlights = [
     {
       id: 'hl-partial',
+      bookId: 'book-1',
       text: 'Hello World',
       color: 'yellow' as const,
       createdAt: Date.now(),
@@ -347,6 +359,7 @@ test('83. 搜索与高亮部分重叠时保留高亮的非重叠前缀/后缀', 
     [
       {
         id: 'hl-suffix',
+        bookId: 'book-1',
         text: 'World Example',
         color: 'green' as const,
         createdAt: Date.now(),
@@ -464,7 +477,7 @@ test('[C-15] 字面 &amp; 文本的高亮与搜索不再二次实体解码', asy
   const html = '<p>foo &amp;amp; bar</p>';
   const highlighted = injectHighlightsSafely(
     html,
-    [{ id: 'hl-amp', text: 'foo &amp; bar', color: 'yellow', createdAt: 0 }],
+    [{ id: 'hl-amp', bookId: 'book-1', text: 'foo &amp; bar', color: 'yellow', createdAt: 0 }],
     undefined,
   );
   assert.match(
@@ -497,7 +510,7 @@ test('[B-12] 被搜索 mark 完全覆盖的高亮聚合告警；部分覆盖仍�
     const html = '<p>Hello World</p>';
     const fullyClipped = injectHighlightsSafely(
       html,
-      [{ id: 'hl-clipped', text: 'World', color: 'yellow', createdAt: 0 }],
+      [{ id: 'hl-clipped', bookId: 'book-1', text: 'World', color: 'yellow', createdAt: 0 }],
       'World',
       'markdown',
       1,
@@ -515,7 +528,7 @@ test('[B-12] 被搜索 mark 完全覆盖的高亮聚合告警；部分覆盖仍�
     warnMock.mock.resetCalls();
     const partiallyClipped = injectHighlightsSafely(
       html,
-      [{ id: 'hl-partial-2', text: 'Hello World', color: 'green', createdAt: 0 }],
+      [{ id: 'hl-partial-2', bookId: 'book-1', text: 'Hello World', color: 'green', createdAt: 0 }],
       'World',
       'markdown',
       1,
@@ -540,8 +553,8 @@ test('[B-28] 超长存量高亮被过滤并聚合告警，常规高亮不受影�
   try {
     const html = `<p>${oversized}</p><p>keep this text</p>`;
     const injected = injectHighlightsSafely(html, [
-      { id: 'hl-oversized', text: oversized, color: 'yellow', createdAt: 0 },
-      { id: 'hl-normal', text: 'keep this text', color: 'blue', createdAt: 0 },
+      { id: 'hl-oversized', bookId: 'book-1', text: oversized, color: 'yellow', createdAt: 0 },
+      { id: 'hl-normal', bookId: 'book-1', text: 'keep this text', color: 'blue', createdAt: 0 },
     ]);
     assert.equal(
       injected.includes('data-highlight-id="hl-oversized"'),

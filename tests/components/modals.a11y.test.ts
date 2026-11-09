@@ -93,6 +93,32 @@ function dispatchTab(dom: import('jsdom').JSDOM, target: Element, shiftKey = fal
   );
 }
 
+function describeElement(el: Element | null): string {
+  if (el === null) return 'null';
+  const text = (el.textContent ?? '').trim().slice(0, 24);
+  return `<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}>${text ? ` "${text}"` : ''}`;
+}
+
+/**
+ * 断言两个元素是同一个节点。
+ *
+ * 不要直接 `assert.equal(实际元素, 期望元素)`：node:assert 在失败时会对实参做
+ * 深度序列化，DOM 节点会把整棵 DOM / 所属 window 递归展开（实测可膨胀到 GB 级
+ * 内存并长时间占满 CPU，表现为整条测试套件“挂死”）。这里只比较布尔值，并在
+ * 失败消息里给出可读的元素描述。
+ */
+function assertSameElement(
+  actual: Element | null,
+  expected: Element | null,
+  message = '元素必须是同一个节点',
+): void {
+  assert.equal(
+    actual === expected,
+    true,
+    `${message}（实际：${describeElement(actual)}，期望：${describeElement(expected)}）`,
+  );
+}
+
 test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循环与关闭焦点归还', async () => {
   const { dom, restore } = await setupJsdom();
 
@@ -137,7 +163,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     assert.match(title.textContent ?? '', /阅读器参数设置/);
 
     // 初始焦点移入对话框（面板本身），而不是留在打开按钮上
-    assert.equal(
+    assertSameElement(
       dom.window.document.activeElement,
       panel,
       '打开后初始焦点必须移入对话框面板',
@@ -158,11 +184,11 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     const first = elements[0];
     const last = elements[elements.length - 1];
     last.focus();
-    assert.equal(dom.window.document.activeElement, last);
+    assertSameElement(dom.window.document.activeElement, last);
     await act(async () => {
       dispatchTab(dom, last);
     });
-    assert.equal(
+    assertSameElement(
       dom.window.document.activeElement,
       first,
       'Tab 越过最后一个元素必须环绕到第一个元素',
@@ -173,7 +199,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     await act(async () => {
       dispatchTab(dom, first, true);
     });
-    assert.equal(
+    assertSameElement(
       dom.window.document.activeElement,
       last,
       'Shift+Tab 越过第一个元素必须环绕到最后一个元素',
@@ -183,7 +209,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     await act(async () => {
       root.unmount();
     });
-    assert.equal(
+    assertSameElement(
       dom.window.document.activeElement,
       trigger,
       '关闭对话框后焦点必须归还给打开它的元素',
@@ -193,18 +219,14 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
   }
 });
 
-test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关闭与焦点归还', async () => {
-  console.log('[dbg] MermaidModal test start');
+test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关闭与焦点归还', async t => {
   const { dom, restore } = await setupJsdom();
-  console.log('[dbg] jsdom ready');
 
   try {
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
-    console.log('[dbg] react imported');
     const { MermaidModal } = await import('../../src/components/MermaidModal.tsx');
-    console.log('[dbg] MermaidModal imported');
 
     const trigger = dom.window.document.createElement('button');
     trigger.type = 'button';
@@ -232,14 +254,11 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
       );
     };
 
-    console.log('[dbg] before first act');
     await act(async () => {
       renderModal(true);
     });
-    console.log('[dbg] after first act');
 
     const panel = container.querySelector('[role="dialog"]');
-    console.log('[dbg] panel found:', !!panel);
     assert.ok(panel, 'MermaidModal 内层面板必须带 role="dialog"');
     assert.equal(panel.getAttribute('aria-modal'), 'true');
     const labelledby = panel.getAttribute('aria-labelledby');
@@ -249,28 +268,23 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     assert.equal(title.tagName, 'H2', 'Mermaid 标题必须升级为 h2');
     assert.match(title.textContent ?? '', /Mermaid 矢量图表查看器/);
 
-    assert.equal(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
-    console.log('[dbg] initial focus ok');
+    assertSameElement(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
 
     // Tab 环绕
     const elements = focusables(panel);
-    console.log('[dbg] focusables:', elements.length);
     assert.ok(elements.length > 1);
     const first = elements[0];
     const last = elements[elements.length - 1];
     last.focus();
-    console.log('[dbg] before tab act');
     await act(async () => {
       dispatchTab(dom, last);
     });
-    console.log('[dbg] after tab act');
-    assert.equal(dom.window.document.activeElement, first, 'Tab 必须环绕回第一个元素');
+    assertSameElement(dom.window.document.activeElement, first, 'Tab 必须环绕回第一个元素');
     first.focus();
     await act(async () => {
       dispatchTab(dom, first, true);
     });
-    console.log('[dbg] after shift-tab act');
-    assert.equal(dom.window.document.activeElement, last, 'Shift+Tab 必须环绕到最后一个元素');
+    assertSameElement(dom.window.document.activeElement, last, 'Shift+Tab 必须环绕到最后一个元素');
 
     // 保留既有 Escape 关闭（window keydown）
     await act(async () => {
@@ -282,40 +296,51 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
         }),
       );
     });
-    console.log('[dbg] after escape act, closeCalls =', closeCalls);
     assert.equal(closeCalls, 1, 'Escape 必须调用既有 onClose');
 
-    // 真实关闭路径：isOpen=false → 退出动画结束后卸载并归还焦点
-    console.log('[dbg] before close act');
-    await act(async () => {
-      renderModal(false);
-      console.log('[dbg] rendered isOpen=false, sleeping 200ms');
-      await new Promise(resolve => setTimeout(resolve, 200));
-      console.log('[dbg] slept 200ms');
-    });
-    console.log('[dbg] after close act');
+    // 保留 dialog 打开前的既有标记：data-modal 供 useHotkeys 隔离阅读器快捷键。
+    const wrapper = container.firstElementChild;
+    assert.equal(wrapper?.getAttribute('data-modal'), 'mermaid', 'data-modal 标记必须保留');
+
+    // 真实关闭路径：isOpen=false 先提交退出态，退出计时器到期后才卸载并归还焦点。
+    //
+    // 关键：act 会把 render 推迟到回调结束才提交。若在同一次 act 里 sleep，退出
+    // 计时器此时尚未被安排（usePresence 的 effect 还没跑），sleep 多久都不会触发，
+    // 对话框永远不卸载——这正是此前“测试挂死”的根因。这里把提交与计时器推进拆成
+    // 两次 act，并用假时钟推进退出计时器，不做任何真实等待。
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      await act(async () => {
+        renderModal(false);
+      });
+      assert.equal(
+        container.firstElementChild?.getAttribute('data-exiting'),
+        'true',
+        '关闭后应先进入退出态并保留挂载，供退出动画播放',
+      );
+      await act(async () => {
+        // tick 足够长以覆盖 usePresence 的退出时长（默认 120ms），不依赖其精确值。
+        t.mock.timers.tick(1000);
+      });
+    } finally {
+      t.mock.timers.reset();
+    }
+
     const dialogAfterClose = container.querySelector('[role="dialog"]');
-    console.log('[dbg] dialog after close:', dialogAfterClose === null ? 'null' : 'present');
-    const activeAfterClose = dom.window.document.activeElement;
-    console.log(
-      '[dbg] activeElement after close:',
-      activeAfterClose === null ? 'null' : activeAfterClose.tagName,
-      activeAfterClose === trigger ? '(=== trigger)' : '(not trigger)',
-      'body children:',
-      dom.window.document.body.children.length,
-    );
-    assert.equal(container.querySelector('[role="dialog"]'), null, '关闭后对话框应被卸载');
     assert.equal(
+      dialogAfterClose === null,
+      true,
+      `退出动画结束后对话框应被卸载（实际仍挂载：${describeElement(dialogAfterClose)}）`,
+    );
+    assertSameElement(
       dom.window.document.activeElement,
       trigger,
       '关闭对话框后焦点必须归还给打开它的元素',
     );
-    console.log('[dbg] focus restored ok');
 
     await act(async () => {
       root.unmount();
     });
-    console.log('[dbg] unmounted');
   } finally {
     restore();
   }

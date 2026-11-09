@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {
+  BookData,
   BookMetadata,
   EpubChapter,
   Highlight,
@@ -25,7 +26,7 @@ interface GuardsHarness {
   cleanup(): Promise<void>;
 }
 
-function makeBook(id: string, format: BookMetadata['format'] = 'markdown'): BookMetadata {
+function makeBook(id: string, format: BookMetadata['format'] = 'markdown'): BookData {
   return {
     id,
     title: `Book ${id}`,

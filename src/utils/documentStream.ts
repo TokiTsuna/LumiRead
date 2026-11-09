@@ -9,7 +9,7 @@ import {
 import { EPUB_DOMPURIFY_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
 import { generateRandomPrefix } from '@/services/markdown/randomPrefix';
 import type { EntityOffsetMap } from './htmlUtils';
-import { forEachTextMatch, MAX_MATCH_PATTERN_LENGTH } from './textMatches';
+import { forEachCorpusMatch, forEachTextMatch, MAX_MATCH_PATTERN_LENGTH } from './textMatches';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 
@@ -549,33 +549,23 @@ export function injectHighlightsSafely(
   );
 
   // 4. Match Search Query
+  // C-16: reuse the exact single-query matcher as searchDocument counting so the
+  // injected mark count and data-search-index can never drift (same canonical
+  // case folding, same whitespace normalization, same non-overlapping advance).
   let searchIndex = 0;
   if (cleanSearchQuery.length >= 1) {
-    // C-15: the query comes from user input and is already decoded — decoding
-    // it again would make a literal "&amp;" query search for "&" instead.
-    const escapedQuery = cleanSearchQuery
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/\s+/g, '\\s+');
-    const searchRegex = new RegExp(escapedQuery, 'gi');
-    let m: RegExpExecArray | null;
-
     const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
     const searchMatches: { start: number; end: number; idx: number }[] = [];
 
     // Collect at most the cap we will actually render, while still counting all
     // matches so the mismatch warning can report the true total. This bounds
     // memory even when a huge chapter has tens of thousands of matches.
-    while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
-      const matchDocStart = m.index;
-      const matchDocEnd = matchDocStart + m[0].length;
+    forEachCorpusMatch(fullDecodedDoc, cleanSearchQuery, (start, end) => {
       const idx = searchIndex++;
-
       if (searchMatches.length < maxLimit) {
-        searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
+        searchMatches.push({ start, end, idx });
       }
-
-      if (m[0].length === 0) break;
-    }
+    });
 
     // Requirement 2: Fallback check & truncation (宁缺勿错位)。
     // 截断机制：expectedMatchCount 存在时 maxLimit 即为其值（L351），收集

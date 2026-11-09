@@ -12,9 +12,70 @@ import { clearChapterSearchCache } from '../services/search';
 import { clearMermaidCache } from '../services/mermaidService';
 import { showToast } from '../utils/toastBus';
 
+/** B-18：解析期间由滚动/点击产生的最新进度（bookMeta 已落库的更新值）。 */
+export interface LatestBookProgress {
+  readingProgress?: number;
+  currentLocation?: string;
+  currentChapterIndex?: number;
+}
+
+/**
+ * B-18：供 ReaderContext 注入的「取某本书最新进度」回调。
+ * 返回 null 表示没有比点击时快照更新的进度。
+ */
+export type ResolveLatestProgress = (bookId: string) => LatestBookProgress | null;
+
+/**
+ * B-18：用最新进度覆盖点击时的 metadata 快照（返回副本，不改入参）。
+ *
+ * - readingProgress / currentLocation 有值才覆盖；
+ * - currentChapterIndex 覆盖时必须 clamp 到 [0, chapterCount-1]，
+ *   否则解析完成后的 setCurrentBook 会指向越界章节。
+ */
+export function applyLatestProgress(
+  metadata: BookMetadata,
+  latest: LatestBookProgress | null,
+  chapterCount?: number,
+): BookMetadata {
+  if (!latest) return metadata;
+  const merged: BookMetadata = { ...metadata };
+  if (latest.readingProgress !== undefined && Number.isFinite(latest.readingProgress)) {
+    merged.readingProgress = Math.max(0, Math.min(100, latest.readingProgress));
+  }
+  if (latest.currentLocation !== undefined) {
+    merged.currentLocation = latest.currentLocation;
+  }
+  if (latest.currentChapterIndex !== undefined && Number.isFinite(latest.currentChapterIndex)) {
+    const rawIndex = Math.max(0, Math.floor(latest.currentChapterIndex));
+    const maxIndex = chapterCount !== undefined && chapterCount > 0 ? chapterCount - 1 : 0;
+    merged.currentChapterIndex = Math.min(rawIndex, maxIndex);
+  }
+  return merged;
+}
+
+/**
+ * B-18：Markdown 的 currentChapterIndex 指向展开后的 TOC 节点序（标题树展开），
+ * clamp 前必须按节点总数而不是顶层条目数计算范围。
+ */
+function countTocNodes(items: TocItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    count += 1;
+    if (item.children && item.children.length > 0) {
+      count += countTocNodes(item.children);
+    }
+  }
+  return count;
+}
+
 export interface UseBookContentLoaderOptions {
   loadSeqRef: { current: number };
   activeBlobUrlsRef: { current: string[] };
+  /**
+   * B-18：解析期间的新进度来源。若返回非 null，则在提交 currentBook 前用它覆盖
+   * 点击时快照，避免异步解析完成后按旧位置重挂载 Viewer 并回写旧进度。
+   */
+  resolveLatestProgress?: ResolveLatestProgress;
   setPendingAnchor(anchor: string | null): void;
   setIsLoading(loading: boolean): void;
   setMdParseResult(result: MarkdownParseResult | null): void;
@@ -43,6 +104,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
   const {
     loadSeqRef,
     activeBlobUrlsRef,
+    resolveLatestProgress,
     setPendingAnchor,
     setIsLoading,
     setMdParseResult,
@@ -80,12 +142,33 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         // book and can pin tens of MB — drop them together with the search cache.
         clearChapterSearchCache();
         clearMermaidCache();
+
+        // B-18：解析期间用户可能已经滚动/点击产生了更新的进度（已写入 bookMeta）；
+        // 提交 currentBook 前用它覆盖点击时快照，避免重挂载 Viewer 时回到旧位置。
+        // Markdown 的章节范围 = 展开后的 TOC 节点数（currentChapterIndex 指向标题序）。
+        const latestProgress = resolveLatestProgress?.(metadata.id) ?? null;
+        let committedMetadata = metadata;
+        let committedChapterIndex = 0;
+        if (latestProgress) {
+          committedMetadata = applyLatestProgress(
+            metadata,
+            latestProgress,
+            countTocNodes(result.toc),
+          );
+          committedChapterIndex =
+            latestProgress.currentChapterIndex !== undefined
+              ? (committedMetadata.currentChapterIndex ?? 0)
+              : 0;
+          // 让 currentBook 与 setCurrentChapterIndex 始终一致（Viewer 重挂载读的是 currentBook）。
+          committedMetadata = { ...committedMetadata, currentChapterIndex: committedChapterIndex };
+        }
+
         setMdParseResult(result);
         setEpubParseResult(null);
         setToc(result.toc);
         setActiveTocId(null);
-        setCurrentChapterIndex(0);
-        setCurrentBook(metadata);
+        setCurrentChapterIndex(committedChapterIndex);
+        setCurrentBook(committedMetadata);
         setOpenSequence(seq);
         return true;
       } catch (err) {
@@ -103,6 +186,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     [
       loadSeqRef,
       activeBlobUrlsRef,
+      resolveLatestProgress,
       setPendingAnchor,
       setIsLoading,
       setMdParseResult,
@@ -141,7 +225,14 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = result.blobUrls || [];
 
-        const rawChapter = metadata.currentChapterIndex ?? 0;
+        // B-18：解析是异步的，期间用户可能刷新了 bookMeta 中的进度；提交前用最新值
+        // 覆盖点击时快照，currentChapterIndex 随后按实际章节数 clamp。
+        const latestProgress = resolveLatestProgress?.(metadata.id) ?? null;
+        const effectiveMetadata = latestProgress
+          ? applyLatestProgress(metadata, latestProgress, result.chapters.length)
+          : metadata;
+
+        const rawChapter = effectiveMetadata.currentChapterIndex ?? 0;
         const initialChapter = Math.max(
           0,
           Math.min(rawChapter, Math.max(0, result.chapters.length - 1)),
@@ -149,13 +240,13 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
 
         // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
         const mergedMetadata: BookMetadata = {
-          ...metadata,
+          ...effectiveMetadata,
           ...result.metadata,
-          id: metadata.id,
-          title: metadata.title || result.metadata.title,
-          readingProgress: metadata.readingProgress || 0,
+          id: effectiveMetadata.id,
+          title: effectiveMetadata.title || result.metadata.title,
+          readingProgress: effectiveMetadata.readingProgress || 0,
           currentChapterIndex: initialChapter,
-          currentLocation: metadata.currentLocation,
+          currentLocation: effectiveMetadata.currentLocation,
           totalChapters: result.chapters.length,
         };
 
@@ -194,6 +285,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     [
       loadSeqRef,
       activeBlobUrlsRef,
+      resolveLatestProgress,
       setPendingAnchor,
       setIsLoading,
       setMdParseResult,

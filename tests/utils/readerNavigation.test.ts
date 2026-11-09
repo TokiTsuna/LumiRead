@@ -115,7 +115,7 @@ test('C-61 querySearchHighlightElement 真实 DOM 按 index 精确命中且不�
   await withJsdomDom(
     '<div class="reader-content"><mark class="search-highlight" data-search-index="0">first</mark><mark class="search-highlight" data-search-index="1">second</mark></div>',
     ({ document }) => {
-      const marks = Array.from(document.querySelectorAll<HTMLElement>('mark.search-highlight'));
+      const marks = Array.from(document.querySelectorAll('mark.search-highlight'));
       assert.equal(marks.length, 2, '夹具必须包含两枚搜索高亮 mark');
 
       assert.equal(querySearchHighlightElement(1), marks[1], 'index 1 必须返回第二枚 mark');
@@ -208,11 +208,19 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
   assert.ok(attemptsC < 10);
 });
 
-test('37. [LOW 1] 精准搜索高亮查找不静默回退首个标记 (querySearchHighlightElement)', async () => {
+test('37. [C-61] 无 DOM 环境下 querySearchHighlightElement 提前返回 null（选择器分支不可执行）', async () => {
   const { querySearchHighlightElement } = await import('../../src/utils/readerNavigation.ts');
 
-  // In Node environment without DOM
-  assert.equal(querySearchHighlightElement(999), null);
+  // 显式移除全局 document，保证覆盖 production 的 `typeof document === 'undefined'` 分支，
+  // 且无论该用例被以何种顺序执行都不受其他用例的 jsdom 全局影响。
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const removed = Reflect.deleteProperty(globalThis, 'document');
+  try {
+    assert.equal(removed, true, '本用例需要临时移除全局 document 才能覆盖无 DOM 分支');
+    assert.equal(querySearchHighlightElement(999), null);
+  } finally {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+  }
 });
 
 test('67. Markdown 大纲选择应延迟 activeToc 更新，避免滚动前定位条闪现', async () => {

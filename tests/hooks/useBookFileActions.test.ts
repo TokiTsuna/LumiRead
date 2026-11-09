@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { JSDOM as JSDOMType } from 'jsdom';
 import { BookData, BookMetadata, TocItem } from '../../src/types/reader';
 import { StorageService } from '../../src/services/storage';
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
+import { computeTextFingerprintForFile } from '../../src/utils/fileFingerprint';
+import type { PendingProgressSnapshot } from '../../src/hooks/useBookFileActions';
 import { applyBookMetaProgress, buildBookToSave } from '../../src/hooks/useBookFileActions';
 
 function makeFullBook(overrides: Partial<BookData> = {}): BookData {
@@ -68,7 +71,6 @@ test('[M26] 原生对话框选中文件但加载失败时不再弹出第二个�
       },
       clickCount: 0,
     };
-    const noop = () => {};
     const noopSet = () => {};
 
     function makeOptions(flushBehavior: 'ok' | 'throw') {
@@ -323,20 +325,17 @@ interface FileActionsState {
 
 interface FileActionsHarnessOptions {
   loadMarkdownContent?: (rawText: string, metadata: BookMetadata, seq?: number) => boolean;
-  loadEpubBlob?: (
-    blob: Blob,
-    metadata: BookMetadata,
-    seq?: number,
-  ) => Promise<BookMetadata | null>;
+  loadEpubBlob?: (blob: Blob, metadata: BookMetadata, seq?: number) => Promise<BookMetadata | null>;
   enqueueBookSave?: (save: () => Promise<void>) => Promise<void>;
   flushPendingProgress?: () => Promise<void>;
+  /** B-18：模拟打开时当前书已有更新的实时进度。 */
+  initialCurrentBook?: BookMetadata | null;
+  /** B-18：模拟解析期间已产生但尚未整存的最新进度。 */
+  initialPendingProgress?: PendingProgressSnapshot | null;
 }
 
 /** 用真实 React 渲染 useBookFileActions；setter 用可记录实现（禁止全 noop）。 */
-async function renderFileActionsHarness(
-  dom: { window: Window & typeof globalThis },
-  options: FileActionsHarnessOptions = {},
-) {
+async function renderFileActionsHarness(dom: JSDOMType, options: FileActionsHarnessOptions = {}) {
   const React = (await import('react')).default;
   const { createRoot } = (await import('react-dom/client')) as typeof import('react-dom/client');
   const { act } = React;
@@ -358,15 +357,10 @@ async function renderFileActionsHarness(
   const refs = {
     loadSeqRef: { current: 0 },
     deletedBookIdsRef: { current: new Set<string>() },
-    currentBookRef: { current: null as BookMetadata | null },
+    currentBookRef: { current: options.initialCurrentBook ?? null },
     activeBlobUrlsRef: { current: [] as string[] },
     pendingProgressRef: {
-      current: null as {
-        bookId: string;
-        progress: number;
-        currentLocation?: string;
-        chapterIndex?: number;
-      } | null,
+      current: options.initialPendingProgress ?? null,
     },
     hiddenFileInputRef: { current: null as HTMLInputElement | null },
   };
@@ -463,7 +457,7 @@ async function renderFileActionsHarness(
   };
 }
 
-function installJSDOMGlobals(dom: { window: Window & typeof globalThis }): Record<string, unknown> {
+function installJSDOMGlobals(dom: JSDOMType): Record<string, unknown> {
   const keys = [
     'window',
     'document',
@@ -742,6 +736,78 @@ test('[C-27] 删除 B 自身仍取消其在途打开且不显示被删书', asyn
     (StorageService as any).getBookMeta = originalGetBookMeta;
     (StorageService as any).saveBookMeta = originalSaveBookMeta;
     (StorageService as any).deleteBook = originalDeleteBook;
+    (StorageService as any).getAllBooks = originalGetAllBooks;
+    restoreJSDOMGlobals(globalsSnapshot);
+  }
+});
+
+test('[B-18] 打开路径整存前合并解析期间的最新进度（pending > live > 点击时快照）', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const globalsSnapshot = installJSDOMGlobals(dom);
+
+  const originalSaveBook = StorageService.saveBook;
+  const originalGetBookMeta = StorageService.getBookMeta;
+  const originalGetBookMetaByPath = StorageService.getBookMetaByPath;
+  const originalGetAllBooks = StorageService.getAllBooks;
+  const savedBooks: BookData[] = [];
+  const content = '# B18 Snapshot\n\ncontent body';
+  const bookId = `book-${await computeTextFingerprintForFile(content, 'b18.md', content.length)}`;
+  const liveBook: BookMetadata = {
+    id: bookId,
+    title: 'B18 Snapshot',
+    format: 'markdown',
+    fileSize: content.length,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 10,
+    currentLocation: '10',
+    currentChapterIndex: 1,
+  };
+  const pendingProgress: PendingProgressSnapshot = {
+    bookId,
+    progress: 88,
+    currentLocation: '88',
+    chapterIndex: 2,
+  };
+  const harnessRef: {
+    current: Awaited<ReturnType<typeof renderFileActionsHarness>> | null;
+  } = { current: null };
+  try {
+    (StorageService as any).saveBook = async (book: BookData) => {
+      savedBooks.push(book);
+    };
+    (StorageService as any).getBookMeta = async () => undefined;
+    (StorageService as any).getBookMetaByPath = async () => undefined;
+    (StorageService as any).getAllBooks = async () => [];
+
+    const harness = await renderFileActionsHarness(dom, {
+      initialCurrentBook: liveBook,
+      initialPendingProgress: pendingProgress,
+    });
+    harnessRef.current = harness;
+
+    await harness.act(async () => {
+      await harness.api().openFilePayload({ name: 'b18.md', content, isBinary: false });
+    });
+
+    assert.equal(savedBooks.length, 1, '打开路径必须完成一次整书保存');
+    assert.equal(savedBooks[0].id, bookId);
+    assert.equal(
+      savedBooks[0].readingProgress,
+      88,
+      'B-18：pendingProgress 必须优先于 liveBook 与点击时快照，整存不得回退进度',
+    );
+    assert.equal(savedBooks[0].currentLocation, '88');
+    assert.equal(savedBooks[0].currentChapterIndex, 2);
+    assert.equal(savedBooks[0].rawContent, content, '内容字段不得丢失');
+  } finally {
+    if (harnessRef.current) {
+      await harnessRef.current.unmount();
+    }
+    (StorageService as any).saveBook = originalSaveBook;
+    (StorageService as any).getBookMeta = originalGetBookMeta;
+    (StorageService as any).getBookMetaByPath = originalGetBookMetaByPath;
     (StorageService as any).getAllBooks = originalGetAllBooks;
     restoreJSDOMGlobals(globalsSnapshot);
   }

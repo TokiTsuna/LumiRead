@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveEpubTocJump } from '../../src/hooks/useTocNavigation';
-import { TocItem, EpubChapter, EpubParseResult } from '../../src/types/reader';
+import type { EpubParseResult } from '../../src/services/epubParser';
+import type { TocItem, EpubChapter } from '../../src/types/reader';
 
 const chapters: EpubChapter[] = [
   { id: 'ch1', title: 'Chapter 1', href: 'OEBPS/ch1.xhtml', htmlContent: '<p>1</p>', order: 0 },

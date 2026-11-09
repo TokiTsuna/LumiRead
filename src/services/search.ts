@@ -1,6 +1,8 @@
 import { BookMetadata, SearchMatch, EpubChapter } from '../types/reader';
-import { decodeHtmlEntities, getEpubSearchText } from '../utils/htmlUtils';
+import { decodeHtmlEntities } from '../utils/htmlUtils';
 import { SEARCH_BLOCK_SEPARATOR } from '../utils/protectTokens';
+import { buildMatchCorpus } from '../utils/documentStream';
+import { forEachCorpusMatch } from '../utils/textMatches';
 
 export { decodeHtmlEntities };
 
@@ -10,6 +12,12 @@ const MAX_SEARCH_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_SEARCH_ENTRY_BYTES = 512 * 1024;
 let searchCacheBytes = 0;
 
+/**
+ * Cached search corpus for one EPUB chapter. C-16: this is
+ * buildMatchCorpus(chapter.htmlContent, 'epub') — byte-identical to the corpus
+ * used by injectHighlightsSafely for search-mark injection — so search counts
+ * and injected `data-search-index` values always agree.
+ */
 export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
   const cacheKey = JSON.stringify([bookId, chapter.id]);
   const cached = chapterPlainTextCache.get(cacheKey);
@@ -20,7 +28,7 @@ export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string):
     searchCacheBytes -= cached.bytes;
     chapterPlainTextCache.delete(cacheKey);
   }
-  const text = getEpubSearchText(chapter.htmlContent);
+  const text = buildMatchCorpus(chapter.htmlContent, 'epub');
   const bytes = (text.length + chapter.htmlContent.length + cacheKey.length) * 2;
   if (bytes > MAX_SEARCH_ENTRY_BYTES) return text;
   while (
@@ -60,6 +68,18 @@ const MAX_MARKDOWN_RESULTS = 60;
 const MAX_EPUB_RESULTS = 60;
 const MAX_EPUB_CHAPTER_RESULTS = 20;
 
+/** Build a display snippet around one match; corpus whitespace collapses. */
+function buildSnippet(text: string, start: number, end: number): string {
+  const windowStart = Math.max(0, start - 40);
+  const windowEnd = Math.min(text.length, end + 40);
+  const body = text
+    .slice(windowStart, windowEnd)
+    .split(SEARCH_BLOCK_SEPARATOR)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+  return (windowStart > 0 ? '...' : '') + body + (windowEnd < text.length ? '...' : '');
+}
+
 function buildSearchOutcome(
   book: BookMetadata,
   plainText: string | undefined,
@@ -73,67 +93,49 @@ function buildSearchOutcome(
   }
   const matches: SearchMatch[] = [];
   let totalMatched = 0;
-  const lower = cleanQuery.toLowerCase();
-  const displayText = (text: string) => text.split(SEARCH_BLOCK_SEPARATOR).join(' ');
 
   if ((book.format === 'markdown' || book.format === 'txt') && plainText) {
-    // parseMarkdown already decodes entities into plainText; decoding again
-    // turns literal entity sequences like "&amp;lt;" into phantom "<" matches.
-    // mdSearchText is the search-oriented text with protected-block separators.
-    const text = (mdSearchText ?? plainText).replace(/\s+/g, ' ');
-    const snippetSource = displayText(text);
-    const lowerText = text.toLowerCase();
-    let pos = 0;
-    while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
+    // C-16: mdSearchText is buildMatchCorpus(cleanHtml) — the very corpus the
+    // injection side matches against — so count with the shared matcher directly
+    // on it instead of toLowerCase()+indexOf (which used different Unicode case
+    // folding). No extra whitespace collapse: the matcher normalizes whitespace
+    // for comparison while offsets stay in corpus coordinates.
+    const text = mdSearchText ?? plainText;
+    forEachCorpusMatch(text, cleanQuery, (start, end) => {
       totalMatched++;
       if (matches.length < MAX_MARKDOWN_RESULTS) {
-        const start = Math.max(0, pos - 40);
-        const end = Math.min(text.length, pos + cleanQuery.length + 40);
-        const snippet =
-          (start > 0 ? '...' : '') +
-          snippetSource.slice(start, end) +
-          (end < text.length ? '...' : '');
         const idx = matches.length;
         matches.push({
           id: `search-md-${idx}`,
-          snippet,
+          snippet: buildSnippet(text, start, end),
           matchIndex: idx,
           rawText: cleanQuery,
         });
       }
-      pos += Math.max(1, cleanQuery.length);
-    }
+    });
   } else if (book.format === 'epub' && chapters) {
     for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
       const ch = chapters[chIdx];
+      // C-16: cached corpus === injection corpus (buildMatchCorpus(epub)), so
+      // counting and data-search-index assignment cannot drift.
       const text = getCachedChapterPlainText(ch, book.id);
-      const snippetSource = displayText(text);
-      const lowerText = text.toLowerCase();
-      let pos = 0;
       let chMatchIdx = 0;
-      while ((pos = lowerText.indexOf(lower, pos)) !== -1) {
+      forEachCorpusMatch(text, cleanQuery, (start, end) => {
         totalMatched++;
         // Per-chapter cap first, then the book-wide cap: later chapters stay
         // reachable instead of being starved by one match-heavy chapter.
         if (chMatchIdx < MAX_EPUB_CHAPTER_RESULTS && matches.length < MAX_EPUB_RESULTS) {
-          const start = Math.max(0, pos - 40);
-          const end = Math.min(text.length, pos + cleanQuery.length + 40);
-          const snippet =
-            (start > 0 ? '...' : '') +
-            snippetSource.slice(start, end) +
-            (end < text.length ? '...' : '');
           matches.push({
             id: `search-epub-${chIdx}-${chMatchIdx}`,
             chapterIndex: chIdx,
             chapterTitle: ch.title,
-            snippet,
+            snippet: buildSnippet(text, start, end),
             matchIndex: chMatchIdx,
             rawText: cleanQuery,
           });
         }
         chMatchIdx++;
-        pos += Math.max(1, cleanQuery.length);
-      }
+      });
     }
   }
 

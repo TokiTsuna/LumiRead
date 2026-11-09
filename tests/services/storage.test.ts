@@ -1,7 +1,12 @@
 import 'fake-indexeddb/auto';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { StorageService } from '../../src/services/storage';
+import {
+  DEFAULT_SETTINGS,
+  OPEN_DB_TIMEOUT_MS,
+  StorageService,
+  StorageUnavailableError,
+} from '../../src/services/storage';
 // 静态 import：vite-node 直跑时「测试回调内首次 await import(src 模块)」会永久挂起，
 // 因此队列单例必须在文件顶部静态载入。
 import { serializedWriteQueue } from '../../src/utils/writeQueue';
@@ -890,5 +895,148 @@ test('[B-23] saveBookMeta 只写 bookMeta，不改写含大内容的 books 记�
   assert.equal(meta?.currentLocation, '55');
   assert.equal(meta?.currentChapterIndex, 2);
   assert.equal(meta?.lastReadAt, 9999, 'bookMeta.lastReadAt 必须被刷新');
-  assert.equal(meta?.rawContent, undefined, '保存的是轻量字段（saveBookMeta 剔除大字段）');
+  assert.equal(
+    (meta as BookData | undefined)?.rawContent,
+    undefined,
+    '保存的是轻量字段（saveBookMeta 剔除大字段）',
+  );
 });
+
+// ============================================================================
+// B-09：设置读取显式失败语义 + 一次性开库超时
+// ============================================================================
+
+test('[B-09] getSettingsResult 区分 empty/ok，不把默认值伪装成已读取', async () => {
+  await resetDatabase();
+
+  const empty = await StorageService.getSettingsResult();
+  assert.equal(empty.status, 'empty', '从没存过设置时必须返回 empty 而不是 ok');
+  assert.deepEqual(empty.settings, DEFAULT_SETTINGS);
+  assert.equal(empty.error, undefined);
+
+  const custom = { ...DEFAULT_SETTINGS, theme: 'dark' as const, fontSize: 22 };
+  await StorageService.saveSettings(custom);
+  const ok = await StorageService.getSettingsResult();
+  assert.equal(ok.status, 'ok', '读到持久化记录时必须返回 ok');
+  assert.equal(ok.settings.theme, 'dark');
+  assert.equal(ok.settings.fontSize, 22);
+  assert.equal(ok.error, undefined);
+
+  // 兼容包装保留旧返回形状
+  const compat = await StorageService.getSettings();
+  assert.equal(compat.theme, 'dark');
+  assert.equal(compat.fontSize, 22);
+});
+
+test('[B-09] db.get 抛错时 getSettingsResult 返回 status==="error"、告警且不把默认值当已读取', async () => {
+  await resetDatabase();
+  // 先建立连接与库（避免把 openDB 的告警一起捕获）
+  await StorageService.getSettingsResult();
+
+  const originalGet = IDBObjectStore.prototype.get;
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  let result: Awaited<ReturnType<typeof StorageService.getSettingsResult>>;
+  try {
+    (IDBObjectStore.prototype as { get: unknown }).get = function (
+      this: IDBObjectStore,
+      key: IDBValidKey | IDBKeyRange,
+    ) {
+      if (this.name === 'settings') {
+        throw new Error('simulated settings read failure');
+      }
+      return originalGet.call(this, key);
+    };
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.join(' '));
+    };
+
+    result = await StorageService.getSettingsResult();
+  } finally {
+    console.warn = originalWarn;
+    (IDBObjectStore.prototype as { get: unknown }).get = originalGet;
+  }
+
+  assert.equal(result.status, 'error', '读取失败必须返回 error，而不是冒充 empty/ok');
+  assert.ok(result.error instanceof Error, 'error 字段必须携带原始错误');
+  assert.deepEqual(result.settings, DEFAULT_SETTINGS, '兜底值只是默认值，不能被当作已读取');
+  assert.ok(
+    warnings.some(warning => warning.includes('failed to read settings')),
+    '失败分支必须 console.warn 便于排查',
+  );
+  // 兼容包装在失败时仍回退默认值（旧调用方语义不变）
+  assert.deepEqual(await StorageService.getSettings(), DEFAULT_SETTINGS);
+});
+
+/** 打开一个 v2 旧连接并忽略 versionchange：让 StorageService 的 v3 开库被 blocked 挂起。 */
+function openLegacyV2ConnectionForBlocking(): Promise<IDBDatabase> {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('lumiread_database', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('books')) {
+        db.createObjectStore('books', { keyPath: 'id' }).createIndex('by-lastRead', 'lastReadAt');
+      }
+      if (!db.objectStoreNames.contains('bookMeta')) {
+        const metas = db.createObjectStore('bookMeta', { keyPath: 'id' });
+        metas.createIndex('by-lastRead', 'lastReadAt');
+      }
+      if (!db.objectStoreNames.contains('highlights')) {
+        db.createObjectStore('highlights', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        db.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings');
+      }
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      // 不响应 versionchange 也不关闭：下一个更高版本 open 会被 blocked。
+      db.onversionchange = () => undefined;
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+test(
+  '[B-09] openDB 10s 超时 reject StorageUnavailableError（一次性开库超时）',
+  { timeout: 5000 },
+  async () => {
+    await resetDatabase();
+    const legacyDb = await openLegacyV2ConnectionForBlocking();
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      // 触发 getDB()：v3 open 被 v2 连接 blocked，openDB 永远 pending。
+      const pendingRead = StorageService.getBookMeta('book-open-timeout');
+      // 让 fake-indexeddb 异步派发 blocked 事件（不依赖墙钟）
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+
+      mock.timers.tick(OPEN_DB_TIMEOUT_MS);
+
+      const openError = await pendingRead.then(
+        () => null,
+        (err: unknown) => err,
+      );
+      assert.ok(
+        openError instanceof StorageUnavailableError,
+        `expected StorageUnavailableError, got ${String(openError)}`,
+      );
+      assert.equal((openError as StorageUnavailableError).timeoutMs, OPEN_DB_TIMEOUT_MS);
+      assert.match((openError as StorageUnavailableError).message, /timed out after 10000ms/);
+    } finally {
+      mock.timers.reset();
+      legacyDb.close();
+      // 被超时放弃的 v3 open 在解除阻塞后会完成并自行关闭连接；等它收尾后再清库。
+      await new Promise(resolve => setTimeout(resolve, 100));
+      try {
+        await resetDatabase();
+      } catch {
+        // 最后一次用例，清库失败不影响其它用例；连接已在 finally 中关闭。
+      }
+    }
+  },
+);

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 import { JSDOM } from 'jsdom';
 import React from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { useMarkdownTaskList } from '../../src/hooks/useMarkdownTaskList';
 
@@ -78,6 +77,12 @@ async function renderTaskListHarness(initialResetKey: string): Promise<{
   (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
+
+  // react-dom 在模块加载时缓存 DOM 事件能力探测（isInputEventSupported）；顶层静态
+  // import 会在测试注册阶段（尚无 window/document）执行，导致整个进程退回旧版
+  // onChange polyfill，后续测试文件的 input 事件不再更新 React 状态（P9 C-18/C-46）。
+  // 必须等 JSDOM 全局安装完成后再动态导入。
+  const { createRoot } = await import('react-dom/client');
 
   const { act } = React;
 

@@ -109,6 +109,7 @@ test('24. 笔记导出 DOM 挂载、Blob 内容与 120s revoke 定时器清理',
     const highlights = [
       {
         id: 'hl-exp-1',
+        bookId: 'book-1',
         text: 'Exported quote text',
         note: 'Exported note line',
         color: 'purple' as const,
@@ -213,6 +214,7 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     const dirtyHighlights = [
       {
         id: 'hl-dirty',
+        bookId: 'book-1',
         text: 'Quote',
         color: 'red' as any,
         createdAt: Infinity,
@@ -243,7 +245,7 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     const multilineTitle = 'Book\r\n# Injected\r\nTitle';
     assert.equal(
       exportHighlightsToMarkdown({ ...baseBook(), title: multilineTitle }, [
-        { id: 'hl-2', text: 'Quote 2', color: 'blue', createdAt: Date.now() },
+        { id: 'hl-2', bookId: 'book-1', text: 'Quote 2', color: 'blue', createdAt: Date.now() },
       ]),
       true,
     );
@@ -259,7 +261,7 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     const specialTitle = 'A [B] *C* <D> |E| _F_ \\G #H';
     assert.equal(
       exportHighlightsToMarkdown({ ...baseBook(), title: specialTitle }, [
-        { id: 'hl-3', text: 'Quote 3', color: 'green', createdAt: Date.now() },
+        { id: 'hl-3', bookId: 'book-1', text: 'Quote 3', color: 'green', createdAt: Date.now() },
       ]),
       true,
     );

@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { BookData, BookFormat, BookMetadata, TocItem } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
-import { StorageService, WriteAbortedError } from '../services/storage';
+import { StorageService, StorageUnavailableError, WriteAbortedError } from '../services/storage';
 import type { MarkdownParseResult } from '../services/markdownParser';
 import type { EpubParseResult } from '../services/epubParser';
 import { cleanupEpubBlobUrls } from '../services/epubParser';
@@ -123,10 +123,16 @@ function buildOpenMetadata(input: OpenMetadataInput): BookMetadata {
 interface PersistLoadedBookDeps {
   enqueueBookSave(save: () => Promise<void>): Promise<void>;
   clearTombstone(bookId: string): void;
+  currentBookRef: { current: BookMetadata | null };
+  pendingProgressRef: { current: PendingProgressSnapshot | null };
 }
 
 /**
  * C-36：两条打开流水线共用的落库收尾（整书保存 + 清除墓碑）。
+ *
+ * B-18：异步解析期间用户可能刷新了进度（currentBookRef / pendingProgressRef 中
+ * 已是新值）。落库前必须用 buildBookToSave 合并最新进度，否则整书 saveBook 会用
+ * 点击时的快照覆盖 bookMeta 中的新进度，导致重挂载后回退。
  *
  * 保存失败时提示用户「本次打开不会被记录到书架」，但不向调用方抛出：
  * 打开动作本身已成功，调用方随后照常刷新书架即可。
@@ -137,8 +143,15 @@ async function persistLoadedBook(
   bookId: string,
   failureLabel: string,
 ): Promise<void> {
+  // B-18：与 handleSelectBook 相同的快照合并语义（pending > live > 点击时快照）。
+  const bookToSave = buildBookToSave(
+    bookData,
+    deps.currentBookRef.current,
+    deps.pendingProgressRef.current,
+    Date.now(),
+  );
   try {
-    await deps.enqueueBookSave(() => StorageService.saveBook(bookData));
+    await deps.enqueueBookSave(() => StorageService.saveBook(bookToSave));
     // A deleted book id is a tombstone only for stale in-flight selects.
     // Once this same file has been re-opened and persisted successfully,
     // the shelf entry is valid again and must be selectable.
@@ -349,7 +362,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const loadedMeta = await loadEpubBlob(blob, metadata, seq);
         if (!loadedMeta || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
-          { enqueueBookSave, clearTombstone },
+          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
           { ...loadedMeta, epubBlob: blob },
           bookId,
           'Failed to save EPUB to storage',
@@ -358,7 +371,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
         if (!mdLoaded || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
-          { enqueueBookSave, clearTombstone },
+          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
           { ...metadata, rawContent: payload.content },
           bookId,
           'Failed to save Markdown to storage',
@@ -377,6 +390,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setPendingAnchor,
       refreshBooks,
       clearTombstone,
+      currentBookRef,
+      pendingProgressRef,
     ],
   );
 
@@ -443,7 +458,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
         if (!mdLoaded || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
-          { enqueueBookSave, clearTombstone },
+          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
           { ...metadata, rawContent: rawText },
           bookId,
           'Failed to save Markdown to storage',
@@ -452,7 +467,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         const loadedMeta = await loadEpubBlob(blob, metadata, seq);
         if (!loadedMeta || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
-          { enqueueBookSave, clearTombstone },
+          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
           { ...loadedMeta, epubBlob: blob },
           bookId,
           'Failed to save EPUB to storage',
@@ -471,6 +486,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       setPendingAnchor,
       refreshBooks,
       clearTombstone,
+      currentBookRef,
+      pendingProgressRef,
       maxWebEpubSizeBytes,
       maxWebTextSizeBytes,
     ],
@@ -542,7 +559,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     const mdLoaded = loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
     if (seq !== loadSeqRef.current || !mdLoaded) return;
     await persistLoadedBook(
-      { enqueueBookSave, clearTombstone },
+      { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
       { ...metadata, rawContent: SAMPLE_MARKDOWN },
       bookId,
       'Failed to save sample Markdown to storage',
@@ -557,6 +574,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     setPendingAnchor,
     refreshBooks,
     clearTombstone,
+    currentBookRef,
+    pendingProgressRef,
   ]);
 
   const handleOpenSampleEpub = useCallback(async () => {
@@ -609,7 +628,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     const savedMeta = await loadEpubBlob(epubBlob, metadata, seq);
     if (savedMeta && seq === loadSeqRef.current) {
       await persistLoadedBook(
-        { enqueueBookSave, clearTombstone },
+        { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
         { ...savedMeta, epubBlob },
         bookId,
         'Failed to save sample EPUB to storage',
@@ -627,6 +646,8 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     setPendingAnchor,
     refreshBooks,
     clearTombstone,
+    currentBookRef,
+    pendingProgressRef,
   ]);
 
   const handleSelectBook = useCallback(
@@ -649,7 +670,12 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           ]);
         } catch (err) {
           console.error('Failed to load book from storage:', err);
-          showToast('打开书籍失败，请稍后重试');
+          // B-09：开库超时/存储不可用与普通读取失败区分提示，避免用户误以为书被删了。
+          if (err instanceof StorageUnavailableError) {
+            showToast('本地存储不可用，暂时无法打开书籍，请重启应用后重试');
+          } else {
+            showToast('打开书籍失败，请稍后重试');
+          }
           return;
         }
         if (seq !== loadSeqRef.current) return;

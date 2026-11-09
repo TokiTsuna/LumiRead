@@ -113,3 +113,38 @@ export function forEachTextMatch(
     normalizedOffset++;
   }
 }
+
+export interface CorpusMatch {
+  /** UTF-16 offset of the first matched character in the original corpus. */
+  start: number;
+  /** UTF-16 offset one past the last matched character in the original corpus. */
+  end: number;
+}
+
+/**
+ * C-16: shared single-query scanner used by BOTH searchDocument counting and
+ * search-mark injection, so result counts and `data-search-index` can never
+ * drift. It uses the exact same semantics as forEachTextMatch (and therefore the
+ * injection side): RegExp-/i-equivalent canonical folding (non-ASCII characters
+ * that fold to ASCII stay distinct, multi-char uppercase conversions stay
+ * distinct), whitespace runs normalized to one space for comparison while
+ * offsets stay in original corpus coordinates, and RegExp-style non-overlapping
+ * advancing. The query is trimmed; an empty query yields no matches.
+ */
+export function forEachCorpusMatch(
+  corpus: string,
+  query: string,
+  onMatch: (start: number, end: number) => void,
+): void {
+  const trimmedQuery = query.trim();
+  if (!trimmedQuery) return;
+  forEachTextMatch(corpus, [trimmedQuery], (_pattern, start, end) => onMatch(start, end));
+}
+
+/** Convenience array-returning wrapper over forEachCorpusMatch (tests/diagnostics). */
+export function findMatchesInCorpus(corpus: string, query: string): CorpusMatch[] {
+  const matches: CorpusMatch[] = [];
+  forEachCorpusMatch(corpus, query, (start, end) => matches.push({ start, end }));
+  return matches;
+}
+

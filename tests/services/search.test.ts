@@ -9,6 +9,7 @@ import {
 } from '../../src/services/search.ts';
 import { parseMarkdown } from '../../src/services/markdownParser.ts';
 import { injectHighlightsSafely } from '../../src/utils/documentStream.ts';
+import { findMatchesInCorpus } from '../../src/utils/textMatches.ts';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
 
 function makeSearchBook(id: string, format: 'markdown' | 'epub' | 'txt' = 'epub'): BookMetadata {
@@ -127,6 +128,10 @@ $$
     id: 'math-doc-1',
     title: 'Math Doc',
     format: 'markdown' as const,
+    fileSize: 100,
+    addedAt: 0,
+    lastReadAt: 0,
+    readingProgress: 0,
   };
 
   // 1. Search for 'energy'
@@ -229,6 +234,7 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
     id: 'b-whitespace',
     title: 'Whitespace Test',
     format: 'markdown' as const,
+    fileSize: 100,
     addedAt: 0,
     lastReadAt: 0,
     readingProgress: 0,
@@ -653,4 +659,131 @@ test('B-05 Markdown 命中语义不变，同时提供截断元数据', () => {
 
   const empty = searchDocumentOutcome(book, text, undefined, '   ');
   assert.deepEqual(empty, { matches: [], truncated: false, totalMatched: 0 });
+});
+
+test('C-16 findMatchesInCorpus 共享匹配器：空白归一/非重叠推进/字面特殊字符', () => {
+  // Query whitespace runs collapse to one space; offsets stay in corpus coords.
+  assert.deepEqual(findMatchesInCorpus('a   b', 'a b'), [{ start: 0, end: 5 }]);
+  // Newline-separated words match a single-space query (same normalization as injection).
+  assert.deepEqual(findMatchesInCorpus('foo\nbar', 'foo bar'), [{ start: 0, end: 7 }]);
+  // RegExp-style non-overlapping advance: ababa only yields the first 'aba'.
+  assert.deepEqual(findMatchesInCorpus('ababa', 'aba'), [{ start: 0, end: 3 }]);
+  // RegExp metacharacters are literal (the injection side previously escaped them too).
+  assert.deepEqual(findMatchesInCorpus('a.b c.d', '.'), [
+    { start: 1, end: 2 },
+    { start: 5, end: 6 },
+  ]);
+  // Whitespace-only / empty queries never match.
+  assert.deepEqual(findMatchesInCorpus('abc', '   '), []);
+  // Canonical folding: Greek final sigma folds to sigma, Turkish İ does not fold to i.
+  assert.deepEqual(findMatchesInCorpus('ς σ', 'σ'), [
+    { start: 0, end: 1 },
+    { start: 2, end: 3 },
+  ]);
+  assert.deepEqual(findMatchesInCorpus('İstanbul i', 'i'), [{ start: 9, end: 10 }]);
+});
+
+test('C-16 Markdown 特殊字符大小写折叠：searchDocument 计数 === 注入 data-search-index 且一一对应', () => {
+  const book = makeSearchBook('c16-markdown', 'markdown');
+  // 旧实现用 toLowerCase()+indexOf，与注入侧 RegExp /i 的 Canonicalize 折叠不同，
+  // 这些用例在旧实现下 searchDocument 计数会与注入 mark 数漂移。
+  const cases: Array<{ raw: string; query: string; expected: number; note: string }> = [
+    { raw: 'İstanbul i', query: 'i', expected: 1, note: '土耳其 İ 不得折叠成 i' },
+    { raw: 'İstanbul', query: 'İstanbul', expected: 1, note: 'İ 精确匹配仍可命中' },
+    { raw: '\u212A k', query: 'k', expected: 1, note: 'Kelvin 符号 K 不得折叠成 k' },
+    { raw: 'ς σ Σ', query: 'σ', expected: 3, note: '希腊 ς/σ/Σ 折叠一致' },
+    { raw: '\u212B Å', query: 'å', expected: 1, note: 'Angstrom 符号 Å 与 Å(U+00C5) 区分' },
+    { raw: 'ẞ ß', query: 'ß', expected: 1, note: 'ẞ/ß 大小写折叠保持注入一致' },
+    { raw: 'a.b c.d', query: '.', expected: 2, note: '正则元字符按字面匹配' },
+    { raw: 'a  a  a', query: 'a a', expected: 1, note: '空白归一但推进按非重叠匹配' },
+  ];
+
+  for (const testCase of cases) {
+    const parsed = parseMarkdown(testCase.raw);
+    const outcome = searchDocumentOutcome(
+      book,
+      parsed.plainText,
+      undefined,
+      testCase.query,
+      parsed.searchText,
+    );
+    assert.equal(outcome.totalMatched, testCase.expected, `${testCase.note}: 搜索总数`);
+    assert.equal(outcome.matches.length, testCase.expected, `${testCase.note}: 结果数`);
+
+    const warnMock = mock.method(console, 'warn', () => {});
+    let injected: string;
+    try {
+      injected = injectHighlightsSafely(
+        parsed.html,
+        [],
+        testCase.query,
+        'markdown',
+        outcome.matches.length,
+      );
+      assert.equal(warnMock.mock.callCount(), 0, `${testCase.note}: 计数一致时不得出现 mismatch 告警`);
+    } finally {
+      warnMock.mock.restore();
+    }
+    const injectedIndexes = [
+      ...new Set([...injected.matchAll(/data-search-index="(\d+)"/g)].map(m => Number(m[1]))),
+    ];
+    assert.deepEqual(
+      injectedIndexes,
+      outcome.matches.map(match => match.matchIndex),
+      `${testCase.note}: data-search-index 必须与结果 matchIndex 一一对应`,
+    );
+  }
+});
+
+test('C-16 EPUB 特殊字符大小写折叠：searchDocument/searchDocumentOutcome 与注入 mark 数一致', () => {
+  const book = makeSearchBook('c16-epub');
+  const cases: Array<{ name: string; html: string; query: string; expected: number }> = [
+    { name: 'greek-sigma', html: '<p>ς σ Σ</p>', query: 'σ', expected: 3 },
+    { name: 'kelvin', html: '<p>\u212A k</p>', query: 'k', expected: 1 },
+    { name: 'angstrom', html: '<p>\u212B Å</p>', query: 'å', expected: 1 },
+    { name: 'sharp-s', html: '<p>ẞ ß</p>', query: 'ß', expected: 1 },
+    { name: 'turkish-i', html: '<p>İstanbul i</p>', query: 'i', expected: 1 },
+    { name: 'literal-dot', html: '<p>a.b c.d</p>', query: '.', expected: 2 },
+  ];
+
+  for (const testCase of cases) {
+    const chapter: EpubChapter = {
+      id: `ch-c16-${testCase.name}`,
+      title: testCase.name,
+      href: `OEBPS/${testCase.name}.xhtml`,
+      htmlContent: testCase.html,
+      order: 0,
+    };
+    const outcome = searchDocumentOutcome(book, undefined, [chapter], testCase.query);
+    assert.equal(outcome.totalMatched, testCase.expected, `${testCase.name}: EPUB 搜索总数`);
+    // searchDocument keeps its original signature/semantics as a thin wrapper.
+    assert.deepEqual(
+      searchDocument(book, undefined, [chapter], testCase.query).map(match => match.matchIndex),
+      outcome.matches.map(match => match.matchIndex),
+      `${testCase.name}: searchDocument 签名语义不变`,
+    );
+
+    const warnMock = mock.method(console, 'warn', () => {});
+    let injected: string;
+    try {
+      injected = injectHighlightsSafely(
+        testCase.html,
+        [],
+        testCase.query,
+        'epub',
+        outcome.matches.length,
+      );
+      assert.equal(warnMock.mock.callCount(), 0, `${testCase.name}: 不得出现 mismatch 告警`);
+    } finally {
+      warnMock.mock.restore();
+    }
+    const injectedIndexes = [
+      ...new Set([...injected.matchAll(/data-search-index="(\d+)"/g)].map(m => Number(m[1]))),
+    ];
+    assert.deepEqual(
+      injectedIndexes,
+      outcome.matches.map(match => match.matchIndex),
+      `${testCase.name}: data-search-index 必须与本章结果 matchIndex 一一对应`,
+    );
+  }
 });

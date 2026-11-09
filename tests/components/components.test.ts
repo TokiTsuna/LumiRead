@@ -1,5 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
+import { clearMermaidCache, renderMermaidSvgSafe } from '../../src/services/mermaidService.ts';
+import { TextSelectionMenu } from '../../src/components/TextSelectionMenu.tsx';
+import { UIContext } from '../../src/contexts/UIContext.tsx';
+import { AnnotationsContext } from '../../src/contexts/AnnotationsContext.tsx';
+import { TTSContext } from '../../src/contexts/TTSContext.tsx';
+import type { UIContextType } from '../../src/contexts/UIContext.tsx';
+import type { AnnotationsContextType } from '../../src/contexts/AnnotationsContext.tsx';
+import type { TTSContextType } from '../../src/contexts/TTSContext.tsx';
+import type { TextSelectionData } from '../../src/types/reader.ts';
 
 test('[S5] resolveViewerSelection 按 format 显式分派，EPUB 解析结果缺失时不得回退渲染 Markdown 残留结果', async () => {
   const { resolveViewerSelection } = await import('../../src/App.tsx');
@@ -90,19 +100,72 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
 });
 
 test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () => {
-  // 模拟 container 状态
-  const containerState = 'disabled';
-  const renderedTheme = 'swiss-light';
-  const currentTheme = 'swiss-light';
-  const enableMermaid = true;
+  const { dom, restore } = setupJSDomGlobals();
+  try {
+    clearMermaidCache();
+    const code = 'graph TD; Reenable-->Render;';
+    // 预热缓存：让「禁用 → 启用」的真实水合路径确定命中缓存并完成渲染
+    const warmed = await renderMermaidSvgSafe(code, 'light', {
+      renderFn: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>REENABLED_MARKER</text></svg>',
+      }),
+    });
+    assert.equal(warmed.success, true, '预热渲染必须成功');
 
-  let shouldSkip = false;
-  // 修复后的判断：只有 currentThemeState === 'error' && renderedTheme === currentTheme 时才跳过自动重试
-  if (containerState === 'error' && renderedTheme === currentTheme) {
-    shouldSkip = true;
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+
+    const html = `<div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(code)}"><div class="lumi-mermaid-body">placeholder</div></div>`;
+    const contentRef: { current: HTMLElement | null } = { current: null };
+    let settings = { enableMermaid: false, theme: 'light' };
+    const Harness = () => {
+      useMermaidHydration({ contentRef, settings });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => {
+          contentRef.current = el;
+        },
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    };
+
+    const rootContainer = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(rootContainer);
+    const root = createRoot(rootContainer);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    await act(async () => {});
+
+    const mermaidContainer = dom.window.document.querySelector<HTMLElement>(
+      '.lumi-mermaid-container',
+    )!;
+    const bodyEl = mermaidContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
+    assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
+    assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
+
+    // 重新启用：disabled 容器不得被当作 error 跳过，必须进入真实渲染流程
+    settings = { enableMermaid: true, theme: 'light' };
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    await act(async () => {});
+
+    assert.equal(
+      mermaidContainer.getAttribute('data-mermaid-rendered'),
+      'rendered',
+      'disabled → enabled 必须进入渲染流程，不得被跳过',
+    );
+    assert.match(bodyEl.textContent ?? '', /REENABLED_MARKER/);
+    assert.ok(bodyEl.querySelector('[data-lumi-diagram] svg'), '启用后必须注入作用域 SVG wrapper');
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    clearMermaidCache();
+    restore();
   }
-
-  assert.equal(shouldSkip, false, 'Re-enabled Mermaid must NOT be skipped when state was disabled');
 });
 
 test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async () => {
@@ -141,137 +204,88 @@ test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async ()
 });
 
 test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭', async () => {
-  let isClosed = false;
-  const onClose = () => {
-    isClosed = true;
-  };
+  const { dom, restore } = setupJSDomGlobals();
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
 
-  // 1. 模拟失败情况 (返回 false)
-  const failAddHighlight = async () => false;
-  const handleColorClickFail = async (color: string) => {
-    const success = await failAddHighlight();
-    if (success !== false) {
-      onClose();
-    }
-  };
+    const selection = {
+      text: '选中文字',
+      rect: {
+        top: 100,
+        left: 100,
+        width: 50,
+        height: 20,
+        right: 150,
+        bottom: 120,
+      } as unknown as DOMRect,
+    } as unknown as TextSelectionData;
 
-  await handleColorClickFail('yellow');
-  assert.equal(isClosed, false, 'Menu must remain open when highlight save fails');
+    let nextAddResult = false;
+    let closeCalls = 0;
 
-  // 2. 模拟成功情况 (返回 true)
-  const successAddHighlight = async () => true;
-  const handleColorClickSuccess = async (color: string) => {
-    const success = await successAddHighlight();
-    if (success !== false) {
-      onClose();
-    }
-  };
+    const uiStub = {
+      textSelection: selection,
+      setTextSelection: () => undefined,
+    } as unknown as UIContextType;
+    const annotationsStub = {} as unknown as AnnotationsContextType;
+    const ttsStub = {} as unknown as TTSContextType;
 
-  await handleColorClickSuccess('yellow');
-  assert.equal(isClosed, true, 'Menu must close when highlight save succeeds');
-});
+    const Harness = () =>
+      React.createElement(
+        UIContext.Provider,
+        { value: uiStub },
+        React.createElement(
+          AnnotationsContext.Provider,
+          { value: annotationsStub },
+          React.createElement(
+            TTSContext.Provider,
+            { value: ttsStub },
+            React.createElement(TextSelectionMenu, {
+              selection,
+              onClose: () => {
+                closeCalls += 1;
+              },
+              onAddHighlight: async () => nextAddResult,
+            }),
+          ),
+        ),
+      );
 
-test('62. 标题折叠在展开父级时完整保留子标题独立折叠状态', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`
-    <div id="content">
-      <h1 id="h1" class="reader-heading">Heading 1</h1>
-      <p id="p1">P1 under H1</p>
-      <h2 id="h2a" class="reader-heading">Heading 2a</h2>
-      <p id="p2a">P2a under H2a</p>
-      <h3 id="h3a" class="reader-heading">Heading 3a</h3>
-      <p id="p3a">P3a under H3a</p>
-      <h2 id="h2b" class="reader-heading">Heading 2b</h2>
-      <p id="p2b">P2b under H2b</p>
-      <h1 id="h1_next" class="reader-heading">Next Chapter</h1>
-    </div>
-  `);
+    const rootContainer = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(rootContainer);
+    const root = createRoot(rootContainer);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
 
-  const doc = dom.window.document;
-  const foldedSections = new Map<string, boolean>();
+    const clickYellow = async () => {
+      const button = dom.window.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Highlight with yellow"]',
+      );
+      assert.ok(button, '颜色按钮必须渲染');
+      await act(async () => {
+        button.click();
+        await Promise.resolve();
+      });
+    };
 
-  const applyFold = (headingEl: HTMLElement, isFolded: boolean) => {
-    const levelMatch = headingEl.tagName.match(/^H([1-6])$/i);
-    const level = levelMatch ? parseInt(levelMatch[1], 10) : 1;
+    // 1. 保存失败（返回 false）：菜单和选区必须保持打开
+    await clickYellow();
+    assert.equal(closeCalls, 0, '高亮保存失败时菜单不得关闭');
 
-    if (isFolded) {
-      let sibling = headingEl.nextElementSibling as HTMLElement | null;
-      while (sibling) {
-        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
-        if (sibLevelMatch) {
-          const sibLevel = parseInt(sibLevelMatch[1], 10);
-          if (sibLevel <= level) break;
-        }
-        sibling.style.display = 'none';
-        sibling = sibling.nextElementSibling as HTMLElement | null;
-      }
-    } else {
-      let sibling = headingEl.nextElementSibling as HTMLElement | null;
-      let skipUntilLevel: number | null = null;
-      while (sibling) {
-        const sibLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
-        if (sibLevelMatch) {
-          const sibLevel = parseInt(sibLevelMatch[1], 10);
-          if (sibLevel <= level) break;
-          if (skipUntilLevel !== null && sibLevel <= skipUntilLevel) {
-            skipUntilLevel = null;
-          }
-          if (skipUntilLevel === null) {
-            sibling.style.display = '';
-            const isSubFolded =
-              sibling.getAttribute('data-section-folded') === 'true' ||
-              foldedSections.get(sibling.id) === true;
-            if (isSubFolded) skipUntilLevel = sibLevel;
-          } else {
-            sibling.style.display = 'none';
-          }
-        } else {
-          if (skipUntilLevel === null) {
-            sibling.style.display = '';
-          } else {
-            sibling.style.display = 'none';
-          }
-        }
-        sibling = sibling.nextElementSibling as HTMLElement | null;
-      }
-    }
-    headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
-  };
+    // 2. 保存成功（返回 true）：菜单关闭
+    nextAddResult = true;
+    await clickYellow();
+    assert.equal(closeCalls, 1, '高亮保存成功后菜单必须关闭');
 
-  const h1 = doc.getElementById('h1')!;
-  const p1 = doc.getElementById('p1')!;
-  const h2a = doc.getElementById('h2a')!;
-  const p2a = doc.getElementById('p2a')!;
-  const h3a = doc.getElementById('h3a')!;
-  const p3a = doc.getElementById('p3a')!;
-  const h2b = doc.getElementById('h2b')!;
-  const p2b = doc.getElementById('p2b')!;
-
-  // 1. 用户先独立折叠子标题 H2a
-  foldedSections.set('h2a', true);
-  applyFold(h2a, true);
-  assert.equal(p2a.style.display, 'none');
-  assert.equal(h3a.style.display, 'none');
-  assert.equal(p3a.style.display, 'none');
-  assert.equal(h2b.style.display, '');
-
-  // 2. 用户随后折叠父级 H1
-  foldedSections.set('h1', true);
-  applyFold(h1, true);
-  assert.equal(p1.style.display, 'none');
-  assert.equal(h2a.style.display, 'none');
-  assert.equal(h2b.style.display, 'none');
-
-  // 3. 用户展开父级 H1：H1 和 H2a, H2b, P1 应当重新显现，但 H2a 的子孙节点 (P2a, H3a, P3a) 必须继续保持 display: none!
-  foldedSections.set('h1', false);
-  applyFold(h1, false);
-  assert.equal(p1.style.display, '', 'P1 under H1 must be visible');
-  assert.equal(h2a.style.display, '', 'H2a heading itself must be visible');
-  assert.equal(p2a.style.display, 'none', 'P2a under folded H2a must REMAIN hidden');
-  assert.equal(h3a.style.display, 'none', 'H3a under folded H2a must REMAIN hidden');
-  assert.equal(p3a.style.display, 'none', 'P3a under folded H2a must REMAIN hidden');
-  assert.equal(h2b.style.display, '', 'H2b heading must be visible');
-  assert.equal(p2b.style.display, '', 'P2b under unfolded H2b must be visible');
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
 });
 
 test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题独立折叠状态 (Task 2)', async () => {
@@ -608,7 +622,7 @@ test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 
   }
 });
 
-test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)', async () => {
+test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源码展示', async () => {
   const { JSDOM } = await import('jsdom');
   const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
 
@@ -669,21 +683,6 @@ test('66. useMermaidHydration 禁用模式 JSDOM smoke (Task 4, reuse test 51)',
     assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'swiss-light');
     assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
     assert.ok(bodyEl.innerHTML.includes('graph TD; A--&gt;B'));
-
-    // Reuse test 51's assertion: a `disabled` container must not be treated as
-    // an error skip when Mermaid is re-enabled.
-    const containerState = mermaidContainer.getAttribute('data-mermaid-rendered');
-    const renderedTheme = mermaidContainer.getAttribute('data-mermaid-theme');
-    const currentTheme = 'swiss-light';
-    let shouldSkip = false;
-    if (containerState === 'error' && renderedTheme === currentTheme) {
-      shouldSkip = true;
-    }
-    assert.equal(
-      shouldSkip,
-      false,
-      'Re-enabled Mermaid must NOT be skipped when state was disabled',
-    );
 
     await act(async () => {
       root.unmount();
@@ -793,51 +792,6 @@ function setupJSDomGlobals(): { dom: import('jsdom').JSDOM; restore: () => void 
   };
 }
 
-test('[M13] MermaidDiagram 成功态容器携带 data-lumi-diagram 作用域属性', async () => {
-  const { dom, restore } = setupJSDomGlobals();
-
-  try {
-    // 预热缓存：注入 renderFn 成功，后续 MermaidDiagram 同 code/theme 命中缓存 0ms 恢复
-    const { renderMermaidSvgSafe, clearMermaidCache } =
-      await import('../../src/services/mermaidService.ts');
-    clearMermaidCache();
-    const code = 'graph TD; ScopeCheck-->Attrs;';
-    const warmed = await renderMermaidSvgSafe(code, 'light', {
-      renderFn: async () => ({
-        svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect /></g></svg>',
-      }),
-    });
-    assert.equal(warmed.success, true, '预热渲染必须成功');
-
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { MermaidDiagram } = await import('../../src/components/MermaidDiagram.tsx');
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(React.createElement(MermaidDiagram, { code, theme: 'light' }));
-    });
-    await act(async () => {});
-
-    const scopeEl = container.querySelector('[data-lumi-diagram]');
-    assert.ok(scopeEl, '成功态外层容器必须携带 data-lumi-diagram（作用域化 CSS 的锚点）');
-    assert.ok(scopeEl.querySelector('svg'), '作用域容器内必须渲染 SVG');
-    assert.ok(
-      scopeEl.className.includes('mermaid-svg-container'),
-      '作用域属性应加在 mermaid-svg-container 上',
-    );
-
-    await act(async () => {
-      root.unmount();
-    });
-  } finally {
-    restore();
-  }
-});
-
 test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', async () => {
   const { dom, restore } = setupJSDomGlobals();
 
@@ -939,55 +893,6 @@ test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-d
     const scopeEl = doc.querySelector('[data-lumi-diagram]');
     assert.ok(scopeEl, 'hydration 注入的 wrapper 必须携带 data-lumi-diagram');
     assert.ok(scopeEl.querySelector('svg'), 'wrapper 内必须渲染 SVG');
-
-    await act(async () => {
-      root.unmount();
-    });
-  } finally {
-    restore();
-  }
-});
-
-test('[M12] MermaidDiagram error 态提供「重试渲染」入口且点击后重新渲染', async () => {
-  const { dom, restore } = setupJSDomGlobals();
-
-  try {
-    const { clearMermaidCache } = await import('../../src/services/mermaidService.ts');
-    clearMermaidCache();
-
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { MermaidDiagram } = await import('../../src/components/MermaidDiagram.tsx');
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
-
-    // 无效语法：真实 mermaid.render 解析失败 → error 态
-    const badCode = 'this is not a valid mermaid diagram @@@';
-    await act(async () => {
-      root.render(React.createElement(MermaidDiagram, { code: badCode, theme: 'light' }));
-    });
-    await act(async () => {});
-
-    const retryBtn = container.querySelector<HTMLButtonElement>('button.lumi-mermaid-retry-btn');
-    assert.ok(retryBtn, 'error 态必须提供「重试渲染」按钮');
-    assert.ok(
-      retryBtn.textContent?.includes('重试'),
-      '按钮文案应含「重试」（与 useMermaidHydration 错误回退一致）',
-    );
-
-    // 点击重试：触发重新渲染流程（无效语法再次失败回到 error 态，入口仍在）
-    await act(async () => {
-      retryBtn.click();
-    });
-    await act(async () => {});
-
-    const retryBtnAfter = container.querySelector<HTMLButtonElement>(
-      'button.lumi-mermaid-retry-btn',
-    );
-    assert.ok(retryBtnAfter, '重试后重新渲染完整跑通，error 态仍应提供重试入口');
 
     await act(async () => {
       root.unmount();

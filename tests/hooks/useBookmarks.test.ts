@@ -20,7 +20,6 @@ function makeBook(id: string): BookMetadata {
     addedAt: 1,
     lastReadAt: 1,
     readingProgress: 0,
-    rawContent: '# content',
   };
 }
 
@@ -113,7 +112,7 @@ async function renderBookmarksHarness(
     HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
     Node: (globalThis as { Node?: unknown }).Node,
     MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
       .IS_REACT_ACT_ENVIRONMENT,
     requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
       .requestAnimationFrame,
@@ -125,7 +124,7 @@ async function renderBookmarksHarness(
   (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
   (globalThis as { Node?: unknown }).Node = dom.window.Node;
   (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
   // useBookmarks 的失败路径以裸 alert 提示；Node 环境下无原生 alert

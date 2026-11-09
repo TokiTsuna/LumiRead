@@ -3,7 +3,6 @@ import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import React from 'react';
-import { createRoot } from 'react-dom/client';
 import JSZip from 'jszip';
 import type { BookData, Bookmark, BookMetadata, Highlight, TocItem } from '../../src/types/reader';
 import type { ElectronFilePayload } from '../../src/types/electron';
@@ -37,7 +36,10 @@ import { SerializedWriteQueue } from '../../src/utils/writeQueue';
 
 interface DynamicModules {
   React: any;
-  createRoot: any;
+  // react-dom 必须等 JSDOM 全局安装后动态导入（见 before 中的赋值）：
+  // 它在模块加载时缓存 DOM 事件能力探测，顶层静态 import 会让整个进程退回
+  // 旧版 onChange polyfill，破坏后续测试文件的 input 事件（P9 C-18/C-46）。
+  createRoot?: any;
   JSZip: any;
   StorageService: any;
   useBookFileActions: any;
@@ -48,7 +50,6 @@ interface DynamicModules {
 
 const modules: DynamicModules = {
   React,
-  createRoot,
   JSZip,
   StorageService,
   useBookFileActions,
@@ -101,6 +102,11 @@ before(async () => {
     previousGlobals[key] = (globalThis as Record<string, unknown>)[key];
     (globalThis as Record<string, unknown>)[key] = value;
   }
+
+  // react-dom 在模块加载时缓存 DOM 事件能力探测（isInputEventSupported）；必须在
+  // JSDOM 全局安装完成后再导入，否则整个进程退回旧版 onChange polyfill，
+  // 后续测试文件的 input 事件不再更新 React 状态（P9 Sidebar C-18/C-46）。
+  modules.createRoot = (await import('react-dom/client')).createRoot;
 
   // JSDOM 本身没有 createObjectURL/revokeObjectURL；EPUB 图片管线需要它们。
   // 不整体替换 URL 构造器，避免破坏 new URL() 语义。

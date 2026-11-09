@@ -232,6 +232,7 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
     parentClickCount: () => parentClicks,
     pendingAnchorText: () => findByTestId('pending-anchor').textContent ?? 'NULL',
     contentElement: () => findByTestId('epub-content'),
+    containerElement: () => findByTestId('epub-content').parentElement as HTMLElement,
     unmount,
     cleanup,
     chapterChangeCalls,
@@ -748,5 +749,64 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
         (globalThis as any)[key] = value;
       }
     }
+  }
+});
+
+test('C-08 跨章链接指向不存在锚点时轮询耗尽后清空 pendingAnchor 且新章 scrollTop 归零', async () => {
+  const harness = await createNavHarness({
+    contentHtml: '<a id="bad-cross-chapter" href="OEBPS/ch1.xhtml#ghost-anchor">bad anchor</a>',
+  });
+  try {
+    const scrollContainer = harness.containerElement();
+    scrollContainer.scrollTop = 420;
+
+    const event = await harness.click('#bad-cross-chapter');
+    assert.equal(event.defaultPrevented, true, '跨章锚点链接必须被取消默认导航');
+    assert.deepEqual(harness.chapterChangeCalls, [1], '必须先请求切到目标章节');
+    // 模拟真实阅读器完成换章渲染（锚点 id 始终不存在）。
+    await harness.rerenderChapter(1);
+
+    // 15 次 × 50ms 轮询耗尽后：pendingAnchor 清空、新章滚动位置归零
+    await harness.actSleep(1100);
+
+    assert.equal(
+      harness.pendingAnchorText(),
+      'NULL',
+      '轮询耗尽后必须清空 pendingAnchor（避免阻塞后续滚动恢复）',
+    );
+    assert.equal(
+      scrollContainer.scrollTop,
+      0,
+      '跨章坏锚点轮询耗尽后必须把新章 scrollTop 归零，而不是停留在上一章旧偏移',
+    );
+    assert.deepEqual(harness.scrollCalls, [], '锚点不存在时不得调用 scrollIntoView');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-08 同章坏锚点轮询耗尽保持现状：不改 scrollTop、仅清 pendingAnchor', async () => {
+  const harness = await createNavHarness({
+    contentHtml: '<a id="bad-same-chapter" href="#ghost-anchor">bad anchor</a>',
+  });
+  try {
+    const scrollContainer = harness.containerElement();
+    scrollContainer.scrollTop = 420;
+
+    const event = await harness.click('#bad-same-chapter');
+    assert.equal(event.defaultPrevented, true, '同章锚点链接必须被取消默认导航');
+    assert.deepEqual(harness.chapterChangeCalls, [], '同章锚点不得切换章节');
+
+    await harness.actSleep(1100);
+
+    assert.equal(
+      scrollContainer.scrollTop,
+      420,
+      '同章坏锚点保持现状：不得重置章节内滚动位置',
+    );
+    assert.equal(harness.pendingAnchorText(), 'NULL');
+    assert.deepEqual(harness.scrollCalls, [], '锚点不存在时不得调用 scrollIntoView');
+  } finally {
+    await harness.cleanup();
   }
 });
