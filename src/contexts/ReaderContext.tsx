@@ -66,6 +66,30 @@ export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
 
+/**
+ * C-67：等待全局写队列排空，同时吞掉“最近一次失败”的重复上报。
+ *
+ * serializedWriteQueue 的 failure 与来源无关：高亮/书签/整书保存失败后，
+ * 若在 pagehide/换书时用 flush().catch(reportWriteFailure) 消费，用户会看到
+ * 误导性的“阅读进度保存失败”。进度写入自己的失败由
+ * `run(writePendingProgress).catch(reportWriteFailure)` 上报一次；本屏障只负责
+ * 等待与消费，因此既不 reject 也不触发 toast。
+ *
+ * 导出以便单测（真实队列 + 订阅 toastBus 断言零提示）。
+ */
+export async function settleQueueFailureForBarrier(
+  queue: Pick<typeof serializedWriteQueue, 'flush'> = serializedWriteQueue,
+): Promise<void> {
+  try {
+    await queue.flush();
+  } catch (err) {
+    console.warn(
+      'serializedWriteQueue.flush() consumed a failure that was already reported by its task:',
+      err,
+    );
+  }
+}
+
 export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [books, setBooks] = useState<BookMetadata[]>([]);
   const [currentBook, setCurrentBook] = useState<BookMetadata | null>(null);
@@ -103,7 +127,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const now = Date.now();
     if (now - lastProgressFailToastAtRef.current > 10000) {
       lastProgressFailToastAtRef.current = now;
-      showToast('阅读进度保存失败，部分更改可能未保存，请稍后重试');
+      showToast('部分阅读数据保存失败，请稍后重试');
     }
   }, []);
 
@@ -190,9 +214,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
+    // 进度自身的失败在此处上报一次（run 的 catch）。
     void serializedWriteQueue.run(writePendingProgress).catch(reportWriteFailure);
-    // Acknowledge the failure visibly while permitting navigation to recover.
-    return serializedWriteQueue.flush().catch(reportWriteFailure);
+    // C-67：flush 只做等待屏障。全局队列的 failure 与来源无关（高亮/书签/整书
+    // 保存失败也会被记录），若在这里 .catch(reportWriteFailure) 就会在 pagehide
+    // /换书时把“进度保存失败”误报给用户。失败已在产生它的任务处上报，这里只
+    // 消费队列 failure 并 console.warn，绝不弹 toast。
+    return settleQueueFailureForBarrier();
   }, [writePendingProgress, reportWriteFailure]);
 
   // Whole-book saves share the same serialized queue as progress writes, so a

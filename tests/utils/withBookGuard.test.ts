@@ -28,13 +28,13 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
 
   const guard2 = createBookGuard({
     getBookId: () => currentBookId,
-    refetch: (bookId: string) => {
+    refetch: (_bookId: string) => {
       refetchCalled = true;
       return new Promise<string>(res => {
         resolveRefetch = res;
       });
     },
-    setState: data => state.push(data),
+    setState: data => (state as unknown[]).push(data),
   });
 
   // a. mutateFn 正常完成，bookId 在 mutate 期间保持 'book-b'

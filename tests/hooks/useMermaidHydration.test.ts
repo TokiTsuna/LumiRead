@@ -65,7 +65,7 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
   (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
   (globalThis as { Node: unknown }).Node = dom.window.Node;
   (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
 

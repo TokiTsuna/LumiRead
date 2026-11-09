@@ -1,6 +1,29 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { EpubChapter } from '../types/reader';
+import { waitForFontsReady } from '../utils/fonts';
+
+/**
+ * B-14：EPUB 分页模式把滚动容器从纵向滚动改成横向翻列（scrollLeft），
+ * 进度计算、初始恢复与换章归零都必须按同一轴读取/写入。
+ */
+export type EpubScrollAxis = 'vertical' | 'horizontal';
+
+function readScrollOffset(el: HTMLElement, axis: EpubScrollAxis): number {
+  return axis === 'horizontal' ? el.scrollLeft : el.scrollTop;
+}
+
+function writeScrollOffset(el: HTMLElement, axis: EpubScrollAxis, offset: number): void {
+  if (axis === 'horizontal') {
+    el.scrollLeft = offset;
+  } else {
+    el.scrollTop = offset;
+  }
+}
+
+function readScrollExtent(el: HTMLElement, axis: EpubScrollAxis): number {
+  return axis === 'horizontal' ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+}
 
 export interface UseEpubScrollProgressOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -14,6 +37,8 @@ export interface UseEpubScrollProgressOptions {
    * force the scroll container back to the top before the anchor scroll runs.
    */
   pendingAnchor?: string | null;
+  /** 滚动轴：连续滚动为 vertical（默认），双栏分页为 horizontal（B-14）。 */
+  scrollAxis?: EpubScrollAxis;
 }
 
 /**
@@ -36,6 +61,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     persistProgress,
     initialLocation,
     pendingAnchor,
+    scrollAxis = 'vertical',
   } = options;
 
   const isInitialScrollApplied = useRef(false);
@@ -68,7 +94,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     if (
       restoreTimerRef.current !== null &&
       !isInitialScrollApplied.current &&
-      (containerRef.current?.scrollTop ?? 0) > 0
+      (containerRef.current ? readScrollOffset(containerRef.current, scrollAxis) : 0) > 0
     ) {
       clearTimeout(restoreTimerRef.current);
       restoreTimerRef.current = null;
@@ -82,8 +108,8 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       if (!containerRef.current || chapters.length === 0) return;
 
       const container = containerRef.current;
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      const maxScroll = scrollHeight - clientHeight;
+      const scrollTop = readScrollOffset(container, scrollAxis);
+      const maxScroll = readScrollExtent(container, scrollAxis);
       const chapterScrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
 
       let totalProgress = 0;
@@ -110,10 +136,12 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     onScrollProgress,
     persistProgress,
     containerRef,
+    scrollAxis,
   ]);
 
   // Bind scroll handling directly to the container, matching React's onScroll
-  // attachment timing for the viewer's scroll container.
+  // attachment timing for the viewer's scroll container. B-14: scrollAxis 变化
+  // 会把 containerRef 指向的滚动元素（纵向容器 ↔ 横向分页视口）换掉，必须重绑。
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -167,17 +195,21 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
         }
         restoreTimerRef.current = setTimeout(() => {
           restoreTimerRef.current = null;
-          if (containerRef.current) {
-            const { scrollHeight, clientHeight } = containerRef.current;
-            containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+          // B-31：等字体就绪再恢复，避免 swap 改变排版后恢复到错误位置。
+          void waitForFontsReady().then(() => {
+            if (isInitialScrollApplied.current) return;
+            const container = containerRef.current;
+            if (!container) return;
+            const maxScroll = Math.max(0, readScrollExtent(container, scrollAxis));
+            writeScrollOffset(container, scrollAxis, (maxScroll * percent) / 100);
             isInitialScrollApplied.current = true;
-          }
+          });
         }, 120);
       } else {
         isInitialScrollApplied.current = true;
       }
     }
-  }, [containerRef]);
+  }, [containerRef, scrollAxis]);
 
   // When a completely different book is loaded, the chapters array identity
   // changes. Even if currentChapterIndex stays the same (e.g. both books open
@@ -192,11 +224,11 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       initialLocationRef.current = initialLocation;
       isInitialScrollApplied.current = false;
       if (containerRef.current) {
-        containerRef.current.scrollTop = 0;
+        writeScrollOffset(containerRef.current, scrollAxis, 0);
       }
       restoreInitialScroll();
     }
-  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef, initialLocation]);
+  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef, initialLocation, scrollAxis]);
 
   useEffect(() => {
     restoreInitialScroll();
@@ -214,7 +246,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       prevChapterIndexRef.current = currentChapterIndex;
       if (containerRef.current && isInitialScrollApplied.current) {
         if (!pendingAnchor) {
-          containerRef.current.scrollTop = 0;
+          writeScrollOffset(containerRef.current, scrollAxis, 0);
         }
         if (chapters.length > 0) {
           let totalProgress = 0;
@@ -241,6 +273,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     persistProgress,
     pendingAnchor,
     containerRef,
+    scrollAxis,
   ]);
 
   return {

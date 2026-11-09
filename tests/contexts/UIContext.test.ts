@@ -41,7 +41,7 @@ async function installDomEnvironment(): Promise<{ dom: JSDOM; restore: () => voi
   (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
   (globalThis as { Node: unknown }).Node = dom.window.Node;
   (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
 
   return {
     dom,
@@ -149,7 +149,7 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
   (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
   (globalThis as { Node: unknown }).Node = dom.window.Node;
   (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
 
   try {
     const React = (await import('react')).default;

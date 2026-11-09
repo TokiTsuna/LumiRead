@@ -2,29 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ===== 寒蝉锦书宋 Pro（Chill Jinshu Song Pro）衬线正文三体混排 ===== */
-/* Regular 正文 · Soft 标题 · Italic 强调/引文。 */
-@font-face {
-  font-family: 'Chill Jinshu Song Pro';
-  src: url('./assets/fonts/ChillJinshuSongPro_Regular.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Chill Jinshu Song Pro';
-  src: url('./assets/fonts/ChillJinshuSongPro_Italic.otf') format('opentype');
-  font-weight: 400;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Chill Jinshu Song Pro Soft';
-  src: url('./assets/fonts/ChillJinshuSongPro_Soft.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
+/* ===== 字体策略（B-31 / F-D10-03）=====
+ * 先前内置三份未子集化的寒蝉锦书宋 OTF（Regular/Italic/Soft，合计 83.17MB，
+ * 占 dist 91.73MB 的 90.7%），且只有 400 face。现在删除这些内置字体，衬线族
+ * 改由 tailwind.config.js 的 fontFamily.serif 指向系统 CJK 衬线栈：
+ *   Source Serif 4（拉丁字形，@fontsource 随包提供）→ Songti SC / STSong /
+ *   SimSun / Noto Serif CJK SC / Source Han Serif SC（系统 CJK 宋体）→ serif。
+ * font-display 策略：CJK 字形来自系统字体，没有网络/包体下载，也就没有
+ * font-display 造成的首屏重排；仍随包提供的拉丁字体（Inter / JetBrains Mono /
+ * Source Serif 4）由 @fontsource 的 @font-face 以 font-display: swap 加载。
+ * 两个 Viewer 在恢复初始滚动位置前会 await document.fonts.ready（见
+ * src/utils/fonts.ts），即使拉丁字体 swap 完成也不会把视图恢复到错误位置。 */
 
 :root {
   /* Swiss Warm Editorial (纸白) */
@@ -80,6 +68,13 @@
 .theme-paper {
   background-color: var(--color-paper-bg);
   color: var(--color-paper-text);
+  /* C-25：反色按钮与语义表面的主题令牌（--theme-fg ↔ --theme-bg 互为反色） */
+  --theme-bg: var(--color-paper-bg);
+  --theme-fg: var(--color-paper-text);
+  --theme-surface: var(--color-paper-surface);
+  --theme-border: var(--color-paper-border);
+  --theme-muted: var(--color-paper-muted);
+  --theme-overlay: rgba(28, 25, 23, 0.45);
   --accent: var(--color-paper-accent);
   --quote-rule: #b45309;
   --search-highlight-bg: rgba(253, 224, 71, 0.5);
@@ -89,6 +84,12 @@
 .theme-sepia {
   background-color: var(--color-sepia-bg);
   color: var(--color-sepia-text);
+  --theme-bg: var(--color-sepia-bg);
+  --theme-fg: var(--color-sepia-text);
+  --theme-surface: var(--color-sepia-surface);
+  --theme-border: var(--color-sepia-border);
+  --theme-muted: var(--color-sepia-muted);
+  --theme-overlay: rgba(61, 52, 37, 0.45);
   --accent: var(--color-sepia-accent);
   --quote-rule: #b45309;
   --search-highlight-bg: rgba(253, 224, 71, 0.5);
@@ -98,6 +99,12 @@
 .theme-dark {
   background-color: var(--color-dark-bg);
   color: var(--color-dark-text);
+  --theme-bg: var(--color-dark-bg);
+  --theme-fg: var(--color-dark-text);
+  --theme-surface: var(--color-dark-surface);
+  --theme-border: var(--color-dark-border);
+  --theme-muted: var(--color-dark-muted);
+  --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-dark-accent);
   --quote-rule: #f43f5e;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
@@ -107,6 +114,12 @@
 .theme-forest {
   background-color: var(--color-forest-bg);
   color: var(--color-forest-text);
+  --theme-bg: var(--color-forest-bg);
+  --theme-fg: var(--color-forest-text);
+  --theme-surface: var(--color-forest-surface);
+  --theme-border: var(--color-forest-border);
+  --theme-muted: var(--color-forest-muted);
+  --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-forest-accent);
   --quote-rule: #10b981;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
@@ -116,11 +129,66 @@
 .theme-amber {
   background-color: var(--color-amber-bg);
   color: var(--color-amber-text);
+  --theme-bg: var(--color-amber-bg);
+  --theme-fg: var(--color-amber-text);
+  --theme-surface: var(--color-amber-surface);
+  --theme-border: var(--color-amber-border);
+  --theme-muted: var(--color-amber-muted);
+  --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-amber-accent);
   --quote-rule: #f59e0b;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #fef3c7;
   --hl-alpha: 0.5;
+}
+
+/* ===== C-25 主题语义面 =====
+ * 反色按钮必须把前景与背景「互换」，不能在同一元素上写
+ * bg-current + 固定 paper 背景：currentColor 取元素自身的 color，
+ * 两者会解析成同一颜色（悬停图标、错误页按钮文字消失）。 */
+.theme-invert {
+  background-color: var(--theme-fg, currentColor);
+  color: var(--theme-bg, #ffffff);
+}
+/* DropZone 上传图标等只在 .group 悬停/聚焦时反色（键盘可达）。 */
+.group:hover .theme-invert-on-group,
+.group:focus-visible .theme-invert-on-group {
+  background-color: var(--theme-fg, currentColor);
+  color: var(--theme-bg, #ffffff);
+}
+/* 主题表面（弹窗/卡片）：浅色与暗色主题都取各自 surface，不再用 bg-inherit
+ * 继承遮罩颜色导致暗底暗字 / 亮底亮字。 */
+.theme-surface {
+  background-color: var(--theme-surface, transparent);
+}
+/* 主题遮罩：浅色主题用暖色半透明，暗色主题用黑色半透明。 */
+.theme-overlay {
+  background-color: var(--theme-overlay, rgba(0, 0, 0, 0.6));
+}
+
+/* ===== B-14 EPUB 双栏分页 =====
+ * 旧实现只给 article 加 columns-2，article 与父容器都没有高度约束，
+ * CSS 多列按 column-fill:balance 均衡排布，右列接续内容从滚动区顶部开始，
+ * 阅读顺序断裂。分页模式改用固定列高 + column-fill:auto：左列填满列高后
+ * 才流到右列；横向翻列由 .epub-page-viewport 的 scrollLeft 驱动
+ * （见 src/hooks/useEpubPageNavigation.ts 与 EpubViewer 的翻页按钮）。 */
+.epub-content--paginated {
+  column-fill: auto;
+  /* 列高 = 分页视口内容高度；100% 依赖 flex 布局给出的确定高度。 */
+  height: var(--epub-page-height, 100%);
+  /* 多列溢出方向是 inline，纵向不允许滚动。 */
+  overflow-y: hidden;
+}
+.epub-page-viewport {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .epub-page-viewport {
+    scroll-behavior: smooth;
+  }
 }
 
 /* Minimalist Swiss Hairline Scrollbar */
@@ -201,11 +269,22 @@
   margin-bottom: 0.4em;
 }
 
-/* 衬线正文时，标题改用寒蝉 Soft 显示体；sans 正文时标题用 Inter 重字重 */
+/* 衬线正文时标题沿用 font-serif 系统 CJK 衬线栈（tailwind.config.js）；
+ * B-31：旧内置 Soft face 只有 400 字重，继续要求 700 只会得到合成粗体。
+ * 这里把衬线标题上限收到 600，并用 font-synthesis-weight:none 禁止浏览器
+ * 在系统宋体缺少 600 face 时合成粗体（落回 400 的真实字形）。 */
+.reader-content.font-serif h1,
+.reader-content.font-serif h2,
+.reader-content.font-serif h3,
+.reader-content.font-serif h4,
+.reader-content.font-serif h5,
+.reader-content.font-serif h6 {
+  font-synthesis-weight: none;
+}
 .reader-content.font-serif h1,
 .reader-content.font-serif h2 {
-  font-family: 'Chill Jinshu Song Pro Soft', 'Chill Jinshu Song Pro', 'Source Serif 4', serif;
-  font-weight: 700;
+  font-family: inherit;
+  font-weight: 600;
 }
 .reader-content.font-sans h1,
 .reader-content.font-sans h2 {

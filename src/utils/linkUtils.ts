@@ -23,3 +23,17 @@ export function isBlockedEmbeddedHref(href: string): boolean {
   const scheme = getHrefScheme(href);
   return scheme === 'data' || scheme === 'blob';
 }
+
+/**
+ * C-70：容错解码。属性里的编码串可能被手工篡改/截断（如畸形的
+ * `data-wikilink="%E0%A4%A"`），URIError 不得冒泡到全局点击/导航处理。
+ * 解码失败时原样返回输入（与 useEpubNavigation/useTocNavigation 的既有策略一致）。
+ */
+export function safeDecodeURIComponent(value: string): string {
+  if (!value) return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}

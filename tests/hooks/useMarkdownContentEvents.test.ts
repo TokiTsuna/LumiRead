@@ -233,6 +233,25 @@ test('C-07 跨文档查找排除当前书自身，避免自链接触发整书重
   }
 });
 
+test('C-70 畸形 data-wikilink 属性不抛 URIError 且不触发导航', async () => {
+  const currentBook = makeBook('book-malformed-wikilink', 'MyNote');
+  const harness = await renderWikiLinkHarness({
+    // 手工篡改/截断的百分号编码：decodeURIComponent 会抛 URIError
+    contentHtml:
+      '<a class="obsidian-wikilink" data-wikilink-doc="%E0%A4%A" data-wikilink-heading="%ZZ" href="#">坏链接</a>',
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    // 点击若抛出 URIError，这一行会直接让用例失败。
+    await harness.clickWikiLink();
+    assert.deepEqual(harness.onSelectBookCalls, [], '畸形编码不得触发整书导航');
+    assert.deepEqual(harness.pendingAnchors, [], '畸形编码不得设置 pendingAnchor');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('C-07 同文档页内链接目标标题不存在时提示本篇未找到且不整书重载', async () => {
   const currentBook = makeBook('book-missing-heading', 'MyNote');
   const harness = await renderWikiLinkHarness({

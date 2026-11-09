@@ -68,6 +68,7 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
   const highlights = [
     {
       id: 'hl-1',
+      bookId: 'book-1',
       text: 'Hello',
       color: 'green' as const,
       note: 'Greeting note',
@@ -86,6 +87,7 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
     [
       {
         id: 'epub-hl-1',
+        bookId: 'book-1',
         text: 'Chapter',
         color: 'yellow' as const,
         createdAt: Date.now(),
@@ -591,7 +593,8 @@ test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 
       root.render(React.createElement(Harness));
     });
 
-    assert.equal(modalApi.modalDiagram, null, 'starts closed');
+    const closedDiagram = modalApi.modalDiagram;
+    assert.equal(closedDiagram, null, 'starts closed');
 
     await act(async () => {
       modalApi.openMermaidModal('<svg></svg>', 'graph TD; A-->B');
@@ -660,10 +663,9 @@ test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源�
       </div>
     `;
     const contentRef: { current: HTMLElement | null } = { current: null };
-    let hydrationApi!: ReturnType<typeof useMermaidHydration>;
 
     const Harness = ({ enableMermaid }: { enableMermaid: boolean }) => {
-      hydrationApi = useMermaidHydration({
+      useMermaidHydration({
         contentRef,
         settings: { enableMermaid, theme: 'swiss-light' },
       });
@@ -1057,7 +1059,7 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
 
     const html = '<div id="marker">stable</div>';
     const props = {
-      contentRef: { current: null as HTMLElement | null },
+      contentRef: { current: null as HTMLDivElement | null },
       processedHtml: html,
       settings: DEFAULT_SETTINGS,
       pendingAnchor: null,

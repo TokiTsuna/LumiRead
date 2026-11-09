@@ -166,7 +166,10 @@ test('[B-53] resetKey 变化清除已捕获错误；resetKey 未变不清除', a
       return React.createElement('div', null, '正常内容');
     };
     const renderBoundary = (resetKey: string) =>
-      React.createElement(ErrorBoundary, { resetKey }, React.createElement(Child));
+      React.createElement(ErrorBoundary, {
+        resetKey,
+        children: React.createElement(Child),
+      });
 
     await harness.render(renderBoundary('k1'));
     assert.ok(harness.text().includes('界面加载出错了'));
@@ -209,20 +212,17 @@ test('[B-53] 函数式 fallback 收到 (error, reset)：点击 reset 恢复', as
     };
 
     await harness.render(
-      React.createElement(
-        ErrorBoundary,
-        {
-          fallback,
-          onError: (error: Error) => {
-            onErrorError = error;
-          },
+      React.createElement(ErrorBoundary, {
+        fallback,
+        onError: (error: Error) => {
+          onErrorError = error;
         },
-        React.createElement(Child),
-      ),
+        children: React.createElement(Child),
+      }),
     );
 
     assert.ok(harness.text().includes('错误:fallback-boom'), '函数式 fallback 必须收到 error');
-    assert.ok(fallbackError instanceof Error, 'fallback 参数必须是 Error');
+    assert.ok((fallbackError as Error | null) instanceof Error, 'fallback 参数必须是 Error');
     assert.equal(fallbackError, onErrorError, 'fallback 与 onError 必须收到同一个 Error 实例');
 
     shouldThrow = false;
@@ -244,15 +244,12 @@ test("[B-53] onError 收到 error 与 errorInfo；日志收窄到 '[LumiRead Err
     };
 
     await harness.render(
-      React.createElement(
-        ErrorBoundary,
-        {
-          onError: (error: Error, info: React.ErrorInfo) => {
-            onErrorCalls.push({ error, info });
-          },
+      React.createElement(ErrorBoundary, {
+        onError: (error: Error, info: React.ErrorInfo) => {
+          onErrorCalls.push({ error, info });
         },
-        React.createElement(Child),
-      ),
+        children: React.createElement(Child),
+      }),
     );
 
     assert.equal(onErrorCalls.length, 1, 'onError 必须恰好调用一次');

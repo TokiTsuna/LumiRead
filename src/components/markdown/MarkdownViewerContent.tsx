@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import type { RefObject } from 'react';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
+import { safeDecodeURIComponent } from '../../utils/linkUtils';
 
 interface MarkdownViewerContentProps {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -31,7 +32,7 @@ export function MarkdownViewerContent({
     if (!pendingAnchor || !contentRef.current) return;
     const rawAnchor = pendingAnchor.replace(/^#/, '');
     const targetHeadingText = rawAnchor.startsWith('heading-')
-      ? decodeURIComponent(rawAnchor.replace(/^heading-/, ''))
+      ? safeDecodeURIComponent(rawAnchor.replace(/^heading-/, ''))
       : rawAnchor;
 
     const timer = safeSetTimeout(() => {

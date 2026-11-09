@@ -348,6 +348,7 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
       id: 'test-book-1',
       title: '测试书籍',
       format: 'markdown' as const,
+      fileSize: 2048,
       addedAt: Date.now(),
       lastReadAt: Date.now(),
       readingProgress: 0,
@@ -355,6 +356,7 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
     const highlights = [
       {
         id: 'hl-1',
+        bookId: 'test-book-1',
         text: '重点摘录内容',
         note: '这是一条深入思考的批注内容\n第二行思考',
         color: 'yellow' as const,

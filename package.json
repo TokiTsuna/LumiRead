@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.1.0",
   "codename": "Lumen Mentis",
-  "description": "LumiRead - Lumen Mentis 正式版 · 轻量级现代化 Markdown & EPUB 双引擎桌面阅读器",
+  "description": "LumiRead - Lumen Mentis 姝ｅ紡鐗?路 杞婚噺绾х幇浠ｅ寲 Markdown & EPUB 鍙屽紩鎿庢闈㈤槄璇诲櫒",
   "author": "LumiRead Team",
   "main": "dist-electron/main.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.electron.json",
+    "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.test.json",
     "type-check:tests": "tsc --noEmit -p tsconfig.test.json",
     "generate:icons": "node scripts/generate-icons.mjs",
     "generate:installer-assets": "node build/generate-installer-assets.js",
@@ -89,7 +89,7 @@
   "build": {
     "appId": "com.lumiread.app",
     "productName": "LumiRead",
-    "copyright": "Copyright © 2026 LumiRead Team",
+    "copyright": "Copyright 漏 2026 LumiRead Team",
     "directories": {
       "output": "release"
     },
@@ -147,7 +147,7 @@
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "shortcutName": "LumiRead",
-      "uninstallDisplayName": "LumiRead 双引擎桌面阅读器",
+      "uninstallDisplayName": "LumiRead 鍙屽紩鎿庢闈㈤槄璇诲櫒",
       "artifactName": "LumiRead-Setup-${version}.${ext}",
       "language": "2052",
       "installerIcon": "build/icon.ico",
@@ -199,7 +199,7 @@
       ]
     },
     "dmg": {
-      "title": "LumiRead 安装向导",
+      "title": "LumiRead 瀹夎鍚戝",
       "contents": [
         {
           "x": 130,

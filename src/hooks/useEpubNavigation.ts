@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { EpubChapter } from '../types/reader';
 import { resolvePath, getDir, matchEpubHref } from '../services/epubParser';
-import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref } from '../utils/linkUtils';
+import {
+  getHrefScheme,
+  isExternalHref,
+  isBlockedEmbeddedHref,
+  safeDecodeURIComponent,
+} from '../utils/linkUtils';
 
 export interface UseEpubNavigationOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -21,13 +26,8 @@ export interface UseEpubNavigationOptions {
   processedHtml?: string;
 }
 
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
+// C-70：与 src/utils/linkUtils 的容错解码统一（畸形百分号编码不抛 URIError）。
+const safeDecode = safeDecodeURIComponent;
 
 /**
  * useEpubNavigation
@@ -114,7 +114,9 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
           // land at the top of the new chapter (matching persisted progress 0).
           // In-chapter bad anchors keep the previous behavior (no scroll).
           if (resetScrollOnExhausted && containerRef.current) {
+            // B-14：分页模式容器是横向滚动，归零时两个轴都复位。
             containerRef.current.scrollTop = 0;
+            containerRef.current.scrollLeft = 0;
           }
           crossChapterAnchorRef.current = null;
           if (setPendingAnchor) setPendingAnchor(null);

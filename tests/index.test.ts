@@ -63,6 +63,7 @@ const registeredTestFiles = [
   'hooks/useMarkdownTextSelection.test.ts',
   'components/modals.a11y.test.ts',
   'hooks/useTTSContextIdentity.test.ts',
+  'contexts/ReaderContextQueueFailure.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

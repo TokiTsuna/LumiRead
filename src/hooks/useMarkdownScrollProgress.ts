@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { useSafeTimeout } from './useSafeTimeout';
 import { findActiveHeadingId } from '../utils/readerNavigation';
+import { waitForFontsReady } from '../utils/fonts';
 
 export interface UseMarkdownScrollProgressOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -237,12 +238,16 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
     }
     restoreTimerRef.current = safeSetTimeout(() => {
       restoreTimerRef.current = null;
-      if (isInitialScrollApplied.current) return;
-      const container = containerRef.current;
-      if (!container) return;
-      const { scrollHeight, clientHeight } = container;
-      container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
-      isInitialScrollApplied.current = true;
+      // B-31：等字体就绪再恢复，避免 font-display:swap 改变行高后把保存的
+      // 百分比恢复到错误位置；无 document.fonts 的环境立即 resolve。
+      void waitForFontsReady().then(() => {
+        if (isInitialScrollApplied.current) return;
+        const container = containerRef.current;
+        if (!container) return;
+        const { scrollHeight, clientHeight } = container;
+        container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+        isInitialScrollApplied.current = true;
+      });
     }, INITIAL_SCROLL_RESTORE_DELAY_MS);
   }, [containerRef, contentVersion, safeSetTimeout]);
 }

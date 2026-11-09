@@ -5,6 +5,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
 // Local fonts for 100% offline typography
+// B-31：Playfair Display 在应用内没有任何 font-family 消费（死资源），已删除
+// 其导入；衬线族改走 tailwind.config.js 的系统 CJK 衬线栈，不再加载 83MB OTF。
+// 仍随包提供的是拉丁正文/等宽字体与 Source Serif 4，均以 font-display:swap 加载。
 import '@fontsource/inter/300.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
@@ -13,9 +16,6 @@ import '@fontsource/inter/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
-import '@fontsource/playfair-display/400.css';
-import '@fontsource/playfair-display/400-italic.css';
-import '@fontsource/playfair-display/600.css';
 import '@fontsource/source-serif-4/400.css';
 import '@fontsource/source-serif-4/400-italic.css';
 import '@fontsource/source-serif-4/600.css';

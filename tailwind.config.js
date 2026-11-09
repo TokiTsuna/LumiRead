@@ -32,6 +32,9 @@ export default {
           },
         },
         theme: {
+          // C-25：除 paper 外，其它 theme.* 色板已无工具类消费（反色按钮/弹窗
+          // 改用 index.css 的 --theme-* 语义令牌）；保留 paper 供既有
+          // text-theme-paper-bg 使用点平滑迁移。
           paper: {
             bg: '#FDFBF7',
             surface: '#F5F2EC',
@@ -39,38 +42,6 @@ export default {
             muted: '#78716C',
             border: '#E7E5E4',
             accent: '#E11D48',
-          },
-          sepia: {
-            bg: '#F4ECD8',
-            surface: '#ECE2CC',
-            text: '#3D3425',
-            muted: '#857B72',
-            border: '#D8CEB6',
-            accent: '#B45309',
-          },
-          dark: {
-            bg: '#09090B',
-            surface: '#141416',
-            text: '#FAFAFA',
-            muted: '#A1A1AA',
-            border: '#27272A',
-            accent: '#F43F5E',
-          },
-          forest: {
-            bg: '#0B1310',
-            surface: '#131F1A',
-            text: '#ECFDF5',
-            muted: '#6EE7B7',
-            border: '#1F352C',
-            accent: '#10B981',
-          },
-          amber: {
-            bg: '#14100D',
-            surface: '#201A15',
-            text: '#FEF3C7',
-            muted: '#D97706',
-            border: '#3D3126',
-            accent: '#F59E0B',
           },
         },
       },
@@ -83,7 +54,19 @@ export default {
           'Roboto',
           'sans-serif',
         ],
-        serif: ['"Chill Jinshu Song Pro"', '"Source Serif 4"', '"Songti SC"', 'Georgia', 'serif'],
+        // B-31：删除 83MB 未子集化 CJK OTF 后，衬线族走系统 CJK 衬线栈：
+        // 拉丁字形仍用随包的 Source Serif 4，CJK 落到各平台系统宋体。
+        serif: [
+          '"Source Serif 4"',
+          '"Source Han Serif SC"',
+          '"Noto Serif CJK SC"',
+          '"Songti SC"',
+          '"STSong"',
+          '"SimSun"',
+          '"NSimSun"',
+          'Georgia',
+          'serif',
+        ],
         mono: ['"JetBrains Mono"', 'Consolas', 'Monaco', 'monospace'],
         kaiti: ['"KaiTi"', '"STKaiti"', '"Source Han Serif SC"', 'serif'],
       },

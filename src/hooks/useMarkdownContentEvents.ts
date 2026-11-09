@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
-import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref } from '../utils/linkUtils';
+import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref, safeDecodeURIComponent } from '../utils/linkUtils';
 import { useSafeTimeout } from './useSafeTimeout';
 
 export interface UseMarkdownContentEventsOptions {
@@ -106,7 +106,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       // 1. Copy Code button in standard code blocks
       const copyCodeBtn = target.closest('.copy-code-btn') as HTMLButtonElement | null;
       if (copyCodeBtn) {
-        const code = decodeURIComponent(copyCodeBtn.getAttribute('data-code') || '');
+        const code = safeDecodeURIComponent(copyCodeBtn.getAttribute('data-code') || '');
         if (code) {
           try {
             await navigator.clipboard.writeText(code);
@@ -128,7 +128,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       // 2. Copy Code button in Mermaid header
       const mermaidCopyBtn = target.closest('.lumi-mermaid-copy-btn') as HTMLButtonElement | null;
       if (mermaidCopyBtn) {
-        const code = decodeURIComponent(mermaidCopyBtn.getAttribute('data-code') || '');
+        const code = safeDecodeURIComponent(mermaidCopyBtn.getAttribute('data-code') || '');
         if (code) {
           try {
             await navigator.clipboard.writeText(code);
@@ -154,12 +154,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         if (container) {
           const bodyEl = container.querySelector('.lumi-mermaid-body');
           const rawEncoded = container.getAttribute('data-mermaid-code') || '';
-          let code = '';
-          try {
-            code = decodeURIComponent(rawEncoded);
-          } catch {
-            code = rawEncoded;
-          }
+          const code = safeDecodeURIComponent(rawEncoded);
 
           const svgEl = bodyEl?.querySelector('svg');
           if (svgEl) {
@@ -212,8 +207,8 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         const rawDoc = wikiLink.getAttribute('data-wikilink-doc') || '';
         const rawHeading = wikiLink.getAttribute('data-wikilink-heading') || '';
 
-        const targetDoc = decodeURIComponent(rawDoc).trim();
-        const targetHeading = decodeURIComponent(rawHeading).trim();
+        const targetDoc = safeDecodeURIComponent(rawDoc).trim();
+        const targetHeading = safeDecodeURIComponent(rawHeading).trim();
 
         // A. Same document heading jump (case-insensitive, extension-insensitive)
         if (

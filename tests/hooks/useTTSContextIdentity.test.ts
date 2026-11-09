@@ -99,7 +99,7 @@ test('[C-32] 同一本书进度落库后 toggleTts 引用不变', async () => {
     const bookB = makeBook({ readingProgress: 42, lastReadAt: Date.now() + 1 });
     await renderWithBook(bookB);
 
-    const secondContext = currentContext as TTSContextType;
+    const secondContext = currentContext as unknown as TTSContextType;
     assert.equal(
       secondContext.toggleTts,
       firstToggleTts,
