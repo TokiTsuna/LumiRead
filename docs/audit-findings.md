@@ -470,3 +470,14 @@
 ## 结论
 
 核心模块已完成系统性审计，发现的问题均已给出解决方案，其中 9 项基础修复 + 6 项后续改进 + 第二轮 5 项修复已落地并通过验证。剩余“完整 YAML 解析”等属于进一步增强，不阻塞当前版本。
+
+## 2026-11-09 全量复审（HEAD c8b37ec）
+
+- 轮次性质：13 分区 × 「分区审查 + 对抗复核」双代理 + Lead 门禁实测与独立复核；审查基线 c8b37ec，工作区干净，未修改源码。
+- 门禁实测：type-check PASS、ESLint 0 warning PASS、测试 251/251 PASS（127.7s）、生产构建 PASS、`npm audit` 27 漏洞（1 critical dompurify / 7 high，当前配置不可直接利用）。
+- 结论：129 条最终发现（HIGH 1 / MEDIUM 57 / LOW 71）。HIGH 为 EPUB 解压预算只校验声明大小、可被伪造中央目录绕过造成 OOM（历史 S4 修复不完整）。
+- 本轮最广的新回归：Tailwind 3.4 不生成 `bg-current/10` 等 currentColor 透明度类（327 处使用、构建产物零命中），全应用主题底色/边框层失效。
+- 其他重点：EPUB head 外部样式表/内联样式完全未应用；打开路径进度快照回滚；进度落库全树重渲染；依赖漏洞与 CI 无审计门禁；测试假绿（Electron 安全面源码字符串断言、zip bomb 只测声明值、Markdown toc 零断言）。
+- 交付：docs/code-review-2026-11-09.md（主报告）、docs/code-logic-2026-11-09.md（逻辑总览）、docs/fix-prompts-2026-11-09.md（129 条修复提示词）。
+- 过程工件：.audit/2026-11-09-review/（13 份审查报告 D01-D13、13 份复核报告 V01-V13、merged-findings.json、GATE-RESULTS.md；git 忽略，本地保留）。
+- 历史修复复核：S1/S2/S3/M1/M2/M5/M6/M11/M33/M34/L29/L38 等在 HEAD 成立；M3/M9/M13/M18/M20/M21-M25/M27/M29/M32/S4 仍未修复；M30（ErrorBoundary 重试）经复核证伪，不再作为缺陷跟踪。

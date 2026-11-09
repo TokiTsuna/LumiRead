@@ -2,7 +2,12 @@ import { useCallback } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
 import { parsePlainText } from '../services/textParser';
-import { parseEpub, EpubParseResult, cleanupEpubBlobUrls } from '../services/epubParser';
+import {
+  parseEpub,
+  EpubBudgetExceededError,
+  cleanupEpubBlobUrls,
+  type EpubParseResult,
+} from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
 import { showToast } from '../utils/toastBus';
 
@@ -165,7 +170,12 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         return mergedMetadata;
       } catch (err) {
         if (seq === loadSeqRef.current) {
-          showToast(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+          if (err instanceof EpubBudgetExceededError) {
+            // S4：解压预算超限是安全中止（疑似解压炸弹），不能伪装成普通解析失败。
+            showToast(err.message);
+          } else {
+            showToast(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
         return null;
       } finally {

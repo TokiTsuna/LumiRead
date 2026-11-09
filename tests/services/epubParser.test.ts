@@ -8,6 +8,66 @@ import {
   matchEpubHref,
 } from '../../src/services/epubParser.ts';
 
+// —— [S4] 测试工具：解压预算绕过场景 ——
+// 在生成好的 zip 字节里篡改中央目录声明的 uncompressedSize，模拟“伪造/置小声明
+// 但实际数据很大”的恶意 EPUB。JSZip 只信任中央目录，读载荷时不校验本地头部。
+const ZIP_CENTRAL_FILE_HEADER_SIGNATURE = [0x50, 0x4b, 0x01, 0x02];
+const ZIP_END_OF_CENTRAL_DIR_SIGNATURE = [0x50, 0x4b, 0x05, 0x06];
+
+function tamperCentralDirectoryUncompressedSize(
+  zipBytes: Uint8Array,
+  fileName: string,
+  declaredBytes: number,
+): Uint8Array {
+  const out = zipBytes.slice();
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  let eocdOffset = -1;
+  for (let i = out.length - 22; i >= 0; i--) {
+    if (ZIP_END_OF_CENTRAL_DIR_SIGNATURE.every((byte, j) => out[i + j] === byte)) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  assert.notEqual(eocdOffset, -1, 'generated zip must contain an EOCD record');
+
+  const recordCount = view.getUint16(eocdOffset + 10, true);
+  let offset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder();
+
+  for (let i = 0; i < recordCount; i++) {
+    assert.ok(
+      ZIP_CENTRAL_FILE_HEADER_SIGNATURE.every((byte, j) => out[offset + j] === byte),
+      'central directory record signature must match',
+    );
+    const nameLength = view.getUint16(offset + 28, true);
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const name = decoder.decode(out.subarray(offset + 46, offset + 46 + nameLength));
+    if (name === fileName) {
+      // 中央目录头偏移 24 起 4 字节为 little-endian uncompressedSize。
+      view.setUint32(offset + 24, declaredBytes, true);
+      return out;
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new Error(`central directory entry not found: ${fileName}`);
+}
+
+/**
+ * 模拟真实损坏条目：让 JSZip 在 DataLengthProbe 的 end 校验时因“声明大小 ≠ 实际
+ * 解压大小”抛错（内部流以 error 事件抛出，而不是 uncaught throw）。
+ * 用于替代旧测试对 `entry.async = () => Promise.reject(...)` 的 monkeypatch。
+ */
+function corruptLoadedZipEntry(loadedZip: any, filePath: string): void {
+  const entry = loadedZip?.file(filePath);
+  const data = entry?._data;
+  if (!data || typeof data.uncompressedSize !== 'number') {
+    throw new Error(`cannot corrupt zip entry: ${filePath}`);
+  }
+  data.uncompressedSize += 1;
+}
+
 test('1. EPUB 路径匹配与规范化 (matchEpubHref & resolvePath)', () => {
   // Exact matches
   assert.equal(matchEpubHref('OEBPS/Text/chapter1.xhtml', 'OEBPS/Text/chapter1.xhtml'), true);
@@ -611,12 +671,8 @@ test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清�
 
     // Provide valid good image
     zip.file('OEBPS/images/good.png', new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
-    // Broken image entry (override async to simulate decompression/blob error)
-    const brokenFile = zip.file('OEBPS/images/broken.png', new Uint8Array([0, 0, 0]));
-    if (brokenFile) {
-      brokenFile.async = (() =>
-        Promise.reject(new Error('Corrupted zip entry decompression error'))) as any;
-    }
+    // Broken image entry：解析时通过 DataLengthProbe 长度校验失败模拟解压损坏
+    zip.file('OEBPS/images/broken.png', new Uint8Array([0, 0, 0]));
 
     zip.file(
       'OEBPS/chapter1.xhtml',
@@ -633,7 +689,21 @@ test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清�
     );
 
     const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
-    const result = await parseEpub(epubUint8);
+
+    // 让 parseEpub 加载到的 broken.png 条目解压后长度校验失败
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
+      return loaded;
+    }) as any;
+
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      result = await parseEpub(epubUint8);
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+    }
 
     assert.equal(result.metadata.title, 'Fault Tolerant Book');
     assert.equal(result.chapters.length, 1);
@@ -712,15 +782,11 @@ test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', asy
     const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
 
     // Simulate a real decompression failure inside the zip that parseEpub loads:
-    // patch JSZip.loadAsync to make the chapter2 entry's async() reject.
+    // make the chapter2 entry fail JSZip's DataLengthProbe length check.
     const originalLoadAsync = JSZip.loadAsync;
     JSZip.loadAsync = (async (...args: any[]) => {
       const loaded = await originalLoadAsync.apply(JSZip, args as any);
-      const broken = loaded.file('OEBPS/chapter2.xhtml');
-      if (broken) {
-        broken.async = (() =>
-          Promise.reject(new Error('Corrupted chapter decompression error'))) as any;
-      }
+      corruptLoadedZipEntry(loaded, 'OEBPS/chapter2.xhtml');
       return loaded;
     }) as any;
 
@@ -961,15 +1027,12 @@ test('91. [L6] 所有章节均损坏时 parseEpub 抛出无有效章节错误而
 
     const epubUint8 = await zip.generateAsync({ type: 'uint8array' });
 
-    // 让所有章节的 async() 均拒绝，模拟全部损坏
+    // 让所有章节在 JSZip DataLengthProbe 长度校验时失败，模拟全部损坏
     const originalLoadAsync = JSZip.loadAsync;
     JSZip.loadAsync = (async (...args: any[]) => {
       const loaded = await originalLoadAsync.apply(JSZip, args as any);
       for (const name of ['OEBPS/chapter1.xhtml', 'OEBPS/chapter2.xhtml']) {
-        const broken = loaded.file(name);
-        if (broken) {
-          broken.async = (() => Promise.reject(new Error('Corrupted chapter error'))) as any;
-        }
+        corruptLoadedZipEntry(loaded, name);
       }
       return loaded;
     }) as any;
@@ -1246,24 +1309,29 @@ test('97. [第五轮] EPUB 图片按需解码：未引用的 manifest 图片不�
   }
 });
 
-test('[S4] EPUB 解压炸弹防护：单条目超限硬中止，总量超限章节跳过', async () => {
+test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止整书', async () => {
   const JSZip = (await import('jszip')).default;
-  const { parseEpub, EPUB_MAX_SINGLE_ENTRY_BYTES, EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES } =
-    await import('../../src/services/epubParser.ts');
-  const { mock } = await import('node:test');
-  const { JSDOM } = await import('jsdom');
+  const {
+    parseEpub,
+    EpubBudgetExceededError,
+    EPUB_MAX_SINGLE_ENTRY_BYTES,
+    EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES,
+  } = await import('../../src/services/epubParser.ts');
+  const restore = await installBrowserStubs();
 
-  const dom = new JSDOM('');
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
-    createObjectURL: () => `blob:http://localhost/${Math.random()}`,
-    revokeObjectURL: () => {},
-  };
+  const isBudgetError =
+    (scope: 'single-entry' | 'total', trigger: 'actual-bytes' | 'declared-hint') =>
+    (err: unknown): boolean => {
+      assert.ok(
+        err instanceof EpubBudgetExceededError,
+        `expected EpubBudgetExceededError, got: ${String(err)}`,
+      );
+      assert.equal(err.name, 'EpubBudgetExceededError');
+      assert.equal(err.scope, scope);
+      assert.equal(err.trigger, trigger);
+      assert.ok(err.bytes > err.limitBytes, 'budget error must report actual accounting');
+      return true;
+    };
 
   try {
     assert.equal(EPUB_MAX_SINGLE_ENTRY_BYTES, 64 * 1024 * 1024);
@@ -1281,19 +1349,21 @@ test('[S4] EPUB 解压炸弹防护：单条目超限硬中止，总量超限章�
       </container>`,
       );
       for (const [path, content] of Object.entries(files)) zip.file(path, content);
-      return zip.generateAsync({ type: 'uint8array' });
+      // 显式 DEFLATE：解压炸弹依赖高压缩比，同时让测试夹具保持很小
+      return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
     };
 
-    const makeOpf = (ids: string[]) => `<?xml version="1.0" encoding="utf-8"?>
+    const makeOpf = (chapterIds: string[], extraManifest = '') => `<?xml version="1.0" encoding="utf-8"?>
       <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
         <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
           <dc:title>Bomb Test</dc:title>
         </metadata>
         <manifest>
-          ${ids.map(id => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join('\n          ')}
+          ${chapterIds.map(id => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join('\n          ')}
+          ${extraManifest}
         </manifest>
         <spine>
-          ${ids.map(id => `<itemref idref="${id}"/>`).join('\n          ')}
+          ${chapterIds.map(id => `<itemref idref="${id}"/>`).join('\n          ')}
         </spine>
       </package>`;
 
@@ -1301,42 +1371,145 @@ test('[S4] EPUB 解压炸弹防护：单条目超限硬中止，总量超限章�
     const chapter = (n: number, content: string) =>
       `<!DOCTYPE html><html><head><title>第${n}章</title></head><body><h1>第${n}章</h1><p>${content}</p></body></html>`;
 
-    // 1. 单条目超限：OPF 2MB，单条目上限 1KB → 解压前硬中止（不触发解压）
+    // 1. 声明值快速失败（仅作提示）：OPF 声明 2MB、单条目上限 1KB → 解压前中止
     const singleBomb = await makeEpub({
       'OEBPS/content.opf': makeOpf(['ch1']) + `<!-- ${bigText} -->`,
       'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
     });
     await assert.rejects(
       parseEpub(singleBomb, { maxSingleEntryBytes: 1024 }),
-      /超过单文件/,
-      '单条目超过声明大小上限必须在解压前中止解析',
+      isBudgetError('single-entry', 'declared-hint'),
+      '单条目声明超限必须在解压前快速中止解析',
     );
 
-    // 2. 总量超限：三个 2MB 章节，总量上限 5MB → 超限章节按损坏跳过，
-    //    已读取章节保留，告警中含预算错误
-    const warnMock = mock.method(console, 'warn', () => {});
-    try {
-      const totalBomb = await makeEpub({
-        'OEBPS/content.opf': makeOpf(['ch1', 'ch2', 'ch3']),
-        'OEBPS/ch1.xhtml': chapter(1, bigText),
-        'OEBPS/ch2.xhtml': chapter(2, bigText),
-        'OEBPS/ch3.xhtml': chapter(3, bigText),
-      });
-      const result = await parseEpub(totalBomb, {
+    // 2. 诚实总量超限：三个 2MB 章节、总量上限 5MB。
+    //    新语义：预算超限是整书安全中止（EpubBudgetExceededError），不再跳过超限章节
+    //    返回“部分书籍”。
+    const totalBomb = await makeEpub({
+      'OEBPS/content.opf': makeOpf(['ch1', 'ch2', 'ch3']),
+      'OEBPS/ch1.xhtml': chapter(1, bigText),
+      'OEBPS/ch2.xhtml': chapter(2, bigText),
+      'OEBPS/ch3.xhtml': chapter(3, bigText),
+    });
+    await assert.rejects(
+      parseEpub(totalBomb, {
         maxSingleEntryBytes: 10 * 1024 * 1024,
         maxTotalUncompressedBytes: 5 * 1024 * 1024,
-      });
-      assert.equal(result.chapters.length, 2, '总量预算内的章节保留，超限章节被跳过');
-      const warnMessages = warnMock.mock.calls.map(c => String(c.arguments[0])).join('\n');
-      assert.ok(
-        warnMessages.includes('解压后总体积超过') || warnMessages.includes('corrupt'),
-        '总量超限必须产生可观测告警',
-      );
-    } finally {
-      warnMock.mock.restore();
-    }
+      }),
+      (err: unknown) => {
+        isBudgetError('total', 'actual-bytes')(err);
+        // 前两章各 2MB 已提交，第三章流式读取中途触发上限
+        assert.equal((err as InstanceType<typeof EpubBudgetExceededError>).entryLabel, 'OEBPS/ch3.xhtml');
+        return true;
+      },
+      '总量超限必须中止整本书，而不是跳过超限章节返回部分书籍',
+    );
 
-    // 3. 正常 EPUB 不受默认预算影响（回归）：同样的结构不传 limits 可正常解析
+    // 3. 篡改中央目录声明为小值 + 实际大条目：声明值不可信，预算必须按实际字节中止。
+    //    单条目预算：声明 512B、实际约 2MB、上限 64KB。
+    const tamperedChapterZip = tamperCentralDirectoryUncompressedSize(
+      await makeEpub({
+        'OEBPS/content.opf': makeOpf(['ch1']),
+        'OEBPS/ch1.xhtml': chapter(1, bigText),
+      }),
+      'OEBPS/ch1.xhtml',
+      512,
+    );
+    await assert.rejects(
+      parseEpub(tamperedChapterZip, { maxSingleEntryBytes: 64 * 1024 }),
+      (err: unknown) => {
+        isBudgetError('single-entry', 'actual-bytes')(err);
+        const budgetErr = err as InstanceType<typeof EpubBudgetExceededError>;
+        // 证明是“边解压边记账”提前中止：超出量不超过一个 pako 输出 chunk（16KB），
+        // 而不是等 JSZip 完整解压后才在 end 处发现长度不符。
+        assert.ok(
+          budgetErr.bytes - budgetErr.limitBytes <= 16 * 1024,
+          `must abort mid-stream (one chunk overshoot), got ${budgetErr.bytes - budgetErr.limitBytes}`,
+        );
+        return true;
+      },
+      '伪造/置小中央目录声明不得绕过单条目实际字节预算',
+    );
+
+    // 3b. 总量预算同样不可被伪造声明绕过（单条目上限放宽，总量 1MB 先触发）
+    await assert.rejects(
+      parseEpub(tamperedChapterZip, {
+        maxSingleEntryBytes: 10 * 1024 * 1024,
+        maxTotalUncompressedBytes: 1024 * 1024,
+      }),
+      isBudgetError('total', 'actual-bytes'),
+      '伪造/置小中央目录声明不得绕过总量实际字节预算',
+    );
+
+    // 3c. 分离“预算错误”与“条目损坏”：同样的篡改数据，预算充足时由 JSZip 的
+    //     DataLengthProbe 长度校验发现条目损坏并跳过，整书因无有效章节而失败 ——
+    //     这不是 EpubBudgetExceededError。
+    await assert.rejects(
+      parseEpub(tamperedChapterZip, {
+        maxSingleEntryBytes: 10 * 1024 * 1024,
+        maxTotalUncompressedBytes: 10 * 1024 * 1024,
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(!(err instanceof EpubBudgetExceededError), 'damaged entry must not be a budget error');
+        assert.match(err.message, /有效章节/);
+        return true;
+      },
+      '条目损坏（长度校验失败）必须与解压预算超限分开',
+    );
+
+    // 3d. 封面图片不得被 catch 静默降级：伪造封面声明小值 + 实际大图 → 整书中止
+    const coverBombZip = tamperCentralDirectoryUncompressedSize(
+      await makeEpub({
+        'OEBPS/content.opf': makeOpf(
+          ['ch1'],
+          '<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>',
+        ),
+        'OEBPS/ch1.xhtml': chapter(1, '正常内容'),
+        'OEBPS/images/cover.png': new Uint8Array(2 * 1024 * 1024).fill(7),
+      }),
+      'OEBPS/images/cover.png',
+      512,
+    );
+    await assert.rejects(
+      parseEpub(coverBombZip, { maxSingleEntryBytes: 64 * 1024 }),
+      (err: unknown) => {
+        isBudgetError('single-entry', 'actual-bytes')(err);
+        assert.equal(
+          (err as InstanceType<typeof EpubBudgetExceededError>).entryLabel,
+          'OEBPS/images/cover.png',
+        );
+        return true;
+      },
+      '封面的解压预算错误必须中止整书，不得被图片容错静默降级',
+    );
+
+    // 4. 声明置 0 的边界（固化 JSZip 3.10.1 行为）：非空条目被声明为 0 时，JSZip
+    //    按 isCompressedEmpty 直接当空文件短路，根本不会解压 —— 不存在 OOM 绕过，
+    //    这里断言解析不会拿到 2MB 内容。
+    const zeroDeclaredZip = tamperCentralDirectoryUncompressedSize(
+      await makeEpub({
+        'OEBPS/content.opf': makeOpf(['ch1']),
+        'OEBPS/ch1.xhtml': chapter(1, bigText),
+      }),
+      'OEBPS/ch1.xhtml',
+      0,
+    );
+    const zeroDeclaredResult = await parseEpub(zeroDeclaredZip, {
+      maxSingleEntryBytes: 64 * 1024,
+      maxTotalUncompressedBytes: 10 * 1024 * 1024,
+    });
+    assert.equal(zeroDeclaredResult.chapters.length, 1);
+    assert.ok(
+      zeroDeclaredResult.chapters[0].htmlContent.length < 1024,
+      '声明为 0 的条目不得被解压出 2MB 内容（JSZip 空文件短路）',
+    );
+    assert.ok(
+      !zeroDeclaredResult.chapters[0].htmlContent.includes(bigText),
+      '篡改为 0 声明的 2MB 正文不得出现在解析结果中',
+    );
+
+    // 5. 正常 EPUB 不受默认预算影响（回归）：同样的结构不传 limits 可正常解析
     const normal = await makeEpub({
       'OEBPS/content.opf': makeOpf(['ch1']),
       'OEBPS/ch1.xhtml': chapter(1, '普通章节内容'),
@@ -1344,8 +1517,116 @@ test('[S4] EPUB 解压炸弹防护：单条目超限硬中止，总量超限章�
     const normalResult = await parseEpub(normal);
     assert.equal(normalResult.chapters.length, 1);
   } finally {
-    (globalThis as any).document = origDoc;
-    (globalThis as any).DOMParser = origDOMParser;
-    (globalThis as any).URL = origURL;
+    restore();
   }
 });
+
+test('[S4] 失败图片重复引用不重复记账：损坏条目字节回滚，不误触发总量预算', async () => {
+  const JSZip = (await import('jszip')).default;
+  const { parseEpub, EpubBudgetExceededError } = await import('../../src/services/epubParser.ts');
+  const restore = await installBrowserStubs();
+
+  try {
+    const brokenImageBytes = new Uint8Array(300 * 1024).fill(7);
+    const goodImageBytes = new Uint8Array(200 * 1024).fill(9);
+
+    const zip = new JSZip();
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?>
+      <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+          <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+      </container>`,
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0" encoding="utf-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Accounting Test</dc:title>
+        </metadata>
+        <manifest>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+          <item id="broken" href="images/broken.png" media-type="image/png"/>
+          <item id="good" href="images/good.png" media-type="image/png"/>
+        </manifest>
+        <spine>
+          <itemref idref="ch1"/>
+          <itemref idref="ch2"/>
+        </spine>
+      </package>`,
+    );
+    // 失败图片：实际 300KB；解析时把声明大小改成 300KB+1 → JSZip 解压结束时
+    // 长度校验失败（真实损坏条目语义，且声明值约等于实际值，能守住“按实际字节
+    // 记账”的实现：旧实现按声明值累计两次 300KB 就会误触发总量预算）。
+    zip.file('OEBPS/images/broken.png', brokenImageBytes);
+    zip.file('OEBPS/images/good.png', goodImageBytes);
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
+        <h1>重复引用</h1>
+        <img src="images/broken.png" alt="broken-1"/>
+        <img src="images/broken.png" alt="broken-2"/>
+        <img src="images/good.png" alt="good-1"/>
+        <img src="images/good.png" alt="good-2"/>
+      </body></html>`,
+    );
+    zip.file(
+      'OEBPS/ch2.xhtml',
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C2</title></head><body><h1>第二章</h1><p>${'y'.repeat(150 * 1024)}</p><p>CH2_MARKER</p></body></html>`,
+    );
+
+    const epubBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    const originalLoadAsync = JSZip.loadAsync;
+    const originalWarn = console.warn;
+    const warnMessages: string[] = [];
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      JSZip.loadAsync = (async (...args: any[]) => {
+        const loaded = await originalLoadAsync.apply(JSZip, args as any);
+        corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
+        return loaded;
+      }) as any;
+      console.warn = (...args: unknown[]) => {
+        warnMessages.push(args.map(arg => String(arg)).join(' '));
+      };
+
+      // 总预算 400KB：损坏图片实际 300KB（失败后必须回滚）、正常图片 200KB 只解一次、
+      // 第二章 150KB。若失败图片字节被记账（一次或重复两次），读取第二章时总量会
+      // 超过 400KB → 误报 EpubBudgetExceededError / 变成部分书籍。
+      result = await parseEpub(epubBytes, {
+        maxSingleEntryBytes: 2 * 1024 * 1024,
+        maxTotalUncompressedBytes: 400 * 1024,
+      });
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+      console.warn = originalWarn;
+    }
+
+    assert.equal(result.chapters.length, 2, '失败图片不得拖垮整书解析');
+    assert.equal(result.blobUrls.length, 1, '正常图片被重复引用时只解码一次');
+    assert.equal(
+      warnMessages.filter(message => message.includes('Failed to decode image resource')).length,
+      1,
+      '失败图片重复引用应命中失败引用缓存，只尝试解码/告警一次',
+    );
+    assert.ok(
+      !result.chapters[0].htmlContent.includes('broken.png'),
+      '失败图片的引用必须被清空，避免回退到本地路径',
+    );
+    assert.ok(
+      /<img[^>]+src="blob:/.test(result.chapters[0].htmlContent),
+      '正常图片仍应解析为 blob URL',
+    );
+    assert.ok(
+      result.chapters[1].htmlContent.includes('CH2_MARKER'),
+      '后续章节必须在预算内正常解析（失败条目不占用总量）',
+    );
+  } finally {
+    restore();
+  }
+});
+

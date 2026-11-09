@@ -37,6 +37,7 @@ const registeredTestFiles = [
   'hooks/useTocNavigation.test.ts',
   'hooks/useEpubScrollProgress.test.ts',
   'hooks/useBookFileActions.test.ts',
+  'hooks/useBookContentLoader.test.ts',
   'components/components.test.ts',
   'components/ErrorBoundary.test.ts',
   'utils/sanitizeConfig.test.ts',
