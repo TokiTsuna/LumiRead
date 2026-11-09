@@ -154,6 +154,16 @@
   -webkit-user-select: text;
 }
 
+/* C-24：上面的通配 user-select:text 与 Tailwind .select-none 特异性相同，
+   且编译产物中位于其后，会让内容区内所有 select-none（Mermaid 容器、
+   标题折叠按钮、# 锚点）失效。这里在通配规则之后用同等特异性恢复，
+   保持正文可选性不变（不要用 !important 压过 .reader-content 本身）。 */
+.reader-content .select-none,
+.reader-content .select-none * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* 编辑部化标题层次：去掉通栏下划线，改用字重/字号/字距分层 */
 .reader-content h1 {
   font-size: 1.9em;

@@ -5,6 +5,13 @@ export default {
   theme: {
     extend: {
       colors: {
+        // B-13：Tailwind 3.4 不会为 currentColor 生成 /NN 透明度工具类。
+        // 显式注册 current 颜色函数后，bg-current/10、border-current/15、
+        // text-current/80、divide-current/10 等才会出现在构建产物中。
+        current: ({ opacityValue }) =>
+          opacityValue === undefined
+            ? 'currentColor'
+            : `color-mix(in srgb, currentColor calc(${opacityValue} * 100%), transparent)`,
         swiss: {
           red: '#E11D48', // Iconic Swiss International Red / Crimson
           darkred: '#9F1239',
@@ -88,6 +95,12 @@ export default {
       },
       borderWidth: {
         hairline: '0.5px',
+      },
+      opacity: {
+        // B-13：补 2/3/4 刻度，避免 bg-current/2、/3、/4 因不在刻度内而不生成。
+        2: '0.02',
+        3: '0.03',
+        4: '0.04',
       },
     },
   },
