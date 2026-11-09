@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Check } from 'lucide-react';
 import { ReaderSettings, THEME_CONFIGS } from '../../types/reader';
 
@@ -11,6 +11,8 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
   settings,
   onUpdateSettings,
 }) => {
+  const mermaidToggleLabelId = useId();
+
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Theme Color Cards */}
@@ -24,6 +26,8 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
             return (
               <button
                 key={t.id}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => onUpdateSettings({ theme: t.id })}
                 className={`p-4 rounded-none border text-left transition-all cursor-pointer flex items-center justify-between group ${t.bg} ${t.text} ${
                   isSelected
@@ -66,12 +70,18 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
         </label>
         <div className="flex items-center justify-between py-1">
           <div>
-            <div className="font-bold text-xs text-current">Mermaid 矢量图表引擎</div>
+            <div id={mermaidToggleLabelId} className="font-bold text-xs text-current">
+              Mermaid 矢量图表引擎
+            </div>
             <div className="text-[10px] text-current/80">
               自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表
             </div>
           </div>
           <button
+            type="button"
+            role="switch"
+            aria-checked={settings.enableMermaid}
+            aria-labelledby={mermaidToggleLabelId}
             onClick={() => onUpdateSettings({ enableMermaid: !settings.enableMermaid })}
             className={`w-12 h-6 rounded-none transition-colors cursor-pointer relative p-0.5 ${
               settings.enableMermaid ? 'bg-swiss-red' : 'bg-current/30'

@@ -14,6 +14,17 @@ function canonicalUnit(unit: string): string {
     : upper;
 }
 
+/**
+ * B-28: hard cap (UTF-16 code units, after whitespace normalization) for a
+ * single highlight/search pattern. The Aho-Corasick trie allocates one Map node
+ * per character, so an unbounded highlight text (e.g. a 100k-char accidental
+ * selection persisted into IndexedDB) would rebuild a huge trie on every
+ * injection. Longer patterns are skipped with one aggregated warning; the
+ * `lengths[pattern]` indexing and per-pattern occurrence semantics stay intact
+ * (the skipped pattern simply never matches).
+ */
+export const MAX_MATCH_PATTERN_LENGTH = 10_000;
+
 /** Aho-Corasick matching with whitespace runs treated as one space. Offsets
  * refer to the original UTF-16 corpus. Each pattern retains RegExp's own
  * non-overlapping occurrence order; different patterns can overlap freely.
@@ -27,11 +38,16 @@ export function forEachTextMatch(
   const nodes: MatchNode[] = [newNode()];
   const lengths: number[] = [];
   let maxLength = 0;
+  let skippedPatterns = 0;
   targets.forEach((target, pattern) => {
     const normalized = target.replace(/\s+/g, ' ');
     lengths.push(normalized.length);
-    maxLength = Math.max(maxLength, normalized.length);
     if (!normalized) return;
+    if (normalized.length > MAX_MATCH_PATTERN_LENGTH) {
+      skippedPatterns++;
+      return;
+    }
+    maxLength = Math.max(maxLength, normalized.length);
     let state = 0;
     for (let i = 0; i < normalized.length; i++) {
       const unit = canonicalUnit(normalized[i]);
@@ -45,6 +61,12 @@ export function forEachTextMatch(
     }
     nodes[state].patterns.push(pattern);
   });
+  if (skippedPatterns > 0) {
+    // Aggregated warning: one line per injection, never one per pattern.
+    console.warn(
+      `[LumiRead textMatches] Skipped ${skippedPatterns} pattern(s) longer than ${MAX_MATCH_PATTERN_LENGTH} characters to bound match memory`,
+    );
+  }
   if (!maxLength) return;
 
   const queue = [...nodes[0].edges.values()];

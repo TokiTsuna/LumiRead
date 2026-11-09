@@ -71,13 +71,17 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
   selectTocItem(item: TocItem): void;
 } {
   const {
-    currentBook,
     epubParseResult,
     currentChapterIndex,
     setCurrentChapterIndex,
     setPendingAnchor,
     setActiveTocId,
   } = options;
+
+  // B-21：只依赖派生 primitive（而非 currentBook 对象）。进度落库会重建
+  // currentBook，若把对象放进 useCallback 依赖，selectTocItem 每次落库都换
+  // 身份，进而让 ReaderContext 的 contextValue 与 Sidebar 等消费者失效。
+  const currentBookFormat = options.currentBook?.format;
 
   const scrollToSection = useCallback(
     (id: string) => {
@@ -94,12 +98,12 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
     (item: TocItem) => {
       // Markdown: defer activeTocId to ScrollSpy so the sidebar locator does not
       // flash at the target before the smooth scroll reaches it.
-      if (!shouldDeferTocActiveForFormat(currentBook?.format)) {
+      if (!shouldDeferTocActiveForFormat(currentBookFormat)) {
         setActiveTocId(item.id);
       }
 
       // Markdown jump
-      if (currentBook?.format === 'markdown' && item.targetId) {
+      if (currentBookFormat === 'markdown' && item.targetId) {
         const el = document.getElementById(item.targetId);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -107,7 +111,7 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
       }
 
       // EPUB jump
-      if (currentBook?.format === 'epub' && epubParseResult) {
+      if (currentBookFormat === 'epub' && epubParseResult) {
         const jump = resolveEpubTocJump(item, epubParseResult, currentChapterIndex);
         if (!jump) return;
 
@@ -120,7 +124,7 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
       }
     },
     [
-      currentBook,
+      currentBookFormat,
       epubParseResult,
       currentChapterIndex,
       setCurrentChapterIndex,

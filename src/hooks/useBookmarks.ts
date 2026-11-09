@@ -3,7 +3,7 @@ import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import { computeProgress, pollAndScrollContainer } from '../utils/readerNavigation';
+import { computeProgress, pollAndScrollContainer, resolveWeightedProgress } from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
@@ -14,6 +14,30 @@ export interface UseBookmarksOptions {
   currentChapterIndex: number;
   setCurrentChapterIndex: (index: number) => void;
   setReadingProgress?: ((progress: number) => void) | null;
+}
+
+/** Identity of "where the bookmark points", used for duplicate detection. */
+function buildBookmarkKey(
+  bookId: string,
+  format: 'epub' | 'markdown',
+  chapterIndex: number,
+  chapterLocalPercent: number,
+  currentProgress: number,
+): string {
+  if (format === 'epub') {
+    return `${bookId}|epub|${chapterIndex}|${Math.round(chapterLocalPercent)}`;
+  }
+  return `${bookId}|md|${Math.round(currentProgress)}`;
+}
+
+function bookmarkKeyOfExisting(bookmark: Bookmark): string {
+  if (bookmark.chapterIndex !== undefined) {
+    return `${bookmark.bookId}|epub|${bookmark.chapterIndex}|${Math.round(
+      bookmark.chapterLocalPercent ?? 0,
+    )}`;
+  }
+  const percent = Number.parseFloat(bookmark.location);
+  return `${bookmark.bookId}|md|${Number.isFinite(percent) ? Math.round(percent) : 0}`;
 }
 
 export function useBookmarks({
@@ -50,6 +74,7 @@ export function useBookmarks({
 
   // Sync bookmarks on currentBook change with race condition protection
   const currentBookId = currentBook?.id;
+  const currentBookFormat = currentBook?.format;
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
@@ -74,16 +99,20 @@ export function useBookmarks({
     };
   }, [currentBookId, cancelPendingScroll]);
 
+  // In-flight duplicate guard: `bookmarks` state only refreshes after a save
+  // completes, so a rapid double click could otherwise persist two identical rows.
+  const pendingBookmarkKeysRef = useRef<Set<string>>(new Set());
+
   const handleAddBookmark = useCallback(async (): Promise<void> => {
-    if (!currentBook) return;
-    const bookId = currentBook.id;
+    if (!currentBookId) return;
+    const bookId = currentBookId;
 
     const container =
       typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
     const chaptersCount = epubParseResult?.chapters.length || 0;
     const chapterLengths =
       epubParseResult?.chapters.map(c => Math.max(1, (c.htmlContent || '').length)) || undefined;
-    const format = currentBook.format === 'epub' ? 'epub' : 'markdown';
+    const format = currentBookFormat === 'epub' ? 'epub' : 'markdown';
     const { currentProgress, chapterLocalPercent } = computeProgress(
       format,
       container,
@@ -92,8 +121,25 @@ export function useBookmarks({
       chapterLengths,
     );
 
+    // Duplicate guard covers both the already-loaded list and adds that are
+    // still in flight before the post-save refetch lands.
+    const bookmarkKey = buildBookmarkKey(
+      bookId,
+      format,
+      currentChapterIndex,
+      chapterLocalPercent,
+      currentProgress,
+    );
+    const isDuplicate =
+      pendingBookmarkKeysRef.current.has(bookmarkKey) ||
+      bookmarks.some(bookmark => bookmarkKeyOfExisting(bookmark) === bookmarkKey);
+    if (isDuplicate) {
+      showToast('当前位置已有书签');
+      return;
+    }
+
     const chapterTitle =
-      currentBook.format === 'epub' && epubParseResult
+      format === 'epub' && epubParseResult
         ? epubParseResult.chapters[currentChapterIndex]?.title
         : undefined;
 
@@ -105,35 +151,48 @@ export function useBookmarks({
       title,
       chapterTitle,
       location: String(currentProgress),
-      chapterIndex: currentBook.format === 'epub' ? currentChapterIndex : undefined,
+      chapterIndex: format === 'epub' ? currentChapterIndex : undefined,
       chapterLocalPercent:
-        currentBook.format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
+        format === 'epub' ? Math.round(chapterLocalPercent * 100) / 100 : undefined,
       createdAt: Date.now(),
     };
 
-    // H1：书签写入与删书级联/整书保存共用 serializedWriteQueue，同链串行。
-    let saved = true;
-    const res = await bookmarkGuard.run(async () => {
-      saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
-    });
-    if (res.status === 'mutate_error') {
-      showToast('保存书签失败，请稍后重试');
-      return;
+    pendingBookmarkKeysRef.current.add(bookmarkKey);
+    try {
+      // H1：书签写入与删书级联/整书保存共用 serializedWriteQueue，同链串行。
+      let saved = true;
+      const res = await bookmarkGuard.run(async () => {
+        saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
+      });
+      if (res.status === 'mutate_error') {
+        showToast('保存书签失败，请稍后重试');
+        return;
+      }
+      if (!saved) {
+        // 孤儿防御：书籍已删，saveBookmark 拒绝落库。
+        // 必须提示“未保存”而非误报成功。
+        showToast('书籍不存在，书签未保存');
+        return;
+      }
+      if (res.status === 'refetch_error') {
+        setBookmarks(prev => [...prev, newBookmark]);
+      }
+      showToast('已添加书签');
+    } finally {
+      pendingBookmarkKeysRef.current.delete(bookmarkKey);
     }
-    if (!saved) {
-      // 孤儿防御：书籍已删，saveBookmark 拒绝落库。
-      // 必须提示“未保存”而非误报成功。
-      showToast('书籍不存在，书签未保存');
-      return;
-    }
-    if (res.status === 'refetch_error') {
-      setBookmarks(prev => [...prev, newBookmark]);
-    }
-  }, [currentBook, epubParseResult, currentChapterIndex, bookmarkGuard]);
+  }, [
+    currentBookId,
+    currentBookFormat,
+    epubParseResult,
+    currentChapterIndex,
+    bookmarkGuard,
+    bookmarks,
+  ]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
-      if (!currentBook) return;
+      if (!currentBookId) return;
 
       const res = await bookmarkGuard.run(() =>
         serializedWriteQueue.run(() => StorageService.deleteBookmark(id)),
@@ -144,7 +203,7 @@ export function useBookmarks({
         setBookmarks(prev => prev.filter(b => b.id !== id));
       }
     },
-    [currentBook, bookmarkGuard],
+    [currentBookId, bookmarkGuard],
   );
 
   const handleSelectBookmark = useCallback(
@@ -152,10 +211,13 @@ export function useBookmarks({
       const navId = ++navIdCounterRef.current;
       cancelPendingScroll();
       const percent = parseFloat(bm.location);
-      if (currentBook?.format === 'epub' && epubParseResult) {
+      if (currentBookFormat === 'epub' && epubParseResult) {
         let targetChapter = -1;
         let localRatio = 0;
         const chaptersCount = epubParseResult.chapters.length;
+        const chapterLengths = epubParseResult.chapters.map(c =>
+          Math.max(1, (c.htmlContent || '').length),
+        );
 
         // Priority 1: Exact chapterIndex + chapterLocalPercent
         if (
@@ -178,11 +240,14 @@ export function useBookmarks({
           }
         }
 
-        // Priority 3: Fallback using equal chapter position
+        // Priority 3: Fallback using the weighted-progress inverse of
+        // computeProgress (equal-chapter formula only when weights are missing).
         if (targetChapter === -1 && !isNaN(percent)) {
-          targetChapter = Math.min(chaptersCount - 1, Math.floor((percent / 100) * chaptersCount));
-          const rawRatio = (percent / 100) * chaptersCount - targetChapter;
-          localRatio = Math.max(0, Math.min(1, rawRatio));
+          const resolved = resolveWeightedProgress(percent, chapterLengths, chaptersCount);
+          if (resolved.chapterIndex >= 0 && resolved.chapterIndex < chaptersCount) {
+            targetChapter = resolved.chapterIndex;
+            localRatio = resolved.localRatio;
+          }
         }
 
         if (targetChapter !== -1) {
@@ -217,7 +282,7 @@ export function useBookmarks({
       }
     },
     [
-      currentBook,
+      currentBookFormat,
       epubParseResult,
       currentChapterIndex,
       setCurrentChapterIndex,

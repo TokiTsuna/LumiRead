@@ -193,19 +193,420 @@ export function sanitizeEpubHtml(html: string): string {
   return sanitizeSafe(html, EPUB_DOMPURIFY_CONFIG);
 }
 
+// —— C-71：目录解析防护 ——
+// NAV/NCX 的递归缺少上限时，病态 EPUB（嵌套数百层或数万 navPoint）会递归爆栈
+// 并中止整书解析。超过深度上限的条目停止下钻、按普通条目输出；节点总数超限
+// 后不再收录条目。预算错误与“条目损坏”仍按各自语义处理，不在此静默降级。
+const MAX_TOC_NESTING_DEPTH = 50;
+const MAX_TOC_NODES = 20000;
+
+// B-26：章节内资源解码的并发批次大小（首开并行解压，避免逐条串行 await）。
+const IMAGE_DECODE_BATCH_SIZE = 6;
+
+// —— B-17：EPUB 章节样式表（head <style> / <link rel="stylesheet">）——
+// 章节管线此前只保留 body.innerHTML，head 的样式全部丢失。现在把 zip 内样式
+// 收集起来：净化危险声明 → 将相对 url() 改写为 blob: → 把选择器作用域限定
+// 到本章容器（data-epub-chapter）→ 拼回 htmlContent。
+const EPUB_CHAPTER_SCOPE_ATTR = 'data-epub-chapter';
+const CSS_URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+const CSS_URL_DECLARATION_PATTERN = /[-\w]+\s*:\s*[^;{}]*url\([^)]*\)[^;{}]*(?=;|})/gi;
+// expression()、javascript: 与 http(s)/file/protocol-relative 的远程 url() 一律视为
+// 危险声明：在线阅读器完全离线，这些引用要么是攻击面（expression/js）要么会
+// 触发网络请求。
+const CSS_UNSAFE_DECLARATION_PATTERN =
+  /[-\w]+\s*:\s*[^;{}]*(?:expression\s*\(|javascript\s*:|url\(\s*['"]?\s*(?:(?:https?:)?\/\/|file:|javascript:))[^;{}]*(?=;|})/gi;
+
+interface ChapterResourceRef {
+  /** 相对章节（或 CSS 文件）解析后的 zip 内路径，作为去重/缓存键。 */
+  resolvedPath: string;
+  /** 原始引用，用于 getZipFile 的百分号编码回退与 imageMap 缓存键。 */
+  rawRef: string;
+}
+
+interface CssSource {
+  css: string;
+  /** CSS 内相对 url() 的解析基准目录（内联 <style> 用章节目录，外链用 CSS 文件目录）。 */
+  baseDir: string;
+}
+
+interface ChapterMediaTarget {
+  el: Element;
+  isSvgImage: boolean;
+  resolvedPath: string;
+}
+
+interface ChapterUseTarget {
+  el: Element;
+  hashPart: string;
+  resolvedPath: string;
+}
+
+interface ChapterStyleElementTarget {
+  el: Element;
+  style: string;
+  refToResolvedPath: Map<string, string>;
+}
+
+interface ChapterUrlAttrTarget {
+  el: Element;
+  attr: string;
+  resolvedPath: string;
+}
+
+interface ChapterSrcsetCandidate {
+  url: string;
+  descriptor: string;
+  /** null 表示非 zip 内引用（data:/blob:/远程），保持原样交给净化层处理。 */
+  resolvedPath: string | null;
+}
+
+interface ChapterSrcsetTarget {
+  el: Element;
+  candidates: ChapterSrcsetCandidate[];
+}
+
+interface ChapterResourcePlan {
+  mediaTargets: ChapterMediaTarget[];
+  useTargets: ChapterUseTarget[];
+  styleTargets: ChapterStyleElementTarget[];
+  urlAttrTargets: ChapterUrlAttrTarget[];
+  srcsetTargets: ChapterSrcsetTarget[];
+  refs: ChapterResourceRef[];
+}
+
+/** B-17：剥离 CSS 注释/@charset/@import/expression()/javascript:/远程 url() 声明。 */
+function stripUnsafeCss(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/@charset[^;]*;/gi, '')
+    .replace(/@import[^;{]*(?:;|$)/gi, '')
+    .replace(CSS_UNSAFE_DECLARATION_PATTERN, '');
+}
+
+/** B-17：收集 CSS 中需要按 zip 解析的相对 url() 引用（跳过 data:/blob:/# 与远程）。 */
+function collectCssUrlRefs(css: string, baseDir: string): ChapterResourceRef[] {
+  const refs: ChapterResourceRef[] = [];
+  for (const match of css.matchAll(CSS_URL_PATTERN)) {
+    const ref = (match[2] || '').trim();
+    if (!ref || /^(?:data:|blob:|#|(?:https?:)?\/\/|file:|javascript:)/i.test(ref)) continue;
+    refs.push({ resolvedPath: resolvePath(baseDir, ref), rawRef: ref });
+  }
+  return refs;
+}
+
 /**
- * Extract an encoding hint from the leading XML declaration / <meta charset>
- * of a document. Both constructs are ASCII-safe, so scanning raw bytes works
- * regardless of the actual encoding (M9).
+ * B-17：把 CSS 内可解析的相对 url() 改写为 blob: URL。解析失败的声明整条删除，
+ * 避免 url("") 相对样式表/文档地址回退到应用源或本地文件。
+ */
+function rewriteCssUrls(
+  css: string,
+  baseDir: string,
+  urlByResolvedPath: ReadonlyMap<string, string | null>,
+): string {
+  return css.replace(CSS_URL_DECLARATION_PATTERN, declaration => {
+    let hasUnresolvedRef = false;
+    const rewritten = declaration.replace(CSS_URL_PATTERN, (match, _quote, rawRef) => {
+      const ref = (rawRef || '').trim();
+      if (!ref || /^(?:data:|blob:|#)/i.test(ref)) return match;
+      const blobUrl = urlByResolvedPath.get(resolvePath(baseDir, ref));
+      if (!blobUrl) {
+        hasUnresolvedRef = true;
+        return match;
+      }
+      return `url("${blobUrl}")`;
+    });
+    return hasUnresolvedRef ? '' : rewritten;
+  });
+}
+
+/** B-17：把选择器作用域限定到章节容器；html/body/:root 映射为容器自身。 */
+function scopeEpubSelector(selector: string, scopeSelector: string): string {
+  let sel = selector.trim();
+  if (!sel) return '';
+  if (sel.includes(scopeSelector)) return sel;
+  sel = sel.replace(/^(?:(?::root|html|body)(?:[#.][\w-]+)?\s*(?:>\s*|\s+))+/, '').trim();
+  if (!sel || /^(?::root|html|body)(?:[#.][\w-]+)?$/i.test(sel)) return scopeSelector;
+  return `${scopeSelector} ${sel}`;
+}
+
+function scopeEpubSelectorList(selectorList: string, scopeSelector: string): string {
+  return selectorList
+    .split(',')
+    .map(selector => scopeEpubSelector(selector, scopeSelector))
+    .filter(selector => selector.length > 0)
+    .join(', ');
+}
+
+/**
+ * B-17：与 mermaidService.scopeCss 同思路的防御式作用域化（不是完整 CSS parser，
+ * 只处理 EPub 常见的扁平规则块）：@media/@supports 递归作用域化，
+ * @keyframes/@font-face/@page 保留内部内容（其 body 不是选择器语义）。
+ */
+function scopeEpubCss(css: string, scopeSelector: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const braceStart = css.indexOf('{', i);
+    if (braceStart === -1) break;
+    const prelude = css.slice(i, braceStart).trim();
+    let depth = 1;
+    let j = braceStart + 1;
+    while (j < css.length && depth > 0) {
+      const ch = css[j];
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      j++;
+    }
+    const bodyEnd = depth === 0 ? j - 1 : css.length;
+    const body = css.slice(braceStart + 1, bodyEnd);
+    if (prelude.startsWith('@')) {
+      if (/^@(?:media|supports)\b/i.test(prelude)) {
+        out += `${prelude} {${scopeEpubCss(body, scopeSelector)}}`;
+      } else {
+        out += `${prelude} {${body}}`;
+      }
+    } else {
+      const scoped = scopeEpubSelectorList(prelude, scopeSelector);
+      if (scoped) out += `${scoped} {${body}}`;
+    }
+    i = bodyEnd + 1;
+  }
+  return out;
+}
+
+const CHAPTER_RESOURCE_SRC_TAGS = new Set(['source', 'video', 'audio', 'track', 'input']);
+const CHAPTER_MEDIA_POSTER_TAGS = new Set(['video', 'audio']);
+
+/** 非 zip 内引用：保持原样（data:/blob:/#/远程），由净化层决定是否保留。 */
+function isNonZipResourceValue(value: string): boolean {
+  return /^(?:data:|blob:|#|(?:https?|file|javascript|vbscript):|\/\/)/i.test(value);
+}
+
+/**
+ * C-02：统一 URL 属性 pass。把 img/image/use 之外的资源引用（source/video/audio/
+ * track/input 的 src、video/audio 的 poster、任意元素的 background、img/source 的
+ * srcset 候选）也纳入 zip 内解析，避免相对路径回退到应用源或本地文件。
+ */
+function planChapterResources(chapterDoc: Document, chapterDir: string): ChapterResourcePlan {
+  const plan: ChapterResourcePlan = {
+    mediaTargets: [],
+    useTargets: [],
+    styleTargets: [],
+    urlAttrTargets: [],
+    srcsetTargets: [],
+    refs: [],
+  };
+
+  const addRef = (rawValue: string): string => {
+    const resolvedPath = resolvePath(chapterDir, rawValue);
+    plan.refs.push({ resolvedPath, rawRef: safeDecodeURI(rawValue) });
+    return resolvedPath;
+  };
+
+  // 1. <img>/<image>：保留既有语义（成功写 blob 并清理冲突属性，失败清空属性）。
+  for (const el of Array.from(chapterDoc.querySelectorAll('img, image'))) {
+    const isSvgImage = el.tagName.toLowerCase() === 'image';
+    const rawSrc =
+      el.getAttribute('src') || el.getAttribute('href') || el.getAttribute('xlink:href') || '';
+    const src = safeDecodeURI(rawSrc);
+    const isExternalOrBlob =
+      src.startsWith('data:') ||
+      src.startsWith('http://') ||
+      src.startsWith('https://') ||
+      src.startsWith('blob:');
+    if (!src || isExternalOrBlob) continue;
+    plan.refs.push({ resolvedPath: resolvePath(chapterDir, src), rawRef: src });
+    plan.mediaTargets.push({
+      el,
+      isSvgImage,
+      resolvedPath: resolvePath(chapterDir, src),
+    });
+  }
+
+  // 2. SVG <use>：hash 片段保留在 blob URL 之后；文件路径相对章节解析。
+  for (const el of Array.from(chapterDoc.querySelectorAll('use'))) {
+    const rawRef = el.getAttribute('href') || el.getAttribute('xlink:href') || '';
+    const ref = safeDecodeURI(rawRef);
+    const isSafeProtocolOrAnchor =
+      ref.startsWith('#') ||
+      ref.startsWith('data:') ||
+      ref.startsWith('http://') ||
+      ref.startsWith('https://') ||
+      ref.startsWith('blob:');
+    if (!ref || isSafeProtocolOrAnchor) continue;
+    const hashIdx = ref.indexOf('#');
+    const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
+    const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
+    plan.refs.push({ resolvedPath: resolvePath(chapterDir, filePath), rawRef: safeDecodeURI(filePath) });
+    plan.useTargets.push({ el, hashPart, resolvedPath: resolvePath(chapterDir, filePath) });
+  }
+
+  // 3. [style] 内联样式的 url()：成功写 blob，失败写 url("")（既有语义）。
+  for (const el of Array.from(chapterDoc.querySelectorAll('[style]'))) {
+    const style = el.getAttribute('style') || '';
+    if (!style) continue;
+    const refToResolvedPath = new Map<string, string>();
+    for (const match of style.matchAll(CSS_URL_PATTERN)) {
+      const ref = (match[2] || '').trim();
+      if (!ref || /^(?:data:|blob:|https?:|#)/i.test(ref)) continue;
+      if (!refToResolvedPath.has(ref)) {
+        const resolvedPath = resolvePath(chapterDir, ref);
+        refToResolvedPath.set(ref, resolvedPath);
+        plan.refs.push({ resolvedPath, rawRef: safeDecodeURI(ref) });
+      }
+    }
+    if (refToResolvedPath.size > 0) plan.styleTargets.push({ el, style, refToResolvedPath });
+  }
+
+  // 4. C-02：src / poster / background / srcset 相对引用。
+  for (const el of Array.from(chapterDoc.querySelectorAll('[src]'))) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'img' || tag === 'image' || !CHAPTER_RESOURCE_SRC_TAGS.has(tag)) continue;
+    const rawValue = el.getAttribute('src') || '';
+    if (!safeDecodeURI(rawValue) || isNonZipResourceValue(safeDecodeURI(rawValue))) continue;
+    plan.urlAttrTargets.push({ el, attr: 'src', resolvedPath: addRef(rawValue) });
+  }
+  for (const el of Array.from(chapterDoc.querySelectorAll('[poster]'))) {
+    if (!CHAPTER_MEDIA_POSTER_TAGS.has(el.tagName.toLowerCase())) continue;
+    const rawValue = el.getAttribute('poster') || '';
+    if (!safeDecodeURI(rawValue) || isNonZipResourceValue(safeDecodeURI(rawValue))) continue;
+    plan.urlAttrTargets.push({ el, attr: 'poster', resolvedPath: addRef(rawValue) });
+  }
+  for (const el of Array.from(chapterDoc.querySelectorAll('[background]'))) {
+    const rawValue = el.getAttribute('background') || '';
+    if (!safeDecodeURI(rawValue) || isNonZipResourceValue(safeDecodeURI(rawValue))) continue;
+    plan.urlAttrTargets.push({ el, attr: 'background', resolvedPath: addRef(rawValue) });
+  }
+  for (const el of Array.from(chapterDoc.querySelectorAll('img[srcset], source[srcset]'))) {
+    const rawSrcset = el.getAttribute('srcset') || '';
+    // data: URL 自身含逗号，简单 split 会破坏候选；交给净化层原样处理。
+    if (!rawSrcset.trim() || /(?:^|,)\s*data:/i.test(rawSrcset)) continue;
+    const candidates: ChapterSrcsetCandidate[] = [];
+    for (const candidateText of rawSrcset.split(',')) {
+      const trimmed = candidateText.trim();
+      if (!trimmed) continue;
+      const spaceIdx = trimmed.search(/\s/);
+      const url = spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
+      const descriptor = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+      if (!url) continue;
+      if (isNonZipResourceValue(safeDecodeURI(url))) {
+        candidates.push({ url, descriptor, resolvedPath: null });
+      } else {
+        candidates.push({ url, descriptor, resolvedPath: addRef(url) });
+      }
+    }
+    if (candidates.length > 0) plan.srcsetTargets.push({ el, candidates });
+  }
+
+  return plan;
+}
+
+/** C-02/B-26：批量解码完成后同步重写本章 DOM。 */
+function applyChapterResourcePlan(
+  plan: ChapterResourcePlan,
+  urlByResolvedPath: ReadonlyMap<string, string | null>,
+): void {
+  for (const target of plan.mediaTargets) {
+    const blobUrl = urlByResolvedPath.get(target.resolvedPath) || null;
+    if (blobUrl) {
+      if (target.isSvgImage) {
+        target.el.setAttribute('href', blobUrl);
+        target.el.setAttribute('xlink:href', blobUrl);
+        if (target.el.hasAttribute('src')) target.el.removeAttribute('src');
+      } else {
+        target.el.setAttribute('src', blobUrl);
+        if (target.el.hasAttribute('href')) target.el.removeAttribute('href');
+        if (target.el.hasAttribute('xlink:href')) target.el.removeAttribute('xlink:href');
+      }
+    } else {
+      // Block unresolved relative local paths to prevent local file reads
+      target.el.setAttribute('src', '');
+      target.el.setAttribute('href', '');
+      target.el.setAttribute('xlink:href', '');
+    }
+  }
+
+  for (const target of plan.useTargets) {
+    const blobUrl = urlByResolvedPath.get(target.resolvedPath);
+    if (blobUrl) {
+      target.el.setAttribute('href', `${blobUrl}${target.hashPart}`);
+      target.el.setAttribute('xlink:href', `${blobUrl}${target.hashPart}`);
+    } else {
+      target.el.setAttribute('href', '');
+      target.el.setAttribute('xlink:href', '');
+    }
+  }
+
+  for (const target of plan.styleTargets) {
+    const rewrittenStyle = target.style.replace(CSS_URL_PATTERN, (match, _quote, rawRef) => {
+      const ref = (rawRef || '').trim();
+      if (!ref) return match;
+      if (/^(?:data:|blob:|https?:|#)/i.test(ref)) return match;
+      const resolvedPath = target.refToResolvedPath.get(ref);
+      const blobUrl = resolvedPath ? urlByResolvedPath.get(resolvedPath) : null;
+      return blobUrl ? `url("${blobUrl}")` : 'url("")';
+    });
+    if (rewrittenStyle !== target.style) {
+      target.el.setAttribute('style', rewrittenStyle);
+    }
+  }
+
+  for (const target of plan.urlAttrTargets) {
+    const blobUrl = urlByResolvedPath.get(target.resolvedPath);
+    if (blobUrl) {
+      target.el.setAttribute(target.attr, blobUrl);
+    } else {
+      target.el.removeAttribute(target.attr);
+    }
+  }
+
+  for (const target of plan.srcsetTargets) {
+    const rewrittenCandidates: string[] = [];
+    for (const candidate of target.candidates) {
+      if (candidate.resolvedPath === null) {
+        rewrittenCandidates.push(
+          candidate.descriptor ? `${candidate.url} ${candidate.descriptor}` : candidate.url,
+        );
+        continue;
+      }
+      const blobUrl = urlByResolvedPath.get(candidate.resolvedPath);
+      if (blobUrl) {
+        rewrittenCandidates.push(
+          candidate.descriptor ? `${blobUrl} ${candidate.descriptor}` : blobUrl,
+        );
+      }
+    }
+    if (rewrittenCandidates.length > 0) {
+      target.el.setAttribute('srcset', rewrittenCandidates.join(', '));
+    } else {
+      target.el.removeAttribute('srcset');
+    }
+  }
+}
+
+/**
+ * C-09：提取编码提示。XML 声明只认可文档开头（允许 BOM），<meta charset> 只认可
+ * <body> 之前的 head 区域；正文里出现的 encoding="..." 示例不再能劫持整章解码。
  */
 function extractXmlEncodingHint(bytes: Uint8Array): string | null {
-  const headLen = Math.min(bytes.length, 512);
+  const headLen = Math.min(bytes.length, 1024);
   let head = '';
   for (let i = 0; i < headLen; i++) {
     head += String.fromCharCode(bytes[i]);
   }
-  const match = head.match(/encoding\s*=\s*["']([a-zA-Z0-9_.\-]+)["']/);
-  return match ? match[1] : null;
+
+  // 允许 UTF-8 BOM（原始字节 EF BB BF，按 Latin-1 扫描为 U+00EF U+00BB U+00BF）。
+  const withoutBom =
+    head.startsWith('\u00ef\u00bb\u00bf') || head.startsWith('\uFEFF') ? head.slice(3) : head;
+  const xmlDecl = withoutBom.match(
+    /^<\?xml\s[^>]*?\bencoding\s*=\s*["']([a-zA-Z0-9_.\-]+)["']/,
+  );
+  if (xmlDecl) return xmlDecl[1];
+
+  const bodyIdx = head.search(/<body\b/i);
+  const headOnly = bodyIdx === -1 ? head : head.slice(0, bodyIdx);
+  const metaCharset = headOnly.match(/<meta\b[^>]*?\bcharset\s*=\s*["']?([a-zA-Z0-9_.\-]+)/i);
+  return metaCharset ? metaCharset[1] : null;
 }
 
 /**
@@ -347,9 +748,12 @@ function createDecompressionBudget(
 }
 
 /**
- * Read a text entry (chapter XHTML, OPF, NAV, NCX…) from the EPUB zip and
- * decode it with encoding awareness: XML declaration hint first, then the
- * shared detection/decode pipeline in shared/textEncoding (M9).
+ * Read a text entry (chapter XHTML, OPF, NAV, NCX, stylesheet…) from the EPUB zip
+ * and decode it safely (C-09): strict UTF-8 is tried first; only when the bytes
+ * are not valid UTF-8 does the anchored XML-declaration / <meta charset> hint get
+ * used (extractXmlEncodingHint), and finally the shared detection pipeline in
+ * shared/textEncoding (M9). Body text that merely contains `encoding="…"` can
+ * therefore never hijack decoding.
  */
 async function decodeZipText(
   file: JSZip.JSZipObject,
@@ -358,6 +762,14 @@ async function decodeZipText(
 ): Promise<string> {
   // S4：按实际解压字节记账（超限抛 EpubBudgetExceededError；损坏条目字节不记账）。
   const bytes = await budget.readEntry(file, label);
+
+  // C-09：严格 UTF-8 优先。XML 声明/meta charset 的编码提示只在 UTF-8 解码失败
+  // 后才使用，避免正文示例里的 encoding="windows-1252" 之类文本让整章乱码。
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    // Not valid UTF-8 — fall through to the declared hint / detection pipeline.
+  }
 
   const hint = extractXmlEncodingHint(bytes);
   if (hint) {
@@ -519,6 +931,10 @@ export async function parseEpub(
       safeDecodeURI(resolvedPath),
     ];
 
+    // B-26：同一图片的并发解码共享同一个 Promise —— 去重后仍可能有跨章节同时
+    // 命中的引用，只有一个任务真正解压/登记预算/创建 blob URL。
+    const pendingImageDecodes = new Map<string, Promise<string | null>>();
+
     const ensureImageBlobUrl = async (
       resolvedPath: string,
       rawRef: string,
@@ -531,22 +947,104 @@ export async function parseEpub(
       const failureKeys = resolvedImageKeys(resolvedPath);
       if (failureKeys.some(key => failedImageRefs.has(key))) return null;
 
-      const imgZipFile = getZipFile(zip, resolvedPath) || getZipFile(zip, rawRef);
-      if (!imgZipFile) return null;
+      const pending = pendingImageDecodes.get(resolvedPath);
+      if (pending) return pending;
+
+      const task = (async (): Promise<string | null> => {
+        const imgZipFile = getZipFile(zip, resolvedPath) || getZipFile(zip, rawRef);
+        if (!imgZipFile) return null;
+        try {
+          // S4：图片条目同样按实际解压字节计入预算；预算错误必须中止整书，
+          // 不能像损坏图片一样静默降级为“无图”。
+          const bytes = await budget.readEntry(imgZipFile, resolvedPath);
+          const url = URL.createObjectURL(new Blob([asBlobPart(bytes)]));
+          blobUrls.push(url);
+          return url;
+        } catch (err) {
+          if (err instanceof EpubBudgetExceededError) throw err;
+          console.warn(`Failed to decode image resource "${resolvedPath}" from EPUB zip:`, err);
+          return null;
+        }
+      })();
+
+      pendingImageDecodes.set(resolvedPath, task);
       try {
-        // S4：图片条目同样按实际解压字节计入预算；预算错误必须中止整书，
-        // 不能像损坏图片一样静默降级为“无图”。
-        const bytes = await budget.readEntry(imgZipFile, resolvedPath);
-        const url = URL.createObjectURL(new Blob([asBlobPart(bytes)]));
-        blobUrls.push(url);
-        for (const key of keys) imageMap.set(key, url);
+        const url = await task;
+        if (url) {
+          for (const key of keys) imageMap.set(key, url);
+        } else {
+          for (const key of failureKeys) failedImageRefs.add(key);
+        }
         return url;
-      } catch (err) {
-        if (err instanceof EpubBudgetExceededError) throw err;
-        for (const key of failureKeys) failedImageRefs.add(key);
-        console.warn(`Failed to decode image resource "${resolvedPath}" from EPUB zip:`, err);
-        return null;
+      } finally {
+        pendingImageDecodes.delete(resolvedPath);
       }
+    };
+
+    // B-26：章节内先收集去重引用（Map/Set 语义），再以并发上限分批解码，最后
+    // 同步重写 DOM。每个唯一条目只登记一次预算；失败条目由 failedImageRefs
+    // 缓存，不重复解码、不重复计数。
+    const decodeResourceRefs = async (
+      refs: ChapterResourceRef[],
+    ): Promise<Map<string, string | null>> => {
+      const uniqueRefs = new Map<string, ChapterResourceRef>();
+      for (const ref of refs) {
+        if (!uniqueRefs.has(ref.resolvedPath)) uniqueRefs.set(ref.resolvedPath, ref);
+      }
+      const entries = Array.from(uniqueRefs.values());
+      const urls = new Map<string, string | null>();
+      for (let i = 0; i < entries.length; i += IMAGE_DECODE_BATCH_SIZE) {
+        const batch = entries.slice(i, i + IMAGE_DECODE_BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map(async ref => {
+            urls.set(ref.resolvedPath, await ensureImageBlobUrl(ref.resolvedPath, ref.rawRef));
+          }),
+        );
+        // 预算错误必须整书中止；先等本批全部 settle，避免中止后仍有
+        // createObjectURL 在 cleanup 之后落地造成泄漏。
+        const failure = settled.find(
+          (result): result is PromiseRejectedResult => result.status === 'rejected',
+        );
+        if (failure) throw failure.reason;
+      }
+      return urls;
+    };
+
+    // B-17：收集本章 head 内 <style> 与 zip 内 <link rel="stylesheet"> 的 CSS 文本。
+    // 远程/无法解析的样式表静默忽略（仅告警）；解压预算超限仍中止整书。
+    const collectChapterStyleSources = async (
+      chapterDoc: Document,
+      chapterDir: string,
+      chapterPath: string,
+    ): Promise<CssSource[]> => {
+      const sources: CssSource[] = [];
+      for (const styleEl of Array.from(chapterDoc.querySelectorAll('head style'))) {
+        const css = styleEl.textContent || '';
+        if (css.trim()) sources.push({ css, baseDir: chapterDir });
+      }
+      for (const linkEl of Array.from(chapterDoc.querySelectorAll('head link'))) {
+        const rel = (linkEl.getAttribute('rel') || '').toLowerCase();
+        if (!/(?:^|\s)stylesheet(?:\s|$)/.test(rel)) continue;
+        const rawHref = linkEl.getAttribute('href') || '';
+        const href = safeDecodeURI(rawHref);
+        // 远程/内嵌样式表忽略：EPUB 完全离线渲染。
+        if (!href || /^(?:data:|blob:|(?:https?:)?\/\/|file:|javascript:)/i.test(href)) continue;
+        const cssPath = resolvePath(chapterDir, rawHref);
+        const cssFile = getZipFile(zip, cssPath);
+        if (!cssFile) {
+          console.warn(`Skipping unresolved EPUB stylesheet "${cssPath}" in "${chapterPath}"`);
+          continue;
+        }
+        try {
+          const cssText = await decodeZipText(cssFile, cssPath, budget);
+          if (cssText.trim()) sources.push({ css: cssText, baseDir: getDir(cssPath) });
+        } catch (err) {
+          // 解压预算超限是安全中止，不静默降级；样式表损坏/长度校验失败只丢样式。
+          if (err instanceof EpubBudgetExceededError) throw err;
+          console.warn(`Failed to decode EPUB stylesheet "${cssPath}":`, err);
+        }
+      }
+      return sources;
     };
 
     // Extract cover image
@@ -573,17 +1071,33 @@ export async function parseEpub(
     if (navHref) {
       const fullNavPath = resolvePath(opfDir, navHref);
       const navFile = getZipFile(zip, fullNavPath);
-      const navXml = navFile ? await decodeZipText(navFile, fullNavPath, budget) : undefined;
+      let navXml: string | undefined;
+      if (navFile) {
+        // C-71：目录文件损坏/解码失败只降级（NAV → NCX → spine TOC），不得中止
+        // 整书；解压预算超限仍按 S4 语义整书中止，不静默降级。
+        try {
+          navXml = await decodeZipText(navFile, fullNavPath, budget);
+        } catch (err) {
+          if (err instanceof EpubBudgetExceededError) throw err;
+          console.warn(`Failed to decode EPUB navigation document "${fullNavPath}":`, err);
+        }
+      }
       if (navXml) {
         const navDoc = parser.parseFromString(navXml, 'text/html');
         const tocNav = pickTocNav(navDoc);
 
         if (tocNav) {
+          let tocNodeCount = 0;
           const parseNavList = (olEl: Element, level = 1): TocItem[] => {
             const items: TocItem[] = [];
+            if (level > MAX_TOC_NESTING_DEPTH) return items;
             const liEls = Array.from(olEl.children).filter(c => c.tagName.toLowerCase() === 'li');
 
-            liEls.forEach((li, idx) => {
+            for (const [idx, li] of liEls.entries()) {
+              // C-71：节点总数超限后不再收录/下钻（按普通条目停止）。
+              if (tocNodeCount >= MAX_TOC_NODES) break;
+              tocNodeCount += 1;
+
               const a = li.querySelector(':scope > a, :scope > span > a');
               const title =
                 a?.textContent?.trim() || li.textContent?.trim() || `Chapter ${idx + 1}`;
@@ -593,7 +1107,11 @@ export async function parseEpub(
               const rawHash = hashIdx !== -1 ? rawHref.slice(hashIdx + 1) : '';
               const normalizedHref = rawPath ? resolvePath(getDir(fullNavPath), rawPath) : '';
 
-              const nestedOl = li.querySelector(':scope > ol, :scope > ul');
+              // C-71：达到深度上限后停止下钻，当前条目仍按普通条目输出。
+              const nestedOl =
+                level < MAX_TOC_NESTING_DEPTH
+                  ? li.querySelector(':scope > ol, :scope > ul')
+                  : null;
               const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
 
               items.push({
@@ -604,7 +1122,7 @@ export async function parseEpub(
                 hash: rawHash || undefined,
                 children,
               });
-            });
+            }
             return items;
           };
 
@@ -620,13 +1138,26 @@ export async function parseEpub(
     if (toc.length === 0 && ncxHref) {
       const fullNcxPath = resolvePath(opfDir, ncxHref);
       const ncxFile = getZipFile(zip, fullNcxPath);
-      const ncxXml = ncxFile ? await decodeZipText(ncxFile, fullNcxPath, budget) : undefined;
+      let ncxXml: string | undefined;
+      if (ncxFile) {
+        // C-71：NCX 解码失败同样降级到 spine TOC，不中止整书。
+        try {
+          ncxXml = await decodeZipText(ncxFile, fullNcxPath, budget);
+        } catch (err) {
+          if (err instanceof EpubBudgetExceededError) throw err;
+          console.warn(`Failed to decode EPUB NCX document "${fullNcxPath}":`, err);
+        }
+      }
       if (ncxXml) {
         const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
         const navMap = ncxDoc.querySelector('navMap');
 
         if (navMap) {
-          const parseNcxPoint = (pointEl: Element, level = 1): TocItem => {
+          let ncxNodeCount = 0;
+          const parseNcxPoint = (pointEl: Element, level = 1): TocItem | null => {
+            if (level > MAX_TOC_NESTING_DEPTH || ncxNodeCount >= MAX_TOC_NODES) return null;
+            ncxNodeCount += 1;
+
             const textEl = pointEl.querySelector(':scope > navLabel > text');
             const title = textEl?.textContent?.trim() || 'Untitled';
             const contentEl = pointEl.querySelector(':scope > content');
@@ -636,11 +1167,14 @@ export async function parseEpub(
             const rawHash = hashIdx !== -1 ? rawSrc.slice(hashIdx + 1) : '';
             const normalizedHref = rawPath ? resolvePath(getDir(fullNcxPath), rawPath) : '';
 
-            const childPoints = Array.from(pointEl.querySelectorAll(':scope > navPoint'));
-            const children =
-              childPoints.length > 0
-                ? childPoints.map(p => parseNcxPoint(p, level + 1))
-                : undefined;
+            // C-71：达到深度上限后不再下钻，当前节点仍按普通条目输出。
+            const childPoints =
+              level < MAX_TOC_NESTING_DEPTH
+                ? Array.from(pointEl.querySelectorAll(':scope > navPoint'))
+                : [];
+            const children = childPoints
+              .map(p => parseNcxPoint(p, level + 1))
+              .filter((item): item is TocItem => item !== null);
 
             return {
               id: makeTocId('toc-ncx', normalizedHref, rawHash, title),
@@ -648,12 +1182,14 @@ export async function parseEpub(
               level,
               href: normalizedHref,
               hash: rawHash || undefined,
-              children,
+              children: children.length > 0 ? children : undefined,
             };
           };
 
           const rootPoints = Array.from(navMap.querySelectorAll(':scope > navPoint'));
-          toc = rootPoints.map(p => parseNcxPoint(p, 1));
+          toc = rootPoints
+            .map(p => parseNcxPoint(p, 1))
+            .filter((item): item is TocItem => item !== null);
         }
       }
     }
@@ -700,107 +1236,41 @@ export async function parseEpub(
         chapterDoc.querySelector('title');
       const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
 
-      // Replace relative image URLs with generated Blob URLs, or clear unresolved relative paths
-      const imgElements = Array.from(chapterDoc.querySelectorAll('img, image'));
-      for (const img of imgElements) {
-        const isSvgImage = img.tagName.toLowerCase() === 'image';
-        const rawSrc =
-          img.getAttribute('src') ||
-          img.getAttribute('href') ||
-          img.getAttribute('xlink:href') ||
-          '';
-        const src = safeDecodeURI(rawSrc);
-        const isExternalOrBlob =
-          src.startsWith('data:') ||
-          src.startsWith('http://') ||
-          src.startsWith('https://') ||
-          src.startsWith('blob:');
+      // C-02/B-26：统一收集本章 zip 内资源引用（按 resolvedPath 去重）→ 分批并发
+      // 解码 → 同步重写 DOM。img/image/use 保持既有语义；srcset/poster/background
+      // 等相对引用同样纳入解析，避免回退到应用源或本地文件。
+      const resourcePlan = planChapterResources(chapterDoc, chapterDir);
+      // B-17：收集 head <style> 与 zip 内 <link rel="stylesheet"> 样式；其相对
+      // url() 与 DOM 资源引用共用同一批解码结果。
+      const styleSources = await collectChapterStyleSources(
+        chapterDoc,
+        chapterDir,
+        fullChapterPath,
+      );
+      const cleanedStyleSources = styleSources
+        .map(source => ({ css: stripUnsafeCss(source.css), baseDir: source.baseDir }))
+        .filter(source => source.css.trim().length > 0);
+      const cssUrlRefs = cleanedStyleSources.flatMap(source =>
+        collectCssUrlRefs(source.css, source.baseDir),
+      );
+      const resolvedResourceUrls = await decodeResourceRefs([
+        ...resourcePlan.refs,
+        ...cssUrlRefs,
+      ]);
+      applyChapterResourcePlan(resourcePlan, resolvedResourceUrls);
 
-        if (src && !isExternalOrBlob) {
-          const resolved = resolvePath(chapterDir, src);
-          const blobUrl = await ensureImageBlobUrl(resolved, src);
-
-          if (blobUrl) {
-            if (isSvgImage) {
-              img.setAttribute('href', blobUrl);
-              img.setAttribute('xlink:href', blobUrl);
-              if (img.hasAttribute('src')) img.removeAttribute('src');
-            } else {
-              img.setAttribute('src', blobUrl);
-              if (img.hasAttribute('href')) img.removeAttribute('href');
-              if (img.hasAttribute('xlink:href')) img.removeAttribute('xlink:href');
-            }
-          } else {
-            // Block unresolved relative local paths to prevent local file reads
-            img.setAttribute('src', '');
-            img.setAttribute('href', '');
-            img.setAttribute('xlink:href', '');
-          }
-        }
-      }
-
-      // Handle SVG <use> elements: rewrite zip-internal SVG references to Blob URLs or clear if unresolvable
-      const useElements = Array.from(chapterDoc.querySelectorAll('use'));
-      for (const useEl of useElements) {
-        const rawRef = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
-        const ref = safeDecodeURI(rawRef);
-        const isSafeProtocolOrAnchor =
-          ref.startsWith('#') ||
-          ref.startsWith('data:') ||
-          ref.startsWith('http://') ||
-          ref.startsWith('https://') ||
-          ref.startsWith('blob:');
-
-        if (ref && !isSafeProtocolOrAnchor) {
-          const hashIdx = ref.indexOf('#');
-          const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
-          const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
-
-          const resolvedFile = resolvePath(chapterDir, filePath);
-          const blobUrl = await ensureImageBlobUrl(resolvedFile, filePath);
-
-          if (blobUrl) {
-            useEl.setAttribute('href', `${blobUrl}${hashPart}`);
-            useEl.setAttribute('xlink:href', `${blobUrl}${hashPart}`);
-          } else {
-            useEl.setAttribute('href', '');
-            useEl.setAttribute('xlink:href', '');
-          }
-        }
-      }
-
-      // Rewrite inline style url() references to zip images. Resolved images
-      // become blob URLs (decoded on demand); unresolved relative paths are
-      // neutralized so they do not resolve against the app origin.
-      const styledElements = Array.from(chapterDoc.querySelectorAll('[style]'));
-      for (const el of styledElements) {
-        const style = el.getAttribute('style') || '';
-        // Pre-resolve refs asynchronously, then rewrite synchronously: the
-        // on-demand decode needs await, which replace() callbacks cannot do.
-        const urlRefPattern = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
-        const localRefs = new Set<string>();
-        for (const m of style.matchAll(urlRefPattern)) {
-          const trimmed = (m[2] || '').trim();
-          if (trimmed && !/^(?:data:|blob:|https?:|#)/i.test(trimmed)) {
-            localRefs.add(trimmed);
-          }
-        }
-        const resolvedUrlByRef = new Map<string, string | null>();
-        for (const ref of localRefs) {
-          resolvedUrlByRef.set(ref, await ensureImageBlobUrl(resolvePath(chapterDir, ref), ref));
-        }
-        const rewrittenStyle = style.replace(urlRefPattern, (match, _quote, ref) => {
-          const trimmed = (ref || '').trim();
-          if (!trimmed) return match;
-          if (/^(?:data:|blob:|https?:|#)/i.test(trimmed)) return match;
-
-          const blobUrl = resolvedUrlByRef.get(trimmed);
-          return blobUrl ? `url("${blobUrl}")` : 'url("")';
-        });
-        if (rewrittenStyle !== style) {
-          el.setAttribute('style', rewrittenStyle);
-        }
-      }
+      // B-17：把样式选择器作用域限定到本章容器，避免跨章/跨应用样式泄漏。
+      const chapterScopeToken = `epub-chapter-${order}`;
+      const chapterScopeSelector = `[${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}"]`;
+      const scopedCssText = cleanedStyleSources
+        .map(source =>
+          scopeEpubCss(
+            rewriteCssUrls(source.css, source.baseDir, resolvedResourceUrls),
+            chapterScopeSelector,
+          ),
+        )
+        .filter(css => css.trim().length > 0)
+        .join('\n');
 
       // Clean inline stylesheets or keep scoped body with robust fallback
       let bodyContent = '';
@@ -825,6 +1295,12 @@ export async function parseEpub(
       // Sanitize chapter body HTML using URI whitelist with blob: protocol support
       const sanitizedHtml = sanitizeEpubHtml(bodyContent);
 
+      // B-17：作用域化 <style> 必须在 sanitize 之后拼入（EPUB_DOMPURIFY_CONFIG
+      // 不含 style 标签白名单），并用 CSS 转义防止样式内容提前闭合 style 元素。
+      const htmlContent = scopedCssText
+        ? `<style>${scopedCssText.replace(/</g, '\\3c ')}</style><div ${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}">${sanitizedHtml}</div>`
+        : sanitizedHtml;
+
       // EPUB 允许同一 manifest item 在 spine 中出现多次（重排扉页、重复版权页）。
       // 章节 id 必须唯一，否则搜索缓存键与 React key 冲突。
       const chapterId = seenChapterIds.has(idref) ? `${idref}-spine-${order}` : idref;
@@ -834,7 +1310,7 @@ export async function parseEpub(
         id: chapterId,
         title: chapterTitle,
         href: fullChapterPath,
-        htmlContent: sanitizedHtml,
+        htmlContent,
         order: order++,
       });
     }

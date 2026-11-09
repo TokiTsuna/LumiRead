@@ -3,29 +3,6 @@ import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import renderer from 'vite-plugin-electron-renderer';
 import path from 'path';
-import fs from 'fs';
-
-function cjsPreloadPlugin() {
-  return {
-    name: 'cjs-preload-plugin',
-    closeBundle() {
-      const preloadPath = path.resolve(__dirname, 'dist-electron/preload.cjs');
-      if (fs.existsSync(preloadPath)) {
-        let content = fs.readFileSync(preloadPath, 'utf-8');
-        // Replace any ESM imports of electron with CommonJS require
-        content = content.replace(
-          /import\s*\{\s*([^}]+)\s*\}\s*from\s*['"]electron['"];?/g,
-          (_, imports) => {
-            return `const { ${imports} } = require('electron');`;
-          },
-        );
-        // Convert export default statements into direct execution calls
-        content = content.replace(/export\s+default\s+([^;]+);?/g, '$1;');
-        fs.writeFileSync(preloadPath, content, 'utf-8');
-      }
-    },
-  };
-}
 
 function devCspPlugin() {
   return {
@@ -75,7 +52,13 @@ export default defineConfig({
           build: {
             minify: false,
             outDir: 'dist-electron',
+            // package.json has "type": "module", so vite-plugin-electron defaults the
+            // preload build to the ES lib format and would name it preload.cjs anyway.
+            // A sandboxed preload must be CommonJS, so disable lib mode for this
+            // sub-build and let plain rollupOptions emit preload.cjs as CJS.
+            lib: false,
             rollupOptions: {
+              input: 'electron/preload.ts',
               external: ['electron'],
               onwarn(warning, defaultWarn) {
                 if (warning.code === 'UNKNOWN_OPTION' && warning.message.includes('platform')) {
@@ -91,11 +74,9 @@ export default defineConfig({
               },
             },
           },
-          plugins: [cjsPreloadPlugin()],
         },
       },
     ]),
-    cjsPreloadPlugin(),
     renderer(),
   ],
   resolve: {

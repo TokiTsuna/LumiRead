@@ -58,6 +58,10 @@ const registeredTestFiles = [
   'hooks/useBookFileActions.integration.test.ts',
   'hooks/useMarkdownContentEvents.test.ts',
   'services/markdown/preprocessors.test.ts',
+  'hooks/useEpubTextSelection.test.ts',
+  'hooks/useHighlightsGuards.test.ts',
+  'hooks/useMarkdownTextSelection.test.ts',
+  'components/modals.a11y.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

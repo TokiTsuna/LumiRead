@@ -59,6 +59,8 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
           {[0.75, 1, 1.25, 1.5].map(r => (
             <button
               key={r}
+              type="button"
+              aria-pressed={rate === r}
               onClick={() => onChangeRate(r)}
               className={`px-1.5 py-0.5 border text-[9px] font-bold cursor-pointer transition-colors ${
                 rate === r
@@ -77,6 +79,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
             onClick={onPrev}
             className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
             title="上一句"
+            aria-label="上一句"
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
@@ -85,6 +88,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
             onClick={onTogglePlayPause}
             className="p-1.5 border-2 border-white bg-white text-black hover:bg-neutral-200 transition-colors cursor-pointer"
             title={ttsState.isPaused ? '继续' : '暂停'}
+            aria-label={ttsState.isPaused ? '继续朗读' : '暂停朗读'}
           >
             {ttsState.isPaused ? (
               <Play className="w-3.5 h-3.5 fill-current" />
@@ -97,6 +101,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
             onClick={onNext}
             className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
             title="下一句"
+            aria-label="下一句"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -107,6 +112,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
           onClick={onStop}
           className="p-1 border border-white/20 hover:border-white text-neutral-300 hover:text-white transition-colors cursor-pointer"
           title="停止"
+          aria-label="停止朗读"
         >
           <X className="w-3.5 h-3.5" />
         </button>

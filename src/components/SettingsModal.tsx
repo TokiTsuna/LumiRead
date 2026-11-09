@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   X,
   Sliders,
@@ -34,6 +34,36 @@ interface SettingsModalProps {
 
 type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts';
 
+interface TabConfig {
+  id: TabType;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}
+
+/** B-38：4 个 Tab 由数据驱动，避免 4 份重复 JSX；语义选择原生 button + aria-pressed。 */
+const SETTINGS_TABS: TabConfig[] = [
+  { id: 'typography', label: '排版与版式', Icon: Type },
+  { id: 'appearance', label: '外观与主题', Icon: Palette },
+  { id: 'speech', label: '语音与朗读', Icon: Volume2 },
+  { id: 'shortcuts', label: '快捷键指南', Icon: Keyboard },
+];
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+/** B-36：对话框内可聚焦元素（Tab/Shift+Tab 首尾循环用）。 */
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    el => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const ui = useUI();
   const isOpen = props.isOpen !== undefined ? props.isOpen : ui.isSettingsOpen;
@@ -43,10 +73,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const onResetSettings = props.onResetSettings || ui.resetSettings;
   const isLightTheme = settings.theme === 'paper' || settings.theme === 'sepia';
   const { shouldRender, isExiting } = usePresence(isOpen);
+  const { registerModal } = ui;
+
+  // B-33: hotkeys consult UIContext's modal registry instead of querying the DOM.
+  useEffect(() => {
+    if (!shouldRender) return;
+    return registerModal('settings');
+  }, [shouldRender, registerModal]);
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const { voices: systemVoices, ttsState } = useSettingsTts({ settings, isOpen });
   const { resetToast, handleReset } = useSettingsReset(onResetSettings);
+
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  // B-36：打开时记录来源焦点并把焦点移入对话框；关闭/卸载时归还。
+  useEffect(() => {
+    if (!shouldRender) return;
+    const previous = document.activeElement;
+    previouslyFocusedRef.current =
+      previous instanceof HTMLElement && typeof previous.focus === 'function' ? previous : null;
+    panelRef.current?.focus();
+    return () => {
+      const previousEl = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (previousEl && previousEl.isConnected) {
+        previousEl.focus();
+      }
+    };
+  }, [shouldRender]);
+
+  // B-36：Tab / Shift+Tab 在面板内首尾循环，避免焦点逃到背景阅读区。
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const focusable = getFocusableElements(panel);
+    if (focusable.length === 0) {
+      e.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const isInside = active instanceof Node && panel.contains(active);
+    if (e.shiftKey) {
+      if (!isInside || active === first || active === panel) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (!isInside || active === last || active === panel) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const handleTestTts = () => {
     if (ttsState.isPlaying) {
@@ -63,6 +146,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
     }
   };
 
+  const previewTextStyle: React.CSSProperties = {
+    fontSize: `${settings.fontSize}px`,
+    lineHeight: settings.lineHeight,
+    letterSpacing: `${settings.letterSpacing || 0}px`,
+    textAlign: settings.textAlign,
+  };
+  const previewMaxWidth = settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`;
+  const previewParagraphSpacing = settings.paragraphSpacing || 1.2;
+
   if (!shouldRender) return null;
 
   return (
@@ -73,7 +165,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-2xl max-h-[92vh] ${isLightTheme ? 'bg-white' : 'bg-inherit'} text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col relative`}
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
+        className={`w-full max-w-2xl max-h-[92vh] ${isLightTheme ? 'bg-white' : 'bg-inherit'} text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col relative outline-none`}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Header */}
@@ -83,7 +181,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
               <Sliders className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h2 className="text-sm font-bold tracking-tight text-current flex items-center gap-2">
+              <h2
+                id={titleId}
+                className="text-sm font-bold tracking-tight text-current flex items-center gap-2"
+              >
                 <span>阅读器参数设置</span>
                 {resetToast && (
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-none bg-current/10 text-current border border-current/20 ">
@@ -108,53 +209,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
 
         {/* Swiss Underline Tab Navigation */}
         <div className="grid grid-cols-4 border-b border-current/25 font-mono text-[11px] flex-shrink-0">
-          <button
-            onClick={() => setActiveTab('typography')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
-              activeTab === 'typography'
-                ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/80 hover:text-current hover:bg-current/10'
-            }`}
-          >
-            <Type className="w-3.5 h-3.5" />
-            <span>排版与版式</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('appearance')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
-              activeTab === 'appearance'
-                ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/80 hover:text-current hover:bg-current/10'
-            }`}
-          >
-            <Palette className="w-3.5 h-3.5" />
-            <span>外观与主题</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('speech')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
-              activeTab === 'speech'
-                ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/80 hover:text-current hover:bg-current/10'
-            }`}
-          >
-            <Volume2 className="w-3.5 h-3.5" />
-            <span>语音与朗读</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('shortcuts')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
-              activeTab === 'shortcuts'
-                ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
-                : 'text-current/80 hover:text-current hover:bg-current/10'
-            }`}
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-            <span>快捷键指南</span>
-          </button>
+          {SETTINGS_TABS.map(tab => {
+            const isActive = activeTab === tab.id;
+            const Icon = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
+                  isActive
+                    ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
+                    : 'text-current/80 hover:text-current hover:bg-current/10'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Live Typography Preview Card (Visible across typography and appearance tabs) */}
@@ -175,22 +249,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
                 <span className="truncate max-w-[280px]">
                   {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}
                   px · {settings.lineHeight}x ·{' '}
-                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'}
+                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'} · 版宽{' '}
+                  {settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`} · 段距{' '}
+                  {previewParagraphSpacing}rem
                 </span>
               </div>
 
-              <p
-                className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
-                style={{
-                  fontSize: `${Math.min(22, Math.max(13, settings.fontSize))}px`,
-                  lineHeight: settings.lineHeight,
-                  letterSpacing: `${settings.letterSpacing || 0}px`,
-                  textAlign: settings.textAlign,
-                }}
+              {/* C-19：内层预览容器应用真实 maxWidth；段距用 paragraphSpacing（rem）。 */}
+              <div
+                className="mx-auto transition-all duration-150"
+                style={{ maxWidth: previewMaxWidth }}
+                data-settings-preview="body"
               >
-                瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
-                双引擎，为您呈现专注克制的沉浸阅读美学。
-              </p>
+                <p
+                  data-settings-preview="paragraph"
+                  className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
+                  style={previewTextStyle}
+                >
+                  瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
+                  双引擎，为您呈现专注克制的沉浸阅读美学。
+                </p>
+                <p
+                  data-settings-preview="paragraph"
+                  className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
+                  style={{ ...previewTextStyle, marginTop: `${previewParagraphSpacing}rem` }}
+                >
+                  网格、留白与字号层级共同构成克制而清晰的阅读节奏；调整上方滑块即可实时对比版宽与段距。
+                </p>
+              </div>
             </div>
           </div>
         )}

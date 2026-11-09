@@ -1,7 +1,13 @@
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { BookMetadata, Highlight, TextSelectionData } from '../../src/types/reader';
+import type {
+  BookMetadata,
+  EpubChapter,
+  Highlight,
+  TextSelectionData,
+} from '../../src/types/reader';
+import type { EpubParseResult } from '../../src/services/epubParser';
 
 interface HighlightsApi {
   highlights: Highlight[];
@@ -16,7 +22,7 @@ interface HighlightsApi {
   handleExportHighlights: () => boolean;
 }
 
-function makeBook(id: string): BookMetadata {
+function makeBook(id: string, overrides: Partial<BookMetadata> = {}): BookMetadata {
   return {
     id,
     title: `Book ${id}`,
@@ -26,7 +32,23 @@ function makeBook(id: string): BookMetadata {
     lastReadAt: 1,
     readingProgress: 0,
     rawContent: '# content',
+    ...overrides,
   };
+}
+
+function makeEpubBook(id: string): BookMetadata {
+  return makeBook(id, { format: 'epub' });
+}
+
+function makeEpubResult(book: BookMetadata, hrefs: string[]): EpubParseResult {
+  const chapters: EpubChapter[] = hrefs.map((href, index) => ({
+    id: `chapter-${index}`,
+    title: `Chapter ${index}`,
+    href,
+    htmlContent: `<p>chapter ${index}</p>`,
+    order: index,
+  }));
+  return { metadata: book, chapters, toc: [], blobUrls: [] };
 }
 
 function makeSelection(text: string): TextSelectionData {
@@ -34,6 +56,53 @@ function makeSelection(text: string): TextSelectionData {
     text,
     rect: { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 } as DOMRect,
   };
+}
+
+function makeHighlight(overrides: Partial<Highlight> & Pick<Highlight, 'id'>): Highlight {
+  return {
+    bookId: 'hl-navigation-book',
+    text: '导航目标文本',
+    color: 'yellow',
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function queryDom<T extends Element = HTMLElement>(selector: string): T {
+  const element = (globalThis as { document?: Document }).document?.querySelector(selector);
+  assert.ok(element, `DOM must contain selector: ${selector}`);
+  return element as T;
+}
+
+/**
+ * Emulate the delegated `.heading-fold-btn` click handling owned by
+ * `useMarkdownContentEvents` + `useMarkdownFolding` on real reader content:
+ * unfolding reveals following siblings until the next heading of equal or
+ * higher level and flips `data-section-folded` to "false".
+ */
+function attachFoldEmulation(scope: Element): { clicks: () => number } {
+  let clicks = 0;
+  scope.addEventListener('click', (event: Event) => {
+    const target = event.target as Element | null;
+    const foldButton = target?.closest('.heading-fold-btn');
+    if (!foldButton) return;
+    const heading = foldButton.closest('.reader-heading') as HTMLElement | null;
+    if (!heading) return;
+    clicks++;
+    if (heading.getAttribute('data-section-folded') !== 'true') return;
+
+    const levelMatch = heading.tagName.match(/^H([1-6])$/i);
+    const level = levelMatch ? Number(levelMatch[1]) : 1;
+    let sibling = heading.nextElementSibling as HTMLElement | null;
+    while (sibling) {
+      const siblingLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
+      if (siblingLevelMatch && Number(siblingLevelMatch[1]) <= level) break;
+      sibling.style.display = '';
+      sibling = sibling.nextElementSibling as HTMLElement | null;
+    }
+    heading.setAttribute('data-section-folded', 'false');
+  });
+  return { clicks: () => clicks };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -49,11 +118,35 @@ async function resetDatabase(): Promise<void> {
   });
 }
 
-async function renderHighlightsHarness(initialBook: BookMetadata | null): Promise<{
+interface HighlightsHarnessOptions {
+  epubParseResult?: EpubParseResult | null;
+  currentChapterIndex?: number;
+  onChapterChange?: (index: number) => void;
+}
+
+interface ScrollCall {
+  element: HTMLElement;
+  options?: ScrollIntoViewOptions;
+}
+
+interface HighlightsHarness {
   api: () => HighlightsApi;
+  /** 在 React act 内执行会触发状态更新的异步回调。 */
+  run: (fn: () => Promise<void>) => Promise<void>;
   switchBook: (book: BookMetadata | null) => Promise<void>;
+  switchChapter: (index: number) => Promise<void>;
+  /** 替换测试用阅读器 DOM（挂在 body 下、不影响 React root）。 */
+  setBodyHtml: (html: string) => void;
+  appendBodyHtml: (html: string) => void;
+  scrollCalls: ScrollCall[];
+  chapterChangeCalls: number[];
   cleanup: () => Promise<void>;
-}> {
+}
+
+async function renderHighlightsHarness(
+  initialBook: BookMetadata | null,
+  options?: HighlightsHarnessOptions,
+): Promise<HighlightsHarness> {
   const { JSDOM } = await import('jsdom');
   const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
 
@@ -86,14 +179,51 @@ async function renderHighlightsHarness(initialBook: BookMetadata | null): Promis
   const { act } = React;
   const { useHighlights } = await import('../../src/hooks/useHighlights.ts');
 
+  // Fixed option references: the hook may depend on them, so harness re-renders
+  // must not fabricate new identities and disturb C-33 callback stability.
+  const epubParseResult = options?.epubParseResult ?? null;
+  const chapterChangeCalls: number[] = [];
+  const onChapterChangeRef = { current: options?.onChapterChange };
+
+  // Stable spy identity: every hook render receives the same setter function.
+  const handleSetCurrentChapterIndex = (index: number) => {
+    chapterChangeCalls.push(index);
+    onChapterChangeRef.current?.(index);
+  };
+
+  // Record scrollIntoView targets and emulate visibility: jsdom otherwise
+  // reports zero client rects / no scrollIntoView for every element.
+  const scrollCalls: ScrollCall[] = [];
+  const originalScrollIntoView = dom.window.HTMLElement.prototype.scrollIntoView;
+  const originalGetClientRects = dom.window.Element.prototype.getClientRects;
+  dom.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrollCalls.push({ element: this });
+  } as typeof dom.window.HTMLElement.prototype.scrollIntoView;
+  const isHiddenByInheritance = (element: Element | null): boolean => {
+    let node = element as HTMLElement | null;
+    while (node) {
+      const style = node.style;
+      if (style && style.display === 'none') return true;
+      node = node.parentElement as HTMLElement | null;
+    }
+    return false;
+  };
+  dom.window.Element.prototype.getClientRects = function (this: Element): DOMRectList {
+    return isHiddenByInheritance(this)
+      ? ([] as unknown as DOMRectList)
+      : ([
+          { width: 1, height: 1, x: 0, y: 0, top: 0, left: 0, right: 1, bottom: 1 },
+        ] as unknown as DOMRectList);
+  } as typeof dom.window.Element.prototype.getClientRects;
+
   let currentApi: HighlightsApi | null = null;
-  const Harness = ({ book }: { book: BookMetadata | null }) => {
+  const Harness = ({ book, chapterIndex }: { book: BookMetadata | null; chapterIndex: number }) => {
     const [textSelection, setTextSelection] = React.useState<TextSelectionData | null>(null);
     const api = useHighlights({
       currentBook: book,
-      epubParseResult: null,
-      currentChapterIndex: 0,
-      setCurrentChapterIndex: () => {},
+      epubParseResult,
+      currentChapterIndex: chapterIndex,
+      setCurrentChapterIndex: handleSetCurrentChapterIndex,
       textSelection,
       setTextSelection,
     });
@@ -103,10 +233,23 @@ async function renderHighlightsHarness(initialBook: BookMetadata | null): Promis
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
+  // 独立的阅读器内容宿主：测试可随时替换，不会卸载 React root。
+  const contentHost = dom.window.document.createElement('div');
+  dom.window.document.body.appendChild(contentHost);
+
   const root = createRoot(container);
   let currentBookState = initialBook;
+  let currentChapterIndexState = options?.currentChapterIndex ?? 0;
+  const render = () =>
+    root.render(
+      React.createElement(Harness, {
+        book: currentBookState,
+        chapterIndex: currentChapterIndexState,
+      }),
+    );
+
   await act(async () => {
-    root.render(React.createElement(Harness, { book: initialBook }));
+    render();
   });
   // 允许挂载时的 getHighlights 加载 effect 完成
   await act(async () => {
@@ -115,7 +258,6 @@ async function renderHighlightsHarness(initialBook: BookMetadata | null): Promis
 
   return {
     api: () => currentApi as unknown as HighlightsApi,
-    /** 在 React act 内执行会触发状态更新的异步回调。 */
     run: async (fn: () => Promise<void>) => {
       await act(async () => {
         await fn();
@@ -124,16 +266,42 @@ async function renderHighlightsHarness(initialBook: BookMetadata | null): Promis
     switchBook: async book => {
       currentBookState = book;
       await act(async () => {
-        root.render(React.createElement(Harness, { book: currentBookState }));
+        render();
       });
       await act(async () => {
         await sleep(20);
       });
     },
+    switchChapter: async index => {
+      currentChapterIndexState = index;
+      await act(async () => {
+        render();
+      });
+      // Flush the cross-chapter pending effect's immediately-resolved poll.
+      await act(async () => {
+        await sleep(0);
+      });
+    },
+    setBodyHtml: html => {
+      contentHost.innerHTML = html;
+    },
+    appendBodyHtml: html => {
+      contentHost.insertAdjacentHTML('beforeend', html);
+    },
+    scrollCalls,
+    chapterChangeCalls,
     cleanup: async () => {
       await act(async () => {
         root.unmount();
       });
+      contentHost.remove();
+      container.remove();
+      if (originalScrollIntoView) {
+        dom.window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      } else {
+        delete (dom.window.HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+      dom.window.Element.prototype.getClientRects = originalGetClientRects;
       for (const [key, value] of Object.entries(previousGlobals)) {
         if (value === undefined) {
           delete (globalThis as Record<string, unknown>)[key];
@@ -402,6 +570,349 @@ test('书籍已删时 handleAddHighlight 返回未保存并提示，不误报成
     );
     assert.equal((await StorageService.getHighlights(book.id)).length, 0, '高亮不得落库');
     assert.equal(harness.api().highlights.length, 0, '未保存的写入不得进入 highlights 状态');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-45 选中高亮优先按 mark[data-highlight-id] 定位：只滚动一次且不切章', async () => {
+  await resetDatabase();
+  const book = makeBook('hl-select-mark-book');
+  const harness = await renderHighlightsHarness(book);
+  try {
+    harness.setBodyHtml(
+      '<div class="reader-content"><mark data-highlight-id="hl-mark-1">已标注文本</mark></div>',
+    );
+    const mark = queryDom<HTMLElement>('mark[data-highlight-id="hl-mark-1"]');
+
+    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-mark-1' }));
+
+    assert.equal(harness.scrollCalls.length, 1, 'mark 命中时必须且只能滚动一次');
+    assert.equal(harness.scrollCalls[0].element, mark, '必须滚动到 mark[data-highlight-id] 元素');
+    assert.deepEqual(harness.chapterChangeCalls, [], 'mark 命中时不得请求切换章节');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-45 无 mark 时回退 targetId 定位：滚动一次且不切章', async () => {
+  await resetDatabase();
+  const book = makeBook('hl-select-target-book');
+  const harness = await renderHighlightsHarness(book);
+  try {
+    harness.setBodyHtml(
+      '<div class="reader-content"><div id="target-node-1">targetId 目标节点</div></div>',
+    );
+    const target = queryDom<HTMLElement>('#target-node-1');
+
+    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-target-1', targetId: 'target-node-1' }));
+
+    assert.equal(harness.scrollCalls.length, 1, 'targetId 命中时必须且只能滚动一次');
+    assert.equal(harness.scrollCalls[0].element, target, '必须滚动到 targetId 对应元素');
+    assert.deepEqual(harness.chapterChangeCalls, [], 'targetId 命中时不得请求切换章节');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-45 跨章回退：chapterHref 命中其他章时只请求切章一次，切章后滚动', async () => {
+  await resetDatabase();
+  const book = makeEpubBook('hl-select-cross-book');
+  const epubParseResult = makeEpubResult(book, ['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml']);
+  const harness = await renderHighlightsHarness(book, {
+    epubParseResult,
+    currentChapterIndex: 0,
+  });
+  try {
+    harness.api().handleSelectHighlight(
+      makeHighlight({ id: 'hl-cross-1', chapterHref: 'OEBPS/ch2.xhtml' }),
+    );
+
+    assert.deepEqual(
+      harness.chapterChangeCalls,
+      [1],
+      '跨章标注必须且只能请求切换到目标章索引一次',
+    );
+    assert.equal(harness.scrollCalls.length, 0, '目标章渲染前不得提前滚动');
+
+    // 模拟切章完成后目标章内容（含 mark）已挂载。
+    harness.appendBodyHtml(
+      '<div class="reader-content"><mark data-highlight-id="hl-cross-1">跨章高亮</mark></div>',
+    );
+    const mark = queryDom<HTMLElement>('mark[data-highlight-id="hl-cross-1"]');
+
+    await harness.switchChapter(1);
+
+    assert.equal(harness.scrollCalls.length, 1, '切章完成后待定导航必须滚动一次');
+    assert.equal(harness.scrollCalls[0].element, mark, '跨章导航必须滚动到目标 mark');
+    assert.deepEqual(harness.chapterChangeCalls, [1], '后续渲染不得重复请求切章');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-45 同章 EPUB chapterHref 且 targetId 在 DOM 中：直接滚动且不切章', async () => {
+  await resetDatabase();
+  const book = makeEpubBook('hl-select-same-chapter-book');
+  const epubParseResult = makeEpubResult(book, ['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml']);
+  const harness = await renderHighlightsHarness(book, {
+    epubParseResult,
+    currentChapterIndex: 0,
+  });
+  try {
+    harness.setBodyHtml(
+      '<div class="reader-content"><div id="same-chapter-target">同章目标节点</div></div>',
+    );
+    const target = queryDom<HTMLElement>('#same-chapter-target');
+
+    harness.api().handleSelectHighlight(
+      makeHighlight({
+        id: 'hl-same-chapter-1',
+        chapterHref: 'OEBPS/ch1.xhtml',
+        targetId: 'same-chapter-target',
+      }),
+    );
+
+    assert.equal(harness.scrollCalls.length, 1, '同章目标必须且只能滚动一次');
+    assert.equal(harness.scrollCalls[0].element, target);
+    assert.deepEqual(harness.chapterChangeCalls, [], '当前章内的标注不得触发章节切换');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-04 折叠章节内的 mark：点击折叠按钮展开后只滚动一次', async () => {
+  await resetDatabase();
+  const book = makeBook('hl-folded-scope-book');
+  const harness = await renderHighlightsHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  try {
+    harness.setBodyHtml(`
+      <div class="reader-content">
+        <h2 class="reader-heading" data-section-folded="true" id="folded-heading">
+          <button type="button" class="heading-fold-btn">fold</button>
+        </h2>
+        <p>折叠正文</p>
+        <mark data-highlight-id="hl-folded-1" style="display: none">折叠区高亮</mark>
+        <h2 class="reader-heading" id="next-heading">下一节</h2>
+      </div>
+    `);
+    const scope = queryDom<HTMLElement>('.reader-content');
+    const foldEmulation = attachFoldEmulation(scope);
+    const mark = queryDom<HTMLElement>('mark[data-highlight-id="hl-folded-1"]');
+    assert.equal(mark.style.display, 'none', 'sanity：标注初始应处于折叠隐藏状态');
+
+    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-folded-1' }));
+
+    assert.equal(foldEmulation.clicks(), 1, '必须先点击折叠按钮展开一次');
+    assert.equal(mark.style.display, '', '展开后标注必须恢复可见');
+    assert.equal(harness.scrollCalls.length, 1, '展开后必须且只能滚动一次');
+    assert.equal(harness.scrollCalls[0].element, mark, '必须滚动到折叠区内的 mark');
+    assert.deepEqual(toasts, [], '成功展开不得提示折叠失败');
+  } finally {
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('B-04 markdown 标注无 mark/targetId/chapterHref 时提示章节不存在且不滚动', async () => {
+  await resetDatabase();
+  const book = makeBook('hl-missing-target-md-book');
+  const harness = await renderHighlightsHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  try {
+    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-missing-md' }));
+
+    assert.deepEqual(toasts, ['该标注所属章节已不存在'], '无法定位时必须提示章节不存在');
+    assert.equal(harness.scrollCalls.length, 0, '无目标时不得滚动');
+    assert.deepEqual(harness.chapterChangeCalls, [], '无章节信息时不得请求切章');
+  } finally {
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('B-04 EPUB chapterHref 无法匹配任何章节时提示章节不存在且不滚动', async () => {
+  await resetDatabase();
+  const book = makeEpubBook('hl-missing-target-epub-book');
+  const epubParseResult = makeEpubResult(book, ['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml']);
+  const harness = await renderHighlightsHarness(book, { epubParseResult });
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  try {
+    harness.api().handleSelectHighlight(
+      makeHighlight({ id: 'hl-missing-epub', chapterHref: 'OEBPS/missing.xhtml' }),
+    );
+
+    assert.deepEqual(toasts, ['该标注所属章节已不存在'], '章节查找失败必须提示章节不存在');
+    assert.equal(harness.scrollCalls.length, 0, '查找失败不得滚动');
+    assert.deepEqual(harness.chapterChangeCalls, [], '查找失败不得请求切章');
+  } finally {
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('B-04 同章 chapterHref 轮询耗尽后提示原文可能已变更', async () => {
+  await resetDatabase();
+  const book = makeEpubBook('hl-poll-exhaust-book');
+  const epubParseResult = makeEpubResult(book, ['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml']);
+  const harness = await renderHighlightsHarness(book, {
+    epubParseResult,
+    currentChapterIndex: 0,
+  });
+  const toasts: string[] = [];
+  const debugMessages: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  const originalDebug = console.debug;
+  const originalWarn = console.warn;
+  console.debug = (...args: unknown[]) => {
+    debugMessages.push(args.map(arg => String(arg)).join(' '));
+  };
+  console.warn = () => {};
+  try {
+    // 当前章命中，但 DOM 中既没有 mark 也没有 targetId：poll 5 × 150ms 后耗尽。
+    harness.api().handleSelectHighlight(
+      makeHighlight({ id: 'hl-poll-missing', chapterHref: 'OEBPS/ch1.xhtml' }),
+    );
+    assert.equal(harness.scrollCalls.length, 0, 'sanity：轮询尚未找到目标');
+
+    await sleep(900);
+
+    assert.deepEqual(
+      toasts,
+      ['未找到目标位置，原文可能已变更'],
+      '轮询耗尽必须提示原文可能已变更',
+    );
+    assert.ok(
+      debugMessages.some(message => message.includes('target not found')),
+      '轮询耗尽必须记录调试信息',
+    );
+    assert.equal(harness.scrollCalls.length, 0, '轮询耗尽不得滚动');
+    assert.deepEqual(harness.chapterChangeCalls, [], '同章轮询不得请求切章');
+  } finally {
+    console.debug = originalDebug;
+    console.warn = originalWarn;
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('导出：无高亮时返回 false 并提示暂无可导出的划线与批注', async () => {
+  await resetDatabase();
+  const book = makeBook('hl-export-empty-book');
+  const harness = await renderHighlightsHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  try {
+    assert.equal(harness.api().handleExportHighlights(), false, '无高亮导出必须返回 false');
+    assert.deepEqual(toasts, ['暂无可导出的划线与批注'], '无高亮导出必须提示无可导出内容');
+  } finally {
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('导出：有高亮时返回 true、创建对象 URL 并在 120s 后 revoke', async t => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-export-success-book');
+  await StorageService.saveBook(book);
+
+  const harness = await renderHighlightsHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+
+  const globalWithUrl = globalThis as { URL?: unknown };
+  const originalUrl = globalWithUrl.URL;
+  const createdUrls: string[] = [];
+  const revokedUrls: string[] = [];
+  globalWithUrl.URL = {
+    createObjectURL: () => {
+      const url = `blob:lumiread-test-${createdUrls.length + 1}`;
+      createdUrls.push(url);
+      return url;
+    },
+    revokeObjectURL: (url: string) => {
+      revokedUrls.push(url);
+    },
+  };
+
+  const domWindow = (globalThis as { window?: any }).window;
+  const originalAnchorClick = domWindow.HTMLAnchorElement.prototype.click;
+  domWindow.HTMLAnchorElement.prototype.click = () => {};
+
+  let timersEnabled = false;
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddHighlight('yellow', undefined, makeSelection('导出语料'));
+    });
+    assert.equal(harness.api().highlights.length, 1, 'sanity：高亮必须已进入状态');
+
+    // exporter 会排一个 120000ms 的 revoke 定时器：用 mock timers 收口，
+    // 避免测试进程被拖住，同时精确断言 revoke 时机。
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    timersEnabled = true;
+
+    const exported = harness.api().handleExportHighlights();
+    assert.equal(exported, true, '有高亮时导出必须返回 true');
+    assert.equal(createdUrls.length, 1, '导出成功必须且只能创建一个对象 URL');
+    assert.deepEqual(revokedUrls, [], '120s 前不得 revoke 对象 URL');
+
+    t.mock.timers.tick(120000);
+    assert.deepEqual(revokedUrls, createdUrls, '120s 后必须 revoke 已创建的对象 URL');
+    assert.ok(
+      !toasts.some(message => message.includes('暂无可导出')),
+      '成功导出不得提示暂无可导出内容',
+    );
+  } finally {
+    if (timersEnabled) t.mock.timers.reset();
+    unsubscribeToast();
+    domWindow.HTMLAnchorElement.prototype.click = originalAnchorClick;
+    globalWithUrl.URL = originalUrl;
+    await harness.cleanup();
+  }
+});
+
+test('C-33 同书仅进度/位置变化时添加、删除、选择回调引用保持稳定', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-callback-stability-book');
+  await StorageService.saveBook(book);
+
+  const harness = await renderHighlightsHarness(book);
+  try {
+    const initialApi = harness.api();
+    const addHighlight = initialApi.handleAddHighlight;
+    const deleteHighlight = initialApi.handleDeleteHighlight;
+    const selectHighlight = initialApi.handleSelectHighlight;
+
+    await harness.switchBook({ ...book, readingProgress: 50, currentLocation: '50%' });
+
+    const updatedApi = harness.api();
+    assert.equal(
+      updatedApi.handleAddHighlight,
+      addHighlight,
+      '同书仅进度变化不得重建 handleAddHighlight',
+    );
+    assert.equal(
+      updatedApi.handleDeleteHighlight,
+      deleteHighlight,
+      '同书仅进度变化不得重建 handleDeleteHighlight',
+    );
+    assert.equal(
+      updatedApi.handleSelectHighlight,
+      selectHighlight,
+      '同书仅进度变化不得重建 handleSelectHighlight',
+    );
   } finally {
     await harness.cleanup();
   }

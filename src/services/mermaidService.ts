@@ -4,16 +4,74 @@ import { sanitizeSafe } from '../utils/sanitizeFactory';
 let isInitialized = false;
 let diagramCounter = 0;
 
-// In-Memory SVG Cache keyed by `${theme}:${codeHash}` with capacity limit
-const MAX_CACHE_SIZE = 120;
-const svgCache = new Map<string, string>();
+// In-Memory SVG Cache keyed by `${theme}:${fnvHash(cleanCode)}`. Map insertion
+// order encodes LRU order (a hit re-inserts the key), and eviction is driven by
+// a total byte budget so long sessions cannot pin tens of MB of diagram SVGs.
+const CACHE_TOTAL_BYTES = 24 * 1024 * 1024;
+const CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 
-function setCachedSvg(key: string, svg: string) {
-  if (svgCache.size >= MAX_CACHE_SIZE) {
-    const oldestKey = svgCache.keys().next().value;
-    if (oldestKey) svgCache.delete(oldestKey);
-  }
+const svgCache = new Map<string, string>();
+let cachedBytes = 0;
+const byteEncoder = new TextEncoder();
+
+function measureSvgBytes(svg: string): number {
+  return byteEncoder.encode(svg).length;
+}
+
+/** Drop one entry and keep the running byte total exact. */
+function deleteCachedSvg(key: string): void {
+  const existing = svgCache.get(key);
+  if (existing === undefined) return;
+  cachedBytes -= measureSvgBytes(existing);
+  svgCache.delete(key);
+}
+
+/** Cache hit: re-insert to move the key to the most-recently-used end. */
+function readCachedSvg(key: string): string | null {
+  const cached = svgCache.get(key);
+  if (cached === undefined) return null;
+  svgCache.delete(key);
+  svgCache.set(key, cached);
+  // Byte total is unchanged by a recency refresh, so cachedBytes stays exact.
+  return cached;
+}
+
+function setCachedSvg(key: string, svg: string): void {
+  const size = measureSvgBytes(svg);
+  // Replacing an existing key first keeps the byte total from double-counting.
+  deleteCachedSvg(key);
+  // Oversized single entries are not cached at all: they must not evict the
+  // resident diagrams just to occupy the budget alone.
+  if (size > CACHE_MAX_ENTRY_BYTES) return;
   svgCache.set(key, svg);
+  cachedBytes += size;
+  while (cachedBytes > CACHE_TOTAL_BYTES) {
+    const oldestKey = svgCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    deleteCachedSvg(oldestKey);
+  }
+}
+
+/**
+ * 32-bit FNV-1a over UTF-16 code units, rendered as hex. The cache key keeps
+ * only this digest so cached entries never retain the diagram source text.
+ */
+function fnvHash(code: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < code.length; i += 1) {
+    hash ^= code.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** Theme stays normalized to the two render variants the theme pragma supports. */
+function isDarkTheme(theme: string): boolean {
+  return theme === 'dark' || theme === 'forest' || theme === 'amber';
+}
+
+function buildCacheKey(cleanCode: string, isDark: boolean): string {
+  return `${isDark ? 'dark' : 'light'}:${fnvHash(cleanCode)}`;
 }
 
 // Concurrency-Safe Sequential Mutex Promise Queue
@@ -84,9 +142,7 @@ function decodeEntities(str: string): string {
 export function getCachedMermaidSvg(rawCode: string, theme: string): string | null {
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) return null;
-  const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
-  const cacheKey = `${isDark ? 'dark' : 'light'}:${cleanCode}`;
-  return svgCache.get(cacheKey) || null;
+  return readCachedSvg(buildCacheKey(cleanCode, isDarkTheme(theme))) || null;
 }
 
 export interface MermaidRenderResult {

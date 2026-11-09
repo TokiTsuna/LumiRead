@@ -1,7 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  checkFileSizeLimit,
+  createIpcHandlers,
+  isAllowedExtension,
+  isAllowedExternalUrl,
+  isAllowedNavigationUrl,
+} from '../../electron/policy.ts';
+import type {
+  IpcHandlerDependencies,
+  IpcRegistrar,
+  IpcSenderEvent,
+  IpcWindow,
+  OpenDialogOptionsLike,
+  OpenDialogResultLike,
+} from '../../electron/policy.ts';
+import type { FilePayloadResult } from '../../electron/filePayload.ts';
+import {
+  buildBinaryPayload,
+  buildTextPayload,
+  createFilePayload,
+} from '../../electron/filePayload.ts';
+import { createOpenFileDispatcher } from '../../electron/openFileDispatcher.ts';
+import { buildMatchCorpus, injectHighlightsSafely } from '../../src/utils/documentStream.ts';
 
-test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列（真实 openFileDispatcher）', async () => {
+test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列（真实 openFileDispatcher）', () => {
   // Test ArrayBuffer data extraction and TypedArray creation
   const buffer = Buffer.from('PK\x03\x04test-epub-binary-data');
   const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
@@ -12,7 +38,6 @@ test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列
   assert.equal(uint8[1], 0x4b); // 'K'
 
   // Preload 启动队列行为改为直接驱动真实 openFileDispatcher 模块（不再手工复刻队列逻辑）
-  const { createOpenFileDispatcher } = await import('../../electron/openFileDispatcher.ts');
   const dispatcher = createOpenFileDispatcher();
 
   // 无订阅者时事件积压不丢弃
@@ -27,12 +52,7 @@ test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列
   assert.equal(delivered[1], 'book2.md');
 });
 
-test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份传输', async () => {
-  const { buildMatchCorpus, injectHighlightsSafely } =
-    await import('../../src/utils/documentStream.ts');
-  const { buildBinaryPayload, buildTextPayload, createFilePayload } =
-    await import('../../electron/filePayload.ts');
-
+test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份传输', () => {
   // 1. Structural isomorphism between buildMatchCorpus and injectHighlightsSafely
   const complexHtml =
     '<p>Paragraph 1 with <em>formatted</em> text.</p><!--LUMI_CODE_START--><pre><code>const a = 1;</code></pre><!--LUMI_CODE_END--><p>Paragraph 2 after code.</p>';
@@ -48,6 +68,7 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   const highlights = [
     {
       id: 'hl-iso-1',
+      bookId: 'book-iso',
       text: 'Paragraph 2 after code.',
       color: 'green' as const,
       createdAt: Date.now(),
@@ -100,16 +121,10 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
 });
 
 function readRepoFile(relativePath: string): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { readFileSync } = require('node:fs');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { fileURLToPath } = require('node:url');
   return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf-8');
 }
 
-test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真实模块）', async () => {
-  const { createOpenFileDispatcher } = await import('../../electron/openFileDispatcher.ts');
-
+test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真实模块）', () => {
   const dispatcher = createOpenFileDispatcher();
   const receivedA: string[] = [];
   const receivedB: string[] = [];
@@ -129,9 +144,7 @@ test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真�
   assert.deepEqual(receivedB, ['book1.epub', 'book2.md'], '仍在线的订阅者照常接收');
 });
 
-test('[L13] openFileDispatcher 挂载前积压事件在首个订阅时依序派发（FIFO 不丢不覆盖）', async () => {
-  const { createOpenFileDispatcher } = await import('../../electron/openFileDispatcher.ts');
-
+test('[L13] openFileDispatcher 挂载前积压事件在首个订阅时依序派发（FIFO 不丢不覆盖）', () => {
   const dispatcher = createOpenFileDispatcher();
   // 挂载前（无订阅者）事件必须积压而非丢弃
   dispatcher.dispatch({ name: 'first.md', isBinary: false });
@@ -176,44 +189,472 @@ test('[L10] 主进程设置 fail-closed 权限请求处理器（权限请求默�
   );
 });
 
-test('[M14] index.html CSP img-src 移除远程图片源（离线阅读器阻断远程回连）', () => {
+// ---------------------------------------------------------------------------
+// [B-41] Electron 安全策略行为测试
+//
+// 之前这几条策略（sender 守卫、体积上限、扩展名/导航白名单）只能靠读
+// electron/main.ts 源码字符串守护，删掉守卫或放开上限测试不会红。现在策略
+// 抽到 electron/policy.ts（不 import electron、无顶层副作用），下面用假 event
+// 直接驱动真实的 createIpcHandlers 与纯策略函数。
+// ---------------------------------------------------------------------------
+
+interface FakeWindowState {
+  minimized: number;
+  maximized: number;
+  unmaximized: number;
+  closed: number;
+  isMaximized: boolean;
+  destroyed: boolean;
+}
+
+interface FakeWindow extends IpcWindow {
+  state: FakeWindowState;
+}
+
+function createFakeWindow(): FakeWindow {
+  const state: FakeWindowState = {
+    minimized: 0,
+    maximized: 0,
+    unmaximized: 0,
+    closed: 0,
+    isMaximized: false,
+    destroyed: false,
+  };
+  return {
+    state,
+    minimize() {
+      state.minimized += 1;
+    },
+    maximize() {
+      state.maximized += 1;
+      state.isMaximized = true;
+    },
+    unmaximize() {
+      state.unmaximized += 1;
+      state.isMaximized = false;
+    },
+    close() {
+      state.closed += 1;
+    },
+    isMaximized() {
+      return state.isMaximized;
+    },
+    isDestroyed() {
+      return state.destroyed;
+    },
+  };
+}
+
+class FakeIpcRegistrar implements IpcRegistrar {
+  readonly onHandlers = new Map<string, (event: IpcSenderEvent) => void>();
+
+  readonly handleHandlers = new Map<
+    string,
+    (event: IpcSenderEvent, ...args: unknown[]) => unknown
+  >();
+
+  on(channel: string, listener: (event: IpcSenderEvent) => void): void {
+    this.onHandlers.set(channel, listener);
+  }
+
+  handle(channel: string, listener: (event: IpcSenderEvent, ...args: unknown[]) => unknown): void {
+    this.handleHandlers.set(channel, listener);
+  }
+}
+
+interface HandlerHarness {
+  ipc: FakeIpcRegistrar;
+  window: FakeWindow;
+  trustedEvent: IpcSenderEvent;
+  untrustedEvent: IpcSenderEvent;
+  calls: {
+    errorBoxes: { title: string; content: string }[];
+    openDialogs: OpenDialogOptionsLike[];
+    openExternal: string[];
+    readPaths: string[];
+  };
+  setDialogResult(result: OpenDialogResultLike): void;
+  setReadPayload(payload: FilePayloadResult): void;
+  setReadPayloadError(err: unknown): void;
+  sendOn(channel: string, event: IpcSenderEvent): void;
+  invoke(channel: string, event: IpcSenderEvent, ...args: unknown[]): Promise<unknown>;
+}
+
+function createHandlerHarness(): HandlerHarness {
+  const trustedSender = { role: 'main-window-webContents' };
+  const untrustedSender = { role: 'injected-iframe-webContents' };
+  const window = createFakeWindow();
+  const calls: HandlerHarness['calls'] = {
+    errorBoxes: [],
+    openDialogs: [],
+    openExternal: [],
+    readPaths: [],
+  };
+
+  let dialogResult: OpenDialogResultLike = { canceled: false, filePaths: ['/books/novel.md'] };
+  let readPayload: FilePayloadResult = {
+    name: 'novel.md',
+    path: '/books/novel.md',
+    content: '# title',
+    isBinary: false,
+  };
+  let readPayloadError: { error: unknown } | null = null;
+
+  const dependencies: IpcHandlerDependencies = {
+    isTrustedSender: event => event.sender === trustedSender,
+    getWindow: () => window,
+    readFilePayload: async filePath => {
+      calls.readPaths.push(filePath);
+      if (readPayloadError !== null) throw readPayloadError.error;
+      return readPayload;
+    },
+    showErrorBox: (title, content) => {
+      calls.errorBoxes.push({ title, content });
+    },
+    showOpenDialog: async (_window, options) => {
+      calls.openDialogs.push(options);
+      return dialogResult;
+    },
+    openExternal: async url => {
+      calls.openExternal.push(url);
+    },
+    logError: () => {},
+  };
+
+  const ipc = new FakeIpcRegistrar();
+  createIpcHandlers(dependencies).register(ipc);
+
+  const trustedEvent: IpcSenderEvent = { sender: trustedSender };
+  const untrustedEvent: IpcSenderEvent = { sender: untrustedSender };
+
+  return {
+    ipc,
+    window,
+    trustedEvent,
+    untrustedEvent,
+    calls,
+    setDialogResult(result) {
+      dialogResult = result;
+    },
+    setReadPayload(payload) {
+      readPayload = payload;
+    },
+    setReadPayloadError(err) {
+      readPayloadError = { error: err };
+    },
+    sendOn(channel, event) {
+      const handler = ipc.onHandlers.get(channel);
+      assert.ok(handler, `${channel} 必须注册 on 处理器`);
+      handler(event);
+    },
+    async invoke(channel, event, ...args) {
+      const handler = ipc.handleHandlers.get(channel);
+      assert.ok(handler, `${channel} 必须注册 handle 处理器`);
+      return await handler(event, ...args);
+    },
+  };
+}
+
+test('[B-41] createIpcHandlers 注册全部六个 IPC 通道（通道名契约不变）', () => {
+  const harness = createHandlerHarness();
+
+  for (const channel of ['window:minimize', 'window:maximize', 'window:close']) {
+    assert.ok(harness.ipc.onHandlers.has(channel), `必须注册 on 通道 ${channel}`);
+  }
+  for (const channel of ['window:isMaximized', 'shell:openExternal', 'dialog:openFile']) {
+    assert.ok(harness.ipc.handleHandlers.has(channel), `必须注册 handle 通道 ${channel}`);
+  }
+});
+
+test('[B-41] createIpcHandlers：非主窗口 sender 的六个通道全部被拒绝', async () => {
+  const harness = createHandlerHarness();
+  harness.window.state.isMaximized = true;
+
+  harness.sendOn('window:minimize', harness.untrustedEvent);
+  harness.sendOn('window:maximize', harness.untrustedEvent);
+  harness.sendOn('window:close', harness.untrustedEvent);
+
+  assert.equal(harness.window.state.minimized, 0, '非主窗口不得最小化窗口');
+  assert.equal(harness.window.state.maximized, 0, '非主窗口不得最大化窗口');
+  assert.equal(harness.window.state.unmaximized, 0, '非主窗口不得还原窗口');
+  assert.equal(harness.window.state.closed, 0, '非主窗口不得关闭窗口');
+
+  assert.equal(
+    await harness.invoke('window:isMaximized', harness.untrustedEvent),
+    false,
+    '非主窗口不得读到窗口状态',
+  );
+
+  await harness.invoke('shell:openExternal', harness.untrustedEvent, 'https://example.com');
+  assert.deepEqual(harness.calls.openExternal, [], '非主窗口不得触发 shell.openExternal');
+
+  assert.equal(await harness.invoke('dialog:openFile', harness.untrustedEvent), null);
+  assert.deepEqual(harness.calls.openDialogs, [], '非主窗口不得拉起文件对话框');
+  assert.deepEqual(harness.calls.readPaths, [], '非主窗口不得读取本地文件');
+});
+
+test('[B-41] createIpcHandlers：主窗口 sender 放行窗口控制、外部链接与窗口状态', async () => {
+  const harness = createHandlerHarness();
+
+  harness.sendOn('window:minimize', harness.trustedEvent);
+  assert.equal(harness.window.state.minimized, 1, '主窗口应能最小化');
+
+  harness.sendOn('window:maximize', harness.trustedEvent);
+  assert.equal(harness.window.state.maximized, 1, '未最大化时 maximize 应最大化');
+  assert.equal(await harness.invoke('window:isMaximized', harness.trustedEvent), true);
+
+  harness.sendOn('window:maximize', harness.trustedEvent);
+  assert.equal(harness.window.state.unmaximized, 1, '已最大化时 maximize 应还原');
+
+  harness.sendOn('window:close', harness.trustedEvent);
+  assert.equal(harness.window.state.closed, 1, '主窗口应能关闭');
+
+  await harness.invoke('shell:openExternal', harness.trustedEvent, 'https://example.com/article');
+  assert.deepEqual(harness.calls.openExternal, ['https://example.com/article']);
+});
+
+test('[B-41] createIpcHandlers：主窗口已销毁时窗口控制被跳过', () => {
+  const harness = createHandlerHarness();
+  harness.window.state.destroyed = true;
+
+  harness.sendOn('window:minimize', harness.trustedEvent);
+  harness.sendOn('window:maximize', harness.trustedEvent);
+  harness.sendOn('window:close', harness.trustedEvent);
+
+  assert.equal(harness.window.state.minimized, 0);
+  assert.equal(harness.window.state.maximized, 0);
+  assert.equal(harness.window.state.closed, 0);
+});
+
+test('[B-41] shell:openExternal：仅放行 http/https/mailto/tel，其余协议与畸形 URL 被拒绝', async () => {
+  const harness = createHandlerHarness();
+
+  for (const url of [
+    'https://example.com/a?b=1',
+    'http://example.com',
+    'mailto:reader@example.com',
+    'tel:+8613800138000',
+  ]) {
+    await harness.invoke('shell:openExternal', harness.trustedEvent, url);
+  }
+
+  for (const url of [
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://example.com/file',
+    'not a url',
+    '',
+  ]) {
+    await harness.invoke('shell:openExternal', harness.trustedEvent, url);
+  }
+  // 非字符串参数同样不得触发 shell.openExternal
+  await harness.invoke('shell:openExternal', harness.trustedEvent, 42);
+
+  assert.deepEqual(harness.calls.openExternal, [
+    'https://example.com/a?b=1',
+    'http://example.com/',
+    'mailto:reader@example.com',
+    'tel:+8613800138000',
+  ]);
+});
+
+test('[B-41] dialog:openFile：扩展名白名单放行 / 拒绝并给出用户可见错误', async () => {
+  const harness = createHandlerHarness();
+
+  // 白名单外扩展名：不读取文件、弹「不支持的文件格式」
+  harness.setDialogResult({ canceled: false, filePaths: ['C:\\books\\malware.exe'] });
+  assert.equal(await harness.invoke('dialog:openFile', harness.trustedEvent), null);
+  assert.deepEqual(harness.calls.readPaths, [], '白名单外扩展名不得读取文件');
+  assert.equal(harness.calls.errorBoxes[0]?.title, '不支持的文件格式');
+  assert.match(harness.calls.errorBoxes[0]?.content ?? '', /\.exe/);
+
+  // 白名单内（大小写不敏感）：读取并返回 payload
+  const payload: FilePayloadResult = {
+    name: 'Novel.EPUB',
+    path: 'C:\\books\\Novel.EPUB',
+    data: new ArrayBuffer(4),
+    isBinary: true,
+  };
+  harness.setDialogResult({ canceled: false, filePaths: ['C:\\books\\Novel.EPUB'] });
+  harness.setReadPayload(payload);
+  assert.deepEqual(await harness.invoke('dialog:openFile', harness.trustedEvent), payload);
+  assert.deepEqual(harness.calls.readPaths, ['C:\\books\\Novel.EPUB']);
+
+  // 读取失败：弹「打开文件失败」并返回 null
+  harness.setReadPayloadError(new Error('boom-read'));
+  assert.equal(await harness.invoke('dialog:openFile', harness.trustedEvent), null);
+  assert.equal(harness.calls.errorBoxes[1]?.title, '打开文件失败');
+  assert.match(harness.calls.errorBoxes[1]?.content ?? '', /boom-read/);
+
+  // 取消对话框：返回 null 且不再读取
+  harness.setDialogResult({ canceled: true, filePaths: [] });
+  assert.equal(await harness.invoke('dialog:openFile', harness.trustedEvent), null);
+  assert.equal(harness.calls.readPaths.length, 2);
+});
+
+test('[B-41] isAllowedExtension：只放行 .md/.markdown/.epub/.txt（大小写与全路径）', () => {
+  for (const allowed of [
+    '.md',
+    '.markdown',
+    '.epub',
+    '.txt',
+    '.MD',
+    'C:\\books\\Novel.EPUB',
+    '/home/reader/notes.Markdown',
+  ]) {
+    assert.equal(isAllowedExtension(allowed), true, `${allowed} 应被扩展名白名单放行`);
+  }
+
+  for (const blocked of ['.pdf', '.exe', '.docx', '.epubx', '.md.exe', 'README', '']) {
+    assert.equal(isAllowedExtension(blocked), false, `${blocked} 必须被扩展名白名单拒绝`);
+  }
+});
+
+test('[B-41] checkFileSizeLimit：恰好等于上限放行、+1 字节拒绝（EPUB 500MB / 文本 50MB）', () => {
+  const epubLimit = 500 * 1024 * 1024;
+  const textLimit = 50 * 1024 * 1024;
+
+  assert.doesNotThrow(() => checkFileSizeLimit(epubLimit, true), 'EPUB 恰好 500MB 应放行');
+  assert.throws(() => checkFileSizeLimit(epubLimit + 1, true), /500MB/, 'EPUB 超过 500MB 必须拒绝');
+  assert.doesNotThrow(() => checkFileSizeLimit(textLimit, false), '文本恰好 50MB 应放行');
+  assert.throws(() => checkFileSizeLimit(textLimit + 1, false), /50MB/, '文本超过 50MB 必须拒绝');
+
+  // 两条上限相互独立：二进制文件不套用 50MB 文本上限，文本文件也不套用 500MB
+  assert.doesNotThrow(() => checkFileSizeLimit(textLimit + 1, true));
+  assert.throws(() => checkFileSizeLimit(epubLimit + 1, false), /50MB/);
+});
+
+test('[B-41] isAllowedExternalUrl：只放行 http/https/mailto/tel', () => {
+  for (const allowed of [
+    'https://example.com/a',
+    'http://example.com',
+    'mailto:reader@example.com',
+    'MAILTO:Reader@Example.com',
+    'tel:+8613800138000',
+  ]) {
+    assert.equal(isAllowedExternalUrl(allowed), true, `${allowed} 应被外部链接白名单放行`);
+  }
+
+  for (const blocked of [
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,hello',
+    'ftp://example.com/file',
+    'vbscript:msgbox(1)',
+    'not a url',
+    '',
+  ]) {
+    assert.equal(isAllowedExternalUrl(blocked), false, `${blocked} 必须被外部链接白名单拒绝`);
+  }
+});
+
+test('[B-41] isAllowedNavigationUrl：生产只允许 dist/index.html，dev 只允许 dev server origin', () => {
+  const appIndexPath = path.resolve('C:/lumiread/dist/index.html');
+  const allowedUrl = pathToFileURL(appIndexPath).href;
+  const production = { devServerUrl: undefined, appIndexPath };
+
+  assert.equal(isAllowedNavigationUrl(allowedUrl, production), true, '生产应允许 dist/index.html');
+  assert.equal(
+    isAllowedNavigationUrl(pathToFileURL(path.resolve('C:/lumiread/other.html')).href, production),
+    false,
+    '生产不得允许同目录其他 html',
+  );
+  assert.equal(
+    isAllowedNavigationUrl('file:///C:/Windows/System32/calc.exe', production),
+    false,
+    '生产不得允许任意本地文件',
+  );
+  assert.equal(isAllowedNavigationUrl('https://example.com', production), false);
+  assert.equal(isAllowedNavigationUrl('javascript:alert(1)', production), false);
+  assert.equal(isAllowedNavigationUrl('not a url', production), false);
+
+  const devServerUrl = 'http://localhost:5173/';
+  const development = { devServerUrl, appIndexPath };
+  assert.equal(isAllowedNavigationUrl('http://localhost:5173/', development), true);
+  assert.equal(isAllowedNavigationUrl('http://localhost:5173/#/reader', development), true);
+  assert.equal(isAllowedNavigationUrl('http://localhost:5174/', development), false);
+  assert.equal(isAllowedNavigationUrl('https://localhost:5173/', development), false);
+  assert.equal(isAllowedNavigationUrl('https://example.com', development), false);
+  assert.equal(isAllowedNavigationUrl(allowedUrl, development), false);
+  assert.equal(isAllowedNavigationUrl('not a url', development), false);
+});
+
+// ---------------------------------------------------------------------------
+// [C-49] CSP 守护：解析成 directive → token 映射后做性质断言
+// 旧用例锁死了当前指令清单（把「缺 frame-src/frame-ancestors」认证为预期），
+// 既无法区分放宽与收紧，也会阻止新增指令。这里改为断言安全性质。
+// ---------------------------------------------------------------------------
+
+function parseCspDirectiveMap(csp: string): Map<string, string[]> {
+  const directives = new Map<string, string[]>();
+  for (const part of csp.split(';')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    const [name, ...values] = tokens;
+    if (name === undefined) continue;
+    directives.set(name.toLowerCase(), values);
+  }
+  return directives;
+}
+
+test('[C-49][C-01] index.html CSP 性质断言：object-src/img-src/connect-src/script-src/frame-src', () => {
   const html = readRepoFile('../../index.html');
   const cspMatch = html.match(/content="([^"]*default-src[^"]*)"/);
   assert.ok(cspMatch, 'index.html 必须声明 Content-Security-Policy meta');
-  const csp = cspMatch[1];
+  const directives = parseCspDirectiveMap(cspMatch[1]);
+  const tokens = (name: string): string[] => directives.get(name) ?? [];
 
-  const imgSrcMatch = csp.match(/img-src\s+([^;]+);/);
-  assert.ok(imgSrcMatch, 'CSP 必须包含 img-src 指令');
+  // default-src 必须是本地源兜底
+  assert.deepEqual(tokens('default-src'), ["'self'"]);
+
+  // object-src 必须完全禁止插件
+  assert.deepEqual(tokens('object-src'), ["'none'"], 'object-src 必须为 none');
+
+  // script-src 不得出现内联/eval 许可（只允许 'self'）
+  const scriptSrc = tokens('script-src');
+  assert.ok(scriptSrc.includes("'self'"), "script-src 必须包含 'self'");
   assert.equal(
-    imgSrcMatch[1].trim(),
-    "'self' data: blob:",
-    'img-src 只允许本地资源（self/data/blob，EPUB 资源走 blob:），不得放行远程图片',
+    scriptSrc.some(token => token === "'unsafe-inline'" || token === "'unsafe-eval'"),
+    false,
+    "script-src 不得包含 'unsafe-inline' / 'unsafe-eval'",
   );
 
-  // 其余 CSP 指令保持不动；connect-src 按第五轮审计 S-1 收紧为 'self'
-  const expectedDirectives = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "font-src 'self' data:",
-    "connect-src 'self'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'none'",
-  ];
-  for (const directive of expectedDirectives) {
-    assert.ok(csp.includes(directive), `CSP 指令应保持不变: ${directive}`);
-  }
-  // 第五轮审计 S-1：离线阅读器的 connect-src 不得放行任意远程连接
-  assert.ok(
-    !/connect-src[^;]*\b(?:https?:|ws:)\b/i.test(csp),
+  // img-src 只允许本地资源（EPUB 资源走 blob:），不得放行任何远程源
+  assert.deepEqual(tokens('img-src'), ["'self'", 'data:', 'blob:']);
+
+  // font-src 不得放行远程源
+  assert.ok(tokens('font-src').includes("'self'"));
+  assert.equal(
+    tokens('font-src').some(token => /^(?:https?|wss?):$/.test(token)),
+    false,
+    'font-src 不得放行远程字体源',
+  );
+
+  // connect-src 必须是 'self'，且不得包含 http/https/ws/wss 许可
+  assert.deepEqual(tokens('connect-src'), ["'self'"]);
+  assert.equal(
+    tokens('connect-src').some(token => /^(?:https?|wss?):$/i.test(token)),
+    false,
     'connect-src 不得包含 ws:/http:/https: 等远程连接许可',
+  );
+
+  // 其他固化边界
+  assert.deepEqual(tokens('base-uri'), ["'self'"]);
+  assert.deepEqual(tokens('form-action'), ["'none'"]);
+
+  // [C-01] 显式禁止嵌入 iframe/frame（不能依赖 default-src 隐式兜底）
+  assert.deepEqual(tokens('frame-src'), ["'none'"], "CSP 必须显式声明 frame-src 'none'");
+
+  // frame-ancestors 写进 <meta> 会被浏览器忽略（C-01），因此不应出现在 meta CSP 里；
+  // 如需防嵌套必须经响应头注入，避免把无效指令当成防护。
+  assert.equal(
+    directives.has('frame-ancestors'),
+    false,
+    'frame-ancestors 不得写入 meta（浏览器忽略），必须经响应头注入',
   );
 });
 
-test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不拖垮其他订阅者', async () => {
-  const { createOpenFileDispatcher } = await import('../../electron/openFileDispatcher.ts');
-
+test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不拖垮其他订阅者', () => {
   // 1. 扇出隔离：中间订阅者抛异常，其后订阅者仍须收到事件，异常不外抛
   const fanOut = createOpenFileDispatcher();
   const receivedBefore: string[] = [];

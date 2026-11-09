@@ -113,7 +113,16 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ttsService.startReading(textToRead);
       }
     }
-  }, [ttsState.isPlaying, currentBook, mdParseResult, epubParseResult, currentChapterIndex]);
+  }, [
+    ttsState.isPlaying,
+    // C-32: depend on the scalar format instead of the whole currentBook object —
+    // progress persistence rebuilds currentBook every ~1.5s, which would otherwise
+    // change toggleTts identity and rebuild the TTS context value for all consumers.
+    currentBook?.format,
+    mdParseResult,
+    epubParseResult,
+    currentChapterIndex,
+  ]);
 
   const togglePlayPause = useCallback(() => {
     ttsService.togglePlayPause();

@@ -1,10 +1,16 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useUI } from '../hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
 
 export const HelpModal: React.FC = () => {
-  const { isHelpOpen, setIsHelpOpen } = useUI();
+  const { isHelpOpen, setIsHelpOpen, registerModal } = useUI();
   const { shouldRender, isExiting } = usePresence(isHelpOpen);
+
+  // B-33: hotkeys consult UIContext's modal registry instead of querying the DOM.
+  useEffect(() => {
+    if (!shouldRender) return;
+    return registerModal('help');
+  }, [shouldRender, registerModal]);
 
   if (!shouldRender) return null;
 

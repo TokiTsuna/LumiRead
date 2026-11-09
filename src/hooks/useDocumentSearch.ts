@@ -1,8 +1,13 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
-import { searchDocument, clearChapterSearchCache } from '../services/search';
-import { pollAndScrollToElement, querySearchHighlightElement } from '../utils/readerNavigation';
+import { searchDocumentOutcome, clearChapterSearchCache } from '../services/search';
+import {
+  pollAndScrollToElement,
+  querySearchHighlightElement,
+  revealFoldScope,
+} from '../utils/readerNavigation';
 import { usePollCleanup } from './usePollCleanup';
+import { showToast } from '../utils/toastBus';
 
 export interface UseDocumentSearchOptions {
   currentBook: BookMetadata | null;
@@ -23,6 +28,20 @@ export function useDocumentSearch({
 }: UseDocumentSearchOptions) {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [searchTotal, setSearchTotal] = useState(0);
+
+  // Scalar derivations keep callbacks stable across progress-only book updates
+  // (ReaderContext shallow-copies currentBook on every persisted progress tick).
+  const currentBookId = currentBook?.id;
+  const currentBookFormat = currentBook?.format;
+  const searchBook = useMemo<BookMetadata | null>(
+    () =>
+      currentBookId && currentBookFormat
+        ? ({ id: currentBookId, format: currentBookFormat } as BookMetadata)
+        : null,
+    [currentBookId, currentBookFormat],
+  );
 
   const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
   const navIdCounterRef = useRef<number>(0);
@@ -39,7 +58,9 @@ export function useDocumentSearch({
     clearChapterSearchCache();
     setSearchQuery('');
     setSearchResults([]);
-  }, [currentBook?.id, cancelPendingScroll]);
+    setSearchTruncated(false);
+    setSearchTotal(0);
+  }, [currentBookId, cancelPendingScroll]);
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
@@ -48,15 +69,25 @@ export function useDocumentSearch({
       pendingNavigationRef.current = null;
       navIdCounterRef.current++;
 
-      if (!currentBook || !query.trim()) {
+      if (!searchBook || !query.trim()) {
         setSearchResults([]);
+        setSearchTruncated(false);
+        setSearchTotal(0);
         return [];
       }
-      const results = searchDocument(currentBook, mdPlainText, epubChapters, query, mdSearchText);
-      setSearchResults(results);
-      return results;
+      const outcome = searchDocumentOutcome(
+        searchBook,
+        mdPlainText,
+        epubChapters,
+        query,
+        mdSearchText,
+      );
+      setSearchResults(outcome.matches);
+      setSearchTruncated(outcome.truncated);
+      setSearchTotal(outcome.totalMatched);
+      return outcome.matches;
     },
-    [currentBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll],
+    [searchBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll],
   );
 
   const handleSelectSearchResult = useCallback(
@@ -77,10 +108,15 @@ export function useDocumentSearch({
         setCurrentChapterIndex(match.chapterIndex);
       } else {
         pendingNavigationRef.current = null;
+        // Folded Markdown sections hide search marks; unfold the containing
+        // scope before polling so the found element is actually scrollable.
+        const existingTarget = querySearchHighlightElement(match.matchIndex);
+        if (existingTarget) revealFoldScope(existingTarget);
         setScrollCancel(
           pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
             maxRetries: 5,
             intervalMs: 150,
+            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
           }),
         );
       }
@@ -107,6 +143,7 @@ export function useDocumentSearch({
           pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
             maxRetries: 5,
             intervalMs: 150,
+            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
           }),
         );
       } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
@@ -121,6 +158,8 @@ export function useDocumentSearch({
     setSearchQuery,
     searchResults,
     setSearchResults,
+    searchTruncated,
+    searchTotal,
     handleSearch,
     handleSelectSearchResult,
   };

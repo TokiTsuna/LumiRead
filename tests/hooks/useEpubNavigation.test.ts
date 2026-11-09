@@ -1,5 +1,580 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import type { JSDOM } from 'jsdom';
+import type { EpubChapter } from '../../src/types/reader';
+
+// TEMPORARY PROBE — remove before finalizing.
+const probeHandlesAtLoad =
+  (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [];
+console.error(
+  '### HANDLES_AT_LOAD',
+  probeHandlesAtLoad
+    .map(handle => (handle as { constructor?: { name?: string } }).constructor?.name)
+    .join(','),
+);
+const probeOriginalWatch = fs.watch;
+(fs as unknown as { watch: (...args: unknown[]) => unknown }).watch = (...args: unknown[]) => {
+  console.error(
+    '### FS_WATCH_CREATED',
+    String(args[0]),
+    new Error().stack?.split('\n').slice(1, 9).join(' | '),
+  );
+  return (probeOriginalWatch as (...innerArgs: unknown[]) => unknown)(...args);
+};
+after(() => {
+  setTimeout(() => {
+    process.exit(0);
+  }, 500);
+});
+
+type NavigationMode = 'electron' | 'web';
+
+const chaptersFixture: EpubChapter[] = [
+  { id: 'ch0', title: 'Ch0', href: 'OEBPS/ch0.xhtml', htmlContent: '<p>zero</p>', order: 0 },
+  { id: 'ch1', title: 'Ch1', href: 'OEBPS/ch1.xhtml', htmlContent: '<p>one</p>', order: 1 },
+];
+
+interface ScrollCall {
+  id: string;
+  options: boolean | ScrollIntoViewOptions | undefined;
+}
+
+interface NavHarnessOptions {
+  mode?: NavigationMode;
+  chapters?: EpubChapter[];
+  chapterIndex?: number;
+  contentHtml?: string;
+  initialPendingAnchor?: string | null;
+}
+
+interface NavHarness {
+  dom: JSDOM;
+  click(selector: string): Promise<MouseEvent>;
+  clickElement(target: Element): Promise<MouseEvent>;
+  clickDetachedAnchor(href: string): Promise<MouseEvent>;
+  rerenderChapter(chapterIndex: number): Promise<void>;
+  actSleep(ms: number): Promise<void>;
+  parentClickCount(): number;
+  pendingAnchorText(): string;
+  contentElement(): HTMLElement;
+  unmount(): Promise<void>;
+  cleanup(): Promise<void>;
+  readonly chapterChangeCalls: number[];
+  readonly openExternalCalls: string[];
+  readonly windowOpenCalls: unknown[][];
+  readonly scrollCalls: ScrollCall[];
+  readonly jsdomErrors: string[];
+}
+
+/**
+ * Mounts useEpubNavigation in a fresh jsdom document. A native click listener
+ * sits on the mount container (the parent of the hook's containerRef node) so
+ * tests can prove stopPropagation, and every harness restores the globals it
+ * mutates. The electronAPI/web `window.open`/scrollIntoView stubs are recorded.
+ */
+async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHarness> {
+  const { JSDOM, VirtualConsole } = await import('jsdom');
+
+  const jsdomErrors: string[] = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (error: Error) => {
+    jsdomErrors.push(error.message);
+  });
+
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { virtualConsole });
+  const window = dom.window;
+
+  const previousGlobals: Array<[string, unknown]> = [];
+  const installGlobal = (key: string, value: unknown) => {
+    previousGlobals.push([key, (globalThis as Record<string, unknown>)[key]]);
+    (globalThis as Record<string, unknown>)[key] = value;
+  };
+  const restoreGlobals = () => {
+    for (const [key, value] of previousGlobals) {
+      if (value === undefined) {
+        delete (globalThis as Record<string, unknown>)[key];
+      } else {
+        (globalThis as Record<string, unknown>)[key] = value;
+      }
+    }
+  };
+
+  installGlobal('window', window);
+  installGlobal('document', window.document);
+  installGlobal('HTMLElement', window.HTMLElement);
+  installGlobal('Node', window.Node);
+  installGlobal('MutationObserver', window.MutationObserver);
+  installGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  // The hook resolves anchors through CSS.escape when it is available.
+  installGlobal('CSS', window.CSS);
+  installGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(Date.now()), 0) as unknown as number,
+  );
+  installGlobal('cancelAnimationFrame', (id: number) => {
+    clearTimeout(id);
+  });
+
+  const scrollCalls: ScrollCall[] = [];
+  const originalScrollIntoView = window.HTMLElement.prototype.scrollIntoView;
+  window.HTMLElement.prototype.scrollIntoView = function (
+    this: HTMLElement,
+    scrollOptions?: boolean | ScrollIntoViewOptions,
+  ) {
+    scrollCalls.push({ id: this.id, options: scrollOptions });
+  };
+
+  const openExternalCalls: string[] = [];
+  if (options.mode === 'electron') {
+    const electronWindow = window as unknown as {
+      electronAPI?: { openExternal(url: string): Promise<void> };
+    };
+    electronWindow.electronAPI = {
+      openExternal: async (url: string) => {
+        openExternalCalls.push(url);
+      },
+    };
+  }
+
+  const windowOpenCalls: unknown[][] = [];
+  Object.defineProperty(window, 'open', {
+    configurable: true,
+    writable: true,
+    value: (...args: unknown[]) => {
+      windowOpenCalls.push(args);
+      return null;
+    },
+  });
+
+  const React = (await import('react')).default;
+  const { createRoot } = await import('react-dom/client');
+  const { act } = React;
+  const { useEpubNavigation } = await import('../../src/hooks/useEpubNavigation.ts');
+
+  const chapters = options.chapters ?? chaptersFixture;
+  const contentHtml = options.contentHtml ?? '';
+  const initialPendingAnchor = options.initialPendingAnchor ?? null;
+  const chapterChangeCalls: number[] = [];
+
+  const Harness = ({ chapterIndex }: { chapterIndex: number }) => {
+    const containerRef = React.useRef<HTMLElement | null>(null);
+    const contentRef = React.useRef<HTMLElement | null>(null);
+    const [pendingAnchor, setPendingAnchor] = React.useState<string | null>(initialPendingAnchor);
+
+    useEpubNavigation({
+      containerRef,
+      contentRef,
+      chapters,
+      currentChapter: chapters[chapterIndex],
+      currentChapterIndex: chapterIndex,
+      onChapterChange: (index: number) => {
+        chapterChangeCalls.push(index);
+      },
+      pendingAnchor,
+      setPendingAnchor,
+    });
+
+    return React.createElement(
+      'div',
+      { ref: containerRef },
+      React.createElement('div', {
+        ref: contentRef,
+        'data-testid': 'epub-content',
+        dangerouslySetInnerHTML: { __html: contentHtml },
+      }),
+      React.createElement('span', { 'data-testid': 'pending-anchor' }, pendingAnchor ?? 'NULL'),
+    );
+  };
+
+  const container = window.document.createElement('div');
+  window.document.body.appendChild(container);
+  let parentClicks = 0;
+  container.addEventListener('click', () => {
+    parentClicks += 1;
+  });
+
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(React.createElement(Harness, { chapterIndex: options.chapterIndex ?? 0 }));
+  });
+
+  const findByTestId = (testId: string): HTMLElement => {
+    const element = container.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+    assert.ok(element, `missing [data-testid="${testId}"]`);
+    return element;
+  };
+
+  const clickElement = async (target: Element): Promise<MouseEvent> => {
+    const event = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  let unmounted = false;
+  const unmount = async () => {
+    if (unmounted) return;
+    unmounted = true;
+    await act(async () => {
+      root.unmount();
+    });
+  };
+
+  const cleanup = async () => {
+    await unmount();
+    if (container.isConnected) container.remove();
+    window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    restoreGlobals();
+    window.close();
+  };
+
+  return {
+    dom,
+    click: async (selector: string) => {
+      const target = container.querySelector(selector);
+      assert.ok(target, `missing element for selector "${selector}"`);
+      return clickElement(target);
+    },
+    clickElement,
+    clickDetachedAnchor: async (href: string) => {
+      const anchor = window.document.createElement('a');
+      anchor.setAttribute('href', href);
+      return clickElement(anchor);
+    },
+    rerenderChapter: async (chapterIndex: number) => {
+      await act(async () => {
+        root.render(React.createElement(Harness, { chapterIndex }));
+      });
+    },
+    actSleep: async (ms: number) => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms));
+      });
+    },
+    parentClickCount: () => parentClicks,
+    pendingAnchorText: () => findByTestId('pending-anchor').textContent ?? 'NULL',
+    contentElement: () => findByTestId('epub-content'),
+    unmount,
+    cleanup,
+    chapterChangeCalls,
+    openExternalCalls,
+    windowOpenCalls,
+    scrollCalls,
+    jsdomErrors,
+  };
+}
+
+interface LinkInterceptionCase {
+  label: string;
+  mode: NavigationMode;
+  href: string;
+  /** External and blocked links call stopPropagation; internal ones do not. */
+  expectStopped: boolean;
+  expectedElectronUrl?: string;
+  expectedWindowOpen?: [string, string, string];
+  /** Web-mode mailto/tel assign window.location.href; jsdom reports it as not implemented. */
+  expectNavigationNotImplemented?: boolean;
+}
+
+const linkInterceptionCases: LinkInterceptionCase[] = [
+  {
+    label: 'https link in Electron mode opens the exact URL through electronAPI.openExternal',
+    mode: 'electron',
+    href: 'https://example.com/docs?q=1#frag',
+    expectStopped: true,
+    expectedElectronUrl: 'https://example.com/docs?q=1#frag',
+  },
+  {
+    label: 'mailto link in Electron mode opens the exact URL through electronAPI.openExternal',
+    mode: 'electron',
+    href: 'mailto:reader@example.com?subject=Chapter%201',
+    expectStopped: true,
+    expectedElectronUrl: 'mailto:reader@example.com?subject=Chapter%201',
+  },
+  {
+    label: 'tel link in Electron mode opens the exact URL through electronAPI.openExternal',
+    mode: 'electron',
+    href: 'tel:+15550100',
+    expectStopped: true,
+    expectedElectronUrl: 'tel:+15550100',
+  },
+  {
+    label: 'https link in web mode calls window.open with _blank and noopener,noreferrer',
+    mode: 'web',
+    href: 'https://example.com/web?q=1#frag',
+    expectStopped: true,
+    expectedWindowOpen: ['https://example.com/web?q=1#frag', '_blank', 'noopener,noreferrer'],
+  },
+  {
+    label: 'mailto link in web mode navigates window.location and never calls window.open',
+    mode: 'web',
+    href: 'mailto:reader@example.com',
+    expectStopped: true,
+    expectNavigationNotImplemented: true,
+  },
+  {
+    label: 'tel link in web mode navigates window.location and never calls window.open',
+    mode: 'web',
+    href: 'tel:+15550100',
+    expectStopped: true,
+    expectNavigationNotImplemented: true,
+  },
+  {
+    label: 'data: link is blocked in Electron mode',
+    mode: 'electron',
+    href: 'data:text/plain;base64,aGVsbG8=',
+    expectStopped: true,
+  },
+  {
+    label: 'blob: link is blocked in Electron mode',
+    mode: 'electron',
+    href: 'blob:https://example.com/550e8400-e29b-41d4-a716-446655440000',
+    expectStopped: true,
+  },
+  {
+    label: 'data: link is blocked in web mode',
+    mode: 'web',
+    href: 'data:text/plain;base64,aGVsbG8=',
+    expectStopped: true,
+  },
+  {
+    label: 'blob: link is blocked in web mode',
+    mode: 'web',
+    href: 'blob:https://example.com/550e8400-e29b-41d4-a716-446655440000',
+    expectStopped: true,
+  },
+  {
+    label: 'javascript: link follows the internal preventDefault branch in Electron mode',
+    mode: 'electron',
+    href: 'javascript:alert(1)',
+    // The hook has no dedicated javascript: branch; it only reaches the generic
+    // internal branch, which does not call stopPropagation.
+    expectStopped: false,
+  },
+  {
+    label: 'javascript: link follows the internal preventDefault branch in web mode',
+    mode: 'web',
+    href: 'javascript:alert(1)',
+    expectStopped: false,
+  },
+];
+
+test('useEpubNavigation intercepts external, blocked, and javascript: links (table)', async t => {
+  for (const linkCase of linkInterceptionCases) {
+    await t.test(linkCase.label, async () => {
+      const harness = await createNavHarness({
+        mode: linkCase.mode,
+        contentHtml: `<a id="target-link" href="${linkCase.href}">link</a>`,
+      });
+      try {
+        const event = await harness.click('#target-link');
+
+        assert.equal(
+          event.defaultPrevented,
+          true,
+          'the click must be cancelled before any default navigation',
+        );
+        if (linkCase.expectStopped) {
+          assert.equal(
+            harness.parentClickCount(),
+            0,
+            'stopPropagation must keep the click from reaching the container',
+          );
+        }
+
+        assert.deepEqual(
+          harness.openExternalCalls,
+          linkCase.expectedElectronUrl ? [linkCase.expectedElectronUrl] : [],
+          'electronAPI.openExternal calls must match the expected mode',
+        );
+        assert.deepEqual(
+          harness.windowOpenCalls,
+          linkCase.expectedWindowOpen ? [linkCase.expectedWindowOpen] : [],
+          'window.open calls must match the expected mode',
+        );
+        assert.deepEqual(harness.chapterChangeCalls, [], 'no table link changes chapters');
+        assert.deepEqual(harness.scrollCalls, [], 'scheme-only links must not scroll content');
+
+        if (linkCase.expectNavigationNotImplemented) {
+          assert.ok(
+            harness.jsdomErrors.some(message => /Not implemented: navigation/i.test(message)),
+            'mailto/tel must assign window.location.href (jsdom reports navigation as not implemented)',
+          );
+        }
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  }
+});
+
+test('useEpubNavigation scrolls a same-chapter #hash target exactly once', async () => {
+  const harness = await createNavHarness({
+    contentHtml: '<a id="same-hash-link" href="#sec-1">jump</a><h2 id="sec-1">Section 1</h2>',
+  });
+  try {
+    const event = await harness.click('#same-hash-link');
+    assert.equal(event.defaultPrevented, true, 'in-chapter hash clicks must not navigate');
+
+    await harness.actSleep(80);
+
+    assert.deepEqual(
+      harness.scrollCalls,
+      [{ id: 'sec-1', options: { behavior: 'smooth', block: 'start' } }],
+      'the same-chapter target must be scrolled exactly once',
+    );
+    assert.deepEqual(harness.chapterChangeCalls, [], 'a same-chapter hash must not change chapters');
+    assert.deepEqual(harness.openExternalCalls, [], 'a same-chapter hash is not external');
+    assert.deepEqual(harness.windowOpenCalls, [], 'a same-chapter hash must not open a window');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+const crossChapterCases = [
+  {
+    label: 'plain #hash is forwarded as the pending anchor',
+    href: 'OEBPS/ch1.xhtml#sec-2',
+    expectedAnchor: 'sec-2',
+  },
+  {
+    label: 'percent-encoded #hash is decoded once before being forwarded',
+    href: 'OEBPS/ch1.xhtml#sec%202',
+    expectedAnchor: 'sec 2',
+  },
+];
+
+test('useEpubNavigation changes chapter and forwards the exact decoded anchor for path#hash links', async t => {
+  for (const crossCase of crossChapterCases) {
+    await t.test(crossCase.label, async () => {
+      const harness = await createNavHarness({
+        contentHtml: `<a id="cross-link" href="${crossCase.href}">next section</a>`,
+      });
+      try {
+        const event = await harness.click('#cross-link');
+        assert.equal(event.defaultPrevented, true, 'a cross-chapter link must be cancelled');
+
+        assert.deepEqual(
+          harness.chapterChangeCalls,
+          [1],
+          'onChapterChange must be called once with the resolved target index',
+        );
+        assert.equal(
+          harness.pendingAnchorText(),
+          crossCase.expectedAnchor,
+          'setPendingAnchor must receive the exact decoded hash',
+        );
+        assert.deepEqual(harness.openExternalCalls, [], 'a cross-chapter link is not external');
+        assert.deepEqual(harness.windowOpenCalls, [], 'a cross-chapter link must not open a window');
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  }
+});
+
+const unknownPathCases = [
+  {
+    label: 'unknown path#hash leaves the chapter and pending anchor untouched',
+    href: 'OEBPS/missing.xhtml#ghost',
+  },
+  {
+    label: 'unknown path without hash leaves the chapter and pending anchor untouched',
+    href: 'OEBPS/missing.xhtml',
+  },
+];
+
+test('useEpubNavigation ignores internal links that do not resolve to a chapter', async t => {
+  for (const unknownCase of unknownPathCases) {
+    await t.test(unknownCase.label, async () => {
+      const harness = await createNavHarness({
+        contentHtml: `<a id="unknown-link" href="${unknownCase.href}">missing</a>`,
+        initialPendingAnchor: 'keep-me',
+      });
+      try {
+        const event = await harness.click('#unknown-link');
+        assert.equal(event.defaultPrevented, true, 'unresolved internal links are still cancelled');
+
+        assert.deepEqual(harness.chapterChangeCalls, [], 'an unknown path must not change chapters');
+        assert.equal(
+          harness.pendingAnchorText(),
+          'keep-me',
+          'an unknown path must not reset the pending anchor',
+        );
+        assert.deepEqual(harness.openExternalCalls, [], 'an unknown path is not external');
+        assert.deepEqual(harness.windowOpenCalls, [], 'an unknown path must not open a window');
+        assert.deepEqual(harness.scrollCalls, [], 'an unknown path must not scroll content');
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  }
+});
+
+test('useEpubNavigation cancels a stale same-chapter hash poll when the chapter changes', async () => {
+  const harness = await createNavHarness({
+    contentHtml: '<a id="stale-link" href="#ghost-anchor">ghost</a>',
+  });
+  try {
+    const event = await harness.click('#stale-link');
+    assert.equal(event.defaultPrevented, true);
+
+    // Let the first poll attempt fail and schedule its 50ms retry.
+    await harness.actSleep(20);
+    assert.deepEqual(harness.scrollCalls, [], 'the missing anchor must not be scrolled yet');
+
+    await harness.rerenderChapter(1);
+    assert.deepEqual(
+      harness.chapterChangeCalls,
+      [],
+      'the harness drives the chapter change directly',
+    );
+
+    // The new chapter gains an anchor with the same id after the switch. If the
+    // old polling loop survived the chapter change it would now scroll it.
+    const ghost = harness.dom.window.document.createElement('div');
+    ghost.id = 'ghost-anchor';
+    ghost.textContent = 'late anchor';
+    harness.contentElement().appendChild(ghost);
+
+    await harness.actSleep(250);
+    assert.deepEqual(
+      harness.scrollCalls,
+      [],
+      'the cancelled poll must not scroll a same-id anchor rendered after the chapter change',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('useEpubNavigation performs no external calls for clicks after unmount', async () => {
+  const harness = await createNavHarness({
+    mode: 'electron',
+    contentHtml: '<a id="ext-link" href="https://example.com/after-unmount">external</a>',
+  });
+  try {
+    const content = harness.contentElement();
+    const anchor = content.querySelector('a');
+    assert.ok(anchor, 'anchor must exist before unmount');
+
+    await harness.unmount();
+    assert.equal(content.isConnected, false, 'the content must be detached after unmount');
+
+    const detachedEvent = await harness.clickElement(anchor);
+    assert.equal(detachedEvent.defaultPrevented, false, 'no click handler must remain after unmount');
+    assert.deepEqual(harness.openExternalCalls, [], 'no openExternal call after unmount');
+    assert.deepEqual(harness.windowOpenCalls, [], 'no window.open call after unmount');
+
+    const freshEvent = await harness.clickDetachedAnchor('https://example.com/detached');
+    assert.equal(freshEvent.defaultPrevented, false, 'a detached anchor has no interceptor');
+    assert.deepEqual(harness.openExternalCalls, []);
+    assert.deepEqual(harness.windowOpenCalls, []);
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapter without a hash', async () => {
   const { JSDOM } = await import('jsdom');

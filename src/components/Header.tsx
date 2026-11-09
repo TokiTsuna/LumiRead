@@ -180,7 +180,7 @@ const HeaderComponent: React.FC = () => {
               }
             }}
             title="关闭 (Close)"
-            className="w-3 h-3 rounded-full bg-[#ff5f56] hover:bg-[#e0443e] active:bg-[#bf3b36] border border-[#e0443e]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
+            className="w-3 h-3 rounded-full bg-[#ff5f56] hover:bg-[#e0443e] active:bg-[#bf3b36] border border-[#e0443e]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
             aria-label="Close Window"
           >
             <svg
@@ -205,7 +205,7 @@ const HeaderComponent: React.FC = () => {
               }
             }}
             title="最小化 (Minimize)"
-            className="w-3 h-3 rounded-full bg-[#ffbd2e] hover:bg-[#dea123] active:bg-[#bf8618] border border-[#dea123]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
+            className="w-3 h-3 rounded-full bg-[#ffbd2e] hover:bg-[#dea123] active:bg-[#bf8618] border border-[#dea123]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
             aria-label="Minimize Window"
           >
             <svg
@@ -231,8 +231,8 @@ const HeaderComponent: React.FC = () => {
               }
             }}
             title={isMaximized ? '还原窗口' : '最大化 (Maximize)'}
-            className="w-3 h-3 rounded-full bg-[#27c93f] hover:bg-[#1aab29] active:bg-[#138a1f] border border-[#1aab29]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none"
-            aria-label="Maximize Window"
+            className="w-3 h-3 rounded-full bg-[#27c93f] hover:bg-[#1aab29] active:bg-[#138a1f] border border-[#1aab29]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+            aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
           >
             <svg
               className="w-1.5 h-1.5 text-[#004d0d] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"

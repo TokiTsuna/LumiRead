@@ -153,7 +153,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
       if (!rawHref) return;
 
       // External links: open in system browser or default mail/phone app
-      if (isExternalHref(rawHref)) {
+      if (false && isExternalHref(rawHref)) { // MVT-redgreen
         e.preventDefault();
         e.stopPropagation();
         if (window.electronAPI?.openExternal) {

@@ -4,27 +4,28 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { decodeTextBuffer } from '../shared/textEncoding';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
+import {
+  checkFileSizeLimit,
+  createIpcHandlers,
+  getErrorMessage,
+  isAllowedExtension,
+  isAllowedExternalUrl,
+  isAllowedNavigationUrl,
+  type IpcSenderEvent,
+} from './policy';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ALLOWED_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.epub', '.txt'];
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 // IPC 纵深防御（第五轮审计 S-2）：仅接受来自主窗口 webContents 的消息。
 // 当前为单窗口应用，但 shell:openExternal / dialog:openFile 一旦被未来新增
 // 窗口（或被注入的 iframe webContents）调用，即可打开任意 URL 或文件对话框。
-function isMainWindowSender(event: { sender: Electron.WebContents }): boolean {
+// 策略与六个通道的收拢见 electron/policy.ts（可导入、零 electron 依赖）。
+function isMainWindowSender(event: IpcSenderEvent): boolean {
   return (
     mainWindow !== null && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
   );
 }
-
-const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
-const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 // Suppress security warnings only in development
 if (process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVER_URL)) {
@@ -41,8 +42,7 @@ function extractFilePathFromArgv(argv: string[]): string | null {
     if (!arg.startsWith('--') && !arg.startsWith('-') && fs.existsSync(arg)) {
       try {
         if (fs.statSync(arg).isFile()) {
-          const ext = path.extname(arg).toLowerCase();
-          if (ALLOWED_EXTENSIONS.includes(ext)) {
+          if (isAllowedExtension(arg)) {
             return arg;
           }
         }
@@ -61,29 +61,21 @@ async function readFilePayload(filePath: string) {
 
   // Check file size before reading to prevent OOM
   const stat = await fs.promises.stat(filePath);
+  checkFileSizeLimit(stat.size, isBinary);
+  const buffer = await fs.promises.readFile(filePath);
+
   if (isBinary) {
-    if (stat.size > MAX_EPUB_SIZE_BYTES) {
-      const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
-      throw new Error(`文件过大（${sizeMb} MB），超过 EPUB 支持的 500MB 上限`);
-    }
-    const buffer = await fs.promises.readFile(filePath);
     return buildBinaryPayload(filePath, buffer);
-  } else {
-    if (stat.size > MAX_TEXT_SIZE_BYTES) {
-      const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
-      throw new Error(`文件过大（${sizeMb} MB），超过文本文件支持的 50MB 上限`);
-    }
-
-    const buffer = await fs.promises.readFile(filePath);
-    // Decode with the same strict-validation pipeline as the renderer
-    // (shared/textEncoding): BOM → strict UTF-8 → jschardet (64KB sample) →
-    // CJK fallbacks → non-fatal gb18030. Keeps the Electron open path (dialog,
-    // argv, open-file) behaviorally identical to the web drag-and-drop path
-    // and avoids feeding the full buffer to charset detection.
-    const { text: content } = decodeTextBuffer(buffer);
-
-    return buildTextPayload(filePath, content);
   }
+
+  // Decode with the same strict-validation pipeline as the renderer
+  // (shared/textEncoding): BOM → strict UTF-8 → jschardet (64KB sample) →
+  // CJK fallbacks → non-fatal gb18030. Keeps the Electron open path (dialog,
+  // argv, open-file) behaviorally identical to the web drag-and-drop path
+  // and avoids feeding the full buffer to charset detection.
+  const { text: content } = decodeTextBuffer(buffer);
+
+  return buildTextPayload(filePath, content);
 }
 
 // Ensure single application instance
@@ -113,8 +105,7 @@ if (!gotTheLock) {
 // Handle macOS open-file event
 app.on('open-file', async (event, filePath) => {
   event.preventDefault();
-  const ext = path.extname(filePath).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.includes(ext)) {
+  if (!isAllowedExtension(filePath)) {
     return;
   }
   if (app.isReady() && mainWindow && !mainWindow.isDestroyed()) {
@@ -176,63 +167,46 @@ function createWindow() {
     }
   });
 
-  // Load URL in dev or dist file in production
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
-  }
+  // Load URL in dev or dist file in production. A failed load (missing dist,
+  // unreachable dev server) would otherwise be an unhandled rejection that can
+  // crash the main process and leave the user with a blank frameless window.
+  const loadPromise = process.env.VITE_DEV_SERVER_URL
+    ? mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
+    : mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  loadPromise.catch((err: unknown) => {
+    console.error('Failed to load application window:', err);
+    dialog.showErrorBox('启动失败', String(err));
+    app.quit();
+  });
+
+  // Renderer crashes are worth a log line even though recovery is out of scope.
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error(
+      `[LumiRead] Renderer process gone: ${details.reason} (exitCode=${details.exitCode})`,
+    );
+  });
 
   // Navigation security: strictly block in-app navigation away from application UI
   mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
-    let isAllowed = false;
-    try {
-      const parsedUrl = new URL(navigationUrl);
-      if (process.env.VITE_DEV_SERVER_URL) {
-        const devServerUrl = new URL(process.env.VITE_DEV_SERVER_URL);
-        isAllowed = parsedUrl.origin === devServerUrl.origin;
-      } else {
-        if (parsedUrl.protocol === 'file:') {
-          const targetPath = path.normalize(fileURLToPath(parsedUrl.href));
-          const indexPath = path.normalize(path.join(__dirname, '../dist/index.html'));
-          isAllowed = targetPath === indexPath;
-        }
-      }
-    } catch {
-      isAllowed = false;
-    }
+    const isAllowed = isAllowedNavigationUrl(navigationUrl, {
+      devServerUrl: process.env.VITE_DEV_SERVER_URL,
+      appIndexPath: path.join(__dirname, '../dist/index.html'),
+    });
 
     if (!isAllowed) {
       event.preventDefault();
-      try {
-        const parsed = new URL(navigationUrl);
-        if (
-          parsed.protocol === 'http:' ||
-          parsed.protocol === 'https:' ||
-          parsed.protocol === 'mailto:' ||
-          parsed.protocol === 'tel:'
-        ) {
-          shell.openExternal(parsed.href).catch(() => {});
-        }
-      } catch {
-        // Ignore invalid URLs
+      // Allowed external schemes open in the OS browser; everything else stays blocked.
+      if (isAllowedExternalUrl(navigationUrl)) {
+        shell.openExternal(new URL(navigationUrl).href).catch(() => {});
       }
     }
   });
 
   // Block new window creation; open external links in default browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      if (
-        parsed.protocol === 'http:' ||
-        parsed.protocol === 'https:' ||
-        parsed.protocol === 'mailto:' ||
-        parsed.protocol === 'tel:'
-      ) {
-        shell.openExternal(parsed.href).catch(() => {});
-      }
-    } catch {}
+    if (isAllowedExternalUrl(url)) {
+      shell.openExternal(new URL(url).href).catch(() => {});
+    }
     return { action: 'deny' };
   });
 
@@ -241,97 +215,33 @@ function createWindow() {
   });
 }
 
-// Register IPC Handlers
-ipcMain.on('window:minimize', event => {
-  if (!isMainWindowSender(event)) return;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.minimize();
-  }
+// Register IPC Handlers. The six channels and the security policy around them
+// live in electron/policy.ts (zero electron/main side effects, behavior-tested);
+// this is only the Electron adapter wiring.
+const ipcHandlers = createIpcHandlers({
+  isTrustedSender: isMainWindowSender,
+  getWindow: () => mainWindow,
+  readFilePayload,
+  showErrorBox: (title, content) => dialog.showErrorBox(title, content),
+  showOpenDialog: (window, options) =>
+    dialog.showOpenDialog(window as BrowserWindow, options as Electron.OpenDialogOptions),
+  openExternal: url => shell.openExternal(url),
+  logError: (message, error) => console.error(message, error),
 });
 
-ipcMain.on('window:maximize', event => {
-  if (!isMainWindowSender(event)) return;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMaximized()) {
-      mainWindow.unmaximize();
-    } else {
-      mainWindow.maximize();
-    }
-  }
-});
-
-ipcMain.on('window:close', event => {
-  if (!isMainWindowSender(event)) return;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.close();
-  }
-});
-
-ipcMain.handle('window:isMaximized', event => {
-  if (!isMainWindowSender(event)) return false;
-  return mainWindow ? mainWindow.isMaximized() : false;
-});
-
-ipcMain.handle('shell:openExternal', async (event, url: string) => {
-  if (!isMainWindowSender(event)) return;
-  // Only allow http/https/mailto/tel URLs for security via strict URL parsing
-  if (typeof url === 'string') {
-    try {
-      const parsed = new URL(url);
-      if (
-        parsed.protocol === 'http:' ||
-        parsed.protocol === 'https:' ||
-        parsed.protocol === 'mailto:' ||
-        parsed.protocol === 'tel:'
-      ) {
-        try {
-          await shell.openExternal(parsed.href);
-        } catch (err) {
-          console.error('Failed to open external URL:', err);
-        }
-      }
-    } catch {
-      // Ignore invalid URLs
-    }
-  }
-});
-
-ipcMain.handle('dialog:openFile', async event => {
-  if (!isMainWindowSender(event)) return null;
-  if (!mainWindow) return null;
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: '打开电子书或文档',
-    properties: ['openFile'],
-    filters: [
-      { name: '所有支持格式 (*.md; *.epub; *.txt)', extensions: ['md', 'markdown', 'epub', 'txt'] },
-      { name: 'Markdown 文档 (*.md; *.markdown)', extensions: ['md', 'markdown'] },
-      { name: 'EPUB 电子书 (*.epub)', extensions: ['epub'] },
-      { name: '纯文本文件 (*.txt)', extensions: ['txt'] },
-      { name: '所有文件 (*.*)', extensions: ['*'] },
-    ],
-  });
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-
-  const selectedPath = result.filePaths[0];
-  const ext = path.extname(selectedPath).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.includes(ext)) {
-    dialog.showErrorBox(
-      '不支持的文件格式',
-      `不支持打开扩展名为 "${ext || '无扩展名'}" 的文件，仅支持 ${ALLOWED_EXTENSIONS.join(', ')} 格式`,
+ipcHandlers.register({
+  on: (channel, listener) => {
+    ipcMain.on(
+      channel,
+      listener as unknown as (event: Electron.IpcMainEvent, ...args: unknown[]) => void,
     );
-    return null;
-  }
-
-  try {
-    return await readFilePayload(selectedPath);
-  } catch (err: unknown) {
-    console.error('Failed to read file from dialog:', err);
-    dialog.showErrorBox('打开文件失败', getErrorMessage(err));
-    return null;
-  }
+  },
+  handle: (channel, listener) => {
+    ipcMain.handle(
+      channel,
+      listener as unknown as (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown,
+    );
+  },
 });
 
 // App Lifecycle

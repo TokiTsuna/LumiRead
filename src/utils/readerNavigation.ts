@@ -9,6 +9,8 @@ export interface ScrollRetryOptions {
   maxRetries?: number;
   intervalMs?: number;
   scrollOptions?: ScrollIntoViewOptions;
+  /** Called when polling exhausts without finding the target. */
+  onExhausted?: () => void;
 }
 
 export interface PollUntilOptions {
@@ -101,6 +103,8 @@ export function querySearchHighlightElement(searchIndex: number): Element | null
 /**
  * Polls for an element with bounded retries, then scrolls it into view.
  * Returns a cancel handle; cancellation stops polling without scrolling.
+ * `onExhausted` fires when the attempts run out without finding the element,
+ * so callers can surface a user-visible message instead of failing silently.
  */
 export function pollAndScrollToElement(
   queryFn: () => Element | null,
@@ -110,13 +114,58 @@ export function pollAndScrollToElement(
     maxRetries = 5,
     intervalMs = 200,
     scrollOptions = { behavior: 'smooth', block: 'center' },
+    onExhausted,
   } = options;
 
   const handle = pollUntil(queryFn, { attempts: maxRetries, intervalMs });
   void handle.promise.then(el => {
-    if (el) el.scrollIntoView(scrollOptions);
+    if (el) {
+      el.scrollIntoView(scrollOptions);
+    } else if (onExhausted) {
+      onExhausted();
+    }
   });
   return handle.cancel;
+}
+
+/**
+ * Idempotently reveals a target hidden inside a folded Markdown section.
+ *
+ * Markdown folding hides siblings via inline `display: none`, so a highlight or
+ * search target inside a folded section has no client rects and `scrollIntoView`
+ * is a silent no-op. Re-clicking the heading's delegated `.heading-fold-btn` is
+ * the only way to unfold through the real `useMarkdownFolding` state (toggling
+ * `style.display` directly is reverted by the next restore pass).
+ *
+ * Returns true when the target is (or became) visible.
+ */
+export function revealFoldScope(target: Element): boolean {
+  if (typeof document === 'undefined') return false;
+  if (target.getClientRects().length > 0) return true;
+
+  const scope = target.closest('.reader-content');
+  if (!scope || typeof Node === 'undefined') return false;
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const foldedHeadings = Array.from(
+      scope.querySelectorAll<HTMLElement>('.reader-heading[data-section-folded="true"]'),
+    ).filter(
+      heading =>
+        heading !== target &&
+        (heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    );
+    if (foldedHeadings.length === 0) break;
+
+    // Nearest preceding folded heading in document order.
+    const nearest = foldedHeadings[foldedHeadings.length - 1];
+    const foldButton = nearest.querySelector<HTMLElement>('.heading-fold-btn');
+    if (!foldButton) break;
+
+    foldButton.click();
+    if (target.getClientRects().length > 0) return true;
+  }
+
+  return target.getClientRects().length > 0;
 }
 
 /**
@@ -227,4 +276,48 @@ export function computeProgress(
   }
 
   return { currentProgress: containerPercent, chapterLocalPercent: 0 };
+}
+
+/**
+ * Inverse of the weighted EPUB progress formula in `computeProgress`: given an
+ * overall weighted percent (as persisted on a `Bookmark.location`), recover the
+ * chapter index and chapter-local ratio.
+ *
+ * When `chapterLengths` is missing or malformed the legacy equal-chapter
+ * formula is used instead, so old bookmarks without chapter metadata keep the
+ * previous behavior.
+ */
+export function resolveWeightedProgress(
+  percent: number,
+  chapterLengths: number[] | undefined,
+  chaptersCount: number,
+): { chapterIndex: number; localRatio: number } {
+  if (chaptersCount <= 0) return { chapterIndex: -1, localRatio: 0 };
+
+  const safePercent = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
+  const hasWeights = Array.isArray(chapterLengths) && chapterLengths.length === chaptersCount;
+
+  if (!hasWeights) {
+    const exact = (safePercent / 100) * chaptersCount;
+    const chapterIndex = Math.min(chaptersCount - 1, Math.floor(exact));
+    const localRatio = Math.max(0, Math.min(1, exact - chapterIndex));
+    return { chapterIndex, localRatio };
+  }
+
+  const safeLengths = chapterLengths.map(len => Math.max(1, len || 1));
+  const totalBookLength = safeLengths.reduce((sum, len) => sum + len, 0);
+  const targetChars = (safePercent / 100) * totalBookLength;
+
+  let accumulated = 0;
+  for (let index = 0; index < safeLengths.length; index++) {
+    const chapterLength = safeLengths[index];
+    if (targetChars < accumulated + chapterLength || index === safeLengths.length - 1) {
+      const localRatio =
+        chapterLength > 0 ? Math.max(0, Math.min(1, (targetChars - accumulated) / chapterLength)) : 0;
+      return { chapterIndex: index, localRatio };
+    }
+    accumulated += chapterLength;
+  }
+
+  return { chapterIndex: chaptersCount - 1, localRatio: 1 };
 }

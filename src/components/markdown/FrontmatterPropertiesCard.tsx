@@ -1,7 +1,24 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 
 interface FrontmatterPropertiesCardProps {
   frontmatter: Record<string, unknown>;
+}
+
+/**
+ * C-23：frontmatter 值统一格式化。yaml.parse 可能返回嵌套对象/对象数组/null，
+ * 旧代码统一 String(value) 会渲染成 `[object Object]` 或字符串 `null`。
+ */
+export function formatFrontmatterValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (Array.isArray(value) || typeof value === 'object') {
+    try {
+      return JSON.stringify(value) ?? String(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
 }
 
 /**
@@ -24,6 +41,7 @@ function makeArrayKeys(prefix: string, values: unknown[]): string[] {
  */
 const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ frontmatter }) => {
   const [isOpen, setIsOpen] = useState(true);
+  const bodyId = useId();
   const keys = Object.keys(frontmatter);
 
   if (keys.length === 0) return null;
@@ -32,6 +50,8 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
     <div className="obsidian-properties-card mb-8 border border-current/15 bg-current/3 rounded-lg overflow-hidden font-sans transition-all text-xs">
       <button
         type="button"
+        aria-expanded={isOpen}
+        aria-controls={bodyId}
         onClick={() => setIsOpen(prev => !prev)}
         className="w-full flex items-center justify-between px-3.5 py-2 bg-current/5 hover:bg-current/10 transition-colors cursor-pointer select-none text-current/80"
       >
@@ -64,7 +84,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
         </svg>
       </button>
 
-      <div className={`frontmatter-body ${isOpen ? 'frontmatter-body--open' : ''}`}>
+      <div id={bodyId} className={`frontmatter-body ${isOpen ? 'frontmatter-body--open' : ''}`}>
         <div className="frontmatter-body__inner p-3.5 divide-y divide-current/10 space-y-2">
           {keys.map(key => {
             const val = frontmatter[key];
@@ -85,7 +105,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
                         >
                           <span className="opacity-60">#</span>
-                          {String(t)}
+                          {formatFrontmatterValue(t)}
                         </span>
                       );
                     })
@@ -97,7 +117,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                           key={itemKey}
                           className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
                         >
-                          {String(item)}
+                          {formatFrontmatterValue(item)}
                         </span>
                       );
                     })
@@ -113,7 +133,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                     </span>
                   ) : (
                     <span className="font-medium text-current/90 break-all select-all">
-                      {String(val)}
+                      {formatFrontmatterValue(val)}
                     </span>
                   )}
                 </div>

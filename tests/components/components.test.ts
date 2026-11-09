@@ -1179,3 +1179,422 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
     restore();
   }
 });
+
+test('[B-32] 六个常驻 widget 的局部 ErrorBoundary 各自渲染行内 fallback 与「回到书架」，且不卸载主阅读区', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+  const originalConsoleError = console.error;
+  const capturedErrors: unknown[][] = [];
+  console.error = (...args: unknown[]) => {
+    capturedErrors.push(args);
+  };
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { WidgetBoundary } = await import('../../src/App.tsx');
+
+    const widgetLabels = ['顶栏', '侧栏', '底栏', '划词菜单', '朗读条', '消息提示'];
+
+    for (const label of widgetLabels) {
+      const Throwing = () => {
+        throw new Error(`${label} 渲染失败`);
+      };
+      let returnToShelfCalls = 0;
+      let readingAreaClicks = 0;
+
+      const container = dom.window.document.createElement('div');
+      dom.window.document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            'div',
+            null,
+            React.createElement(WidgetBoundary, {
+              label,
+              onReturnToShelf: () => {
+                returnToShelfCalls += 1;
+              },
+              children: React.createElement(Throwing),
+            }),
+            React.createElement(
+              'main',
+              null,
+              React.createElement(
+                'button',
+                {
+                  id: 'reading-area',
+                  type: 'button',
+                  onClick: () => {
+                    readingAreaClicks += 1;
+                  },
+                },
+                '阅读区',
+              ),
+            ),
+          ),
+        );
+      });
+
+      assert.ok(
+        container.textContent?.includes(`${label}异常`),
+        `${label} 崩溃后必须渲染紧凑行内 fallback`,
+      );
+      assert.ok(
+        container.querySelector('[role="status"]'),
+        `${label} fallback 必须以 role="status" 暴露状态`,
+      );
+
+      const returnButton = Array.from(container.querySelectorAll('button')).find(
+        button => button.textContent === '回到书架',
+      );
+      assert.ok(returnButton, `${label} fallback 必须提供「回到书架」逃生按钮`);
+
+      await act(async () => {
+        returnButton!.click();
+      });
+      assert.equal(returnToShelfCalls, 1, `${label} 的「回到书架」按钮必须回调一次`);
+
+      const readingArea = container.querySelector<HTMLButtonElement>('#reading-area');
+      assert.ok(readingArea, `${label} 崩溃不得移除兄弟主阅读区`);
+      await act(async () => {
+        readingArea!.click();
+      });
+      assert.equal(readingAreaClicks, 1, `${label} 崩溃后主阅读区必须仍可交互`);
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+
+    assert.ok(
+      capturedErrors.some(args => String(args[0]).includes('[LumiRead ErrorBoundary]')),
+      'ErrorBoundary 必须通过 componentDidCatch 记录被捕获的渲染异常',
+    );
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test('[B-32] WidgetBoundary 在 resetKey 变化后从错误态恢复渲染子组件', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+  const originalConsoleError = console.error;
+  console.error = () => {};
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { WidgetBoundary } = await import('../../src/App.tsx');
+
+    let shouldThrow = true;
+    const FlakyWidget = () => {
+      if (shouldThrow) {
+        throw new Error('boom');
+      }
+      return React.createElement('div', null, '侧栏已恢复');
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const render = (resetKey: string) =>
+      React.createElement(WidgetBoundary, {
+        label: '侧栏',
+        resetKey,
+        children: React.createElement(FlakyWidget),
+      });
+
+    await act(async () => {
+      root.render(render('a'));
+    });
+    assert.ok(container.textContent?.includes('侧栏异常'), '首次崩溃应渲染行内 fallback');
+    assert.ok(!container.textContent?.includes('侧栏已恢复'));
+
+    // resetKey 未变化：父级重渲染不得让边界自行恢复（错误态保持到明确的时机）。
+    shouldThrow = false;
+    await act(async () => {
+      root.render(render('a'));
+    });
+    assert.ok(container.textContent?.includes('侧栏异常'));
+
+    await act(async () => {
+      root.render(render('b'));
+    });
+    assert.ok(container.textContent?.includes('侧栏已恢复'), 'resetKey 变化后必须恢复子组件');
+    assert.ok(!container.textContent?.includes('侧栏异常'));
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在解析」提示且空闲不占布局', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { ReaderLoadingIndicator } = await import('../../src/App.tsx');
+    const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
+
+    type ReaderContextValue = import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
+    const makeReaderValue = (isLoading: boolean) =>
+      ({ isLoading } as unknown as ReaderContextValue);
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderContext.Provider,
+          { value: makeReaderValue(true) },
+          React.createElement(ReaderLoadingIndicator),
+        ),
+      );
+    });
+
+    const status = container.querySelector('[role="status"]');
+    assert.ok(status, 'isLoading=true 时必须渲染 role="status" 的加载提示');
+    assert.ok(status!.textContent?.includes('正在解析'), '加载提示文案必须包含「正在解析」');
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderContext.Provider,
+          { value: makeReaderValue(false) },
+          React.createElement(ReaderLoadingIndicator),
+        ),
+      );
+    });
+    assert.equal(
+      container.querySelector('[role="status"]'),
+      null,
+      'isLoading=false 时提示必须消失（返回 null，不占布局）',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现嵌套 button', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { DropZone } = await import('../../src/components/DropZone.tsx');
+    const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
+
+    type ReaderValue = import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
+    const readerValue = {} as unknown as ReaderValue;
+    const selected: string[] = [];
+    const recentBooks = [
+      {
+        id: 'recent-1',
+        title: '最近之书',
+        format: 'epub' as const,
+        fileSize: 1,
+        addedAt: 1,
+        lastReadAt: 2,
+        readingProgress: 30,
+      },
+    ];
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderContext.Provider,
+          { value: readerValue },
+          React.createElement(DropZone, {
+            recentBooks,
+            onSelectBook: (id: string) => {
+              selected.push(id);
+            },
+          }),
+        ),
+      );
+    });
+
+    assert.equal(container.querySelectorAll('button button').length, 0, 'DOM 不得出现嵌套 button');
+    const action = Array.from(container.querySelectorAll('button')).find(button =>
+      (button.textContent ?? '').includes('最近之书'),
+    );
+    assert.ok(action, '最近阅读行主体必须是按钮');
+    assert.equal(action!.tagName, 'BUTTON');
+    assert.equal(action!.getAttribute('type'), 'button');
+    assert.ok(action!.tabIndex >= 0, '最近阅读行主体必须可通过 Tab 到达');
+
+    await act(async () => {
+      action!.click();
+    });
+    assert.deepEqual(selected, ['recent-1'], '点击行主体必须触发书籍选择');
+
+    // jsdom 不实现原生 button 的 Enter/Space 激活；keydown 后补发 click 驱动同一处理器。
+    await act(async () => {
+      action!.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      action!.click();
+    });
+    assert.deepEqual(selected, ['recent-1', 'recent-1'], 'Enter 必须触发书籍选择');
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变化后仍调用最新回调', async () => {
+  const { dom, restore } = setupJSDomGlobals();
+  const eventTargetPrototype = dom.window.EventTarget.prototype;
+  const originalAddEventListener = eventTargetPrototype.addEventListener;
+
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMarkdownContentEvents } = await import(
+      '../../src/hooks/useMarkdownContentEvents.ts'
+    );
+
+    // 只统计“内容区元素”上的原生监听注册次数（React 根容器委托事件不计入）。
+    const contentTargets = new WeakSet<EventTarget>();
+    const registrationTypes: string[] = [];
+    eventTargetPrototype.addEventListener = function (
+      this: EventTarget,
+      type: string,
+      listener: any,
+      options?: any,
+    ) {
+      if (contentTargets.has(this)) registrationTypes.push(type);
+      return originalAddEventListener.call(this, type, listener, options);
+    };
+
+    const toggleFoldCalls: string[] = [];
+    const taskChangeCalls: string[] = [];
+
+    interface HarnessProps {
+      tag: string;
+      books: Array<{ id: string; title: string }>;
+    }
+
+    const Harness = ({ tag, books }: HarnessProps) => {
+      const contentRef = React.useRef<HTMLElement | null>(null);
+      useMarkdownContentEvents({
+        contentRef,
+        // 每次渲染都是新数组/新函数，复刻进度落库后 Context 值重建的身份变化。
+        books: books as any,
+        currentBook: null,
+        onSelectBook: async () => {},
+        setPendingAnchor: () => {},
+        settings: { theme: tag, enableMermaid: true },
+        hydrateMermaidContainers: async () => {},
+        openMermaidModal: () => {},
+        showToast: () => {},
+        toggleFold: headingEl => toggleFoldCalls.push(`${tag}:${headingEl.id}`),
+        handleTaskChange: () => taskChangeCalls.push(tag),
+      });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => {
+          if (el) {
+            contentTargets.add(el);
+          }
+          contentRef.current = el;
+        },
+        dangerouslySetInnerHTML: {
+          __html:
+            '<div class="reader-heading" id="h-1"><button type="button" class="heading-fold-btn">fold</button><input type="checkbox" data-task-id="t1" /></div>',
+        },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const booksA = [{ id: 'b1', title: 'Book' }];
+    await act(async () => {
+      root.render(React.createElement(Harness, { tag: 'first', books: booksA }));
+    });
+
+    const contentEl = container.firstElementChild as HTMLElement;
+    const countRegistrations = (type: string) =>
+      registrationTypes.filter(registered => registered === type).length;
+    // 内容区有两个独立的 click 代理（事件委托中心 + 锚点链接拦截），挂载即各注册一次。
+    const clickRegistrationsAfterMount = countRegistrations('click');
+    assert.equal(clickRegistrationsAfterMount, 2, '挂载时内容区应有且仅有两处 click 代理');
+    assert.equal(countRegistrations('change'), 1, '挂载时内容区 change 监听只应注册一次');
+
+    // 模拟一次进度落库：books 引用、settings、回调身份全部变化。
+    const booksB = [{ id: 'b1', title: 'Book' }];
+    await act(async () => {
+      root.render(React.createElement(Harness, { tag: 'second', books: booksB }));
+    });
+    assert.equal(
+      countRegistrations('click'),
+      clickRegistrationsAfterMount,
+      'props/回调身份变化不得解绑并重绑内容区 click 监听',
+    );
+    assert.equal(
+      countRegistrations('change'),
+      1,
+      'props/回调身份变化不得解绑并重绑内容区 change 监听',
+    );
+
+    // 代理处理器必须读取最新一次渲染的回调，而不是首次渲染的闭包。
+    const foldBtn = contentEl.querySelector('.heading-fold-btn') as HTMLElement;
+    await act(async () => {
+      foldBtn.click();
+    });
+    assert.deepEqual(
+      toggleFoldCalls,
+      ['second:h-1'],
+      '折叠点击必须调用最新渲染传入的 toggleFold',
+    );
+
+    await act(async () => {
+      contentEl.dispatchEvent(new dom.window.Event('change'));
+    });
+    assert.deepEqual(
+      taskChangeCalls,
+      ['second'],
+      '任务清单 change 必须调用最新渲染传入的 handleTaskChange',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    eventTargetPrototype.addEventListener = originalAddEventListener;
+    restore();
+  }
+});
+

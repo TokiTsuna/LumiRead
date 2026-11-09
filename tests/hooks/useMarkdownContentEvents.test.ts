@@ -1,0 +1,254 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { useMarkdownContentEvents } from '../../src/hooks/useMarkdownContentEvents.ts';
+import type { BookMetadata } from '../../src/types/reader.ts';
+
+function makeBook(id: string, title: string): BookMetadata {
+  return {
+    id,
+    title,
+    format: 'markdown',
+    fileSize: 100,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+    rawContent: '# content',
+  };
+}
+
+interface WikiLinkHarnessOptions {
+  contentHtml: string;
+  books: BookMetadata[];
+  currentBook: BookMetadata | null;
+}
+
+interface WikiLinkHarnessResult {
+  onSelectBookCalls: { bookId: string; opts?: { keepPendingAnchor?: boolean } }[];
+  pendingAnchors: (string | null)[];
+  toasts: string[];
+  scrolledIds: string[];
+  clickWikiLink(selector?: string): Promise<void>;
+  cleanup(): Promise<void>;
+}
+
+function wikiLinkMarkup(doc: string, heading: string, label: string): string {
+  return `<a class="obsidian-wikilink" data-wikilink-doc="${doc}" data-wikilink-heading="${heading}" href="#">${label}</a>`;
+}
+
+async function renderWikiLinkHarness(
+  options: WikiLinkHarnessOptions,
+): Promise<WikiLinkHarnessResult> {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+
+  const previousGlobals = {
+    window: (globalThis as { window?: unknown }).window,
+    document: (globalThis as { document?: unknown }).document,
+    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
+    Node: (globalThis as { Node?: unknown }).Node,
+    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
+      .IS_REACT_ACT_ENVIRONMENT,
+    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
+      .requestAnimationFrame,
+    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
+  };
+  (globalThis as { window: unknown }).window = dom.window;
+  (globalThis as { document: unknown }).document = dom.window.document;
+  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
+  (globalThis as { Node?: unknown }).Node = dom.window.Node;
+  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
+  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
+
+  const scrolledIds: string[] = [];
+  const originalScrollIntoView = dom.window.HTMLElement.prototype.scrollIntoView;
+  dom.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolledIds.push(this.id || (this.textContent || '').trim());
+  };
+
+  const onSelectBookCalls: { bookId: string; opts?: { keepPendingAnchor?: boolean } }[] = [];
+  const pendingAnchors: (string | null)[] = [];
+  const toasts: string[] = [];
+
+  const Harness = () => {
+    const contentRef = React.useRef<HTMLElement | null>(null);
+    useMarkdownContentEvents({
+      contentRef,
+      books: options.books,
+      currentBook: options.currentBook,
+      onSelectBook: async (bookId, opts) => {
+        onSelectBookCalls.push({ bookId, opts });
+      },
+      setPendingAnchor: anchor => {
+        pendingAnchors.push(anchor);
+      },
+      settings: { theme: 'paper', enableMermaid: false },
+      hydrateMermaidContainers: async () => {},
+      openMermaidModal: () => {},
+      showToast: message => {
+        toasts.push(message);
+      },
+      toggleFold: () => {},
+      handleTaskChange: () => {},
+    });
+    return React.createElement('div', {
+      ref: contentRef,
+      dangerouslySetInnerHTML: { __html: options.contentHtml },
+    });
+  };
+
+  const container = dom.window.document.createElement('div');
+  dom.window.document.body.appendChild(container);
+  const root = createRoot(container);
+  await React.act(async () => {
+    root.render(React.createElement(Harness));
+  });
+
+  return {
+    onSelectBookCalls,
+    pendingAnchors,
+    toasts,
+    scrolledIds,
+    clickWikiLink: async (selector = '.obsidian-wikilink') => {
+      const anchor = container.querySelector(selector) as HTMLAnchorElement;
+      assert.ok(anchor, `WikiLink anchor must exist: ${selector}`);
+      await React.act(async () => {
+        anchor.dispatchEvent(
+          new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }),
+        );
+      });
+    },
+    cleanup: async () => {
+      await React.act(async () => {
+        root.unmount();
+      });
+      dom.window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      dom.window.close();
+      for (const [key, value] of Object.entries(previousGlobals)) {
+        if (value === undefined) {
+          delete (globalThis as Record<string, unknown>)[key];
+        } else {
+          (globalThis as Record<string, unknown>)[key] = value;
+        }
+      }
+    },
+  };
+}
+
+test('C-07 [[mynote#H]] 大小写不一致的页内链接不触发整书重载', async () => {
+  const currentBook = makeBook('book-my-note', 'MyNote');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: `<h2 class="reader-heading" id="heading-H">H</h2>${wikiLinkMarkup('mynote', 'H', '页内跳转')}`,
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(
+      harness.onSelectBookCalls,
+      [],
+      '同文档页内跳转（大小写不同）不得触发 onSelectBook 整书重载',
+    );
+    assert.deepEqual(harness.scrolledIds, ['heading-H'], '必须在本篇内滚动到对应标题');
+    assert.equal(
+      harness.toasts.some(toast => toast.includes('未在本地书架找到')),
+      false,
+      '不得落入侵跳分支的“未找到文档”提示',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-07 [[MyNote#H]] 全等标题仍按同文档页内跳转处理（回归）', async () => {
+  const currentBook = makeBook('book-my-note-exact', 'MyNote');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: `<h2 class="reader-heading" id="heading-H">H</h2>${wikiLinkMarkup('MyNote', 'H', '页内跳转')}`,
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(harness.onSelectBookCalls, [], '全等标题的页内跳转也不得整书重载');
+    assert.deepEqual(harness.scrolledIds, ['heading-H']);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-07 跨文档 WikiLink 正常跳转到其他书并设置 pendingAnchor', async () => {
+  const currentBook = makeBook('book-current', 'Current Note');
+  const otherBook = makeBook('book-other', 'Other Note');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: wikiLinkMarkup('Other Note', 'Section X', '跨文档跳转'),
+    books: [currentBook, otherBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(
+      harness.onSelectBookCalls.map(call => call.bookId),
+      ['book-other'],
+      '跨文档链接必须打开目标书籍',
+    );
+    assert.deepEqual(
+      harness.pendingAnchors,
+      ['heading-Section%20X'],
+      '目标标题锚点必须精确设置',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-07 跨文档查找排除当前书自身，避免自链接触发整书重载', async () => {
+  const currentBook = makeBook('book-self-exclude', 'MyNote');
+  const harness = await renderWikiLinkHarness({
+    // 无 heading 的自引用会进入跨文档分支；必须排除当前书自身而不是重载自己。
+    contentHtml: wikiLinkMarkup('mynote', '', '自引用'),
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(
+      harness.onSelectBookCalls,
+      [],
+      '跨文档查找必须排除当前书，绝不能 onSelectBook(当前书) 触发整书重载',
+    );
+    assert.ok(
+      harness.toasts.some(toast => toast.includes('未在本地书架找到')),
+      '确实不存在其他文档时必须提示未找到',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-07 同文档页内链接目标标题不存在时提示本篇未找到且不整书重载', async () => {
+  const currentBook = makeBook('book-missing-heading', 'MyNote');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: `<h2 class="reader-heading" id="heading-Other">Other</h2>${wikiLinkMarkup(
+      'mynote',
+      'Missing',
+      '缺标题',
+    )}`,
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(harness.onSelectBookCalls, []);
+    assert.deepEqual(harness.scrolledIds, []);
+    assert.ok(
+      harness.toasts.some(toast => toast.includes('本篇未找到对应章节')),
+      '目标标题缺失必须给出本篇提示',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});

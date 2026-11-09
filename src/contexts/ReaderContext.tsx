@@ -49,6 +49,11 @@ export interface ReaderContextType {
   handleDeleteBook: (bookId: string) => Promise<void>;
   setCurrentChapterIndex: (index: number | ((prev: number) => number)) => void;
   setActiveTocId: (id: string | null) => void;
+  /**
+   * 逃生出口（B-32）：局部 ErrorBoundary 的 fallback 可把当前书置空回到书架，
+   * 而不必重载整个页面。传入 null 即退出当前阅读会话。
+   */
+  setCurrentBook: React.Dispatch<React.SetStateAction<BookMetadata | null>>;
   persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
   scrollToSection: (id: string) => void;
   selectTocItem: (item: TocItem) => void;
@@ -116,38 +121,57 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         pending.chapterIndex,
       );
       lastActualSaveAtRef.current = Date.now();
-      setCurrentBook(prev =>
-        prev && prev.id === pending.bookId
-          ? {
-              ...prev,
-              readingProgress: pending.progress,
-              lastReadAt: Date.now(),
-              ...(pending.currentLocation !== undefined
-                ? { currentLocation: pending.currentLocation }
-                : {}),
-              ...(pending.chapterIndex !== undefined
-                ? { currentChapterIndex: pending.chapterIndex }
-                : {}),
-            }
-          : prev,
-      );
-      setBooks(prev =>
-        prev.map(b =>
-          b.id === pending.bookId
-            ? {
-                ...b,
-                readingProgress: pending.progress,
-                lastReadAt: Date.now(),
-                ...(pending.currentLocation !== undefined
-                  ? { currentLocation: pending.currentLocation }
-                  : {}),
-                ...(pending.chapterIndex !== undefined
-                  ? { currentChapterIndex: pending.chapterIndex }
-                  : {}),
-              }
-            : b,
-        ),
-      );
+      // B-21 / B-30：进度落库只在 readingProgress / currentLocation /
+      // currentChapterIndex 真正变化时才重建 state 对象（比较不看 lastReadAt）。
+      // 否则每 ≤1.5s 一次的快照会让 26 字段的 contextValue 重建、两个 Viewer
+      // 及其监听器全树重渲染。值未变的 updater 返回原引用。
+      const savedAt = Date.now();
+      setCurrentBook(prev => {
+        if (!prev || prev.id !== pending.bookId) return prev;
+        const nextLocation =
+          pending.currentLocation !== undefined ? pending.currentLocation : prev.currentLocation;
+        const nextChapterIndex =
+          pending.chapterIndex !== undefined ? pending.chapterIndex : prev.currentChapterIndex;
+        if (
+          prev.readingProgress === pending.progress &&
+          prev.currentLocation === nextLocation &&
+          prev.currentChapterIndex === nextChapterIndex
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          readingProgress: pending.progress,
+          lastReadAt: savedAt,
+          currentLocation: nextLocation,
+          currentChapterIndex: nextChapterIndex,
+        };
+      });
+      setBooks(prev => {
+        const index = prev.findIndex(book => book.id === pending.bookId);
+        if (index === -1) return prev;
+        const book = prev[index];
+        const nextLocation =
+          pending.currentLocation !== undefined ? pending.currentLocation : book.currentLocation;
+        const nextChapterIndex =
+          pending.chapterIndex !== undefined ? pending.chapterIndex : book.currentChapterIndex;
+        if (
+          book.readingProgress === pending.progress &&
+          book.currentLocation === nextLocation &&
+          book.currentChapterIndex === nextChapterIndex
+        ) {
+          return prev;
+        }
+        const nextBooks = prev.slice();
+        nextBooks[index] = {
+          ...book,
+          readingProgress: pending.progress,
+          lastReadAt: savedAt,
+          currentLocation: nextLocation,
+          currentChapterIndex: nextChapterIndex,
+        };
+        return nextBooks;
+      });
     } catch (err) {
       // Retry failed progress on a later flush without replacing newer updates
       // or resurrecting a deleted book.
@@ -235,8 +259,12 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const persistProgress = useCallback(
     (progress: number, currentLocation?: string, chapterIndex?: number) => {
-      if (!currentBook) return;
-      const bookId = currentBook.id;
+      // B-21 / B-30：从 ref 读取当前书，而不是把 currentBook 对象放进依赖。
+      // 依赖对象会让 persistProgress 在每次进度落库后换身份，进而重建
+      // 26 字段的 contextValue 并让两个 Viewer 的滚动监听被反复重绑。
+      const activeBook = currentBookRef.current;
+      if (!activeBook) return;
+      const bookId = activeBook.id;
       const numericProgress = Number(progress);
       const roundedProgress = Number.isFinite(numericProgress)
         ? Math.max(0, Math.min(100, Math.round(numericProgress)))
@@ -270,7 +298,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         persistTimerRef.current = setTimeout(scheduleSave, 200);
       }
     },
-    [currentBook, writePendingProgress, reportWriteFailure],
+    [writePendingProgress, reportWriteFailure],
   );
 
   const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
@@ -352,6 +380,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       handleDeleteBook,
       setCurrentChapterIndex,
       setActiveTocId,
+      setCurrentBook,
       persistProgress,
       scrollToSection,
       selectTocItem,
@@ -381,6 +410,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       handleDeleteBook,
       setCurrentChapterIndex,
       setActiveTocId,
+      setCurrentBook,
       persistProgress,
       scrollToSection,
       selectTocItem,

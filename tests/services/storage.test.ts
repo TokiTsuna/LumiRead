@@ -2,6 +2,9 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StorageService } from '../../src/services/storage';
+// 静态 import：vite-node 直跑时「测试回调内首次 await import(src 模块)」会永久挂起，
+// 因此队列单例必须在文件顶部静态载入。
+import { serializedWriteQueue } from '../../src/utils/writeQueue';
 import { BookData, Highlight, Bookmark } from '../../src/types/reader';
 
 async function resetDatabase(): Promise<void> {
@@ -240,8 +243,6 @@ test('整书保存（saveBook）后 books 与 bookMeta 的进度重新同步', a
 });
 
 test('高亮写入与删书级联共用 serializedWriteQueue 时按序执行且无孤儿残留', async () => {
-  const { serializedWriteQueue } = await import('../../src/utils/writeQueue');
-
   const book: BookData = {
     id: 'book-queue-cascade',
     title: 'Queue Cascade Book',
@@ -372,23 +373,59 @@ function mutateBookMetaStore(fn: (store: IDBObjectStore) => void): Promise<void>
 
 /**
  * 观察 books store 的“值”读取（热路径性能断言的探针）：
- * - 索引全量值读取（IDBIndex.getAll，即 getAllFromIndex 的底层）
  * - 按键单条值读取（IDBObjectStore.get）
- * 只记录 books store；getAllKeys 等纯键操作不计入。
+ * - store 全量值读取（IDBObjectStore.getAll，即 db.getAll('books') 的底层）
+ * - 索引全量值读取（IDBIndex.getAll，即 getAllFromIndex 的底层）
+ * - 索引按键值读取（IDBIndex.get，即 getFromIndex 的底层）
+ * 只记录 books store；getAllKeys/getAllKeysFromIndex 等纯键操作只出键，不计入值读取。
+ *
+ * 四条“值读取”入口必须全部覆盖：若只插桩其中两个，懒迁移改成 db.getAll('books')
+ * 或 getFromIndex 时计数仍为 0，热路径性能断言会被「换 API」绕过。
+ *
+ * 依赖说明：这些插桩之所以能观测到真实读取，是因为 idb（锁定 ^8.0.2）在
+ * node_modules/idb/build/index.js 的 getMethod（:226-241）里直接调用
+ * target[targetFuncName](...args)，再用 wrap/promisifyRequest（:140-157）包装
+ * IDBRequest。升级 idb 时必须复核这两处直通语义，确认探针仍然可见。
  */
 function observeBooksValueReads(): {
-  stop: () => { indexGetAllOnBooks: number; storeGetKeysOnBooks: string[] };
+  stop: () => {
+    indexGetAllOnBooks: number;
+    indexGetKeysOnBooks: string[];
+    storeGetAllOnBooks: number;
+    storeGetKeysOnBooks: string[];
+  };
 } {
+  const indexGetKeysOnBooks: string[] = [];
   const storeGetKeysOnBooks: string[] = [];
   let indexGetAllOnBooks = 0;
+  let storeGetAllOnBooks = 0;
+
   const origStoreGet = IDBObjectStore.prototype.get;
+  const origStoreGetAll = IDBObjectStore.prototype.getAll;
+  const origIndexGet = IDBIndex.prototype.get;
   const origIndexGetAll = IDBIndex.prototype.getAll;
+
   (IDBObjectStore.prototype as { get: unknown }).get = function (
     this: IDBObjectStore,
     key: IDBValidKey | IDBKeyRange,
   ) {
     if (this.name === 'books') storeGetKeysOnBooks.push(String(key));
     return origStoreGet.call(this, key);
+  };
+  (IDBObjectStore.prototype as { getAll: unknown }).getAll = function (
+    this: IDBObjectStore,
+    query?: IDBValidKey | IDBKeyRange | null,
+    count?: number,
+  ) {
+    if (this.name === 'books') storeGetAllOnBooks += 1;
+    return origStoreGetAll.call(this, query, count);
+  };
+  (IDBIndex.prototype as { get: unknown }).get = function (
+    this: IDBIndex,
+    key: IDBValidKey | IDBKeyRange,
+  ) {
+    if (this.objectStore.name === 'books') indexGetKeysOnBooks.push(String(key));
+    return origIndexGet.call(this, key);
   };
   (IDBIndex.prototype as { getAll: unknown }).getAll = function (
     this: IDBIndex,
@@ -398,11 +435,20 @@ function observeBooksValueReads(): {
     if (this.objectStore.name === 'books') indexGetAllOnBooks += 1;
     return origIndexGetAll.call(this, query, count);
   };
+
   return {
     stop: () => {
+      // 在 finally 中无条件恢复全部四个原型方法，避免用例间残留全局补丁。
       (IDBObjectStore.prototype as { get: unknown }).get = origStoreGet;
+      (IDBObjectStore.prototype as { getAll: unknown }).getAll = origStoreGetAll;
+      (IDBIndex.prototype as { get: unknown }).get = origIndexGet;
       (IDBIndex.prototype as { getAll: unknown }).getAll = origIndexGetAll;
-      return { indexGetAllOnBooks, storeGetKeysOnBooks };
+      return {
+        indexGetAllOnBooks,
+        indexGetKeysOnBooks,
+        storeGetAllOnBooks,
+        storeGetKeysOnBooks,
+      };
     },
   };
 }
@@ -486,169 +532,216 @@ test('getAllBooks 过滤无效 bookMeta 记录并输出含 id 的告警', async 
   );
 });
 
-test('getAllBooks 已迁移热路径完全不读取 books 值记录（键扫描代替全量反序列化）', async () => {
-  await resetDatabase();
-  const book: BookData = {
-    id: 'book-hot-path',
-    title: 'Hot Path Book',
-    format: 'markdown',
-    fileSize: 10,
-    addedAt: 1000,
-    lastReadAt: 1000,
-    readingProgress: 0,
-    rawContent: '# Hot path ' + 'x'.repeat(500),
-  };
-  await StorageService.saveBook(book);
+test(
+  'getAllBooks 已迁移热路径完全不读取 books 值记录（键扫描代替全量反序列化）',
+  { timeout: 5000 },
+  async () => {
+    await resetDatabase();
+    const book: BookData = {
+      id: 'book-hot-path',
+      title: 'Hot Path Book',
+      format: 'markdown',
+      fileSize: 10,
+      addedAt: 1000,
+      lastReadAt: 1000,
+      readingProgress: 0,
+      rawContent: '# Hot path ' + 'x'.repeat(500),
+    };
+    await StorageService.saveBook(book);
 
-  const probe = observeBooksValueReads();
-  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
-  try {
-    all = await StorageService.getAllBooks();
-  } finally {
-    const reads = probe.stop();
-    assert.equal(
-      reads.indexGetAllOnBooks,
-      0,
-      '已迁移时不得通过索引全量读取 books 值（可达 50MB 的记录不得反序列化）',
+    const probe = observeBooksValueReads();
+    let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+    try {
+      all = await StorageService.getAllBooks();
+    } finally {
+      const reads = probe.stop();
+      assert.equal(
+        reads.indexGetAllOnBooks,
+        0,
+        '已迁移时不得通过索引全量读取 books 值（可达 50MB 的记录不得反序列化）',
+      );
+      assert.equal(
+        reads.storeGetAllOnBooks,
+        0,
+        "已迁移时不得通过 db.getAll('books') 全量读取 books 值记录",
+      );
+      assert.deepEqual(reads.storeGetKeysOnBooks, [], '已迁移时不得按键读取任何 books 值记录');
+      assert.deepEqual(reads.indexGetKeysOnBooks, [], '已迁移时不得通过索引按键读取 books 值记录');
+    }
+    assert.ok(
+      all.some(b => b.id === 'book-hot-path'),
+      'bookMeta 为准返回书架元数据',
     );
-    assert.deepEqual(reads.storeGetKeysOnBooks, [], '已迁移时不得按键读取任何 books 值记录');
-  }
-  assert.ok(
-    all.some(b => b.id === 'book-hot-path'),
-    'bookMeta 为准返回书架元数据',
-  );
-});
+  },
+);
 
-test('getAllBooks 部分迁移只读取未迁移记录的值并补齐，结果按 lastReadAt 降序', async () => {
-  await resetDatabase();
-  const bookA: BookData = {
-    id: 'book-partial-a',
-    title: 'Partial A',
-    format: 'markdown',
-    fileSize: 1,
-    addedAt: 1000,
-    lastReadAt: 1000,
-    readingProgress: 0,
-    rawContent: '# A',
-  };
-  const bookB: BookData = {
-    id: 'book-partial-b',
-    title: 'Partial B',
-    format: 'markdown',
-    fileSize: 2,
-    addedAt: 2000,
-    lastReadAt: 2000,
-    readingProgress: 0,
-    rawContent: '# B',
-  };
-  const bookC: BookData = {
-    id: 'book-partial-c',
-    title: 'Partial C',
-    format: 'markdown',
-    fileSize: 3,
-    addedAt: 3000,
-    lastReadAt: 3000,
-    readingProgress: 0,
-    rawContent: '# C',
-  };
-  await StorageService.saveBook(bookA);
-  await StorageService.saveBook(bookB);
-  await StorageService.saveBook(bookC);
+test(
+  'getAllBooks 部分迁移只读取未迁移记录的值并补齐，结果按 lastReadAt 降序',
+  { timeout: 5000 },
+  async () => {
+    await resetDatabase();
+    const bookA: BookData = {
+      id: 'book-partial-a',
+      title: 'Partial A',
+      format: 'markdown',
+      fileSize: 1,
+      addedAt: 1000,
+      lastReadAt: 1000,
+      readingProgress: 0,
+      rawContent: '# A',
+    };
+    const bookB: BookData = {
+      id: 'book-partial-b',
+      title: 'Partial B',
+      format: 'markdown',
+      fileSize: 2,
+      addedAt: 2000,
+      lastReadAt: 2000,
+      readingProgress: 0,
+      rawContent: '# B',
+    };
+    const bookC: BookData = {
+      id: 'book-partial-c',
+      title: 'Partial C',
+      format: 'markdown',
+      fileSize: 3,
+      addedAt: 3000,
+      lastReadAt: 3000,
+      readingProgress: 0,
+      rawContent: '# C',
+    };
+    await StorageService.saveBook(bookA);
+    await StorageService.saveBook(bookB);
+    await StorageService.saveBook(bookC);
 
-  // 模拟部分迁移中断：B、C 的 bookMeta 丢失，A 已迁移。
-  await mutateBookMetaStore(store => {
-    store.delete('book-partial-b');
-    store.delete('book-partial-c');
-  });
-
-  const probe = observeBooksValueReads();
-  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
-  try {
-    all = await StorageService.getAllBooks();
-  } finally {
-    const reads = probe.stop();
-    assert.equal(reads.indexGetAllOnBooks, 0, '迁移路径也不得全量读取 books 值');
-    assert.deepEqual(
-      [...reads.storeGetKeysOnBooks].sort(),
-      ['book-partial-b', 'book-partial-c'],
-      '只允许按键读取未迁移的那些 books 记录',
-    );
-  }
-
-  assert.deepEqual(
-    all.map(b => b.id),
-    ['book-partial-c', 'book-partial-b', 'book-partial-a'],
-    '迁移补齐后的新 meta 必须并入结果并保持 by-lastRead 降序',
-  );
-  assert.equal(
-    (await StorageService.getBookMeta('book-partial-c'))?.title,
-    'Partial C',
-    '补齐写入 bookMeta，下次读取直接命中',
-  );
-});
-
-test('getAllBooks 懒迁移与删书级联竞态：迁移事务内书籍已被删除则不复活幽灵 meta', async () => {
-  await resetDatabase();
-  const book: BookData = {
-    id: 'book-migration-race',
-    title: 'Migration Race',
-    format: 'markdown',
-    fileSize: 10,
-    addedAt: 1000,
-    lastReadAt: 1000,
-    readingProgress: 0,
-    rawContent: '# Race',
-  };
-  await StorageService.saveBook(book);
-  // 未迁移状态：books 有记录、bookMeta 缺失。
-  await mutateBookMetaStore(store => {
-    store.delete('book-migration-race');
-  });
-
-  // 门控 books 键扫描的“结果交付”（请求立即执行、事务保持有效，仅延迟 resolve）：
-  // 让 deleteBook 的级联事务在“键扫描拿到旧键 → 迁移事务开启”的窗口内插队执行，
-  // 还原真实竞态（删书先落库，迁移后执行）。
-  const origGetAllKeys = IDBIndex.prototype.getAllKeys;
-  let releaseKeyScan: () => void = () => {};
-  const keyScanGate = new Promise<void>(resolve => {
-    releaseKeyScan = resolve;
-  });
-  (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = function (
-    this: IDBIndex,
-    query?: IDBValidKey | IDBKeyRange | null,
-    count?: number,
-  ) {
-    const req = origGetAllKeys.call(this, query, count);
-    if (this.objectStore.name !== 'books') return req;
-    return new Promise((resolve, reject) => {
-      req.onsuccess = () => {
-        const result = req.result;
-        void keyScanGate.then(() => resolve(result));
-      };
-      req.onerror = () => reject(req.error);
+    // 模拟部分迁移中断：B、C 的 bookMeta 丢失，A 已迁移。
+    await mutateBookMetaStore(store => {
+      store.delete('book-partial-b');
+      store.delete('book-partial-c');
     });
-  };
 
-  let all: Awaited<ReturnType<typeof StorageService.getAllBooks>> = [];
-  try {
-    const allPromise = StorageService.getAllBooks();
-    // 等键扫描事务已开启并被门控挂起，再发起删书级联（其事务排队在键扫描之后）。
-    await new Promise(resolve => setTimeout(resolve, 20));
-    const deletePromise = StorageService.deleteBook(book.id);
-    releaseKeyScan();
-    [all] = await Promise.all([allPromise, deletePromise]);
-  } finally {
-    (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = origGetAllKeys;
-  }
+    const probe = observeBooksValueReads();
+    let all: Awaited<ReturnType<typeof StorageService.getAllBooks>>;
+    try {
+      all = await StorageService.getAllBooks();
+    } finally {
+      const reads = probe.stop();
+      assert.equal(reads.indexGetAllOnBooks, 0, '迁移路径也不得通过索引全量读取 books 值');
+      assert.equal(
+        reads.storeGetAllOnBooks,
+        0,
+        "迁移路径也不得通过 db.getAll('books') 全量读取 books 值",
+      );
+      assert.deepEqual(
+        [...reads.storeGetKeysOnBooks].sort(),
+        ['book-partial-b', 'book-partial-c'],
+        '只允许按键读取未迁移的那些 books 记录',
+      );
+      assert.deepEqual(
+        reads.indexGetKeysOnBooks,
+        [],
+        '迁移路径不得通过索引按键读取 books 值（只允许 store.get 读取未迁移记录）',
+      );
+    }
 
-  assert.ok(!all.some(b => b.id === book.id), '已删书不得出现在书架结果');
-  assert.equal(
-    await StorageService.getBookMeta(book.id),
-    undefined,
-    '迁移事务内必须重新验证书籍存在，禁止复活幽灵 bookMeta',
-  );
-  assert.equal(await StorageService.getBook(book.id), undefined);
-});
+    assert.deepEqual(
+      all.map(b => b.id),
+      ['book-partial-c', 'book-partial-b', 'book-partial-a'],
+      '迁移补齐后的新 meta 必须并入结果并保持 by-lastRead 降序',
+    );
+    assert.equal(
+      (await StorageService.getBookMeta('book-partial-c'))?.title,
+      'Partial C',
+      '补齐写入 bookMeta，下次读取直接命中',
+    );
+  },
+);
+
+test(
+  'getAllBooks 懒迁移与删书级联竞态：迁移事务内书籍已被删除则不复活幽灵 meta',
+  { timeout: 5000 },
+  async () => {
+    await resetDatabase();
+    const book: BookData = {
+      id: 'book-migration-race',
+      title: 'Migration Race',
+      format: 'markdown',
+      fileSize: 10,
+      addedAt: 1000,
+      lastReadAt: 1000,
+      readingProgress: 0,
+      rawContent: '# Race',
+    };
+    await StorageService.saveBook(book);
+    // 未迁移状态：books 有记录、bookMeta 缺失。
+    await mutateBookMetaStore(store => {
+      store.delete('book-migration-race');
+    });
+
+    // 门控 books 键扫描的“结果交付”（请求立即执行、事务保持有效，仅延迟 resolve）：
+    // 让 deleteBook 的级联事务在“键扫描拿到旧键 → 迁移事务开启”的窗口内插队执行，
+    // 还原真实竞态（删书先落库，迁移后执行）。
+    //
+    // 该补丁依赖 idb 内部语义（idb 锁定 ^8.0.2，升级前必须复核）：
+    // - getAllKeys 返回 Promise 后，idb 的 getMethod 会把返回值原样交给 Promise.all
+    //   （node_modules/idb/build/index.js:226-241）；wrap/promisifyRequest（:140-157）
+    //   只包装 IDBRequest，非 request 返回值直接透传，因此 Promise 被 await；
+    // - 原生请求在补丁内立即发出，事务是否完成不依赖该 Promise 的命运
+    //   （读方法不 await tx.done，done 缓存见 :50-74），所以延迟交付结果不会
+    //   让键扫描事务提前失效；
+    // - 若升级后的 idb 改为强制 `request instanceof IDBRequest`、或对返回值再包一层
+    //   IDBRequest，本门控会失效，需要同步改写本补丁与信号逻辑。
+    const origGetAllKeys = IDBIndex.prototype.getAllKeys;
+    // 信号 Promise：补丁内同步 resolve，表示键扫描请求已发出、其只读事务已开启；
+    // 用它替代 setTimeout(20) 墙钟，让测试精确落在竞态窗口内。
+    let signalKeyScanStarted: () => void = () => {};
+    const keyScanStarted = new Promise<void>(resolve => {
+      signalKeyScanStarted = resolve;
+    });
+    let releaseKeyScan: () => void = () => {};
+    const keyScanGate = new Promise<void>(resolve => {
+      releaseKeyScan = resolve;
+    });
+    (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = function (
+      this: IDBIndex,
+      query?: IDBValidKey | IDBKeyRange | null,
+      count?: number,
+    ) {
+      const req = origGetAllKeys.call(this, query, count);
+      if (this.objectStore.name !== 'books') return req;
+      // 请求立即发出（事务已开启），仅延迟 result 交付；通知测试可以发起删书。
+      signalKeyScanStarted();
+      return new Promise((resolve, reject) => {
+        req.onsuccess = () => {
+          const result = req.result;
+          void keyScanGate.then(() => resolve(result));
+        };
+        req.onerror = () => reject(req.error);
+      });
+    };
+
+    let all: Awaited<ReturnType<typeof StorageService.getAllBooks>> = [];
+    try {
+      const allPromise = StorageService.getAllBooks();
+      // 不依赖墙钟：补丁被触发即键扫描已进入，此时再发起删书级联，
+      // 其事务在键扫描之后创建并排队，稳定复现“删书先落库、迁移后执行”。
+      await keyScanStarted;
+      const deletePromise = StorageService.deleteBook(book.id);
+      releaseKeyScan();
+      [all] = await Promise.all([allPromise, deletePromise]);
+    } finally {
+      (IDBIndex.prototype as { getAllKeys: unknown }).getAllKeys = origGetAllKeys;
+    }
+
+    assert.ok(!all.some(b => b.id === book.id), '已删书不得出现在书架结果');
+    assert.equal(
+      await StorageService.getBookMeta(book.id),
+      undefined,
+      '迁移事务内必须重新验证书籍存在，禁止复活幽灵 bookMeta',
+    );
+    assert.equal(await StorageService.getBook(book.id), undefined);
+  },
+);
 
 test('getAllBooks 懒迁移拒绝写入无效旧 books 记录：不落 bookMeta 且告警含 id', async () => {
   await resetDatabase();
@@ -758,4 +851,44 @@ test('saveHighlight/saveBookmark 跳过孤儿写入时返回 false，正常写�
     true,
     '正常写入必须返回 true',
   );
+});
+
+test('[B-23] saveBookMeta 只写 bookMeta，不改写含大内容的 books 记录', async () => {
+  await resetDatabase();
+  const book: BookData = {
+    id: 'book-meta-only',
+    title: 'Meta Only Book',
+    format: 'markdown',
+    fileSize: 2048,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    currentLocation: '0',
+    currentChapterIndex: 0,
+    rawContent: '# Meta only\n\n' + 'heavy content. '.repeat(120),
+  };
+  await StorageService.saveBook(book);
+  const storedBefore = await StorageService.getBook(book.id);
+  assert.ok(storedBefore, '前置条件：books 记录已存在');
+
+  // 模拟 handleSelectBook：只刷新 lastReadAt 并合并最新进度，不整书重写
+  await StorageService.saveBookMeta({
+    ...book,
+    readingProgress: 55,
+    currentLocation: '55',
+    currentChapterIndex: 2,
+    lastReadAt: 9999,
+  });
+
+  const storedAfter = await StorageService.getBook(book.id);
+  assert.deepEqual(storedAfter, storedBefore, 'books 记录（含 rawContent）必须原样保留');
+  assert.equal(storedAfter?.lastReadAt, 1000, 'books.lastReadAt 保持旧值，由 bookMeta 承担最新值');
+  assert.equal(storedAfter?.readingProgress, 0, 'books 进度字段保持滞后');
+
+  const meta = await StorageService.getBookMeta(book.id);
+  assert.equal(meta?.readingProgress, 55, 'bookMeta 必须写入合并后的最新进度');
+  assert.equal(meta?.currentLocation, '55');
+  assert.equal(meta?.currentChapterIndex, 2);
+  assert.equal(meta?.lastReadAt, 9999, 'bookMeta.lastReadAt 必须被刷新');
+  assert.equal(meta?.rawContent, undefined, '保存的是轻量字段（saveBookMeta 剔除大字段）');
 });

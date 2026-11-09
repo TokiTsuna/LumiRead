@@ -13,6 +13,21 @@ export interface UseMermaidHydrationResult {
 }
 
 /**
+ * Stale-render guard (B-19): a render result may only be painted while its
+ * container is still mounted, still marked as loading, and still waiting on
+ * this exact theme. `.then`, `.catch` and `onLateSettled` share it so a newer
+ * theme, an error fallback or the disabled placeholder can never be
+ * overwritten by an older in-flight render.
+ */
+function isStillCurrentRender(container: HTMLElement, themeAtRender: string): boolean {
+  return (
+    container.isConnected &&
+    container.getAttribute('data-mermaid-rendered') === 'loading' &&
+    container.getAttribute('data-mermaid-theme') === themeAtRender
+  );
+}
+
+/**
  * useMermaidHydration
  *
  * Owns the native DOM hydration pipeline for Mermaid diagrams rendered by the
@@ -97,9 +112,13 @@ export function useMermaidHydration(
         continue;
       }
 
-      // If currently loading, skip
+      // If a render is already in flight for the current theme, let it finish.
+      // If the theme changed mid-flight, re-enqueue for the new theme instead
+      // of skipping: the global serialized queue guarantees the new render
+      // runs after the stale one, whose result the stale guard below discards.
       if (currentThemeState === 'loading') {
-        continue;
+        if (renderedTheme === settings.theme) continue;
+        container.setAttribute('data-mermaid-theme', settings.theme);
       }
 
       // If already errored for this theme, skip auto retry
@@ -120,13 +139,10 @@ export function useMermaidHydration(
       const themeAtRender = settings.theme;
       renderMermaidSvgSafe(rawCode, settings.theme, {
         // Late settlement (M12): the render outlived the caller timeout but may
-        // still finish. Inject it only while this container is still waiting
-        // on this exact render (loading + same theme), never overriding a
-        // newer state such as an error fallback or a theme switch.
+        // still finish. It shares the unified stale-render guard below, so a
+        // newer error fallback, theme or disabled state is never overridden.
         onLateSettled: lateResult => {
-          if (!container.isConnected) return;
-          if (container.getAttribute('data-mermaid-rendered') !== 'loading') return;
-          if (container.getAttribute('data-mermaid-theme') !== themeAtRender) return;
+          if (!isStillCurrentRender(container, themeAtRender)) return;
           if (lateResult.success && lateResult.svg) {
             bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${lateResult.svg}</div>`;
             container.setAttribute('data-mermaid-rendered', 'rendered');
@@ -134,12 +150,14 @@ export function useMermaidHydration(
         },
       })
         .then(result => {
-          if (!container.isConnected) return;
+          // Discard renders superseded by a theme switch, the disabled state or
+          // an unmount: the DOM must never be painted from a stale result.
+          if (!isStillCurrentRender(container, themeAtRender)) return;
 
           if (result.success && result.svg) {
             bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
             container.setAttribute('data-mermaid-rendered', 'rendered');
-            container.setAttribute('data-mermaid-theme', settings.theme);
+            container.setAttribute('data-mermaid-theme', themeAtRender);
           } else {
             // 3. Graceful Error Fallback with XSS escaping & manual retry button
             const errorMsg = result.error || '图表语法解析异常';
@@ -162,11 +180,13 @@ export function useMermaidHydration(
             </div>
           `;
             container.setAttribute('data-mermaid-rendered', 'error');
-            container.setAttribute('data-mermaid-theme', settings.theme);
+            container.setAttribute('data-mermaid-theme', themeAtRender);
           }
         })
         .catch(err => {
-          if (!container.isConnected) return;
+          // Same guard: a failed old-theme render must not paint its error
+          // fallback over a newer theme or the disabled placeholder.
+          if (!isStillCurrentRender(container, themeAtRender)) return;
           const errorMsg = err instanceof Error ? err.message : '图表渲染异常';
           bodyEl.innerHTML = `
           <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
@@ -178,7 +198,7 @@ export function useMermaidHydration(
           </div>
         `;
           container.setAttribute('data-mermaid-rendered', 'error');
-          container.setAttribute('data-mermaid-theme', settings.theme);
+          container.setAttribute('data-mermaid-theme', themeAtRender);
         });
     }
   }, [settings.theme, settings.enableMermaid, contentRef]);

@@ -1,6 +1,53 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+/**
+ * 在 jsdom 全局 document/Node 下执行断言，结束后恢复既有全局（用例之间互不污染）。
+ * jsdom 没有布局引擎，getClientRects 一律为空；需要“可见性”的用例自行 stub。
+ */
+async function withJsdomDom<T>(
+  html: string,
+  fn: (dom: { window: any; document: any }) => T | Promise<T>,
+): Promise<T> {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previousNode = Object.getOwnPropertyDescriptor(globalThis, 'Node');
+  Object.defineProperty(globalThis, 'document', {
+    value: dom.window.document,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, 'Node', { value: dom.window.Node, configurable: true });
+  try {
+    return await fn({ window: dom.window, document: dom.window.document });
+  } finally {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+    if (previousNode) Object.defineProperty(globalThis, 'Node', previousNode);
+    else Reflect.deleteProperty(globalThis, 'Node');
+    dom.window.close();
+  }
+}
+
+/**
+ * jsdom 无布局：按“自身或祖先是否 display:none”模拟可见性，
+ * 使 revealFoldScope 的 getClientRects().length 判定可测。
+ */
+function hasHiddenAncestor(element: Element | null): boolean {
+  let node = element as HTMLElement | null;
+  while (node) {
+    if (node.style && node.style.display === 'none') return true;
+    node = node.parentElement as HTMLElement | null;
+  }
+  return false;
+}
+
+function stubRectsByDisplay(win: any): void {
+  win.Element.prototype.getClientRects = function (this: Element) {
+    return hasHiddenAncestor(this) ? [] : [{}];
+  };
+}
+
 test('Highlight 导航安全处理选择器元字符及不存在的 ID', async () => {
   const { JSDOM } = await import('jsdom');
   const { queryHighlightElement } = await import('../../src/utils/readerNavigation.ts');
@@ -162,4 +209,207 @@ test('findActiveHeadingId 用缓存坐标定位当前标题（无 getBoundingCli
   assert.equal(findActiveHeadingId(headings, 850, 120), 'h3');
   // 空列表 → null
   assert.equal(findActiveHeadingId([], 100, 120), null);
+});
+
+test('B-04 pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhausted（返回取消函数）', async () => {
+  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
+  const debugMock = mock.method(console, 'debug', () => {});
+  const warnMock = mock.method(console, 'warn', () => {});
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    // 命中：scrollIntoView 一次，onExhausted 不触发
+    const scrollOptionsSeen: ScrollIntoViewOptions[] = [];
+    const fakeElement = {
+      scrollIntoView: (options: ScrollIntoViewOptions) => scrollOptionsSeen.push(options),
+    } as unknown as Element;
+    let exhaustedOnHit = 0;
+    const cancelHit = pollAndScrollToElement(() => fakeElement, {
+      maxRetries: 3,
+      intervalMs: 2,
+      onExhausted: () => exhaustedOnHit++,
+    });
+    assert.equal(typeof cancelHit, 'function', '必须继续返回取消函数（返回类型不变）');
+    await sleep(20);
+    assert.equal(scrollOptionsSeen.length, 1, '命中必须只滚动一次');
+    assert.equal(scrollOptionsSeen[0].behavior, 'smooth');
+    assert.equal(exhaustedOnHit, 0, '命中时不得调用 onExhausted');
+
+    // 耗尽：onExhausted 恰好一次，不滚动
+    let exhaustedOnMiss = 0;
+    pollAndScrollToElement(() => null, {
+      maxRetries: 3,
+      intervalMs: 2,
+      onExhausted: () => exhaustedOnMiss++,
+    });
+    await sleep(40);
+    assert.equal(exhaustedOnMiss, 1, '轮询耗尽必须恰好回调一次 onExhausted');
+  } finally {
+    debugMock.mock.restore();
+    warnMock.mock.restore();
+  }
+});
+
+test('B-04 revealFoldScope 目标已可见时直接返回 true 且不触发折叠点击', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    '<div class="reader-content"><p>visible</p><mark data-highlight-id="m1">x</mark></div>',
+    ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const content = document.querySelector('.reader-content') as HTMLElement;
+      let clicks = 0;
+      content.addEventListener('click', () => clicks++);
+      const mark = document.querySelector('mark') as Element;
+      assert.equal(revealFoldScope(mark), true);
+      assert.equal(clicks, 0, '已可见目标不得点击任何折叠按钮');
+    },
+  );
+});
+
+test('B-04 revealFoldScope 折叠区内目标：点击最近的折叠按钮（委托点击）后再滚动', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+      <h2 class="reader-heading" id="h1" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>Section
+      </h2>
+      <p style="display:none">body</p>
+      <mark data-highlight-id="m1" style="display:none">target</mark>
+    </div>`,
+    ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const content = document.querySelector('.reader-content') as HTMLElement;
+      const clickedButtons: Element[] = [];
+      // 模拟 useMarkdownContentEvents 的委托点击 → useMarkdownFolding.toggleFold
+      content.addEventListener('click', (event: Event) => {
+        const button = (event.target as HTMLElement).closest('.heading-fold-btn') as HTMLElement;
+        if (!button) return;
+        clickedButtons.push(button);
+        const heading = button.closest('.reader-heading') as HTMLElement;
+        let sibling = heading.nextElementSibling as HTMLElement | null;
+        while (sibling) {
+          if (/^H[1-6]$/i.test(sibling.tagName)) break;
+          sibling.style.display = '';
+          sibling = sibling.nextElementSibling as HTMLElement | null;
+        }
+        heading.setAttribute('data-section-folded', 'false');
+      });
+
+      const mark = document.querySelector('mark') as HTMLElement;
+      assert.equal(revealFoldScope(mark), true, '展开后目标必须变为可见');
+      assert.equal(clickedButtons.length, 1, '必须通过折叠按钮的委托点击展开一次');
+      assert.equal(mark.style.display, '', '目标必须被真实展开流程揭示');
+    },
+  );
+});
+
+test('B-04 revealFoldScope 折叠未生效（无委托处理器）时最多尝试 10 次并返回 false', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+      <h2 class="reader-heading" id="h1" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>Section
+      </h2>
+      <mark data-highlight-id="m1" style="display:none">target</mark>
+    </div>`,
+    ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const button = document.querySelector('.heading-fold-btn') as HTMLElement;
+      let clicks = 0;
+      button.addEventListener('click', () => clicks++);
+      const mark = document.querySelector('mark') as Element;
+      assert.equal(revealFoldScope(mark), false, '目标仍不可见时必须返回 false');
+      assert.equal(clicks, 10, '循环上限为 10 次按钮尝试');
+    },
+  );
+});
+
+test('B-04 revealFoldScope 不在 .reader-content 内或文档缺失时安全返回 false', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  // 文档缺失（Node 环境）：直接 false，不抛异常
+  assert.equal(revealFoldScope({} as Element), false);
+
+  await withJsdomDom('<div><mark data-highlight-id="m1" style="display:none">x</mark></div>', () => {
+    const detachedHtml = document.createElement('div');
+    detachedHtml.innerHTML = '<mark data-highlight-id="m2" style="display:none">y</mark>';
+    const mark = detachedHtml.querySelector('mark') as Element;
+    assert.equal(revealFoldScope(mark), false, '找不到 .reader-content 作用域时必须返回 false');
+  });
+});
+
+test('C-05 resolveWeightedProgress 与 computeProgress 加权公式互逆（章节长度极端）', async () => {
+  const { computeProgress, resolveWeightedProgress } =
+    await import('../../src/utils/readerNavigation.ts');
+
+  const chapterLengths = [10, 5000, 20, 300];
+  const chaptersCount = chapterLengths.length;
+  const ratios = [0, 0.25, 0.5, 0.9];
+
+  for (let chapter = 0; chapter < chaptersCount; chapter++) {
+    for (const ratio of ratios) {
+      // 容器 maxScroll = 500，scrollTop = 500*ratio → chapterLocalPercent = ratio*100
+      const container = {
+        scrollHeight: 1000,
+        clientHeight: 500,
+        scrollTop: 500 * ratio,
+      } as unknown as HTMLElement;
+      const { currentProgress } = computeProgress(
+        'epub',
+        container,
+        chaptersCount,
+        chapter,
+        chapterLengths,
+      );
+      const resolved = resolveWeightedProgress(currentProgress, chapterLengths, chaptersCount);
+      assert.equal(
+        resolved.chapterIndex,
+        chapter,
+        `加权 percent 必须还原原章节（chapter=${chapter}, ratio=${ratio}）`,
+      );
+      assert.ok(
+        Math.abs(resolved.localRatio * 100 - ratio * 100) < 1,
+        `章内比例还原误差必须 < 1%（chapter=${chapter}, ratio=${ratio}）`,
+      );
+    }
+  }
+});
+
+test('C-05 resolveWeightedProgress chapterLengths 缺失/不匹配时退回等权逻辑', async () => {
+  const { resolveWeightedProgress } = await import('../../src/utils/readerNavigation.ts');
+
+  // 缺失：等权公式（与旧 useBookmarks fallback 一致）
+  assert.deepEqual(resolveWeightedProgress(50, undefined, 4), {
+    chapterIndex: 2,
+    localRatio: 0,
+  });
+  assert.deepEqual(resolveWeightedProgress(12.5, undefined, 4), {
+    chapterIndex: 0,
+    localRatio: 0.5,
+  });
+  assert.deepEqual(resolveWeightedProgress(100, undefined, 4), {
+    chapterIndex: 3,
+    localRatio: 1,
+  });
+  // 长度数组与章节数不匹配 → 同样退回等权
+  assert.deepEqual(resolveWeightedProgress(37.5, [10, 20], 3), {
+    chapterIndex: 1,
+    localRatio: 0.125,
+  });
+  // 加权：边界与端点
+  assert.deepEqual(resolveWeightedProgress(0, [10, 20, 30], 3), {
+    chapterIndex: 0,
+    localRatio: 0,
+  });
+  assert.deepEqual(resolveWeightedProgress(100, [10, 20, 30], 3), {
+    chapterIndex: 2,
+    localRatio: 1,
+  });
+  // 非法输入安全兜底
+  assert.deepEqual(resolveWeightedProgress(Number.NaN, undefined, 3), {
+    chapterIndex: 0,
+    localRatio: 0,
+  });
+  assert.deepEqual(resolveWeightedProgress(50, [10, 20, 30], 0), {
+    chapterIndex: -1,
+    localRatio: 0,
+  });
 });

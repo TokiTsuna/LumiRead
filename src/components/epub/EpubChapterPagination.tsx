@@ -30,6 +30,7 @@ export const EpubChapterPagination: React.FC<EpubChapterPaginationProps> = ({
       style={{ maxWidth: maxWidth >= 1400 ? '100%' : `${maxWidth}px` }}
     >
       <button
+        type="button"
         disabled={!hasPrev}
         onClick={() => hasPrev && onChapterChange(currentChapterIndex - 1)}
         className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border border-current/15 text-xs font-medium transition-all ${
@@ -48,6 +49,7 @@ export const EpubChapterPagination: React.FC<EpubChapterPaginationProps> = ({
       </button>
 
       <button
+        type="button"
         disabled={!hasNext}
         onClick={() => hasNext && onChapterChange(currentChapterIndex + 1)}
         className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border border-current/15 text-xs font-medium transition-all ${

@@ -3,10 +3,15 @@ name: CI
 on:
   push:
     branches: [dev, main]
+    # Tag pushes must trigger the workflow, otherwise windows-installer's
+    # `startsWith(github.ref, 'refs/tags/')` branch can never run (B-55).
+    tags: ['v*']
   pull_request:
 
 jobs:
   quality:
+    # 质量门禁：lint / 依赖审计 / 类型检查 / 测试 / 构建。
+    # 构建后再断言 preload 产物为 CJS（B-56），并只读校验已提交图标资产（B-54）。
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -21,6 +26,53 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # B-54：只读校验图标资产，不依赖构建产物。
+      # icon.png 必须 ≥512×512（electron-builder 生成 icns 的下限）；icon.ico 只有一个目录项，
+      # 其宽高与内嵌 256×256 PNG 的 IHDR 一致，且目录项字节数与文件剩余长度一致。
+      - name: Assert icon assets (B-54)
+        run: |
+          node -e "
+          const fs = require('fs');
+          const png = fs.readFileSync('build/icon.png');
+          if (png.subarray(1, 4).toString() !== 'PNG') {
+            throw new Error('build/icon.png is not a PNG');
+          }
+          const pngWidth = png.readUInt32BE(16);
+          const pngHeight = png.readUInt32BE(20);
+          if (pngWidth < 512 || pngHeight < 512) {
+            throw new Error('build/icon.png is ' + pngWidth + 'x' + pngHeight + ', expected at least 512x512');
+          }
+          const ico = fs.readFileSync('build/icon.ico');
+          if (ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) {
+            throw new Error('build/icon.ico header must be reserved=0, type=1');
+          }
+          const icoCount = ico.readUInt16LE(4);
+          if (icoCount !== 1) {
+            throw new Error('build/icon.ico must contain exactly one image, found ' + icoCount);
+          }
+          const entry = 6;
+          const entryWidth = ico[entry] === 0 ? 256 : ico[entry];
+          const entryHeight = ico[entry + 1] === 0 ? 256 : ico[entry + 1];
+          const imageSize = ico.readUInt32LE(entry + 8);
+          const imageOffset = ico.readUInt32LE(entry + 12);
+          const embedded = ico.subarray(imageOffset);
+          if (embedded.subarray(1, 4).toString() !== 'PNG') {
+            throw new Error('build/icon.ico entry must embed a PNG');
+          }
+          const embeddedWidth = embedded.readUInt32BE(16);
+          const embeddedHeight = embedded.readUInt32BE(20);
+          if (embeddedWidth !== entryWidth || embeddedHeight !== entryHeight) {
+            throw new Error('icon.ico entry ' + entryWidth + 'x' + entryHeight + ' does not match embedded PNG ' + embeddedWidth + 'x' + embeddedHeight);
+          }
+          if (embeddedWidth !== 256 || embeddedHeight !== 256) {
+            throw new Error('icon.ico image must be 256x256, found ' + embeddedWidth + 'x' + embeddedHeight);
+          }
+          if (imageSize !== ico.length - imageOffset) {
+            throw new Error('icon.ico entry size ' + imageSize + ' does not match ' + (ico.length - imageOffset));
+          }
+          console.log('icon assets OK: icon.png ' + pngWidth + 'x' + pngHeight + ', icon.ico ' + embeddedWidth + 'x' + embeddedHeight);
+          "
 
       - name: Lint
         run: npm run lint
@@ -37,10 +89,24 @@ jobs:
       - name: Build
         run: npm run build
 
+      # B-56：preload 必须由 Rollup 以 CJS 直接产出（vite.config.ts 关闭 lib 模式并设
+      # format: 'cjs' + external electron），产物必须 require('electron') 且不得残留
+      # ESM import/export 语句（sandbox 预加载脚本只能是 CommonJS）。
+      - name: Assert preload CJS output (B-56)
+        run: |
+          if ! grep -qE "require\([\"']electron[\"']\)" dist-electron/preload.cjs; then
+            echo "preload.cjs must require('electron')"
+            exit 1
+          fi
+          if grep -Eq "^\s*(import|export)\s" dist-electron/preload.cjs; then
+            echo "preload.cjs must not contain ESM import/export"
+            exit 1
+          fi
+
   package-smoke:
-    # 桌面打包链路冒烟：--dir 只产出解包目录，不生成安装包，
-    # 但会完整校验 electron-builder 配置（appId、图标、fileAssociations、资源完整性）。
-    # win/mac 完整安装包仍按发布流程本地构建（或后续按 tag 触发）。
+    # Linux 解包目录冒烟（仅 push）：只验证 electron-builder 能产出 linux-unpacked 解包目录，
+    # 不生成任何 Linux 安装包；并断言 app.asar 不含 production node_modules（B-57）。
+    # Windows 解包目录与 NSIS/portable 安装包分别由 windows-dir / windows-installer 验证。
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: github.event_name == 'push'
@@ -66,5 +132,125 @@ jobs:
       - name: Build renderer & electron main
         run: npm run build
 
-      - name: Package smoke test (unpacked, no installers)
+      - name: Package Linux unpacked dir
         run: npx electron-builder --linux --dir
+
+      # B-57：dist/ 与 dist-electron/ 已完全打包，app.asar 里不应再出现 production node_modules。
+      - name: Assert app.asar has no production node_modules (B-57)
+        run: |
+          if [ ! -f release/linux-unpacked/resources/app.asar ]; then
+            echo "release/linux-unpacked/resources/app.asar is missing"
+            exit 1
+          fi
+          entries="$(npx --no-install asar list release/linux-unpacked/resources/app.asar)"
+          if printf '%s\n' "$entries" | grep -qE '^/?node_modules(/|$)'; then
+            echo "app.asar must not contain production node_modules"
+            exit 1
+          fi
+          echo "app.asar contains no node_modules entries"
+
+  windows-dir:
+    # Windows 解包目录冒烟（push 与 PR 都跑）：验证 electron-builder --win --dir 能产出
+    # win-unpacked/LumiRead.exe，并断言 app.asar 不含 production node_modules（B-57）。
+    # 不生成安装包，因此不执行 makensis / installer.nsh。
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\electron\Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer & electron main
+        run: npm run build
+
+      - name: Package Windows unpacked dir
+        run: npx electron-builder --win --dir
+
+      - name: Assert win-unpacked executable exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'release/win-unpacked/LumiRead.exe')) {
+            throw 'release/win-unpacked/LumiRead.exe is missing'
+          }
+
+      - name: Assert app.asar has no production node_modules (B-57)
+        shell: pwsh
+        run: |
+          $asarPath = 'release/win-unpacked/resources/app.asar'
+          if (-not (Test-Path $asarPath)) {
+            throw "$asarPath is missing"
+          }
+          $entries = npx --no-install asar list $asarPath
+          if ($LASTEXITCODE -ne 0) {
+            throw 'asar list failed'
+          }
+          if ($entries | Select-String -Pattern '^[\\/]?node_modules[\\/]' -Quiet) {
+            throw 'app.asar must not contain production node_modules'
+          }
+
+  windows-installer:
+    # Windows 安装包冒烟（push main/dev 或 tag）：实际执行 makensis 生成 NSIS 安装包与 portable 包，
+    # 因此 build/installer.nsh、installerSidebar/Header BMP 与 icon.ico 会被真实消费（B-55）。
+    # CSC_IDENTITY_AUTO_DISCOVERY=false 避免 CI 无证书时尝试自动发现签名身份。
+    runs-on: windows-latest
+    timeout-minutes: 40
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/'))
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\electron\Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer & electron main
+        run: npm run build
+
+      - name: Package Windows NSIS installer & portable
+        run: npx electron-builder --win nsis portable
+
+      - name: Assert installer artifacts exist
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path release -Filter 'LumiRead-Setup-*.exe'
+          if (-not $setup) {
+            throw 'release/LumiRead-Setup-*.exe is missing'
+          }
+          $portable = Get-ChildItem -Path release -Filter 'LumiRead-Portable-*.exe'
+          if (-not $portable) {
+            throw 'release/LumiRead-Portable-*.exe is missing'
+          }
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: release/*.exe
+          if-no-files-found: error

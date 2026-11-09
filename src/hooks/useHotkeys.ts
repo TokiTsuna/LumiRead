@@ -12,6 +12,8 @@ export function useHotkeys() {
     setTextSelection,
     isSettingsOpen,
     isHelpOpen,
+    isAnyModalOpen,
+    requestSearchFocus,
     toggleFullscreen,
   } = useUI();
   const { ttsState, pause, resume } = useTTS();
@@ -19,12 +21,9 @@ export function useHotkeys() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // 0. When any modal is open, only Escape is handled globally; other shortcuts must
-      // not mutate the reader behind Settings/Help/Mermaid.
-      if (
-        typeof document !== 'undefined' &&
-        document.querySelector('[data-modal]') &&
-        e.key !== 'Escape'
-      ) {
+      // not mutate the reader behind Settings/Help/Mermaid. Modal presence is tracked in
+      // UIContext (registerModal) instead of a document-wide [data-modal] query.
+      if (isAnyModalOpen && e.key !== 'Escape') {
         return;
       }
 
@@ -33,6 +32,7 @@ export function useHotkeys() {
         e.preventDefault();
         setIsSidebarOpen(true);
         setSidebarTab('search');
+        requestSearchFocus();
         return;
       }
 
@@ -145,6 +145,8 @@ export function useHotkeys() {
     setTextSelection,
     isSettingsOpen,
     isHelpOpen,
+    isAnyModalOpen,
+    requestSearchFocus,
     toggleFullscreen,
     ttsState.isPlaying,
     ttsState.isPaused,

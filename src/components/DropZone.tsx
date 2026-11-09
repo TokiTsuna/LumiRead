@@ -150,22 +150,28 @@ export const DropZone: React.FC<DropZoneProps> = props => {
               {recentBooks.slice(0, 4).map(b => (
                 <div
                   key={b.id}
-                  onClick={() => {
-                    Promise.resolve(onSelectBook(b.id)).catch(err => {
-                      console.error('Failed to select recent book:', err);
-                      showToast('打开书籍失败，请重试');
-                    });
-                  }}
-                  className="p-2.5 border border-current/15 hover:border-current transition-all cursor-pointer flex items-center justify-between gap-2 text-xs"
+                  className="border border-current/15 hover:border-current transition-all flex items-center justify-between gap-2 text-xs"
                 >
-                  <div className="min-w-0 flex-1">
-                    <h5 className="font-bold truncate tracking-tight mb-0.5">{b.title}</h5>
-                    <div className="flex items-center gap-2 font-mono text-[10px] opacity-50">
+                  {/* B-35: the recent-book row action is a native button, not a clickable div. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      Promise.resolve(onSelectBook(b.id)).catch(err => {
+                        console.error('Failed to select recent book:', err);
+                        showToast('打开书籍失败，请重试');
+                      });
+                    }}
+                    className="min-w-0 flex-1 text-left p-2.5 cursor-pointer"
+                  >
+                    <span className="block font-bold truncate tracking-tight mb-0.5">
+                      {b.title}
+                    </span>
+                    <span className="flex items-center gap-2 font-mono text-[10px] opacity-50">
                       <span className="uppercase font-semibold">[{b.format}]</span>
                       <span>{b.readingProgress || 0}%</span>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-3.5 h-3.5 opacity-40 shrink-0" />
+                    </span>
+                  </button>
+                  <ArrowRight className="w-3.5 h-3.5 opacity-40 shrink-0 mr-2.5" />
                 </div>
               ))}
             </div>

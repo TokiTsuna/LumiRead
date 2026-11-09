@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SerializedWriteQueue } from '../../src/utils/writeQueue';
+import { SerializedWriteQueue, WriteTimeoutError } from '../../src/utils/writeQueue';
 
 test('flush 报告已发生的写入失败且确认后允许恢复', async () => {
   const queue = new SerializedWriteQueue();
@@ -89,4 +89,58 @@ test('[M7] 任务 hang 住时超时 reject 且队列继续前进，后续任务�
   assert.equal(syncErr.message, 'sync-boom');
   const afterSync = await queue3.run(() => Promise.resolve('still-alive'));
   assert.equal(afterSync, 'still-alive');
+});
+
+test('[C-28] 超时后底层任务迟到 resolve 时 flush() 抛 WriteTimeoutError（结果未知）', async () => {
+  const queue = new SerializedWriteQueue({ taskTimeoutMs: 30 });
+  let resolveLate: (value: string) => void = () => {};
+  const lateTask = new Promise<string>(resolve => {
+    resolveLate = resolve;
+  });
+
+  const runError = await queue.run(() => lateTask).then(
+    () => null,
+    (err: unknown) => err,
+  );
+  assert.ok(runError instanceof WriteTimeoutError, '队列层超时必须以 WriteTimeoutError 拒绝');
+  assert.match(runError.message, /timed out after 30ms/);
+
+  // 底层任务在超时之后才 resolve（未被取消）：队列不得把它当成写入成功。
+  resolveLate('late-success');
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const flushError = await queue.flush().then(
+    () => null,
+    (err: unknown) => err,
+  );
+  assert.ok(
+    flushError instanceof WriteTimeoutError,
+    'flush() 必须抛 WriteTimeoutError，明确告知“结果未知”而不是误报成功',
+  );
+  assert.match(flushError.message, /result unknown/);
+});
+
+test('[C-28] run() 可按任务传入 timeoutMs 覆盖构造函数默认值', async () => {
+  // 构造默认很大，单次任务覆盖为极小值 → 以覆盖值为准
+  const queue = new SerializedWriteQueue({ taskTimeoutMs: 5000 });
+  const hangError = await queue
+    .run(() => new Promise<never>(() => {}), { timeoutMs: 30 })
+    .then(
+      () => null,
+      (err: unknown) => err,
+    );
+  assert.ok(hangError instanceof WriteTimeoutError);
+  assert.equal(hangError.timeoutMs, 30);
+  assert.match(hangError.message, /timed out after 30ms/);
+
+  // 反向：构造默认很小，单次任务覆盖为较大值 → 慢任务不被误杀
+  const queue2 = new SerializedWriteQueue({ taskTimeoutMs: 10 });
+  const value = await queue2.run(
+    async () => {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return 'slow-ok';
+    },
+    { timeoutMs: 500 },
+  );
+  assert.equal(value, 'slow-ok');
 });

@@ -14,6 +14,10 @@ export interface AnnotationsContextType {
   setSearchQuery: (query: string) => void;
   searchResults: SearchMatch[];
   setSearchResults: React.Dispatch<React.SetStateAction<SearchMatch[]>>;
+  /** True when the rendered search results are capped (real total is larger). */
+  searchTruncated: boolean;
+  /** Real total match count, independent of the rendered result cap. */
+  searchTotal: number;
   handleAddHighlight: (
     color: Highlight['color'],
     note?: string,
@@ -54,6 +58,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     setSearchQuery,
     searchResults,
     setSearchResults,
+    searchTruncated,
+    searchTotal,
     handleSearch,
     handleSelectSearchResult,
   } = useDocumentSearch({
@@ -100,6 +106,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       setSearchQuery,
       searchResults,
       setSearchResults,
+      searchTruncated,
+      searchTotal,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,
@@ -117,6 +125,8 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       setSearchQuery,
       searchResults,
       setSearchResults,
+      searchTruncated,
+      searchTotal,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,

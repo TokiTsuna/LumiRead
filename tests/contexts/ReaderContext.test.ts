@@ -393,3 +393,100 @@ test('flushPendingProgress：卸载（页面关闭语义）时待定进度立即
     await harness.cleanup();
   }
 });
+
+test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/books 引用，动作身份稳定', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+
+  const book: BookMetadata & { rawContent: string } = {
+    id: 'book-b21-ref-1',
+    title: 'B21 Reference Book',
+    format: 'markdown',
+    fileSize: 40,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# B21\n\n内容',
+  };
+  await StorageService.saveBook(book);
+
+  const harness = await renderReaderHarness();
+  try {
+    // 等待初始书架快照装载完成（loadMarkdownContent 会推进 loadSeq，令迟到的
+    // initBooks 快照失效），再打开书籍。
+    for (let i = 0; i < 50 && harness.api().books.length === 0; i++) {
+      await actWrap(async () => {
+        await sleep(20);
+      });
+    }
+    assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
+
+    await actWrap(async () => {
+      harness.api().loadMarkdownContent(book.rawContent, book);
+    });
+
+    const persistProgressBefore = harness.api().persistProgress;
+    const selectTocItemBefore = harness.api().selectTocItem;
+
+    // 首次写入：0 → 10，进度/位置/章节真正变化，会重建 currentBook/books。
+    await actWrap(async () => {
+      harness.api().persistProgress(10, '10', 0);
+      await sleep(150);
+    });
+    assert.equal(harness.api().currentBook?.readingProgress, 10);
+    assert.equal(harness.api().currentBook?.currentLocation, '10');
+
+    const currentBookAfterFirstWrite = harness.api().currentBook;
+    const booksAfterFirstWrite = harness.api().books;
+
+    // B-21：值未变的进度写入不得重建对象引用；动作身份跨进度落库保持稳定。
+    assert.equal(
+      harness.api().persistProgress,
+      persistProgressBefore,
+      'persistProgress 必须从 ref 读取当前书，身份不得随进度落库变化',
+    );
+    assert.equal(
+      harness.api().selectTocItem,
+      selectTocItemBefore,
+      'selectTocItem 必须只依赖派生 primitive，身份不得随进度落库变化',
+    );
+
+    // 相同进度/位置/章节再次落库（第二次调用走 200ms 节流定时器）
+    await actWrap(async () => {
+      harness.api().persistProgress(10, '10', 0);
+      await sleep(350);
+    });
+    assert.equal(
+      harness.api().currentBook,
+      currentBookAfterFirstWrite,
+      '相同进度/位置/章节写入不得产生新的 currentBook 引用（全树重渲染源）',
+    );
+    assert.equal(
+      harness.api().books,
+      booksAfterFirstWrite,
+      '相同进度/位置/章节写入不得产生新的 books 数组引用',
+    );
+
+    // 落库语义不变：值虽然相同，节流窗口到期后仍会写 IndexedDB。
+    assert.equal(
+      (await StorageService.getBookMeta(book.id))?.readingProgress,
+      10,
+      '同值进度仍必须完成落库（引用短路不得跳过写库）',
+    );
+
+    // 对照：进度真正变化时仍必须更新 state 引用。
+    await actWrap(async () => {
+      harness.api().persistProgress(20, '20', 0);
+      await sleep(350);
+    });
+    assert.notEqual(
+      harness.api().currentBook,
+      currentBookAfterFirstWrite,
+      '进度真正变化时必须重建 currentBook（进度显示/恢复依赖它）',
+    );
+    assert.equal(harness.api().currentBook?.readingProgress, 20);
+  } finally {
+    await harness.cleanup();
+  }
+});
+

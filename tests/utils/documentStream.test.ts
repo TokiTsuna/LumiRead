@@ -384,3 +384,203 @@ test('92. 保护块搜索分隔符不会泄漏到渲染 HTML，跨块查询不�
   );
   assert.equal(injected.includes('<pre>code</pre>'), true, 'protected block must be preserved');
 });
+
+test('[B-25] buildCorpusFromRange 与 buildMatchCorpus(prefixHtml) 完全一致（含块边界/保护块/实体）', async () => {
+  const { buildCorpusFromRange, buildMatchCorpus } =
+    await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const doc = dom.window.document;
+  const content = doc.createElement('div');
+  doc.body.appendChild(content);
+
+  const fixtures: Array<[string, 'markdown' | 'epub']> = [
+    ['<p>Hello <em>World</em> of <strong>Reading</strong>!</p><p>Next paragraph.</p>', 'markdown'],
+    ['<p>a &amp; b</p>\n  <p>c &#x1F600; d</p>', 'markdown'],
+    [
+      '<p>before</p><div class="code-block-wrapper"><div>header</div>secret<pre>code</pre></div><p>after</p>',
+      'markdown',
+    ],
+    ['<h1>Title<span class="heading-anchor">#</span></h1><p>tail</p>', 'markdown'],
+    ['<p>body <a class="footnote-backref" href="#fn1">↩</a> tail</p>', 'markdown'],
+    ['<p>a</p><pre><code>code</code></pre><p>b</p>', 'epub'],
+    ['<p>lumi <code>inline</code> code</p><p>next</p>', 'epub'],
+  ];
+
+  for (const [html, format] of fixtures) {
+    content.innerHTML = html;
+    const range = doc.createRange();
+    range.selectNodeContents(content);
+    const actual = buildCorpusFromRange(range, format).corpus;
+    const expected = buildMatchCorpus(html, format);
+    assert.equal(actual, expected, `range corpus must match string corpus: ${html}`);
+  }
+
+  // Prefix ending inside a text node must equal buildMatchCorpus of the range's
+  // serialized fragment (the legacy implementation's reference output).
+  content.innerHTML = '<p>Hello <em>World</em> of</p><p>Next</p>';
+  const emText = content.querySelector('em')!.firstChild!;
+  const prefixRange = doc.createRange();
+  prefixRange.selectNodeContents(content);
+  prefixRange.setEnd(emText, 3); // after "Hello Wo"
+  const fragment = prefixRange.cloneContents();
+  const wrapper = doc.createElement('div');
+  wrapper.appendChild(fragment);
+  assert.equal(
+    buildCorpusFromRange(prefixRange, 'markdown').corpus,
+    buildMatchCorpus(wrapper.innerHTML, 'markdown'),
+    'partial prefix corpus must match fragment-based corpus',
+  );
+});
+
+test('[B-25/C-06] buildCorpusFromRange 单趟返回选区起点前缀长度', async () => {
+  const { buildCorpusFromRange } = await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="content"><p>alpha beta</p><p>alpha beta</p></div></body></html>',
+  );
+  const doc = dom.window.document;
+  const content = doc.getElementById('content')!;
+  const secondText = content.querySelectorAll('p')[1].firstChild!;
+
+  const extended = doc.createRange();
+  extended.selectNodeContents(content);
+  extended.setEnd(secondText, 'alpha beta'.length);
+
+  const { corpus, prefixLength } = buildCorpusFromRange(extended, 'markdown', {
+    node: secondText,
+    offset: 0,
+  });
+  assert.equal(corpus, 'alpha beta\nalpha beta');
+  assert.equal(prefixLength, 'alpha beta\n'.length, 'prefix length = corpus up to selection start');
+  assert.equal(corpus.slice(prefixLength), 'alpha beta', 'selection corpus is the extended suffix');
+});
+
+test('[C-15] 字面 &amp; 文本的高亮与搜索不再二次实体解码', async () => {
+  const { countMatchesInCorpus, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+
+  // Rendered text is the literal four characters "&amp;" → HTML "&amp;amp;".
+  const html = '<p>foo &amp;amp; bar</p>';
+  const highlighted = injectHighlightsSafely(
+    html,
+    [{ id: 'hl-amp', text: 'foo &amp; bar', color: 'yellow', createdAt: 0 }],
+    undefined,
+  );
+  assert.match(
+    highlighted,
+    /<mark[^>]*data-highlight-id="hl-amp"[^>]*>foo &amp;amp; bar<\/mark>/,
+    'literal &amp; highlight must wrap the whole phrase instead of only "&"',
+  );
+
+  // Search query literal "&amp;" must match the rendered literal text once.
+  const searched = injectHighlightsSafely(html, [], '&amp;', 'markdown', 1);
+  assert.equal(
+    (searched.match(/search-highlight/g) || []).length,
+    1,
+    'literal &amp; query must inject exactly one search mark',
+  );
+  assert.match(searched, /data-search-index="0"/);
+  assert.match(searched, /&amp;amp;<\/mark>/);
+
+  // Occurrence counting is literal: a shadow "&" must not be counted for "&amp;".
+  assert.equal(countMatchesInCorpus('a & b &amp; c', '&amp;'), 1);
+  assert.equal(countMatchesInCorpus('a &amp; b &amp; c', '&amp;'), 2);
+  assert.equal(countMatchesInCorpus('a & b c', '&'), 1, 'plain "&" queries still count');
+});
+
+test('[B-12] 被搜索 mark 完全覆盖的高亮聚合告警；部分覆盖仍保留前缀', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    const html = '<p>Hello World</p>';
+    const fullyClipped = injectHighlightsSafely(
+      html,
+      [{ id: 'hl-clipped', text: 'World', color: 'yellow', createdAt: 0 }],
+      'World',
+      'markdown',
+      1,
+    );
+    assert.equal(
+      fullyClipped.includes('data-highlight-id="hl-clipped"'),
+      false,
+      'search mark (priority 2) must clip the fully overlapped highlight',
+    );
+    assert.ok(fullyClipped.includes('data-search-index="0"'), 'search mark must still render');
+    assert.equal(warnMock.mock.callCount(), 1, 'clipped highlight must produce one aggregated warn');
+    const warning = String(warnMock.mock.calls[0].arguments[0]);
+    assert.ok(warning.includes('hl-clipped'), 'warning must carry the highlight id');
+
+    warnMock.mock.resetCalls();
+    const partiallyClipped = injectHighlightsSafely(
+      html,
+      [{ id: 'hl-partial-2', text: 'Hello World', color: 'green', createdAt: 0 }],
+      'World',
+      'markdown',
+      1,
+    );
+    assert.ok(
+      partiallyClipped.includes('data-highlight-id="hl-partial-2"'),
+      'partially overlapped highlight keeps its non-overlapped prefix',
+    );
+    assert.equal(warnMock.mock.callCount(), 0, 'partial clipping must not warn as orphan');
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('[B-28] 超长存量高亮被过滤并聚合告警，常规高亮不受影响', async () => {
+  const { MAX_HIGHLIGHT_TEXT_LENGTH, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+
+  assert.equal(MAX_HIGHLIGHT_TEXT_LENGTH, 10000);
+  const oversized = 'x'.repeat(MAX_HIGHLIGHT_TEXT_LENGTH + 1);
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    const html = `<p>${oversized}</p><p>keep this text</p>`;
+    const injected = injectHighlightsSafely(html, [
+      { id: 'hl-oversized', text: oversized, color: 'yellow', createdAt: 0 },
+      { id: 'hl-normal', text: 'keep this text', color: 'blue', createdAt: 0 },
+    ]);
+    assert.equal(
+      injected.includes('data-highlight-id="hl-oversized"'),
+      false,
+      'oversized persisted highlight must be ignored at injection time',
+    );
+    assert.ok(injected.includes('data-highlight-id="hl-normal"'), 'normal highlight still renders');
+    assert.equal(warnMock.mock.callCount(), 1, 'oversized highlights warn once in aggregate');
+    assert.ok(String(warnMock.mock.calls[0].arguments[0]).includes('hl-oversized'));
+    assert.ok(String(warnMock.mock.calls[0].arguments[0]).includes('10000'));
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('[B-02] hidden 属性的保护占位 span 仍被识别为保护块（不再依赖 style=display:none）', async () => {
+  const { buildMatchCorpus, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { makeProtectStart, makeProtectEnd } =
+    await import('../../src/utils/protectTokens.ts');
+
+  const html =
+    '<p>before</p>' +
+    makeProtectStart('code') +
+    '<div class="code-block-wrapper"><pre>secret code</pre></div>' +
+    makeProtectEnd('code') +
+    '<p>after</p>';
+
+  assert.ok(
+    !makeProtectStart('code').includes('style='),
+    'protect spans must not rely on style="display:none" (B-02)',
+  );
+  const corpus = buildMatchCorpus(html, 'markdown');
+  assert.ok(!corpus.includes('secret'), 'protected content must stay out of the corpus');
+  assert.ok(corpus.includes('before') && corpus.includes('after'));
+
+  const injected = injectHighlightsSafely(html, [], 'after', 'markdown', 1);
+  assert.ok(injected.includes('data-search-index="0"'));
+  assert.match(injected, /<p>before<\/p>/);
+  assert.ok(injected.includes('secret code'), 'protected block must be restored verbatim');
+  assert.equal(injected.includes('style="display:none"'), false);
+});

@@ -6,6 +6,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const buildDir = __dirname;
 
+// Keep the installer footer version in sync with the application version.
+const packageJson = JSON.parse(
+  fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'),
+);
+
 /**
  * Creates a 24-bit BMP Buffer from an RGB pixel grid
  */
@@ -227,7 +232,7 @@ function generateInstallerSidebar() {
 
   // 4. Footer Telemetry
   canvas.drawHLine(18, 264, 130, [40, 40, 50]);
-  canvas.drawText('VER 1.0.0 // 64-BIT', 18, 276, 1, [130, 130, 145]);
+  canvas.drawText(`VER ${packageJson.version} // 64-BIT`, 18, 276, 1, [130, 130, 145]);
   canvas.drawText('SETUP WIZARD', 18, 290, 1, [225, 29, 72]);
 
   return createBmpBuffer(164, 314, (x, y) => canvas.getPixel(x, y));

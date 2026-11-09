@@ -1,33 +1,61 @@
 import DOMPurify, { Config } from 'dompurify';
+import { sanitizeCssDeclarations } from './sanitizeConfig';
 
 export type DOMPurifyInstance = typeof DOMPurify;
 
 /**
- * LumiRead sanitization config: standard DOMPurify config plus the
- * BLOCK_REMOTE_RESOURCES switch (M14). When enabled, auto-loading remote
- * resources (http/https img/video/audio/svg image/use) are stripped while
- * <a href> click-through links and local blob:/data: URIs stay intact.
+ * LumiRead sanitization config: standard DOMPurify config plus two additive
+ * switches:
+ * - BLOCK_REMOTE_RESOURCES (M14): auto-loading remote resources
+ *   (http/https img/video/audio/svg image/use) are stripped while <a href>
+ *   click-through links and local blob:/data: URIs stay intact.
+ * - SANITIZE_STYLE_ATTRS (B-02): inline style attributes are filtered through
+ *   the CSS declaration allowlist (sanitizeCssDeclarations) instead of being
+ *   passed through verbatim.
  */
-export type LumiSanitizeConfig = Config & { BLOCK_REMOTE_RESOURCES?: boolean };
+export type LumiSanitizeConfig = Config & {
+  BLOCK_REMOTE_RESOURCES?: boolean;
+  SANITIZE_STYLE_ATTRS?: boolean;
+};
 
 let cachedPurifier: DOMPurifyInstance | null = null;
 
-// Matches http://host, https://host AND protocol-relative //host (browsers
-// resolve the latter against the current page scheme — a beacon equivalent).
-// Single-slash relative paths (/img.png), data: and blob: URIs never match.
-const REMOTE_SCHEME_REGEX = /^(?:https?:)?\/\//i;
-
 /** Elements whose src/href triggers automatic remote loading */
 const AUTO_LOAD_SRC_TAGS = new Set(['img', 'source', 'video', 'audio', 'track', 'embed']);
-const AUTO_LOAD_HREF_TAGS = new Set(['image', 'use']);
+const AUTO_LOAD_HREF_TAGS = new Set(['image', 'use', 'feimage']);
 /** Elements whose srcset auto-loads every candidate URL */
 const SRCSET_TAGS = new Set(['img', 'source']);
 /** Elements whose poster auto-loads on media element setup */
 const POSTER_TAGS = new Set(['video', 'audio']);
 
+/**
+ * C-03: resolve an attribute value with the WHATWG URL parser instead of a
+ * scheme regex. Browsers resolve protocol-relative //host, backslash UNC paths
+ * (\\host), internal tabs/newlines and `https:host` (no //) to remote
+ * http(s) resources; URL parsing mirrors that behavior. Unparseable values are
+ * treated as non-remote (fail-open only for values a browser cannot resolve).
+ */
+function isRemoteResourceUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  // The HTML parser replaces a leading NUL in attribute values with U+FFFD;
+  // drop that substitute so the NUL-prefix bypass is still detected.
+  const normalized = trimmed.replace(/^\uFFFD+/, '');
+  if (/^[\\/]{2}/.test(normalized)) return true;
+  let resolved: URL;
+  try {
+    // A non-http(s) base is required: `https:host` without // must parse as an
+    // absolute special URL with a host, not a same-scheme relative path.
+    resolved = new URL(normalized, 'file:///');
+  } catch {
+    return false;
+  }
+  return (resolved.protocol === 'http:' || resolved.protocol === 'https:') && resolved.host !== '';
+}
+
 function stripRemoteAttrIfPresent(node: Element, attrName: string): void {
   const value = node.getAttribute(attrName);
-  if (value && REMOTE_SCHEME_REGEX.test(value.trim())) {
+  if (value && isRemoteResourceUrl(value)) {
     node.removeAttribute(attrName);
     // Marker for UI hinting; data-* attrs survive DOMPurify (ALLOW_DATA_ATTR)
     node.setAttribute('data-lumi-blocked-remote', 'true');
@@ -45,7 +73,7 @@ function stripRemoteSrcsetIfPresent(node: Element): void {
   if (!value) return;
   const hasRemoteCandidate = value.split(',').some(candidate => {
     const url = candidate.trim().split(/\s+/)[0];
-    return url.length > 0 && REMOTE_SCHEME_REGEX.test(url);
+    return url.length > 0 && isRemoteResourceUrl(url);
   });
   if (hasRemoteCandidate) {
     node.removeAttribute('srcset');
@@ -64,6 +92,10 @@ function blockRemoteAutoLoadHook(node: Element): void {
   if (AUTO_LOAD_SRC_TAGS.has(tag)) {
     stripRemoteAttrIfPresent(node, 'src');
   }
+  // C-03: <input type="image" src> also auto-loads; other input types do not.
+  if (tag === 'input' && node.getAttribute('type')?.trim().toLowerCase() === 'image') {
+    stripRemoteAttrIfPresent(node, 'src');
+  }
   if (AUTO_LOAD_HREF_TAGS.has(tag)) {
     stripRemoteAttrIfPresent(node, 'href');
     stripRemoteAttrIfPresent(node, 'xlink:href');
@@ -73,6 +105,23 @@ function blockRemoteAutoLoadHook(node: Element): void {
   }
   if (POSTER_TAGS.has(tag)) {
     stripRemoteAttrIfPresent(node, 'poster');
+  }
+}
+
+/**
+ * afterSanitizeAttributes hook (B-02): replace the raw style attribute with the
+ * allowlisted CSS declarations; remove it entirely when nothing survives.
+ * Registered only when the config sets SANITIZE_STYLE_ATTRS, so the Mermaid SVG
+ * config (no flag) keeps its own styling pipeline untouched.
+ */
+function sanitizeStyleAttributesHook(node: Element): void {
+  const styleValue = node.getAttribute('style');
+  if (styleValue === null) return;
+  const sanitizedStyle = sanitizeCssDeclarations(styleValue);
+  if (sanitizedStyle) {
+    node.setAttribute('style', sanitizedStyle);
+  } else {
+    node.removeAttribute('style');
   }
 }
 
@@ -144,8 +193,12 @@ export function sanitizeSafe(dirty: string, config?: LumiSanitizeConfig): string
   try {
     const purifier = createPurifier();
     const blockRemote = config?.BLOCK_REMOTE_RESOURCES === true;
+    const sanitizeStyleAttrs = config?.SANITIZE_STYLE_ATTRS === true;
     if (blockRemote) {
       purifier.addHook('afterSanitizeAttributes', blockRemoteAutoLoadHook);
+    }
+    if (sanitizeStyleAttrs) {
+      purifier.addHook('afterSanitizeAttributes', sanitizeStyleAttributesHook);
     }
     try {
       let safeConfig: Config | undefined;
@@ -162,6 +215,9 @@ export function sanitizeSafe(dirty: string, config?: LumiSanitizeConfig): string
     } finally {
       if (blockRemote) {
         purifier.removeHook('afterSanitizeAttributes', blockRemoteAutoLoadHook);
+      }
+      if (sanitizeStyleAttrs) {
+        purifier.removeHook('afterSanitizeAttributes', sanitizeStyleAttributesHook);
       }
     }
   } catch (err) {

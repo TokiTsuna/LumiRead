@@ -1,0 +1,624 @@
+import 'fake-indexeddb/auto';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { JSDOM } from 'jsdom';
+import type { Root } from 'react-dom/client';
+import type { AnnotationsContextType } from '../../src/contexts/AnnotationsContext';
+import type { ReaderContextType } from '../../src/contexts/ReaderContext';
+import type { UIContextType } from '../../src/contexts/UIContext';
+import type {
+  Bookmark,
+  BookMetadata,
+  Highlight,
+  ReaderSettings,
+  SearchMatch,
+  SidebarTab,
+  TocItem,
+} from '../../src/types/reader';
+
+const book: BookMetadata = {
+  id: 'book-1',
+  title: '测试之书',
+  author: '作者',
+  format: 'epub',
+  fileSize: 1024,
+  addedAt: 1,
+  lastReadAt: 2,
+  readingProgress: 12,
+};
+
+const tocFixture: TocItem[] = [
+  {
+    id: 'ch-1',
+    title: '第一章',
+    level: 1,
+    href: 'text/ch1.xhtml',
+    children: [
+      { id: 'ch-1-a', title: '子节一', level: 2, href: 'text/ch1.xhtml', hash: 'sec1' },
+      { id: 'ch-1-b', title: '子节二', level: 2, href: 'text/ch1.xhtml', hash: 'sec2' },
+    ],
+  },
+  { id: 'ch-2', title: '第二章', level: 1, href: 'text/ch2.xhtml' },
+];
+
+const highlightFixture: Highlight = {
+  id: 'hl-1',
+  bookId: book.id,
+  text: '被高亮的文本',
+  color: 'yellow',
+  note: '一条笔记',
+  createdAt: 1700000000000,
+};
+
+const bookmarkFixture: Bookmark = {
+  id: 'bm-1',
+  bookId: book.id,
+  title: '书签标题',
+  location: '45',
+  createdAt: 1700000000000,
+};
+
+const searchMatchFixture: SearchMatch = {
+  id: 'match-1',
+  chapterIndex: 0,
+  chapterTitle: '第一章',
+  snippet: '命中的搜索片段',
+  matchIndex: 0,
+  rawText: '命中的搜索片段',
+};
+
+interface SidebarOptions {
+  sidebarTab: SidebarTab;
+  isSidebarOpen: boolean;
+  searchFocusRequest: number;
+  toc: TocItem[];
+  activeTocId: string | null;
+  books: BookMetadata[];
+  currentBook: BookMetadata | null;
+  highlights: Highlight[];
+  bookmarks: Bookmark[];
+  searchResults: SearchMatch[];
+  searchQuery: string;
+  searchTruncated: boolean;
+  searchTotal: number;
+}
+
+interface SidebarCalls {
+  selectTocItem: TocItem[];
+  selectBook: string[];
+  deleteBook: string[];
+  selectHighlight: Highlight[];
+  deleteHighlight: string[];
+  selectBookmark: Bookmark[];
+  deleteBookmark: string[];
+  selectSearchResult: SearchMatch[];
+  setSidebarTab: SidebarTab[];
+  setIsSidebarOpen: boolean[];
+}
+
+interface SidebarHarness {
+  dom: JSDOM;
+  React: typeof import('react');
+  container: HTMLElement;
+  calls: SidebarCalls;
+  setOptions: (patch: Partial<SidebarOptions>) => Promise<void>;
+  cleanup: () => Promise<void>;
+}
+
+function defaultOptions(patch: Partial<SidebarOptions> = {}): SidebarOptions {
+  return {
+    sidebarTab: 'toc',
+    isSidebarOpen: true,
+    searchFocusRequest: 0,
+    toc: tocFixture,
+    activeTocId: null,
+    books: [book],
+    currentBook: book,
+    highlights: [highlightFixture],
+    bookmarks: [bookmarkFixture],
+    searchResults: [searchMatchFixture],
+    searchQuery: '',
+    searchTruncated: false,
+    searchTotal: 1,
+    ...patch,
+  };
+}
+
+async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<SidebarHarness> {
+  const options = defaultOptions(patch);
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = new Map(
+    Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+
+  const React = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { Sidebar } = await import('../../src/components/Sidebar');
+  const { UIContext } = await import('../../src/contexts/UIContext');
+  const { ReaderContext } = await import('../../src/contexts/ReaderContext');
+  const { AnnotationsContext } = await import('../../src/contexts/AnnotationsContext');
+
+  const calls: SidebarCalls = {
+    selectTocItem: [],
+    selectBook: [],
+    deleteBook: [],
+    selectHighlight: [],
+    deleteHighlight: [],
+    selectBookmark: [],
+    deleteBookmark: [],
+    selectSearchResult: [],
+    setSidebarTab: [],
+    setIsSidebarOpen: [],
+  };
+
+  const container = dom.window.document.getElementById('root') as HTMLElement;
+  const root: Root = createRoot(container);
+
+  const render = async () => {
+    const ui = {
+      settings: {} as ReaderSettings,
+      sidebarTab: options.sidebarTab,
+      setSidebarTab: (tab: SidebarTab) => {
+        calls.setSidebarTab.push(tab);
+      },
+      isSidebarOpen: options.isSidebarOpen,
+      setIsSidebarOpen: () => {
+        calls.setIsSidebarOpen.push(!options.isSidebarOpen);
+      },
+      searchFocusRequest: options.searchFocusRequest,
+      requestSearchFocus: () => {},
+      registerModal: () => () => {},
+      isAnyModalOpen: false,
+    } as unknown as UIContextType;
+
+    const reader = {
+      books: options.books,
+      currentBook: options.currentBook,
+      toc: options.toc,
+      activeTocId: options.activeTocId,
+      selectTocItem: (item: TocItem) => {
+        calls.selectTocItem.push(item);
+      },
+      handleSelectBook: async (id: string) => {
+        calls.selectBook.push(id);
+      },
+      handleDeleteBook: async (id: string) => {
+        calls.deleteBook.push(id);
+      },
+    } as unknown as ReaderContextType;
+
+    const annotations = {
+      highlights: options.highlights,
+      bookmarks: options.bookmarks,
+      searchQuery: options.searchQuery,
+      setSearchQuery: () => {},
+      searchResults: options.searchResults,
+      setSearchResults: () => {},
+      handleSelectHighlight: (hl: Highlight) => {
+        calls.selectHighlight.push(hl);
+      },
+      handleDeleteHighlight: async (id: string) => {
+        calls.deleteHighlight.push(id);
+      },
+      handleExportHighlights: () => {},
+      handleSelectBookmark: (bm: Bookmark) => {
+        calls.selectBookmark.push(bm);
+      },
+      handleDeleteBookmark: async (id: string) => {
+        calls.deleteBookmark.push(id);
+      },
+      handleSearch: () => [],
+      handleSelectSearchResult: (match: SearchMatch) => {
+        calls.selectSearchResult.push(match);
+      },
+      searchTruncated: options.searchTruncated,
+      searchTotal: options.searchTotal,
+    } as unknown as AnnotationsContextType;
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          UIContext.Provider,
+          { value: ui },
+          React.createElement(
+            ReaderContext.Provider,
+            { value: reader },
+            React.createElement(
+              AnnotationsContext.Provider,
+              { value: annotations },
+              React.createElement(Sidebar),
+            ),
+          ),
+        ),
+      );
+    });
+  };
+
+  await render();
+
+  return {
+    dom,
+    React,
+    container,
+    calls,
+    async setOptions(nextPatch) {
+      Object.assign(options, nextPatch);
+      await render();
+    },
+    async cleanup() {
+      await React.act(async () => root.unmount());
+      dom.window.close();
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    },
+  };
+}
+
+function findButtonByText(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(container.querySelectorAll('button')).find(button =>
+    (button.textContent ?? '').includes(text),
+  );
+}
+
+function numberedPrefixSpans(container: HTMLElement): Element[] {
+  return Array.from(container.querySelectorAll('span')).filter(span =>
+    /^\d{2}$/.test((span.textContent ?? '').trim()),
+  );
+}
+
+async function setInputValue(
+  React: typeof import('react'),
+  input: HTMLInputElement,
+  value: string,
+): Promise<void> {
+  const view = input.ownerDocument.defaultView;
+  assert.ok(view, 'input 必须属于一个 window');
+  const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, 'value')?.set;
+  assert.ok(setter, 'HTMLInputElement value setter must exist');
+  await React.act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new view.Event('input', { bubbles: true }));
+  });
+}
+
+test('buildTocActiveMap 一轮后序聚合活跃态并按 item.id 建表，activeTocId=null 不遍历', async () => {
+  const { buildTocActiveMap } = await import('../../src/components/Sidebar.tsx');
+
+  const toc: TocItem[] = [
+    {
+      id: 'l1',
+      title: '第一章',
+      level: 1,
+      children: [
+        {
+          id: 'l2',
+          title: '第一节',
+          level: 2,
+          children: [{ id: 'l3', title: '第一小节', level: 3, targetId: 'heading-l3' }],
+        },
+      ],
+    },
+    { id: 'other', title: '第二章', level: 1 },
+  ];
+
+  const map = buildTocActiveMap(toc, 'heading-l3');
+  assert.equal(map.get('l3')?.direct, true);
+  assert.equal(map.get('l3')?.descendant, false);
+  assert.equal(map.get('l2')?.direct, false);
+  assert.equal(map.get('l2')?.descendant, true, '中间层必须标记活跃后代');
+  assert.equal(map.get('l1')?.direct, false);
+  assert.equal(map.get('l1')?.descendant, true, '祖先链必须标记活跃后代');
+  assert.equal(map.get('other')?.descendant, false);
+
+  // activeTocId 为 null：短路返回空 Map，不读取 children（零遍历）。
+  let childReads = 0;
+  const guarded: TocItem = { id: 'guarded', title: '守卫', level: 1 };
+  Object.defineProperty(guarded, 'children', {
+    get() {
+      childReads += 1;
+      return [] as TocItem[];
+    },
+  });
+  const empty = buildTocActiveMap([guarded], null);
+  assert.equal(empty.size, 0);
+  assert.equal(childReads, 0, 'activeTocId=null 时不得遍历目录');
+});
+
+test('C-17 同 XHTML 多锚点只点亮章节级条目，3 级目录中间层标记活跃后代', async () => {
+  const { buildTocActiveMap, isTocItemDirectActive } =
+    await import('../../src/components/Sidebar.tsx');
+
+  const sameChapter: TocItem[] = [
+    { id: 'ch-1', title: '第一章', level: 1, href: 'text/ch1.xhtml' },
+    { id: 'ch-1-sec-1', title: '第一节', level: 2, href: 'text/ch1.xhtml', hash: 'sec1' },
+    { id: 'ch-1-sec-2', title: '第二节', level: 2, href: 'text/ch1.xhtml', hash: 'sec2' },
+  ];
+  const map = buildTocActiveMap(sameChapter, 'text/ch1.xhtml');
+  assert.equal(map.get('ch-1')?.direct, true, '章节级条目必须点亮');
+  assert.equal(map.get('ch-1-sec-1')?.direct, false, '同 XHTML 的锚点条目不得同时点亮');
+  assert.equal(map.get('ch-1-sec-2')?.direct, false);
+
+  // 子锚点精确高亮仍通过 item.id / targetId 命中，不受 href 规则影响。
+  const anchor = sameChapter[1];
+  assert.equal(isTocItemDirectActive(anchor, anchor.id), true);
+  assert.equal(isTocItemDirectActive(anchor, 'text/ch1.xhtml#sec2'), false);
+
+  const threeLevels: TocItem[] = [
+    {
+      id: 'n1',
+      title: '第一部',
+      level: 1,
+      children: [
+        {
+          id: 'n2',
+          title: '第一章',
+          level: 2,
+          children: [{ id: 'n3', title: '第一节', level: 3, targetId: 'n3-target' }],
+        },
+      ],
+    },
+  ];
+  const nestedMap = buildTocActiveMap(threeLevels, 'n3-target');
+  assert.equal(nestedMap.get('n3')?.direct, true);
+  assert.equal(nestedMap.get('n2')?.descendant, true);
+  assert.equal(nestedMap.get('n1')?.descendant, true);
+});
+
+test('filterTocTree 父级命中保留全部子级，子级命中只保留命中链', async () => {
+  const { filterTocTree } = await import('../../src/components/Sidebar.tsx');
+
+  const parentMatch = filterTocTree(tocFixture, '第一章');
+  assert.equal(parentMatch.length, 1);
+  assert.equal(parentMatch[0].id, 'ch-1');
+  assert.equal(parentMatch[0].children?.length, 2, '父级命中时保留全部子级');
+  assert.equal(parentMatch[0].children?.[0].id, 'ch-1-a');
+
+  const childMatch = filterTocTree(tocFixture, '子节二');
+  assert.equal(childMatch.length, 1);
+  assert.deepEqual(
+    childMatch[0].children?.map(child => child.id),
+    ['ch-1-b'],
+    '仅命中分支可见，未命中的兄弟被过滤',
+  );
+  assert.equal(tocFixture[0].children?.length, 2, '过滤不得修改原始目录');
+  assert.equal(filterTocTree(tocFixture, '   '), tocFixture, '空白过滤等价于不过滤');
+});
+
+test('Sidebar 列表行主体是 button 且无 button 嵌套，Tab 可达并可用 Enter/Space 触发', async () => {
+  const harness = await mountSidebar({ sidebarTab: 'library' });
+  try {
+    const action = findButtonByText(harness.container, '测试之书');
+    assert.ok(action, '书架行主体必须是可找到的按钮');
+    assert.equal(action.tagName, 'BUTTON');
+    assert.equal(action.getAttribute('type'), 'button');
+    assert.equal(harness.container.querySelectorAll('button button').length, 0, 'DOM 不得出现嵌套 button');
+
+    const focusables = Array.from(
+      harness.container.querySelectorAll<HTMLElement>('button, input, select'),
+    ).filter(element => !element.hasAttribute('disabled'));
+    assert.ok(focusables.length >= 2, '至少行主体与删除按钮可聚焦');
+    for (const element of focusables) {
+      assert.ok(element.tabIndex >= 0, `${element.outerHTML.slice(0, 60)} 必须可通过 Tab 到达`);
+    }
+
+    // jsdom 不实现原生 button 的 Enter/Space 激活（浏览器会合成 click）；
+    // 这里在 keydown 后补发 click，驱动同一个 React onClick 处理器。
+    await harness.React.act(async () => {
+      action.dispatchEvent(
+        new harness.dom.window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      action.click();
+    });
+    assert.deepEqual(
+      harness.calls.selectBook,
+      ['book-1'],
+      'Enter 必须触发行选择动作',
+    );
+
+    await harness.React.act(async () => {
+      action.dispatchEvent(
+        new harness.dom.window.KeyboardEvent('keydown', {
+          key: ' ',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      action.click();
+    });
+    assert.deepEqual(harness.calls.selectBook, ['book-1', 'book-1'], 'Space 必须触发行选择动作');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Sidebar 五组列表均为按钮主体，删除/折叠按钮是兄弟节点且不触发行选中', async () => {
+  const harness = await mountSidebar();
+  try {
+    for (const tab of ['toc', 'library', 'search', 'highlights', 'bookmarks'] as const) {
+      await harness.setOptions({ sidebarTab: tab });
+      assert.equal(
+        harness.container.querySelectorAll('button button').length,
+        0,
+        `${tab} 标签页出现嵌套 button`,
+      );
+    }
+
+    // 高亮删除按钮：不触发行选择。
+    await harness.setOptions({ sidebarTab: 'highlights' });
+    const deleteHighlight = harness.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="删除高亮"]',
+    );
+    assert.ok(deleteHighlight, '高亮删除按钮必须有可访问名称');
+    await harness.React.act(async () => {
+      deleteHighlight.click();
+    });
+    assert.deepEqual(harness.calls.deleteHighlight, ['hl-1']);
+    assert.equal(harness.calls.selectHighlight.length, 0, '删除按钮不得触发行选中');
+
+    // 目录折叠按钮：aria-expanded 翻转且不触发行选择。
+    await harness.setOptions({ sidebarTab: 'toc' });
+    const fold = harness.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="折叠子节"]',
+    );
+    assert.ok(fold, '折叠按钮必须有可访问名称');
+    assert.equal(fold.getAttribute('aria-expanded'), 'true');
+    await harness.React.act(async () => {
+      fold.click();
+    });
+    const expand = harness.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="展开子节"]',
+    );
+    assert.equal(expand?.getAttribute('aria-expanded'), 'false');
+    assert.equal(harness.calls.selectTocItem.length, 0, '折叠按钮不得触发目录导航');
+    assert.equal(
+      (harness.container.textContent ?? '').includes('子节一'),
+      false,
+      '非过滤态折叠后子级必须隐藏',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-18 过滤态忽略折叠且隐藏编号，命中子项在折叠区块内可见', async () => {
+  const harness = await mountSidebar({ activeTocId: null });
+  try {
+    const filterInput = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="筛选目录章节"]',
+    );
+    assert.ok(filterInput);
+    assert.equal(numberedPrefixSpans(harness.container).length, 2, '非过滤态显示层级编号');
+
+    // 先折叠第一章（子项隐藏）。
+    const fold = harness.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="折叠子节"]',
+    );
+    assert.ok(fold);
+    await harness.React.act(async () => {
+      fold.click();
+    });
+    assert.equal((harness.container.textContent ?? '').includes('子节一'), false);
+
+    // 过滤命中被折叠区块内的子项：过滤态忽略 collapsedItems，子项必须可见。
+    await setInputValue(harness.React, filterInput, '子节一');
+    assert.ok((harness.container.textContent ?? '').includes('子节一'), '过滤命中子项必须可见');
+    assert.equal(numberedPrefixSpans(harness.container).length, 0, '过滤态隐藏编号');
+    const filteredClear = harness.container.querySelector('button[aria-label="清空筛选"]');
+    assert.ok(filteredClear, '过滤态必须提供带可访问名称的清空按钮');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称，且无硬编码深色与内联样式', async () => {
+  const harness = await mountSidebar({ sidebarTab: 'toc' });
+  try {
+    const tocFilter = harness.container.querySelector('input[aria-label="筛选目录章节"]');
+    assert.ok(tocFilter);
+    const guideList = Array.from(harness.container.querySelectorAll('ul')).find(list =>
+      list.className.includes('border-l-2'),
+    );
+    assert.ok(guideList, '二级目录必须渲染瑞士引导线');
+    assert.equal(guideList.getAttribute('style'), null, '目录引导线不得使用内联 style');
+    assert.ok(guideList.className.includes('border-current'), '引导线使用主题色 border-current');
+    assert.ok(guideList.className.includes('opacity-95'));
+
+    // 全文搜索输入与清空按钮。
+    await harness.setOptions({ sidebarTab: 'search' });
+    const searchInput = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="搜索文档全文"]',
+    );
+    assert.ok(searchInput);
+    await setInputValue(harness.React, searchInput, '关键词');
+    assert.ok(
+      harness.container.querySelector('button[aria-label="清空搜索"]'),
+      '搜索清空按钮必须有可访问名称',
+    );
+
+    // 笔记颜色筛选 select。
+    await harness.setOptions({ sidebarTab: 'highlights' });
+    const select = harness.container.querySelector<HTMLSelectElement>(
+      'select[aria-label="按高亮颜色筛选笔记"]',
+    );
+    assert.ok(select);
+    assert.ok(select.className.includes('[color-scheme:light_dark]'), 'select 交由 color-scheme 渲染');
+    for (const option of Array.from(select.querySelectorAll('option'))) {
+      assert.equal(
+        option.getAttribute('class'),
+        null,
+        `option 不得硬编码深色类：${option.textContent}`,
+      );
+    }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('B-33 Sidebar 只响应 searchFocusRequest 聚焦搜索框，不自行处理 Ctrl+F', async () => {
+  const harness = await mountSidebar({ sidebarTab: 'search' });
+  try {
+    await harness.React.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 80));
+    });
+    const searchInput = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="搜索文档全文"]',
+    );
+    assert.ok(searchInput);
+    assert.equal(harness.container.ownerDocument.activeElement, searchInput);
+
+    // 手动失焦后，仅凭同一 searchFocusRequest 的重复渲染不得重新聚焦。
+    await harness.React.act(async () => {
+      searchInput.blur();
+    });
+    await harness.setOptions({});
+    await harness.React.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 80));
+    });
+    assert.notEqual(harness.container.ownerDocument.activeElement, searchInput);
+
+    // searchFocusRequest 递增时重新聚焦。
+    await harness.setOptions({ searchFocusRequest: 1 });
+    await harness.React.act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 80));
+    });
+    assert.equal(
+      harness.container.ownerDocument.activeElement,
+      searchInput,
+      'searchFocusRequest 变化必须聚焦搜索框',
+    );
+
+    // Sidebar 不再自行监听 Ctrl+F：窗口按键不得触发侧栏状态变更。
+    await harness.React.act(async () => {
+      harness.dom.window.document.dispatchEvent(
+        new harness.dom.window.KeyboardEvent('keydown', {
+          key: 'f',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.deepEqual(harness.calls.setSidebarTab, [], 'Sidebar 不得再处理 Ctrl+F');
+    assert.deepEqual(harness.calls.setIsSidebarOpen, [], 'Sidebar 不得再处理 Ctrl+F');
+  } finally {
+    await harness.cleanup();
+  }
+});

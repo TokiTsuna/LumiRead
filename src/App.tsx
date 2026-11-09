@@ -3,6 +3,7 @@ import { AppProviders } from './contexts/AppProviders';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useElectronBridge } from './hooks/useElectronBridge';
 import { useReader } from './hooks/useReader';
+import { useTTS } from './hooks/useTTS';
 import { useUI } from './hooks/useUI';
 import { useAnnotations } from './hooks/useAnnotations';
 import { Header } from './components/Header';
@@ -17,7 +18,7 @@ import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { showToast } from './utils/toastBus';
+import { showToast, subscribeToast } from './utils/toastBus';
 
 interface ParseUnavailableNoticeProps {
   format: 'markdown' | 'txt' | 'epub';
@@ -65,6 +66,76 @@ const ParseUnavailableNotice: React.FC<ParseUnavailableNoticeProps> = ({ format 
   </div>
 );
 
+export interface WidgetFallbackProps {
+  label: string;
+  onReturnToShelf?: () => void;
+}
+
+/**
+ * 常驻 widget 的紧凑行内 fallback（B-32）：只占自身那一行的高度，
+ * 不遮挡阅读区，并提供「回到书架」逃生口——局部边界捕获异常后仍可
+ * 退出当前阅读会话，而不必重载整个页面。
+ */
+export const WidgetFallback: React.FC<WidgetFallbackProps> = ({ label, onReturnToShelf }) => (
+  <div role="status" className="flex items-center gap-2 px-2 py-1 text-[11px] text-current/50">
+    <span>{label}异常</span>
+    {onReturnToShelf ? (
+      <button
+        type="button"
+        onClick={onReturnToShelf}
+        className="border border-current/20 px-2 py-0.5 text-[11px] cursor-pointer hover:bg-current/10"
+      >
+        回到书架
+      </button>
+    ) : null}
+  </div>
+);
+
+export interface WidgetBoundaryProps {
+  label: string;
+  /** 能表达重试时机的原始值（字符串/数字/布尔），不得每次渲染构造新对象。 */
+  resetKey?: unknown;
+  onReturnToShelf?: () => void;
+  children: React.ReactNode;
+}
+
+/**
+ * 单个常驻 widget 的局部错误边界（B-32）：任一常驻 UI 组件渲染异常时
+ * 只替换自身，保留 ReaderProvider 与主阅读区，避免整场阅读会话被卸载。
+ */
+export const WidgetBoundary: React.FC<WidgetBoundaryProps> = ({
+  label,
+  resetKey,
+  onReturnToShelf,
+  children,
+}) => (
+  <ErrorBoundary
+    resetKey={resetKey}
+    fallback={<WidgetFallback label={label} onReturnToShelf={onReturnToShelf} />}
+  >
+    {children}
+  </ErrorBoundary>
+);
+
+/**
+ * 加载提示（C-35）：消费 useReader().isLoading，覆盖 loadEpubBlob /
+ * loadMarkdownContent 的 await 区间；空闲时返回 null，不占布局。
+ */
+export const ReaderLoadingIndicator: React.FC = () => {
+  const { isLoading } = useReader();
+  if (!isLoading) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center gap-2 px-3 py-1 text-[11px] text-current/60 font-sans"
+    >
+      <span className="inline-block w-2 h-2 rounded-full bg-swiss-red animate-pulse" />
+      <span>正在解析书籍…</span>
+    </div>
+  );
+};
+
 const ReaderLayout: React.FC = () => {
   useHotkeys();
   useElectronBridge();
@@ -77,7 +148,16 @@ const ReaderLayout: React.FC = () => {
     handleFileLoaded,
     openSequence,
     currentChapterIndex,
+    setCurrentBook,
   } = useReader();
+
+  const { ttsState } = useTTS();
+
+  const returnToShelf = React.useCallback(() => setCurrentBook(null), [setCurrentBook]);
+
+  // 每次 toast 递增，供「消息提示」局部边界在下次消息到达时重试渲染。
+  const [toastSequence, setToastSequence] = React.useState(0);
+  React.useEffect(() => subscribeToast(() => setToastSequence(n => n + 1)), []);
 
   const { isSettingsOpen, settings, setTextSelection } = useUI();
   const annotations = useAnnotations();
@@ -131,23 +211,61 @@ const ReaderLayout: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden font-sans">
-      <Header />
+      <WidgetBoundary
+        label="顶栏"
+        resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
+        onReturnToShelf={returnToShelf}
+      >
+        <Header />
+      </WidgetBoundary>
 
       <div className="flex flex-1 overflow-hidden relative">
-        <Sidebar />
+        <WidgetBoundary
+          label="侧栏"
+          resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
+          onReturnToShelf={returnToShelf}
+        >
+          <Sidebar />
+        </WidgetBoundary>
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
+          <ReaderLoadingIndicator />
+
           <ErrorBoundary resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}>
             {viewer}
           </ErrorBoundary>
 
-          <TextSelectionMenu />
-          <TtsPlayer />
-          <ToastHost />
+          <WidgetBoundary
+            label="划词菜单"
+            resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
+            onReturnToShelf={returnToShelf}
+          >
+            <TextSelectionMenu />
+          </WidgetBoundary>
+          <WidgetBoundary
+            label="朗读条"
+            resetKey={ttsState.isPlaying}
+            onReturnToShelf={returnToShelf}
+          >
+            <TtsPlayer />
+          </WidgetBoundary>
+          <WidgetBoundary
+            label="消息提示"
+            resetKey={toastSequence}
+            onReturnToShelf={returnToShelf}
+          >
+            <ToastHost />
+          </WidgetBoundary>
         </main>
       </div>
 
-      <BottomBar />
+      <WidgetBoundary
+        label="底栏"
+        resetKey={`${currentBook?.id}-${currentChapterIndex}`}
+        onReturnToShelf={returnToShelf}
+      >
+        <BottomBar />
+      </WidgetBoundary>
 
       {/* Hidden File Input for Web File Picker Fallback */}
       <input

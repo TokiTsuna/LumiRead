@@ -14,6 +14,31 @@ export interface SerializedWriteQueueOptions {
   taskTimeoutMs?: number;
 }
 
+export interface SerializedWriteRunOptions {
+  /** 单次任务超时覆盖值，优先于构造函数的 taskTimeoutMs。 */
+  timeoutMs?: number;
+}
+
+/**
+ * C-28：队列层超时错误。
+ *
+ * 队列无法取消一个已经在执行的 Promise，因此超时只表示「调用方不再等待」，
+ * 底层写入可能仍会迟到落库（结果未知）。可 abort 的 IndexedDB 写
+ * （storage.saveBook/deleteBook）会在自己的超时定时器里调用 tx.abort()
+ * 并抛 WriteAbortedError，结果确定；本错误只用于「不可取消」的任务。
+ */
+export class WriteTimeoutError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(
+      `SerializedWriteQueue task timed out after ${timeoutMs}ms (underlying write was not cancelled; result unknown)`,
+    );
+    this.name = 'WriteTimeoutError';
+    this.timeoutMs = timeoutMs;
+  }
+}
+
 export class SerializedWriteQueue {
   private chain: Promise<void> = Promise.resolve();
   private failure: { error: unknown } | null = null;
@@ -23,18 +48,20 @@ export class SerializedWriteQueue {
     this.taskTimeoutMs = options.taskTimeoutMs ?? DEFAULT_WRITE_TASK_TIMEOUT_MS;
   }
 
-  run<T>(task: () => Promise<T>): Promise<T> {
-    // M7：任务包装超时。此前某个任务永久 pending（IDB 事务被 blocked、
+  run<T>(task: () => Promise<T>, options: SerializedWriteRunOptions = {}): Promise<T> {
+    const timeoutMs = options.timeoutMs ?? this.taskTimeoutMs;
+    // M7/C-28：任务包装超时。此前某个任务永久 pending（IDB 事务被 blocked、
     // 磁盘故障）会让整条队列无限停摆——进度、高亮、书签全部静默丢失。
-    // 超时后任务 reject（调用侧可感知），链条照常推进。
+    //
+    // C-28 语义更正：超时只把「等待者」从任务上摘下来并让链条继续前进，
+    // 并不会取消底层任务。可 abort 的 IndexedDB 写由 storage.saveBook /
+    // deleteBook 内部的 tx.abort() 定时器取消（结果确定为 WriteAbortedError）；
+    // 对不可取消的任务，超时说明「结果未知」：调用方收到 WriteTimeoutError，
+    // flush() 也会把它作为失败上报，而不是谎报成功或谎报已回滚。
     const timedTask = (): Promise<T> => {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeout = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(
-          () =>
-            reject(new Error(`SerializedWriteQueue task timed out after ${this.taskTimeoutMs}ms`)),
-          this.taskTimeoutMs,
-        );
+        timeoutId = setTimeout(() => reject(new WriteTimeoutError(timeoutMs)), timeoutMs);
       });
       const clear = () => {
         if (timeoutId !== null) {

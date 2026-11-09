@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { isExternalHref } from '../../src/utils/linkUtils.ts';
+
 test('7. Obsidian Markdown 解析与扩展能力 (Frontmatter, Highlights, WikiLinks, Callouts, Footnotes)', async () => {
   const { parseMarkdown, extractFrontmatter } =
     await import('../../src/services/markdownParser.ts');
@@ -396,18 +398,13 @@ test('46. Markdown 解析与链接点击协议支持 mailto: 与 tel: (New Bug 1
   );
   assert.ok(html.includes('href="tel:+8613800000000"'), 'tel URI must be preserved in HTML');
 
-  // Verify external link protocol matcher
-  const isExternalOrAppUrl = (url: string) =>
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('mailto:') ||
-    url.startsWith('tel:');
-
-  assert.equal(isExternalOrAppUrl('mailto:support@example.com'), true);
-  assert.equal(isExternalOrAppUrl('tel:+8613800000000'), true);
-  assert.equal(isExternalOrAppUrl('https://example.com'), true);
-  assert.equal(isExternalOrAppUrl('javascript:alert(1)'), false);
-  assert.equal(isExternalOrAppUrl('file:///etc/passwd'), false);
+  // C-51: assert the production link-scheme matcher (src/utils/linkUtils.ts),
+  // never a test-local reimplementation. Production normalizes the scheme to
+  // lowercase and validates it, so 'MAILTO:' is external while javascript:/file:
+  // URLs are not.
+  assert.equal(isExternalHref('MAILTO:a@b'), true, 'scheme matching must be case-insensitive');
+  assert.equal(isExternalHref('javascript:alert(1)'), false, 'javascript: is not external');
+  assert.equal(isExternalHref('file:///etc/passwd'), false, 'file: is not external');
 });
 
 test('56. 脚注中的 Markdown 语法解析渲染 (New Bug 4.4)', async () => {

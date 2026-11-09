@@ -320,3 +320,251 @@ test('[M10-2] MARKDOWN 与 EPUB 净化配置共享同一 FORBID 集合（防御�
   assert.ok(!out.includes('formaction'), 'EPUB 净化必须移除 formaction');
   assert.ok(out.includes('ok'), '正常内容保留');
 });
+
+test('[B-02] 内联 style 声明级白名单：覆盖式布局属性被剥离，展示属性保留', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+
+  const html = sanitizeSafe(
+    '<div style="position:fixed;inset:0;z-index:99999;background:#000;color:red">overlay</div>' +
+      '<p style="color:blue;font-weight:700;text-decoration:underline;line-height:1.6;background-color:rgba(0,0,0,0.5)">body</p>',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+
+  // 覆盖/伪装 UI 的定位属性必须整条声明被丢弃
+  assert.ok(!html.includes('position'), 'position:fixed must be stripped');
+  assert.ok(!html.includes('inset'), 'inset must be stripped');
+  assert.ok(!html.includes('z-index'), 'z-index must be stripped');
+
+  // 展示属性保留（属性名小写化，保留作者书写的冒号后间距）
+  assert.match(html, /background:\s*#000/, 'background must survive');
+  assert.match(html, /color:\s*red/, 'color must survive');
+  assert.match(html, /color:\s*blue/);
+  assert.match(html, /font-weight:\s*700/);
+  assert.match(html, /text-decoration:\s*underline/);
+  assert.match(html, /line-height:\s*1\.6/);
+  assert.match(html, /background-color:\s*rgba\(0,0,0,0\.5\)/);
+  assert.ok(!html.includes('data-lumi-blocked-remote'), 'local content must not be marked blocked');
+});
+
+test('[B-02] sanitizeCssDeclarations 纯函数：转义/远程 url 与畸形声明 fail-closed', async () => {
+  const { sanitizeCssDeclarations } = await import('../../src/utils/sanitizeConfig.ts');
+
+  assert.equal(sanitizeCssDeclarations(''), '', 'empty style → empty string');
+  assert.equal(sanitizeCssDeclarations('not a declaration'), '', 'no colon → empty string');
+  assert.equal(
+    sanitizeCssDeclarations('position:fixed;inset:0;z-index:1;display:block'),
+    '',
+    'layout/overlay declarations are all rejected',
+  );
+  assert.equal(
+    sanitizeCssDeclarations('background-image:url(\\68ttps://evil.example/x.png)'),
+    '',
+    'CSS backslash escape must be rejected',
+  );
+  assert.equal(
+    sanitizeCssDeclarations('background-image:url(https://attacker.example/x.png)'),
+    '',
+    'remote url() payload must be rejected',
+  );
+  assert.equal(
+    sanitizeCssDeclarations('background-image:url(data:image/png;base64'),
+    '',
+    'malformed / unclosed url() must be rejected',
+  );
+  assert.equal(
+    sanitizeCssDeclarations('background-image:url(javascript:alert(1))'),
+    '',
+    'javascript: payload must be rejected',
+  );
+
+  // 正常声明与 url() 内的分号不得破坏拆分
+  const kept = sanitizeCssDeclarations(
+    'color:red;font-family:"Times New Roman";text-decoration:underline;background-image:url(data:image/png;base64,AAAA)',
+  );
+  assert.match(kept, /color:\s*red/);
+  assert.match(kept, /font-family:\s*"Times New Roman"/);
+  assert.match(kept, /text-decoration:\s*underline/);
+  assert.match(kept, /data:image\/png;base64,AAAA/);
+  // 属性名归一化，但作者书写的紧排形式保留（EPUB 内联样式断言依赖）
+  assert.ok(kept.startsWith('color:red;'), 'authored colon spacing must be preserved');
+
+  const blobUrl = sanitizeCssDeclarations('background-image:url("blob:http://localhost/x")');
+  assert.match(blobUrl, /blob:http:\/\/localhost\/x/);
+});
+
+test('[B-02] background-image 仅放行 data:/blob:，远程与 javascript: 声明被剥离且不留文本', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+
+  const html = sanitizeSafe(
+    '<div style="background-image:url(blob:http://localhost/abc);background-color:#fff">local</div>' +
+      '<div style="background-image:url(https://attacker.example/t.png);color:red">remote</div>' +
+      '<div style="background-image:url(javascript:alert(1))">js</div>',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+
+  assert.ok(html.includes('blob:http://localhost/abc'), 'blob: background-image must survive');
+  assert.match(html, /background-color:\s*#fff/);
+  assert.ok(!html.includes('attacker.example'), 'remote background-image URL must be gone');
+  assert.ok(!html.includes('javascript:'), 'javascript: declaration must be gone');
+  assert.match(html, /color:\s*red/, 'other declarations in the same style survive');
+});
+
+test('[B-02] EPUB 内联样式（边框/背景/字体/缩进）保留，覆盖式定位属性被剥离', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { EPUB_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+
+  const html = sanitizeSafe(
+    '<p style="color:red;font-style:italic;text-indent:2em;border-left:4px solid #d97706;' +
+      'background-color:rgba(0,0,0,0.03);padding-bottom:.5rem;margin-bottom:1.2rem;line-height:1.8;' +
+      'text-align:center;width:100%;height:auto;vertical-align:middle;fill:#fff;stroke:#000">epub text</p>' +
+      '<div style="position:absolute;inset:0;z-index:9999;top:0;left:0;background:rgba(0,0,0,.9);' +
+      'width:100%;height:100%;display:block;visibility:visible">overlay</div>' +
+      '<p style="background-image:url(\'blob:http://localhost/img.png\')">bg</p>' +
+      '<mark class="lumi-highlight" style="background-color:#fff3bf">marked</mark>',
+    EPUB_DOMPURIFY_CONFIG,
+  );
+
+  // 典型 EPUB 行内样式全部保留
+  assert.match(html, /color:\s*red/);
+  assert.match(html, /font-style:\s*italic/);
+  assert.match(html, /text-indent:\s*2em/);
+  assert.match(html, /border-left:\s*4px solid #d97706/);
+  assert.match(html, /background-color:\s*rgba\(0,0,0,0\.03\)/);
+  assert.match(html, /padding-bottom:\s*\.5rem/);
+  assert.match(html, /margin-bottom:\s*1\.2rem/);
+  assert.match(html, /line-height:\s*1\.8/);
+  assert.match(html, /text-align:\s*center/);
+  assert.match(html, /width:\s*100%/);
+  assert.match(html, /height:\s*auto/);
+  assert.match(html, /vertical-align:\s*middle/);
+  assert.match(html, /fill:\s*#fff/);
+  assert.match(html, /stroke:\s*#000/);
+  assert.ok(
+    html.includes('border-left:4px solid #d97706'),
+    'authored inline-style form must survive verbatim (B-16 guard)',
+  );
+  assert.ok(html.includes('blob:http://localhost/img.png'), 'blob: background-image must survive');
+
+  // 覆盖式定位/可见性声明全部剥离，背景仍保留
+  assert.ok(!html.includes('position'), 'position must be stripped');
+  assert.ok(!html.includes('inset'), 'inset must be stripped');
+  assert.ok(!html.includes('z-index'), 'z-index must be stripped');
+  assert.ok(!html.includes('display:'), 'display must be stripped');
+  assert.ok(!html.includes('visibility:'), 'visibility must be stripped');
+  assert.match(html, /background:\s*rgba\(0,0,0,\.9\)/);
+
+  // 高亮 mark 仍通过 class 表达样式（不依赖 style 属性）
+  assert.ok(html.includes('class="lumi-highlight"'), 'highlight mark class must survive');
+});
+
+test('[B-02] 示例 EPUB 内联样式形态保持（与 epubParser B-16 断言等价）', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { EPUB_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+
+  // 取自 src/assets/sampleEpub.ts 的 .original / .commentary 内联样式形态。
+  const html = sanitizeSafe(
+    '<div class="original" style="font-weight:500;padding:1rem;background:rgba(0,0,0,0.03);' +
+      'border-left:4px solid #d97706;border-radius:0.375rem;margin-bottom:1.2rem;text-indent:0;">原文</div>' +
+      '<p class="commentary" style="margin-bottom:1.2rem;text-indent:2em;font-size:0.95em;opacity:0.9;">释义</p>',
+    EPUB_DOMPURIFY_CONFIG,
+  );
+
+  assert.ok(html.includes('class="original"'), '.original 类名保留');
+  assert.ok(
+    html.includes('border-left:4px solid #d97706'),
+    '示例书 .original 边框必须以原样内联样式出现在章节 HTML 中（B-16 等价）',
+  );
+  assert.ok(html.includes('font-size:0.95em'), '.commentary 弱化样式必须内联（B-16 等价）');
+  assert.ok(html.includes('text-indent:2em'), '段落首行缩进必须内联（B-16 等价）');
+});
+
+test('[C-03] 远程判定覆盖内部空白/https:host/反斜杠 UNC/NUL，且不误伤本地路径', async () => {
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG, EPUB_DOMPURIFY_CONFIG } =
+    await import('../../src/utils/sanitizeConfig.ts');
+
+  // 1. 内部制表符：浏览器 URL 解析会移除，必须拦截
+  const tabbed = sanitizeSafe(
+    '<p>t</p><img src="ht\ttps://evil.example/x.png" alt="x">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!tabbed.includes('evil.example'), 'internal-tab remote src must be stripped');
+  assert.ok(tabbed.includes('data-lumi-blocked-remote="true"'), 'tab bypass must add marker');
+
+  // 2. 前导 NUL（HTML 解析后成为 U+FFFD）：同样必须拦截
+  const nulPrefixed = sanitizeSafe(
+    '<p>t</p><img src="\u0000https://evil.example/nul.png">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!nulPrefixed.includes('evil.example'), 'leading-NUL remote src must be stripped');
+  assert.ok(nulPrefixed.includes('data-lumi-blocked-remote="true"'), 'NUL bypass must add marker');
+
+  // 3. https:host 无 //：按绝对特殊 URL 解析，必须拦截
+  const noSlashes = sanitizeSafe(
+    '<p>t</p><img src="https:evil.example/x.png">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!noSlashes.includes('evil.example'), 'https:host without // must be stripped');
+  assert.ok(noSlashes.includes('data-lumi-blocked-remote="true"'));
+
+  // 4. 反斜杠 UNC 与协议相对 //host
+  const unc = sanitizeSafe(
+    '<p>t</p><img src="\\\\evil.example\\x.png">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!unc.includes('evil.example'), 'backslash UNC src must be stripped');
+  assert.ok(unc.includes('data-lumi-blocked-remote="true"'));
+
+  const protocolRelative = sanitizeSafe(
+    '<p>t</p><img src="//evil.example/x.png">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!protocolRelative.includes('evil.example'), 'protocol-relative src must be stripped');
+  assert.ok(protocolRelative.includes('data-lumi-blocked-remote="true"'));
+
+  // 5. 本地路径（含单反斜杠相对路径）/ data: / blob: 均保留且不携带标记
+  const local = sanitizeSafe(
+    '<p>t</p><img src="/img.png"><img src="img.png"><img src="\\img.png">' +
+      '<img src="data:image/png;base64,AAAA"><img src="blob:http://localhost/abc">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(local.includes('src="/img.png"'), 'single-slash relative src must survive');
+  assert.ok(local.includes('src="img.png"'), 'plain relative src must survive');
+  assert.ok(local.includes('src="\\img.png"'), 'single-backslash relative src must survive');
+  assert.ok(local.includes('data:image/png;base64,AAAA'), 'data: src must survive');
+  assert.ok(local.includes('blob:http://localhost/abc'), 'blob: src must survive');
+  assert.ok(
+    !local.includes('data-lumi-blocked-remote'),
+    'local resources must not carry the blocked marker',
+  );
+
+  // 6. input[type=image] 的 src 自动加载；其他 input type 不受影响
+  const imageInput = sanitizeSafe(
+    '<input type="image" src="https://evil.example/i.png">',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!imageInput.includes('evil.example'), 'input[type=image] remote src must be stripped');
+  assert.ok(imageInput.includes('data-lumi-blocked-remote="true"'));
+
+  const textInput = sanitizeSafe('<input type="text" src="/local.png">', MARKDOWN_DOMPURIFY_CONFIG);
+  assert.ok(textInput.includes('src="/local.png"'), 'input[type=text] src must survive');
+  assert.ok(!textInput.includes('data-lumi-blocked-remote'), 'input[type=text] must not be marked');
+
+  // 7. SVG feImage 的 href/xlink:href 自动加载，必须拦截
+  const feImage = sanitizeSafe(
+    '<svg><feImage href="https://evil.example/a.png" xlink:href="https://evil.example/b.png"></feImage></svg>',
+    EPUB_DOMPURIFY_CONFIG,
+  );
+  assert.ok(!feImage.includes('evil.example'), 'remote feImage href/xlink:href must be stripped');
+  assert.ok(feImage.includes('data-lumi-blocked-remote="true"'), 'feImage bypass must add marker');
+
+  // 8. <a href> 行为不变（点击才加载）
+  const anchor = sanitizeSafe(
+    '<a href="https://example.com/doc">open</a>',
+    MARKDOWN_DOMPURIFY_CONFIG,
+  );
+  assert.ok(anchor.includes('href="https://example.com/doc"'), 'anchor href must survive');
+  assert.ok(!anchor.includes('data-lumi-blocked-remote'), 'anchor must never be marked blocked');
+});

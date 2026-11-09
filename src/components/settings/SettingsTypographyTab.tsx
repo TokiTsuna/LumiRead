@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlignLeft, AlignJustify, Columns, BookOpen } from 'lucide-react';
 import { ReaderSettings, FontFamily } from '../../types/reader';
+import { SettingSlider } from './SettingSlider';
 
 interface PresetConfig {
   name: string;
@@ -136,6 +137,11 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
   const handleApplyPreset = (preset: PresetConfig) => {
     onUpdateSettings(preset.values);
   };
+
+  const isPresetApplied = (preset: PresetConfig): boolean =>
+    Object.entries(preset.values).every(
+      ([key, value]) => (settings as unknown as Record<string, unknown>)[key] === value,
+    );
   return (
     <div className="space-y-6 animate-fade-in">
       {/* 1. Quick Presets */}
@@ -150,6 +156,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           {presets.map(p => (
             <button
               key={p.name}
+              type="button"
+              aria-pressed={isPresetApplied(p)}
               onClick={() => handleApplyPreset(p)}
               className="p-2 rounded-none bg-current/10 hover:bg-current/10 border border-current/20 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
             >
@@ -177,6 +185,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
             return (
               <button
                 key={f.id}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => onUpdateSettings({ fontFamily: f.id })}
                 className={`p-3 rounded-none border text-left transition-all cursor-pointer relative overflow-hidden ${
                   isSelected
@@ -205,202 +215,56 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           // 尺寸与微调参数 (TYPOGRAPHY METRICS)
         </label>
 
-        {/* Font Size */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">正文字号大小</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">
-              {settings.fontSize} px
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="12"
-              max="36"
-              step="1"
-              value={settings.fontSize}
-              onChange={e => onUpdateSettings({ fontSize: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() => onUpdateSettings({ fontSize: Math.min(36, settings.fontSize + 1) })}
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        {/* 5 份 Slider 统一由 SettingSlider 渲染（label htmlFor / aria-valuetext / ± aria-label） */}
+        <SettingSlider
+          label="正文字号大小"
+          value={settings.fontSize}
+          min={12}
+          max={36}
+          step={1}
+          onChange={value => onUpdateSettings({ fontSize: value })}
+          formatValue={value => `${value} px`}
+        />
 
-        {/* Line Height */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">行间距 (Line Height)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">
-              {settings.lineHeight}x
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  lineHeight: Number(Math.max(1.2, settings.lineHeight - 0.05).toFixed(2)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="1.2"
-              max="2.5"
-              step="0.05"
-              value={settings.lineHeight}
-              onChange={e => onUpdateSettings({ lineHeight: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  lineHeight: Number(Math.min(2.5, settings.lineHeight + 0.05).toFixed(2)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        <SettingSlider
+          label="行间距 (Line Height)"
+          value={settings.lineHeight}
+          min={1.2}
+          max={2.5}
+          step={0.05}
+          onChange={value => onUpdateSettings({ lineHeight: value })}
+          formatValue={value => `${value}x`}
+        />
 
-        {/* Letter Spacing */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">字间距 (Letter Spacing)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">
-              +{settings.letterSpacing || 0} px
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  letterSpacing: Number(
-                    Math.max(0, (settings.letterSpacing || 0) - 0.5).toFixed(1),
-                  ),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="0"
-              max="4"
-              step="0.5"
-              value={settings.letterSpacing || 0}
-              onChange={e => onUpdateSettings({ letterSpacing: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  letterSpacing: Number(
-                    Math.min(4, (settings.letterSpacing || 0) + 0.5).toFixed(1),
-                  ),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        <SettingSlider
+          label="字间距 (Letter Spacing)"
+          value={settings.letterSpacing || 0}
+          min={0}
+          max={4}
+          step={0.5}
+          onChange={value => onUpdateSettings({ letterSpacing: value })}
+          formatValue={value => `+${value} px`}
+        />
 
-        {/* Paragraph Spacing */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">段落间距 (Paragraph Spacing)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">
-              {settings.paragraphSpacing || 1.2} rem
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  paragraphSpacing: Number(
-                    Math.max(0.5, (settings.paragraphSpacing || 1.2) - 0.1).toFixed(1),
-                  ),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="0.5"
-              max="2.5"
-              step="0.1"
-              value={settings.paragraphSpacing || 1.2}
-              onChange={e => onUpdateSettings({ paragraphSpacing: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  paragraphSpacing: Number(
-                    Math.min(2.5, (settings.paragraphSpacing || 1.2) + 0.1).toFixed(1),
-                  ),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        <SettingSlider
+          label="段落间距 (Paragraph Spacing)"
+          value={settings.paragraphSpacing || 1.2}
+          min={0.5}
+          max={2.5}
+          step={0.1}
+          onChange={value => onUpdateSettings({ paragraphSpacing: value })}
+          formatValue={value => `${value} rem`}
+        />
 
-        {/* Max Width */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">阅读正文版宽 (Max Width)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">
-              {settings.maxWidth >= 1400 ? '100% 全宽' : `${settings.maxWidth} px`}
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => onUpdateSettings({ maxWidth: Math.max(600, settings.maxWidth - 50) })}
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="600"
-              max="1400"
-              step="50"
-              value={settings.maxWidth}
-              onChange={e => onUpdateSettings({ maxWidth: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() => onUpdateSettings({ maxWidth: Math.min(1400, settings.maxWidth + 50) })}
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
-        </div>
+        <SettingSlider
+          label="阅读正文版宽 (Max Width)"
+          value={settings.maxWidth}
+          min={600}
+          max={1400}
+          step={10}
+          onChange={value => onUpdateSettings({ maxWidth: value })}
+          formatValue={value => (value >= 1400 ? '100% 全宽' : `${value} px`)}
+        />
       </div>
 
       {/* 4. Alignment & EPUB Mode */}
@@ -412,6 +276,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           </label>
           <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
             <button
+              type="button"
+              aria-pressed={settings.textAlign === 'left'}
               onClick={() => onUpdateSettings({ textAlign: 'left' })}
               className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                 settings.textAlign === 'left'
@@ -423,6 +289,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
               <span>左对齐</span>
             </button>
             <button
+              type="button"
+              aria-pressed={settings.textAlign === 'justify'}
               onClick={() => onUpdateSettings({ textAlign: 'justify' })}
               className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                 settings.textAlign === 'justify'
@@ -443,6 +311,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           </label>
           <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
             <button
+              type="button"
+              aria-pressed={settings.readingMode === 'scroll'}
               onClick={() => onUpdateSettings({ readingMode: 'scroll' })}
               className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                 settings.readingMode === 'scroll'
@@ -454,6 +324,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
               <span>连续滚动</span>
             </button>
             <button
+              type="button"
+              aria-pressed={settings.readingMode === 'paginated'}
               onClick={() => onUpdateSettings({ readingMode: 'paginated' })}
               className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                 settings.readingMode === 'paginated'

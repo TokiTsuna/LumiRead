@@ -1,13 +1,26 @@
 import { Highlight } from '../types/reader';
 import { decodeHtmlEntities, buildEntityMap, escapeHtml, HTML_TAG_SPLIT_REGEX } from './htmlUtils';
 import { sanitizeSafe } from './sanitizeFactory';
-import { replaceProtectedBlocks, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
+import {
+  isProtectedElement,
+  replaceProtectedBlocks,
+  SEARCH_BLOCK_SEPARATOR,
+} from './protectTokens';
 import { EPUB_DOMPURIFY_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
 import { generateRandomPrefix } from '@/services/markdown/randomPrefix';
 import type { EntityOffsetMap } from './htmlUtils';
-import { forEachTextMatch } from './textMatches';
+import { forEachTextMatch, MAX_MATCH_PATTERN_LENGTH } from './textMatches';
 
 const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
+
+/**
+ * B-28: maximum persisted highlight text length (UTF-16 code units). Shared by
+ * the selection hooks, useHighlights.handleAddHighlight and the injection-time
+ * filter so an oversized selection can never build a gigantic match trie.
+ * Single source of truth: textMatches.MAX_MATCH_PATTERN_LENGTH.
+ */
+export const MAX_HIGHLIGHT_TEXT_LENGTH = MAX_MATCH_PATTERN_LENGTH;
+
 
 /**
  * Rendered-only decorations emitted by the markdown renderer (heading anchor
@@ -28,6 +41,8 @@ interface MarkRange {
   tagOpen: string;
   tagClose: string;
   priority: number;
+  /** B-12: highlight id, present only for user-highlight marks (priority 1). */
+  highlightId?: string;
 }
 
 interface TextSegInfo {
@@ -136,15 +151,191 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
   return corpus;
 }
 
+const TEXT_NODE = 3;
+const ELEMENT_NODE = 1;
+
+/**
+ * B-25: DOM counterpart of RENDER_DECORATION_PATTERNS — rendered-only markdown
+ * decorations must be skipped symmetrically when the corpus is built from the
+ * live DOM (not from an HTML string).
+ */
+function isRenderDecorationElement(element: Element): boolean {
+  const tag = element.tagName.toLowerCase();
+  if (tag === 'span' && element.classList.contains('heading-anchor')) return true;
+  if (tag === 'a' && element.classList.contains('footnote-backref')) return true;
+  if (tag === 'h4' && element.childElementCount === 0) {
+    return /^\s*脚注 \/ Footnotes\s*$/i.test(element.textContent ?? '');
+  }
+  return false;
+}
+
+export interface RangeCorpusResult {
+  /** Match corpus for the range, identical to buildMatchCorpus(rangeHtml, format). */
+  corpus: string;
+  /**
+   * Corpus length at the optional prefix boundary. When the range extends past
+   * the selection start this is the offset where the selection begins, so one
+   * traversal yields both the prefix offset and the extended corpus needed to
+   * align occurrenceIndex with the injection-side global non-overlapping scan
+   * (C-06). Without a boundary it equals corpus.length.
+   */
+  prefixLength: number;
+}
+
+/**
+ * B-25: Build the match corpus directly from a live DOM Range via an ordered
+ * TreeWalker over text nodes, without cloneContents()/innerHTML serialization
+ * and without re-parsing HTML. Semantics are kept byte-identical to
+ * buildMatchCorpus(rangeHtml, format):
+ * - block-level element boundaries insert '\n';
+ * - protected blocks (single source: protectTokens selectors) collapse into
+ *   SEARCH_BLOCK_SEPARATOR, exactly like replaceProtectedBlocks;
+ * - markdown rendered decorations are dropped;
+ * - entities were already decoded by the DOM parser.
+ *
+ * `prefixBoundary` lets the caller record the cumulative corpus length at an
+ * interior point (the selection start) while walking up to the selection end.
+ */
+export function buildCorpusFromRange(
+  range: Range,
+  format: 'markdown' | 'epub' = 'markdown',
+  prefixBoundary?: { node: Node; offset: number },
+): RangeCorpusResult {
+  if (range.collapsed) {
+    return { corpus: '', prefixLength: 0 };
+  }
+
+  const root = range.commonAncestorContainer;
+  const rootElement = root.nodeType === ELEMENT_NODE ? (root as Element) : root.parentElement;
+  if (!rootElement) {
+    return { corpus: '', prefixLength: 0 };
+  }
+
+  let corpus = '';
+  let hasText = false;
+  let pendingBlock = false;
+  let prefixLength = 0;
+  let boundaryRecorded = prefixBoundary === undefined;
+
+  const recordBoundary = (): void => {
+    if (boundaryRecorded) return;
+    // Materialize a pending block-boundary newline before recording: the
+    // injection corpus offsets the first selected character AFTER that newline,
+    // so a selection starting at a block start must get that offset (C-06).
+    if (hasText && pendingBlock) {
+      corpus += '\n';
+      pendingBlock = false;
+    }
+    prefixLength = corpus.length;
+    boundaryRecorded = true;
+  };
+
+  const boundaryInside = (node: Node): boolean =>
+    !boundaryRecorded &&
+    prefixBoundary !== undefined &&
+    (node === prefixBoundary.node || node.contains(prefixBoundary.node));
+
+  const writeText = (value: string): void => {
+    if (!value) return;
+    if (hasText && pendingBlock) corpus += '\n';
+    corpus += value;
+    hasText = true;
+    pendingBlock = false;
+  };
+
+  const intersectsRange = (node: Node): boolean => {
+    try {
+      return range.intersectsNode(node);
+    } catch {
+      return false;
+    }
+  };
+
+  const appendTextNode = (text: Text): void => {
+    const data = text.data;
+    let start = 0;
+    let end = data.length;
+    if (text === range.startContainer) start = Math.min(Math.max(range.startOffset, 0), end);
+    if (text === range.endContainer) end = Math.max(start, Math.min(range.endOffset, end));
+    if (end <= start) return;
+
+    if (!boundaryRecorded && prefixBoundary !== undefined && text === prefixBoundary.node) {
+      const cut = Math.min(Math.max(prefixBoundary.offset, start), end);
+      writeText(data.slice(start, cut));
+      recordBoundary();
+      writeText(data.slice(cut, end));
+      return;
+    }
+    writeText(data.slice(start, end));
+  };
+
+  const walk = (parent: Node): void => {
+    if (!boundaryRecorded && prefixBoundary !== undefined && parent === prefixBoundary.node) {
+      if (prefixBoundary.offset <= 0) recordBoundary();
+    }
+    let index = 0;
+    for (let child = parent.firstChild; child; child = child.nextSibling, index++) {
+      if (child.nodeType === TEXT_NODE) {
+        if (intersectsRange(child)) appendTextNode(child as Text);
+      } else if (child.nodeType === ELEMENT_NODE) {
+        const element = child as Element;
+        if (!intersectsRange(element)) continue;
+        if (isProtectedElement(element, format)) {
+          if (boundaryInside(element)) recordBoundary();
+          if (hasText && pendingBlock) corpus += '\n';
+          corpus += SEARCH_BLOCK_SEPARATOR;
+          hasText = true;
+          pendingBlock = false;
+        } else if (format === 'markdown' && isRenderDecorationElement(element)) {
+          if (boundaryInside(element)) recordBoundary();
+        } else if (BLOCK_TAGS.has(element.tagName.toLowerCase())) {
+          if (hasText) pendingBlock = true;
+          walk(element);
+          if (hasText) pendingBlock = true;
+        } else {
+          walk(element);
+        }
+      }
+      if (
+        !boundaryRecorded &&
+        prefixBoundary !== undefined &&
+        parent === prefixBoundary.node &&
+        prefixBoundary.offset === index + 1
+      ) {
+        recordBoundary();
+      }
+    }
+  };
+
+  // A boundary exactly at the range start means an empty prefix corpus.
+  if (
+    prefixBoundary !== undefined &&
+    prefixBoundary.node === range.startContainer &&
+    prefixBoundary.offset === range.startOffset
+  ) {
+    recordBoundary();
+  }
+
+  walk(rootElement);
+
+  if (!boundaryRecorded) {
+    prefixLength = corpus.length;
+  }
+  return { corpus, prefixLength };
+}
+
 /**
  * Count the occurrences of targetText within a corpus string up to its end.
+ *
+ * C-15: targetText comes from selection.toString()/user input and is already
+ * decoded text — decoding it again would turn a literal "&amp;" into "&" and
+ * shift/zero the occurrence count. Only HTML corpora are entity-decoded, and
+ * that happens exactly once in buildMatchCorpus/buildEntityMap.
  */
 export function countMatchesInCorpus(corpus: string, targetText: string): number {
-  const decodedTarget = decodeHtmlEntities(targetText.trim());
-  if (!decodedTarget) return 0;
-  const escapedTarget = decodedTarget
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\s+/g, '\\s+');
+  const target = targetText.trim();
+  if (!target) return 0;
+  const escapedTarget = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const targetRegex = new RegExp(escapedTarget, 'gi');
   let count = 0;
   let m: RegExpExecArray | null;
@@ -262,8 +453,25 @@ export function injectHighlightsSafely(
     return html;
   }
 
-  const validHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
+  // B-28: drop stale oversized highlights before building any match structure.
+  // One aggregated warning keeps persisted dirty data observable without one
+  // warning per injection.
+  const rawHighlights = (highlights || []).filter(h => h.text && h.text.trim().length >= 1);
+  const oversizedHighlights = rawHighlights.filter(h => h.text.length > MAX_HIGHLIGHT_TEXT_LENGTH);
+  if (oversizedHighlights.length > 0) {
+    console.warn(
+      `[LumiRead highlights] Ignored ${oversizedHighlights.length} highlight(s) longer than ${MAX_HIGHLIGHT_TEXT_LENGTH} characters: ${oversizedHighlights
+        .map(h => h.id)
+        .join(', ')}`,
+    );
+  }
+  const validHighlights = rawHighlights.filter(h => h.text.length <= MAX_HIGHLIGHT_TEXT_LENGTH);
   const cleanSearchQuery = (activeSearchQuery || '').trim();
+
+  if (validHighlights.length === 0 && cleanSearchQuery.length < 1) {
+    // Nothing eligible to inject: return the original markup untouched.
+    return html;
+  }
 
   const segMarksMap = new Map<number, MarkRange[]>();
   const addMarkToSegments = (
@@ -272,6 +480,7 @@ export function injectHighlightsSafely(
     tagOpen: string,
     tagClose: string,
     priority: number,
+    highlightId?: string,
   ) => {
     let low = 0;
     let high = textSegInfos.length;
@@ -304,6 +513,7 @@ export function injectHighlightsSafely(
             tagOpen,
             tagClose,
             priority,
+            highlightId,
           });
         }
       }
@@ -311,14 +521,21 @@ export function injectHighlightsSafely(
   };
 
   // 3. Match User Annotations / Highlights
+  // B-12: highlights clipped into empty fragments by higher-priority marks are
+  // collected and reported once, so legacy dirty overlaps stay observable.
+  const matchedHighlightIds = new Set<string>();
+  const renderedHighlightIds = new Set<string>();
   const occurrences = new Int32Array(validHighlights.length);
   forEachTextMatch(
     fullDecodedDoc,
-    validHighlights.map(h => decodeHtmlEntities(h.text.trim())),
+    // C-15: highlight text is already decoded (selection.toString()); do NOT
+    // decode entities a second time or a literal "&amp;" highlight breaks.
+    validHighlights.map(h => h.text.trim()),
     (pattern, start, end) => {
       const h = validHighlights[pattern];
       const occurrence = occurrences[pattern]++;
       if (h.occurrenceIndex !== undefined && occurrence !== h.occurrenceIndex) return;
+      matchedHighlightIds.add(h.id);
       const color = VALID_HIGHLIGHT_COLORS.has(h.color) ? h.color : 'yellow';
       addMarkToSegments(
         start,
@@ -326,6 +543,7 @@ export function injectHighlightsSafely(
         `<mark class="hl-${color} cursor-pointer transition-all" data-highlight-id="${escapeHtml(h.id)}" title="${escapeHtml(h.note || '高亮标记')}">`,
         '</mark>',
         1,
+        h.id,
       );
     },
   );
@@ -333,55 +551,54 @@ export function injectHighlightsSafely(
   // 4. Match Search Query
   let searchIndex = 0;
   if (cleanSearchQuery.length >= 1) {
-    const decodedSearch = decodeHtmlEntities(cleanSearchQuery);
-    if (decodedSearch) {
-      const escapedQuery = decodedSearch
-        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        .replace(/\s+/g, '\\s+');
-      const searchRegex = new RegExp(escapedQuery, 'gi');
-      let m: RegExpExecArray | null;
+    // C-15: the query comes from user input and is already decoded — decoding
+    // it again would make a literal "&amp;" query search for "&" instead.
+    const escapedQuery = cleanSearchQuery
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\s+/g, '\\s+');
+    const searchRegex = new RegExp(escapedQuery, 'gi');
+    let m: RegExpExecArray | null;
 
-      const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
-      const searchMatches: { start: number; end: number; idx: number }[] = [];
+    const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
+    const searchMatches: { start: number; end: number; idx: number }[] = [];
 
-      // Collect at most the cap we will actually render, while still counting all
-      // matches so the mismatch warning can report the true total. This bounds
-      // memory even when a huge chapter has tens of thousands of matches.
-      while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
-        const matchDocStart = m.index;
-        const matchDocEnd = matchDocStart + m[0].length;
-        const idx = searchIndex++;
+    // Collect at most the cap we will actually render, while still counting all
+    // matches so the mismatch warning can report the true total. This bounds
+    // memory even when a huge chapter has tens of thousands of matches.
+    while ((m = searchRegex.exec(fullDecodedDoc)) !== null) {
+      const matchDocStart = m.index;
+      const matchDocEnd = matchDocStart + m[0].length;
+      const idx = searchIndex++;
 
-        if (searchMatches.length < maxLimit) {
-          searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
-        }
-
-        if (m[0].length === 0) break;
+      if (searchMatches.length < maxLimit) {
+        searchMatches.push({ start: matchDocStart, end: matchDocEnd, idx });
       }
 
-      // Requirement 2: Fallback check & truncation (宁缺勿错位)。
-      // 截断机制：expectedMatchCount 存在时 maxLimit 即为其值（L351），收集
-      // 与注入均被限制在该数量内；不一致时以 searchDocument 的计数为准。
-      // 告警是语料漂移的 tripwire：两侧语料自 M2 起同源（cleanHtml），
-      // 正常情况计数必然一致，出现不一致应排查对齐问题而非依赖截断兜底。
-      if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
-        console.warn(
-          `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
-        );
-      }
+      if (m[0].length === 0) break;
+    }
 
-      const allowedCount = Math.min(searchMatches.length, maxLimit);
+    // Requirement 2: Fallback check & truncation (宁缺勿错位)。
+    // 截断机制：expectedMatchCount 存在时 maxLimit 即为其值（L351），收集
+    // 与注入均被限制在该数量内；不一致时以 searchDocument 的计数为准。
+    // 告警是语料漂移的 tripwire：两侧语料自 M2 起同源（cleanHtml），
+    // 正常情况计数必然一致，出现不一致应排查对齐问题而非依赖截断兜底。
+    if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
+      console.warn(
+        `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
+      );
+    }
 
-      for (let i = 0; i < allowedCount; i++) {
-        const match = searchMatches[i];
-        addMarkToSegments(
-          match.start,
-          match.end,
-          `<mark class="search-highlight" data-search-index="${match.idx}">`,
-          '</mark>',
-          2,
-        );
-      }
+    const allowedCount = Math.min(searchMatches.length, maxLimit);
+
+    for (let i = 0; i < allowedCount; i++) {
+      const match = searchMatches[i];
+      addMarkToSegments(
+        match.start,
+        match.end,
+        `<mark class="search-highlight" data-search-index="${match.idx}">`,
+        '</mark>',
+        2,
+      );
     }
   }
 
@@ -420,6 +637,11 @@ export function injectHighlightsSafely(
       }
 
       nonOverlapping.push(...pieces);
+      // B-12: a highlight that survives clipping in at least one piece will
+      // render; one whose pieces are all removed is reported below.
+      if (mark.highlightId && pieces.length > 0) {
+        renderedHighlightIds.add(mark.highlightId);
+      }
     }
 
     nonOverlapping.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -434,6 +656,20 @@ export function injectHighlightsSafely(
     rebuilt += segInfo.raw.slice(cursor);
 
     segments[segInfo.segIndex] = rebuilt;
+  }
+
+  // B-12: legacy dirty data can contain highlights fully covered by a search
+  // mark: the entry persists but never renders. Warn once (with highlight ids)
+  // so the data is observable; search-mark clipping behavior itself is unchanged.
+  if (matchedHighlightIds.size > 0) {
+    const clippedHighlightIds = [...matchedHighlightIds].filter(
+      id => !renderedHighlightIds.has(id),
+    );
+    if (clippedHighlightIds.length > 0) {
+      console.warn(
+        `[LumiRead highlights] ${clippedHighlightIds.length} highlight(s) were fully clipped by higher-priority search marks and will not render: ${clippedHighlightIds.join(', ')}`,
+      );
+    }
   }
 
   let resultHtml = segments.join('');

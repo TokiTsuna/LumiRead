@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Play, Square } from 'lucide-react';
 import { ReaderSettings } from '../../types/reader';
 import { TtsState } from '../../services/tts';
+import { SettingSlider } from './SettingSlider';
 
 export interface SettingsSpeechTabProps {
   settings: ReaderSettings;
@@ -18,6 +19,8 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
   ttsState,
   onTestTts,
 }) => {
+  const voiceSelectId = useId();
+
   // Group voices by Chinese / English / Other
   const zhVoices = systemVoices.filter(v => v.lang.startsWith('zh'));
   const enVoices = systemVoices.filter(v => v.lang.startsWith('en'));
@@ -30,7 +33,10 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
       {/* Voice Selector */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider">
+          <label
+            htmlFor={voiceSelectId}
+            className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider"
+          >
             // 系统语音引擎选择 (VOICE ENGINE)
           </label>
           <span className="text-[10px] text-current/80">
@@ -40,6 +46,7 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
 
         <div className="relative">
           <select
+            id={voiceSelectId}
             value={settings.ttsVoice || ''}
             onChange={e => onUpdateSettings({ ttsVoice: e.target.value })}
             className="w-full p-3 rounded-none bg-current/10 border border-current/20 text-current text-xs outline-none focus:border-swiss-red cursor-pointer font-sans"
@@ -89,47 +96,23 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
 
         {/* Rate Slider */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">朗读语速 (Playback Rate)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">{settings.ttsRate}x</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  ttsRate: Number(Math.max(0.5, settings.ttsRate - 0.1).toFixed(1)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="0.5"
-              max="2.5"
-              step="0.1"
-              value={settings.ttsRate}
-              onChange={e => onUpdateSettings({ ttsRate: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  ttsRate: Number(Math.min(2.5, settings.ttsRate + 0.1).toFixed(1)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
+          <SettingSlider
+            label="朗读语速 (Playback Rate)"
+            value={settings.ttsRate}
+            min={0.5}
+            max={2.5}
+            step={0.1}
+            onChange={value => onUpdateSettings({ ttsRate: value })}
+            formatValue={value => `${value}x`}
+          />
 
           {/* Quick Speed Pills */}
           <div className="flex items-center gap-1.5 pt-1">
             {[0.75, 1.0, 1.25, 1.5, 2.0].map(r => (
               <button
                 key={r}
+                type="button"
+                aria-pressed={settings.ttsRate === r}
                 onClick={() => onUpdateSettings({ ttsRate: r })}
                 className={`flex-1 py-1 rounded-none border text-[10px] font-mono font-bold transition-all cursor-pointer ${
                   settings.ttsRate === r
@@ -144,42 +127,16 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
         </div>
 
         {/* Pitch Slider */}
-        <div className="space-y-2 pt-2 border-t border-current/20">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-current/90 font-medium">声音音调 (Voice Pitch)</span>
-            <span className="font-mono text-swiss-red font-bold text-sm">{settings.ttsPitch}x</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  ttsPitch: Number(Math.max(0.5, settings.ttsPitch - 0.1).toFixed(1)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min="0.5"
-              max="1.5"
-              step="0.1"
-              value={settings.ttsPitch}
-              onChange={e => onUpdateSettings({ ttsPitch: Number(e.target.value) })}
-              className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
-            />
-            <button
-              onClick={() =>
-                onUpdateSettings({
-                  ttsPitch: Number(Math.min(1.5, settings.ttsPitch + 0.1).toFixed(1)),
-                })
-              }
-              className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
-            >
-              +
-            </button>
-          </div>
+        <div className="pt-2 border-t border-current/20">
+          <SettingSlider
+            label="声音音调 (Voice Pitch)"
+            value={settings.ttsPitch}
+            min={0.5}
+            max={1.5}
+            step={0.1}
+            onChange={value => onUpdateSettings({ ttsPitch: value })}
+            formatValue={value => `${value}x`}
+          />
         </div>
       </div>
 
@@ -193,6 +150,7 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={onTestTts}
           className="flex items-center gap-2 px-4 py-2 rounded-none bg-swiss-red hover:bg-swiss-red/90 text-white font-medium text-xs shadow-none transition-all cursor-pointer "
         >

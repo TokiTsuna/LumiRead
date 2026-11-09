@@ -4,10 +4,11 @@ import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import { queryHighlightElement, pollAndScrollToElement } from '../utils/readerNavigation';
+import { queryHighlightElement, pollAndScrollToElement, revealFoldScope } from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
+import { MAX_HIGHLIGHT_TEXT_LENGTH } from '../utils/documentStream';
 
 export interface UseHighlightsOptions {
   currentBook: BookMetadata | null;
@@ -58,6 +59,7 @@ export function useHighlights({
 
   // Sync highlights on currentBook change with race condition protection
   const currentBookId = currentBook?.id;
+  const currentBookFormat = currentBook?.format;
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
@@ -88,14 +90,21 @@ export function useHighlights({
       note?: string,
       selectionOverride?: TextSelectionData | null,
     ): Promise<boolean> => {
-      if (!currentBook) return false;
+      if (!currentBookId) return false;
       const effectiveSelection =
         selectionOverride !== undefined ? selectionOverride : textSelection;
       if (!effectiveSelection) return false;
 
-      const bookId = currentBook.id;
+      const bookId = currentBookId;
       const textToHighlight = effectiveSelection.text.trim();
       if (!textToHighlight) return false;
+
+      // B-28: hard cap on persisted highlight text (Aho-Corasick trie is built
+      // per character on every injection; oversized selections are rejected).
+      if (textToHighlight.length > MAX_HIGHLIGHT_TEXT_LENGTH) {
+        showToast(`所选文字过长（超过 ${MAX_HIGHLIGHT_TEXT_LENGTH} 字符），暂不支持高亮`);
+        return false;
+      }
 
       // Avoid creating exact duplicate highlights for the same text/range/color,
       // including adds that are still in flight before the state refetch lands.
@@ -121,9 +130,39 @@ export function useHighlights({
       }
 
       const currentChapterHref =
-        currentBook.format === 'epub' && epubParseResult
+        currentBookFormat === 'epub' && epubParseResult
           ? epubParseResult.chapters[currentChapterIndex]?.href
           : undefined;
+
+      // B-12: reject overlapping highlight ranges before persisting. The
+      // injection-side mark scan is non-overlapping, so an overlapping entry
+      // would be persisted but never rendered (silent orphan). Both ranges must
+      // exist and point at the same target (Markdown: same targetId; EPUB: same
+      // chapterHref); a ±2 tolerance absorbs whitespace-normalization drift.
+      const candidateRange = effectiveSelection.range;
+      const candidateChapterHref = effectiveSelection.chapterHref || currentChapterHref;
+      if (candidateRange) {
+        const { startOffset: candidateStart, endOffset: candidateEnd } = candidateRange;
+        if (typeof candidateStart === 'number' && typeof candidateEnd === 'number') {
+          const hasOverlap = highlights.some(existing => {
+            const existingRange = existing.range;
+            if (!existingRange) return false;
+            const { startOffset: existingStart, endOffset: existingEnd } = existingRange;
+            if (typeof existingStart !== 'number' || typeof existingEnd !== 'number') return false;
+            const sameTarget =
+              currentBookFormat === 'epub'
+                ? existing.chapterHref === candidateChapterHref
+                : existing.targetId === effectiveSelection.targetId;
+            if (!sameTarget) return false;
+            const overlap = Math.min(candidateEnd, existingEnd) - Math.max(candidateStart, existingStart);
+            return overlap > 2;
+          });
+          if (hasOverlap) {
+            showToast('所选范围与已有高亮重叠，请先删除或错开范围');
+            return false;
+          }
+        }
+      }
 
       const newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -169,7 +208,8 @@ export function useHighlights({
       }
     },
     [
-      currentBook,
+      currentBookId,
+      currentBookFormat,
       textSelection,
       epubParseResult,
       currentChapterIndex,
@@ -181,7 +221,7 @@ export function useHighlights({
 
   const handleDeleteHighlight = useCallback(
     async (id: string) => {
-      if (!currentBook) return;
+      if (!currentBookId) return;
 
       const res = await highlightGuard.run(() =>
         serializedWriteQueue.run(() => StorageService.deleteHighlight(id)),
@@ -192,7 +232,7 @@ export function useHighlights({
         setHighlights(prev => prev.filter(h => h.id !== id));
       }
     },
-    [currentBook, highlightGuard],
+    [currentBookId, highlightGuard],
   );
 
   const handleSelectHighlight = useCallback(
@@ -204,6 +244,10 @@ export function useHighlights({
       const markEl = queryHighlightElement(hl.id);
       if (markEl) {
         pendingNavigationRef.current = null;
+        if (!revealFoldScope(markEl)) {
+          showToast('该标注位于已折叠的章节内，请先展开章节');
+          return;
+        }
         markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
@@ -213,6 +257,10 @@ export function useHighlights({
         const el = typeof document !== 'undefined' ? document.getElementById(hl.targetId) : null;
         if (el) {
           pendingNavigationRef.current = null;
+          if (!revealFoldScope(el)) {
+            showToast('该标注位于已折叠的章节内，请先展开章节');
+            return;
+          }
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
@@ -243,12 +291,18 @@ export function useHighlights({
                 {
                   maxRetries: 5,
                   intervalMs: 150,
+                  onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
                 },
               ),
             );
           }
+          return;
         }
       }
+
+      // Neither the mark/targetId nor the chapter could be resolved: a silent
+      // return would leave the user staring at an unchanged viewport.
+      showToast('该标注所属章节已不存在');
     },
     [
       epubParseResult,
@@ -276,6 +330,7 @@ export function useHighlights({
             {
               maxRetries: 5,
               intervalMs: 150,
+              onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
             },
           ),
         );

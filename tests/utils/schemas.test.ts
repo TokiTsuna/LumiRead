@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 test('81. Zod 校验设置与持久化模型', async () => {
@@ -6,7 +6,13 @@ test('81. Zod 校验设置与持久化模型', async () => {
     await import('../../src/schemas/reader.ts');
 
   assert.deepEqual(parseSettings({ theme: 'dark' }), { theme: 'dark' });
-  assert.deepEqual(parseSettings({ theme: 'neon' }), {});
+  // C-68：非法字段逐字段丢弃并告警，全部字段非法时才回落 {}。
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    assert.deepEqual(parseSettings({ theme: 'neon' }), {});
+  } finally {
+    warnMock.mock.restore();
+  }
 
   const validMeta = parseBookMetadata({
     id: 'b-1',
@@ -29,4 +35,83 @@ test('81. Zod 校验设置与持久化模型', async () => {
       ?.location,
     '10',
   );
+});
+
+test('parseSettings 单字段非法时仅丢弃该字段并保留其余字段（C-68）', async () => {
+  const { parseSettings } = await import('../../src/schemas/reader.ts');
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    assert.deepEqual(parseSettings({ theme: 'dark', fontSize: '20' }), { theme: 'dark' });
+    assert.deepEqual(parseSettings({ fontSize: 12, lineHeight: 99 }), { fontSize: 12 });
+
+    const validSettings = {
+      theme: 'sepia',
+      fontFamily: 'serif',
+      fontSize: 18,
+      lineHeight: 1.8,
+      letterSpacing: 1,
+      paragraphSpacing: 1.2,
+      maxWidth: 800,
+      textAlign: 'justify',
+      readingMode: 'paginated',
+      enableMermaid: true,
+      ttsRate: 1.2,
+      ttsPitch: 1.1,
+      ttsVoice: 'zh-CN',
+    } as const;
+    assert.deepEqual(parseSettings(validSettings), validSettings);
+    assert.equal(warnMock.mock.callCount(), 2);
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('parseSettings 非对象输入、未知键与继承键均不进入结果（C-68）', async () => {
+  const { parseSettings } = await import('../../src/schemas/reader.ts');
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    for (const input of [null, 'x', [], 42, true] as const) {
+      assert.deepEqual(parseSettings(input), {});
+    }
+
+    assert.deepEqual(parseSettings({ theme: 'dark', unknownSetting: 'ignored' }), {
+      theme: 'dark',
+    });
+
+    const inherited: { fontSize?: number } = Object.create({ theme: 'dark' });
+    inherited.fontSize = 16;
+    assert.deepEqual(parseSettings(inherited), { fontSize: 16 });
+
+    assert.equal(warnMock.mock.callCount(), 0);
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('parseSettings 对每个被丢弃的字段恰好告警一次（C-68）', async () => {
+  const { parseSettings } = await import('../../src/schemas/reader.ts');
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    assert.deepEqual(parseSettings({ theme: 'neon', fontSize: '20', ttsRate: 9 }), {});
+    assert.deepEqual(
+      warnMock.mock.calls.map(call => call.arguments),
+      [
+        ['settings: dropped invalid field', 'theme'],
+        ['settings: dropped invalid field', 'fontSize'],
+        ['settings: dropped invalid field', 'ttsRate'],
+      ],
+    );
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('parseHighlight 拒绝超过 10000 字符的高亮文本但不限制 note（B-28）', async () => {
+  const { parseHighlight } = await import('../../src/schemas/reader.ts');
+  const highlight = { id: 'h-1', bookId: 'b-1', color: 'yellow', createdAt: 1 };
+
+  const maxLength = parseHighlight({ ...highlight, text: 'a'.repeat(10000) });
+  assert.equal(maxLength?.text.length, 10000);
+  assert.equal(parseHighlight({ ...highlight, text: 'a'.repeat(10001) }), null);
+  assert.ok(parseHighlight({ ...highlight, text: 'x', note: 'n'.repeat(20000) }));
 });

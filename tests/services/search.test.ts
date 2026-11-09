@@ -1,8 +1,25 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { searchDocument } from '../../src/services/search.ts';
+import { searchDocument, searchDocumentOutcome } from '../../src/services/search.ts';
+import { parseMarkdown } from '../../src/services/markdownParser.ts';
+import { injectHighlightsSafely } from '../../src/utils/documentStream.ts';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
+
+function makeSearchBook(
+  id: string,
+  format: 'markdown' | 'epub' | 'txt' = 'epub',
+): BookMetadata {
+  return {
+    id,
+    title: `Search Book ${id}`,
+    format,
+    fileSize: 100,
+    addedAt: Date.now(),
+    lastReadAt: Date.now(),
+    readingProgress: 0,
+  };
+}
 
 test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容变更后刷新', async () => {
   const { getCachedChapterPlainText, clearChapterSearchCache } =
@@ -124,11 +141,20 @@ $$
   assert.equal(searchResults[1].matchIndex, 1);
   assert.equal(searchResults[2].matchIndex, 2);
 
-  // 2. Inject search highlights WITHOUT expectedMatchCount (natural flow, unmasked)
+  // 2. Inject search highlights with expectedMatchCount (mirrors the App.tsx
+  // contract). The corpus/DOM mismatch tripwire in injectHighlightsSafely is only
+  // reachable when the fifth argument is supplied, so asserting zero warnings
+  // without it would be vacuous.
   const warnMock = mock.method(console, 'warn', () => {});
   let injectedHtml: string;
   try {
-    injectedHtml = injectHighlightsSafely(parsed.html, [], 'energy', 'markdown');
+    injectedHtml = injectHighlightsSafely(
+      parsed.html,
+      [],
+      'energy',
+      'markdown',
+      searchResults.length,
+    );
     assert.equal(warnMock.mock.callCount(), 0);
   } finally {
     warnMock.mock.restore();
@@ -531,4 +557,127 @@ test('[M2] 相邻行内标签语料对齐：searchDocument 与注入计数一致
   } finally {
     warnMock.mock.restore();
   }
+});
+
+test('B-05 200 章 EPUB 命中超过 60 时 truncated=true 且 totalMatched 为真实总数', () => {
+  const book = makeSearchBook('b05-200-chapters');
+  const chapters: EpubChapter[] = Array.from({ length: 200 }, (_, index) => ({
+    id: `ch-b05-${index}`,
+    title: `Chapter ${index}`,
+    href: `OEBPS/ch${index}.xhtml`,
+    htmlContent: '<p>needle in the haystack</p>',
+    order: index,
+  }));
+
+  const outcome = searchDocumentOutcome(book, undefined, chapters, 'needle');
+  assert.equal(outcome.totalMatched, 200, '真实命中总数必须跨全部章节累计（只计数不建对象）');
+  assert.equal(outcome.truncated, true, '超过全书 60 条上限必须标记 truncated');
+  assert.equal(outcome.matches.length, 60, '渲染结果不得超过全书 60 条上限');
+  assert.equal(outcome.matches[0].chapterIndex, 0);
+  assert.equal(outcome.matches[59].chapterIndex, 59, '后续章节必须可达（不再只覆盖最前几章）');
+
+  // searchDocument 旧签名/返回值语义不变：仍返回被截断后的匹配数组
+  assert.deepEqual(
+    searchDocument(book, undefined, chapters, 'needle').map(match => match.id),
+    outcome.matches.map(match => match.id),
+  );
+});
+
+test('B-05 EPUB 每章上限 20 条且 chapterIndex/matchIndex 正确', () => {
+  const book = makeSearchBook('b05-chapter-cap');
+  const denseChapter: EpubChapter = {
+    id: 'ch-dense',
+    title: 'Dense Chapter',
+    href: 'OEBPS/dense.xhtml',
+    htmlContent: `<p>${Array.from({ length: 30 }, () => 'needle').join(' ')}</p>`,
+    order: 0,
+  };
+  const sparseChapter: EpubChapter = {
+    id: 'ch-sparse',
+    title: 'Sparse Chapter',
+    href: 'OEBPS/sparse.xhtml',
+    htmlContent: '<p>needle</p>',
+    order: 1,
+  };
+
+  const outcome = searchDocumentOutcome(book, undefined, [denseChapter, sparseChapter], 'needle');
+  assert.equal(outcome.totalMatched, 31);
+  assert.equal(outcome.truncated, true);
+  assert.equal(outcome.matches.length, 21, '每章 20 + 次章 1');
+
+  const denseMatches = outcome.matches.filter(match => match.chapterIndex === 0);
+  assert.equal(denseMatches.length, 20, '单章命中超 20 条时必须按章截断');
+  assert.deepEqual(
+    denseMatches.map(match => match.matchIndex),
+    Array.from({ length: 20 }, (_, index) => index),
+    '本章 matchIndex 必须是 0..19 的连续值',
+  );
+  assert.ok(
+    denseMatches.every(match => match.id === `search-epub-0-${match.matchIndex}`),
+    '命中 id 必须携带正确的 chapterIndex/matchIndex',
+  );
+
+  const sparseMatches = outcome.matches.filter(match => match.chapterIndex === 1);
+  assert.equal(sparseMatches.length, 1, '后续章节不得被前章挤占');
+  assert.equal(sparseMatches[0].matchIndex, 0);
+});
+
+test('B-05 截断章节注入的 data-search-index 与本章结果 matchIndex 一一对应', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const book = makeSearchBook('b05-injection-contract');
+  const html = `<p>${Array.from({ length: 30 }, () => 'target').join(' ')}</p>`;
+  const chapter: EpubChapter = {
+    id: 'ch-inject-b05',
+    title: 'Injection Chapter',
+    href: 'OEBPS/inject.xhtml',
+    htmlContent: html,
+    order: 0,
+  };
+
+  const outcome = searchDocumentOutcome(book, undefined, [chapter], 'target');
+  const chapterResults = outcome.matches.filter(match => match.chapterIndex === 0);
+  assert.equal(chapterResults.length, 20, '本章结果数被单章上限截断为 20');
+  assert.equal(outcome.totalMatched, 30);
+
+  // 注入侧 expectedMatchCount 仍取「结果数组里本章命中数」（App.tsx 契约），
+  // 因此语料里多出的命中会触发既有的 mismatch tripwire 告警，但注入索引必须对齐。
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    const injected = injectHighlightsSafely(html, [], 'target', 'epub', chapterResults.length);
+    const injectedIndexes = [
+      ...new Set(
+        [...injected.matchAll(/data-search-index="(\d+)"/g)].map(match => Number(match[1])),
+      ),
+    ];
+    assert.deepEqual(
+      injectedIndexes,
+      chapterResults.map(match => match.matchIndex),
+      '注入的 data-search-index 必须与本章结果 matchIndex 一一对应',
+    );
+    assert.equal(injectedIndexes.length, chapterResults.length);
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
+test('B-05 Markdown 命中语义不变，同时提供截断元数据', () => {
+  const book = makeSearchBook('b05-markdown', 'markdown');
+  const text = Array.from({ length: 70 }, () => 'lumen').join(' ');
+
+  const outcome = searchDocumentOutcome(book, text, undefined, 'lumen');
+  assert.equal(outcome.totalMatched, 70);
+  assert.equal(outcome.truncated, true);
+  assert.equal(outcome.matches.length, 60, 'Markdown 保持原有 60 条上限');
+  assert.deepEqual(
+    outcome.matches.map(match => match.matchIndex),
+    Array.from({ length: 60 }, (_, index) => index),
+  );
+
+  const small = searchDocumentOutcome(book, 'lumen lumen', undefined, 'lumen');
+  assert.equal(small.matches.length, 2);
+  assert.equal(small.totalMatched, 2);
+  assert.equal(small.truncated, false);
+
+  const empty = searchDocumentOutcome(book, text, undefined, '   ');
+  assert.deepEqual(empty, { matches: [], truncated: false, totalMatched: 0 });
 });

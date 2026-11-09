@@ -13,8 +13,8 @@ import { applyCodeTheme } from '../utils/codeTheme';
 
 export interface UIContextType {
   settings: ReaderSettings;
-  updateSettings: (partial: Partial<ReaderSettings>) => Promise<void>;
-  resetSettings: () => Promise<void>;
+  updateSettings: (partial: Partial<ReaderSettings>) => void;
+  resetSettings: () => void;
   cycleTheme: () => void;
   sidebarTab: SidebarTab;
   setSidebarTab: (tab: SidebarTab) => void;
@@ -32,6 +32,15 @@ export interface UIContextType {
   toggleFullscreen: () => void;
   textSelection: TextSelectionData | null;
   setTextSelection: (selection: TextSelectionData | null) => void;
+  /** Ctrl/Cmd+F 触发的搜索框聚焦请求计数；Sidebar 监听其变化后聚焦搜索输入。 */
+  searchFocusRequest: number;
+  requestSearchFocus: () => void;
+  /**
+   * 模态挂载/打开时登记自身，返回注销函数。
+   * useHotkeys 用派生的 isAnyModalOpen 决定是否隔离全局快捷键，替代 DOM 查询。
+   */
+  registerModal: (id: string) => () => void;
+  isAnyModalOpen: boolean;
 }
 
 export const UIContext = createContext<UIContextType | undefined>(undefined);
@@ -47,48 +56,169 @@ export function nextThemeInCycle(current: ThemeMode): ThemeMode {
   return THEME_CYCLE_ORDER[nextIndex];
 }
 
+/** 设置写库防抖窗口（毫秒）：滑块连续调整合并为一次 IndexedDB 写入。 */
+const SETTINGS_SAVE_DEBOUNCE_MS = 250;
+
+/**
+ * 逐字段比较两份阅读设置是否等价。
+ * 显式比较全部原始字段，不依赖 JSON.stringify 的键顺序；ttsVoice 为可选字段。
+ */
+export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {
+  return (
+    a.theme === b.theme &&
+    a.fontFamily === b.fontFamily &&
+    a.fontSize === b.fontSize &&
+    a.lineHeight === b.lineHeight &&
+    a.letterSpacing === b.letterSpacing &&
+    a.paragraphSpacing === b.paragraphSpacing &&
+    a.maxWidth === b.maxWidth &&
+    a.textAlign === b.textAlign &&
+    a.readingMode === b.readingMode &&
+    a.enableMermaid === b.enableMermaid &&
+    a.ttsRate === b.ttsRate &&
+    a.ttsPitch === b.ttsPitch &&
+    a.ttsVoice === b.ttsVoice
+  );
+}
+
+/** 提交一次设置写库；失败时沿用既有日志文案（调用方不等待结果）。 */
+function persistSettings(settings: ReaderSettings): void {
+  StorageService.saveSettings(settings).catch(err =>
+    console.error('Failed to save settings:', err),
+  );
+}
+
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const isLoadedRef = useRef(false);
   const pendingRef = useRef<Partial<ReaderSettings> | null>(null);
+  // 最后一次已提交到 IndexedDB 的快照：等值时短路，加载结果也不会被回写。
+  const lastPersistedRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
+  // 防抖窗口内待写入的设置；页面卸载时据此同步 flush。
+  const pendingSettingsRef = useRef<ReaderSettings | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('toc');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [textSelection, setTextSelection] = useState<TextSelectionData | null>(null);
+  const [searchFocusRequest, setSearchFocusRequest] = useState<number>(0);
+  const [openModalIds, setOpenModalIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+
+  const requestSearchFocus = useCallback(() => {
+    setSearchFocusRequest(prev => prev + 1);
+  }, []);
+
+  const registerModal = useCallback((id: string) => {
+    setOpenModalIds(prev => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    return () => {
+      setOpenModalIds(prev => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    };
+  }, []);
+
+  const isAnyModalOpen = openModalIds.size > 0;
 
   // Initial load from IndexedDB
   useEffect(() => {
+    let cancelled = false;
     StorageService.getSettings()
       .then(loaded => {
+        if (cancelled) return;
         const merged = pendingRef.current ? { ...loaded, ...pendingRef.current } : loaded;
         pendingRef.current = null;
-        setSettings(merged);
+        // 持久化基线取“库中读到的值”而不是 merged：无 pending 时两者是同一引用，
+        // 首次提交与基线等值 → 不回写（加载不覆盖库值）；加载前用户已改过设置时
+        // merged 与基线不同，防抖 effect 会把“库值 + 用户改动”补写一次，确保
+        // cycleTheme 等早期改动最终落库。
+        lastPersistedRef.current = loaded;
         isLoadedRef.current = true;
+        setSettings(merged);
       })
       .catch(err => {
+        if (cancelled) return;
         console.error('Failed to load settings:', err);
         isLoadedRef.current = true;
       });
+    // StrictMode 双挂载容忍：卸载后忽略上一次加载结果，防止旧快照覆盖新状态。
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Persist settings whenever settings change after initial load
+  // 设置写库：250ms 防抖合并连续变更（滑块每步一次全量写），并与已持久化快照等值短路。
+  // 每次 settings 变化时上一轮 effect 的 cleanup 会清掉旧定时器，再按最新值重排。
   useEffect(() => {
-    if (!isLoadedRef.current) return;
-    StorageService.saveSettings(settings).catch(err =>
-      console.error('Failed to save settings:', err),
-    );
+    if (isEqualSettings(settings, lastPersistedRef.current)) {
+      // 回退到已持久化值（或加载完成后的首次提交）时取消未决写入，避免写回旧快照。
+      pendingSettingsRef.current = null;
+      return;
+    }
+
+    pendingSettingsRef.current = settings;
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      const pending = pendingSettingsRef.current;
+      if (!pending) return;
+      lastPersistedRef.current = pending;
+      persistSettings(pending);
+    }, SETTINGS_SAVE_DEBOUNCE_MS);
+
+    return () => {
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
   }, [settings]);
 
-  const updateSettings = useCallback(async (partial: Partial<ReaderSettings>) => {
+  // 页面卸载时同步 flush 未决设置：防抖窗口内关闭/隐藏页面不会丢掉最后一次改动。
+  useEffect(() => {
+    const flushPendingSettings = () => {
+      const pending = pendingSettingsRef.current;
+      if (!pending) return;
+      pendingSettingsRef.current = null;
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      lastPersistedRef.current = pending;
+      persistSettings(pending);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSettings();
+      }
+    };
+    window.addEventListener('pagehide', flushPendingSettings);
+    window.addEventListener('beforeunload', flushPendingSettings);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSettings);
+      window.removeEventListener('beforeunload', flushPendingSettings);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const updateSettings = useCallback((partial: Partial<ReaderSettings>) => {
     if (!isLoadedRef.current) {
       pendingRef.current = { ...pendingRef.current, ...partial };
     }
     setSettings(prev => ({ ...prev, ...partial }));
   }, []);
 
-  const resetSettings = useCallback(async () => {
+  const resetSettings = useCallback(() => {
     if (!isLoadedRef.current) {
       pendingRef.current = { ...DEFAULT_SETTINGS };
     }
@@ -183,6 +313,10 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       toggleFullscreen,
       textSelection,
       setTextSelection,
+      searchFocusRequest,
+      requestSearchFocus,
+      registerModal,
+      isAnyModalOpen,
     }),
     [
       settings,
@@ -202,6 +336,10 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       toggleFullscreen,
       textSelection,
       setTextSelection,
+      searchFocusRequest,
+      requestSearchFocus,
+      registerModal,
+      isAnyModalOpen,
     ],
   );
 

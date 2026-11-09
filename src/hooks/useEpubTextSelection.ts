@@ -1,12 +1,20 @@
 import { useEffect } from 'react';
 import type { RefObject } from 'react';
 import type { EpubChapter, TextSelectionData } from '../types/reader';
-import { buildMatchCorpus, countMatchesInCorpus } from '../utils/documentStream';
+import { MAX_HIGHLIGHT_TEXT_LENGTH, buildCorpusFromRange } from '../utils/documentStream';
+import { rangeIntersectsProtectedBlock } from '../utils/protectTokens';
+import { forEachTextMatch } from '../utils/textMatches';
+import { showToast } from '../utils/toastBus';
 
 export interface UseEpubTextSelectionOptions {
   contentRef: RefObject<HTMLElement | null>;
   currentChapter: EpubChapter | undefined;
   onTextSelected(selection: TextSelectionData): void;
+}
+
+/** `\s+` normalization shared by the selection text and the DOM corpus (B-11). */
+function normalizeSelectionWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -61,26 +69,65 @@ export function useEpubTextSelection(options: UseEpubTextSelectionOptions): void
       const selectedText = selection.toString().trim();
       if (!selectedText || selectedText.length < 1) return;
 
+      // B-28: reject oversized selections before walking the DOM / building a trie.
+      if (selectedText.length > MAX_HIGHLIGHT_TEXT_LENGTH) {
+        showToast(`所选文字过长（超过 ${MAX_HIGHLIGHT_TEXT_LENGTH} 字符），暂不支持高亮`);
+        return;
+      }
+
       const range = selection.getRangeAt(0);
       const rect = range.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
 
-      // Compute exact occurrence index and character range offsets within current chapter
+      // B-07: a range can start/end outside protected blocks yet still cross one.
+      if (rangeIntersectsProtectedBlock(range, contentRef.current, 'epub')) {
+        return;
+      }
+
+      // Compute exact occurrence index and character range offsets within current
+      // chapter in one DOM traversal (B-25/B-11/C-06).
       let occurrenceIndex = 0;
       let startOffset = 0;
       let endOffset = 0;
       try {
-        const preRange = document.createRange();
-        preRange.selectNodeContents(contentRef.current);
-        preRange.setEnd(range.startContainer, range.startOffset);
-        const fragment = preRange.cloneContents();
-        const tempDiv = document.createElement('div');
-        tempDiv.appendChild(fragment);
-        const preHtml = tempDiv.innerHTML;
-        const preCorpus = buildMatchCorpus(preHtml, 'epub');
+        const extendedRange = document.createRange();
+        extendedRange.selectNodeContents(contentRef.current);
+        extendedRange.setEnd(range.endContainer, range.endOffset);
 
-        occurrenceIndex = countMatchesInCorpus(preCorpus, selectedText);
-        startOffset = preCorpus.length;
+        const { corpus: extendedCorpus, prefixLength } = buildCorpusFromRange(
+          extendedRange,
+          'epub',
+          { node: range.startContainer, offset: range.startOffset },
+        );
+
+        // B-11: reject selections whose DOM corpus disagrees with the rendered
+        // selection text (protected <code>/<pre>/<svg> content or decorations),
+        // otherwise the saved highlight text can never be matched on injection.
+        const selectedCorpus = extendedCorpus.slice(prefixLength);
+        if (
+          normalizeSelectionWhitespace(selectedCorpus) !==
+          normalizeSelectionWhitespace(selectedText)
+        ) {
+          showToast('所选范围包含代码/公式等受保护内容，暂不支持跨块高亮');
+          return;
+        }
+
+        // C-06: occurrenceIndex must match the injection side's global
+        // non-overlapping scan — only a match starting exactly at the selection
+        // start is representable.
+        let occurrence = -1;
+        let matchCount = 0;
+        forEachTextMatch(extendedCorpus, [selectedText], (_pattern, start) => {
+          if (start === prefixLength) occurrence = matchCount;
+          matchCount++;
+        });
+        if (occurrence < 0) {
+          showToast('所选位置无法精确定位，请重新选择后再试');
+          return;
+        }
+
+        occurrenceIndex = occurrence;
+        startOffset = prefixLength;
         endOffset = startOffset + selectedText.length;
       } catch (err) {
         console.warn('Failed to calculate EPUB selection occurrence index:', err);

@@ -1,0 +1,1441 @@
+import 'fake-indexeddb/auto';
+import test, { after, before, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import JSZip from 'jszip';
+import type { BookData, Bookmark, BookMetadata, Highlight, TocItem } from '../../src/types/reader';
+import type { ElectronFilePayload } from '../../src/types/electron';
+import type { MarkdownParseResult } from '../../src/services/markdownParser';
+import type { EpubParseResult } from '../../src/services/epubParser';
+// 静态 import（vite-node 直跑限制）：测试回调/before 内的首次 await import(src 模块)
+// 会让进程在用例全部通过后挂起。所有生产模块必须在文件顶部静态载入。
+import { StorageService } from '../../src/services/storage';
+import { useBookFileActions } from '../../src/hooks/useBookFileActions';
+import { useBookContentLoader } from '../../src/hooks/useBookContentLoader';
+import { subscribeToast } from '../../src/utils/toastBus';
+import { SerializedWriteQueue } from '../../src/utils/writeQueue';
+
+/**
+ * B-46：useBookFileActions 真实 IndexedDB 集成 Harness。
+ *
+ * 组合方式（见 docs/fix-prompts-2026-11-09.md 批次 B-46）：
+ * - fake-indexeddb/auto + 真实 StorageService，不 mock 存储内部；
+ * - React 19 + react-dom/client + JSDOM + act；
+ * - 同一个 Harness 组件里同时渲染真实 useBookContentLoader（真实
+ *   parseMarkdown / parsePlainText / parseEpub）与 useBookFileActions；
+ * - setter 全部是真实 React useState（状态可被测试读取），ref 全部 useRef；
+ * - enqueueBookSave 由测试自有 SerializedWriteQueue.run 实现，保留串行语义
+ *   （需要模拟保存失败时注入 reject 版本，结束后换回真实实现）。
+ *
+ * 测试分为「稳定行为」与「目标行为」两组：稳定行为描述生产代码当前必须
+ * 一直满足的主链路；目标行为是 C-12 / C-27 / C-69 / B-23 的回归锚点，断言
+ * 的是目标语义，不随实现细节回退。所有断言都只读 storage 最终状态、React
+ * 状态或 toastBus 消息，不修改生产代码。
+ */
+
+interface DynamicModules {
+  React: any;
+  createRoot: any;
+  JSZip: any;
+  StorageService: any;
+  useBookFileActions: any;
+  useBookContentLoader: any;
+  subscribeToast: (listener: (message: string) => void) => () => void;
+  SerializedWriteQueue: new () => any;
+}
+
+const modules: DynamicModules = {
+  React,
+  createRoot,
+  JSZip,
+  StorageService,
+  useBookFileActions,
+  useBookContentLoader,
+  subscribeToast,
+  SerializedWriteQueue,
+};
+let dom: any;
+const previousGlobals: Record<string, unknown> = {};
+let originalCreateObjectURL: unknown;
+let originalRevokeObjectURL: unknown;
+
+/** Node 没有 FileReader，而 JSZip 读取 Blob 输入依赖它；用 arrayBuffer 实现最小 shim。 */
+class FileReaderShim {
+  result: ArrayBuffer | null = null;
+  onload: ((event: { target: { result: ArrayBuffer } }) => void) | null = null;
+  onerror: ((event: { target: { error: unknown } }) => void) | null = null;
+
+  readAsArrayBuffer(blob: Blob): void {
+    void blob.arrayBuffer().then(
+      buffer => {
+        this.result = buffer;
+        this.onload?.({ target: { result: buffer } });
+      },
+      error => {
+        this.onerror?.({ target: { error } });
+      },
+    );
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+before(async () => {
+  dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+
+  const globals: Record<string, unknown> = {
+    window: dom.window,
+    document: dom.window.document,
+    DOMParser: dom.window.DOMParser,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    FileReader: FileReaderShim,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    previousGlobals[key] = (globalThis as Record<string, unknown>)[key];
+    (globalThis as Record<string, unknown>)[key] = value;
+  }
+
+  // JSDOM 本身没有 createObjectURL/revokeObjectURL；EPUB 图片管线需要它们。
+  // 不整体替换 URL 构造器，避免破坏 new URL() 语义。
+  originalCreateObjectURL = (URL as unknown as Record<string, unknown>).createObjectURL;
+  originalRevokeObjectURL = (URL as unknown as Record<string, unknown>).revokeObjectURL;
+  let blobUrlCounter = 0;
+  (URL as unknown as Record<string, unknown>).createObjectURL = () =>
+    `blob:http://localhost/harness-${blobUrlCounter++}`;
+  (URL as unknown as Record<string, unknown>).revokeObjectURL = () => {};
+  (dom.window.URL as unknown as Record<string, unknown>).createObjectURL = (
+    URL as unknown as Record<string, unknown>
+  ).createObjectURL;
+  (dom.window.URL as unknown as Record<string, unknown>).revokeObjectURL = (
+    URL as unknown as Record<string, unknown>
+  ).revokeObjectURL;
+});
+
+after(async () => {
+  const urlCtor = URL as unknown as Record<string, unknown>;
+  if (originalCreateObjectURL === undefined) {
+    delete urlCtor.createObjectURL;
+  } else {
+    urlCtor.createObjectURL = originalCreateObjectURL;
+  }
+  if (originalRevokeObjectURL === undefined) {
+    delete urlCtor.revokeObjectURL;
+  } else {
+    urlCtor.revokeObjectURL = originalRevokeObjectURL;
+  }
+  for (const [key, value] of Object.entries(previousGlobals)) {
+    if (value === undefined) {
+      delete (globalThis as Record<string, unknown>)[key];
+    } else {
+      (globalThis as Record<string, unknown>)[key] = value;
+    }
+  }
+  dom?.window?.close();
+});
+
+async function resetDatabase(): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase('lumiread_database');
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('database delete blocked'));
+  });
+}
+
+beforeEach(async () => {
+  await resetDatabase();
+});
+
+/** 用原生 IDB 事务直接写 store（模拟幽灵 meta / 迁移中断等脏状态）。 */
+function mutateRawStore(storeName: string, fn: (store: IDBObjectStore) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const openReq = indexedDB.open('lumiread_database', 3);
+    openReq.onupgradeneeded = () => {
+      const db = openReq.result;
+      if (!db.objectStoreNames.contains('books')) {
+        db.createObjectStore('books', { keyPath: 'id' }).createIndex(
+          'by-lastRead',
+          'lastReadAt',
+        );
+      }
+      if (!db.objectStoreNames.contains('bookMeta')) {
+        const metaStore = db.createObjectStore('bookMeta', { keyPath: 'id' });
+        metaStore.createIndex('by-lastRead', 'lastReadAt');
+        metaStore.createIndex('by-sourcePath', 'sourcePath');
+      }
+      if (!db.objectStoreNames.contains('highlights')) {
+        db.createObjectStore('highlights', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        db.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('by-bookId', 'bookId');
+      }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings');
+      }
+    };
+    openReq.onsuccess = () => {
+      const db = openReq.result;
+      try {
+        const tx = db.transaction(storeName, 'readwrite');
+        fn(tx.objectStore(storeName));
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          reject(tx.error);
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(tx.error ?? new Error('transaction aborted'));
+        };
+      } catch (err) {
+        db.close();
+        reject(err);
+      }
+    };
+    openReq.onerror = () => reject(openReq.error);
+  });
+}
+
+interface HarnessSnapshot {
+  books: BookMetadata[];
+  currentBook: BookMetadata | null;
+  mdParseResult: MarkdownParseResult | null;
+  epubParseResult: EpubParseResult | null;
+  toc: TocItem[];
+  activeTocId: string | null;
+  currentChapterIndex: number;
+  pendingAnchor: string | null;
+  isLoading: boolean;
+}
+
+interface HarnessRefs {
+  loadSeqRef: { current: number };
+  deletedBookIdsRef: { current: Set<string> };
+  currentBookRef: { current: BookMetadata | null };
+  pendingProgressRef: { current: unknown };
+  activeBlobUrlsRef: { current: string[] };
+  hiddenFileInputRef: { current: HTMLInputElement | null };
+}
+
+interface HarnessActions {
+  openFilePayload(payload: ElectronFilePayload): Promise<void>;
+  handleFileLoaded(file: File): Promise<void>;
+  handleOpenFilePicker(): Promise<void>;
+  handleOpenSampleMd(): Promise<void>;
+  handleOpenSampleEpub(): Promise<void>;
+  handleSelectBook(bookId: string, opts?: { keepPendingAnchor?: boolean }): Promise<void>;
+  handleDeleteBook(bookId: string): Promise<void>;
+}
+
+interface HarnessRuntime {
+  queue: any;
+  enqueueImplRef: { current: (save: () => Promise<void>) => Promise<void> };
+  initialBooks: BookMetadata[];
+}
+
+interface HarnessApiBundle {
+  actions: HarnessActions;
+  state: () => HarnessSnapshot;
+  refs: HarnessRefs;
+}
+
+/**
+ * 测试侧读取最近一次渲染发布的 hook API。
+ *
+ * 不能用「props 里的 ref 对象」发布：react-hooks/immutability 禁止组件在
+ * effect 里修改 props（runtime.apiRef.current = ...）。测试串行执行且同一时刻
+ * 只挂载一个 Harness，因此模块级发布槽是等价且 lint 干净的实现。
+ */
+let publishedHarnessApi: HarnessApiBundle | null = null;
+
+interface Harness {
+  actions: HarnessActions;
+  state(): HarnessSnapshot;
+  refs(): HarnessRefs;
+  enqueueImplRef: { current: (save: () => Promise<void>) => Promise<void> };
+  queue: any;
+  unmount(): Promise<void>;
+}
+
+/**
+ * 真实 hook 组合 Harness：
+ * - 与 ReaderContext 相同的 state/ref 结构；
+ * - flushPendingProgress 语义：清掉写队列的失败记录（本 Harness 不产生进度写，
+ *   失败记录只可能来自被测动作本身，与 ReaderContext 的 catch 行为保持一致）；
+ * - currentBookRef 用 effect 同步，模拟 ReaderContext。
+ */
+function BookFileActionsHarness({ runtime }: { runtime: HarnessRuntime }) {
+  const React = modules.React;
+  const [books, setBooks] = React.useState<BookMetadata[]>(runtime.initialBooks);
+  const [currentBook, setCurrentBook] = React.useState<BookMetadata | null>(null);
+  const [mdParseResult, setMdParseResult] = React.useState<MarkdownParseResult | null>(null);
+  const [epubParseResult, setEpubParseResult] = React.useState<EpubParseResult | null>(null);
+  const [toc, setToc] = React.useState<TocItem[]>([]);
+  const [activeTocId, setActiveTocId] = React.useState<string | null>(null);
+  const [currentChapterIndex, setCurrentChapterIndex] = React.useState<number>(0);
+  const [pendingAnchor, setPendingAnchor] = React.useState<string | null>(null);
+  const [isLoading, setIsLoading] = React.useState<boolean>(false);
+  const [, setOpenSequence] = React.useState<number>(0);
+
+  const hiddenFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const activeBlobUrlsRef = React.useRef<string[]>([]);
+  const loadSeqRef = React.useRef<number>(0);
+  const currentBookRef = React.useRef<BookMetadata | null>(null);
+  const deletedBookIdsRef = React.useRef<Set<string>>(new Set<string>());
+  const pendingProgressRef = React.useRef<{
+    bookId: string;
+    progress: number;
+    currentLocation?: string;
+    chapterIndex?: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    currentBookRef.current = currentBook;
+  }, [currentBook]);
+
+  const flushPendingProgress = React.useCallback(async () => {
+    try {
+      await runtime.queue.flush();
+    } catch {
+      // ReaderContext 同样把进度刷新失败降级为 console/toast 层，不阻断导航。
+    }
+  }, [runtime]);
+
+  // 读最新写入实现：测试可在不重新 render 的情况下注入 reject 版本。
+  const enqueueBookSave = React.useCallback(
+    (save: () => Promise<void>) => runtime.enqueueImplRef.current(save),
+    [runtime],
+  );
+
+  const { loadMarkdownContent, loadEpubBlob } = modules.useBookContentLoader({
+    loadSeqRef,
+    activeBlobUrlsRef,
+    setPendingAnchor,
+    setIsLoading,
+    setMdParseResult,
+    setEpubParseResult,
+    setToc,
+    setActiveTocId,
+    setCurrentChapterIndex,
+    setCurrentBook,
+    setOpenSequence,
+  });
+
+  const actions: HarnessActions = modules.useBookFileActions({
+    flushPendingProgress,
+    enqueueBookSave,
+    loadMarkdownContent,
+    loadEpubBlob,
+    loadSeqRef,
+    deletedBookIdsRef,
+    currentBookRef,
+    activeBlobUrlsRef,
+    pendingProgressRef,
+    hiddenFileInputRef,
+    setBooks,
+    setCurrentBook,
+    setMdParseResult,
+    setEpubParseResult,
+    setToc,
+    setActiveTocId,
+    setCurrentChapterIndex,
+    setPendingAnchor,
+    setIsLoading,
+    maxWebEpubSizeBytes: 500 * 1024 * 1024,
+    maxWebTextSizeBytes: 50 * 1024 * 1024,
+  });
+
+  // 把最新 API / 状态发布给测试（模块级发布槽；不修改 props）。
+  React.useEffect(() => {
+    publishedHarnessApi = {
+      actions,
+      state: () => ({
+        books,
+        currentBook,
+        mdParseResult,
+        epubParseResult,
+        toc,
+        activeTocId,
+        currentChapterIndex,
+        pendingAnchor,
+        isLoading,
+      }),
+      refs: {
+        loadSeqRef,
+        deletedBookIdsRef,
+        currentBookRef,
+        pendingProgressRef,
+        activeBlobUrlsRef,
+        hiddenFileInputRef,
+      },
+    };
+  });
+
+  return React.createElement('div');
+}
+
+async function actRun(fn: () => Promise<unknown> | void): Promise<void> {
+  await modules.React.act(async () => {
+    await fn();
+  });
+}
+
+async function createHarness(): Promise<Harness> {
+  const queue = new modules.SerializedWriteQueue();
+  const enqueueImplRef = {
+    current: (save: () => Promise<void>) => queue.run(save),
+  };
+  const initialBooks = (await modules.StorageService.getAllBooks()) as BookMetadata[];
+  const runtime: HarnessRuntime = {
+    queue,
+    enqueueImplRef,
+    initialBooks,
+  };
+  publishedHarnessApi = null;
+
+  const container = dom.window.document.createElement('div');
+  dom.window.document.body.appendChild(container);
+  const root = modules.createRoot(container);
+  await modules.React.act(async () => {
+    root.render(modules.React.createElement(BookFileActionsHarness, { runtime }));
+  });
+  if (!publishedHarnessApi) {
+    throw new Error('harness failed to publish its API');
+  }
+
+  return {
+    get actions() {
+      return publishedHarnessApi!.actions;
+    },
+    state() {
+      return publishedHarnessApi!.state();
+    },
+    refs() {
+      return publishedHarnessApi!.refs;
+    },
+    enqueueImplRef,
+    queue,
+    async unmount() {
+      await modules.React.act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      publishedHarnessApi = null;
+    },
+  };
+}
+
+/**
+ * 统一的用例收尾：订阅/退订 toast、挂载/卸载 Harness。
+ * setup 在挂载前执行（用于先写入数据库，让 Harness 初始书架快照包含预置书）。
+ */
+async function runHarness(
+  fn: (ctx: { harness: Harness; toasts: string[] }) => Promise<void>,
+  setup?: () => Promise<void>,
+): Promise<void> {
+  if (setup) await setup();
+  const toasts: string[] = [];
+  const unsubscribe = modules.subscribeToast(message => toasts.push(message));
+  let harness: Harness | null = null;
+  try {
+    harness = await createHarness();
+    await fn({ harness, toasts });
+  } finally {
+    unsubscribe();
+    if (harness) await harness.unmount();
+  }
+}
+
+/** 临时替换 StorageService 方法，返回恢复函数（用例内必须在 finally 调用）。 */
+function replaceStorageMethod(
+  name: string,
+  implementation: (...args: any[]) => Promise<any>,
+): () => void {
+  const storage = modules.StorageService as Record<string, (...args: any[]) => Promise<any>>;
+  const hadOwn = Object.prototype.hasOwnProperty.call(storage, name);
+  const original = storage[name];
+  storage[name] = implementation;
+  return () => {
+    if (hadOwn) {
+      storage[name] = original;
+    } else {
+      delete storage[name];
+    }
+  };
+}
+
+function makeBook(overrides: Partial<BookData> & { id: string }): BookData {
+  return {
+    title: overrides.id,
+    format: 'markdown',
+    fileSize: 100,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Book\n\nBody text.',
+    ...overrides,
+  };
+}
+
+function mdPayload(
+  name: string,
+  content: string,
+  extra: Partial<ElectronFilePayload> = {},
+): ElectronFilePayload {
+  return { name, content, isBinary: false, ...extra };
+}
+
+function fakeFile(name: string, size: number, read: () => Promise<ArrayBuffer>): File {
+  return { name, size, arrayBuffer: read } as unknown as File;
+}
+
+function flattenToc(items: TocItem[]): TocItem[] {
+  return items.flatMap(item => [item, ...(item.children ? flattenToc(item.children) : [])]);
+}
+
+function assertToast(toasts: string[], expected: string): void {
+  assert.ok(
+    toasts.some(message => message === expected),
+    `expected toast ${JSON.stringify(expected)}; observed: ${JSON.stringify(toasts)}`,
+  );
+}
+
+function assertNoToastContaining(toasts: string[], fragment: string): void {
+  assert.ok(
+    !toasts.some(message => message.includes(fragment)),
+    `did not expect a toast containing ${JSON.stringify(fragment)}; observed: ${JSON.stringify(toasts)}`,
+  );
+}
+
+/** 现场构造最小合法 EPUB（container.xml + content.opf + 单章 spine）。 */
+async function makeMinimalEpubBytes(): Promise<ArrayBuffer> {
+  const zip = new modules.JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`,
+  );
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="book-id">urn:uuid:lumiread-integration-harness</dc:identifier>
+    <dc:title>Minimal EPUB Title</dc:title>
+    <dc:creator>Harness Author</dc:creator>
+    <dc:language>zh-CN</dc:language>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+  </spine>
+</package>`,
+  );
+  zip.file(
+    'OEBPS/ch1.xhtml',
+    `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Chapter One</title></head>
+<body><h1>Chapter One</h1><p>Hello from the integration harness.</p></body>
+</html>`,
+  );
+  return (await zip.generateAsync({ type: 'arraybuffer' })) as ArrayBuffer;
+}
+
+// ============================================================================
+// 稳定行为：当前生产代码下必须全绿
+// ============================================================================
+
+test(
+  '[稳定] openFilePayload Markdown：books/bookMeta 落库且解析状态正确，无错误 toast',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const content = '# Alpha\n\nIntro paragraph.\n\n## Beta\n\nMore text.\n';
+      await actRun(() =>
+        harness.actions.openFilePayload({ name: 'alpha.md', content, isBinary: false }),
+      );
+
+      const state = harness.state();
+      assert.ok(state.currentBook, 'currentBook must be set after a successful open');
+      assert.match(state.currentBook!.id, /^book-[0-9a-f]+$/, 'fingerprint id must be stable');
+      assert.equal(state.currentBook!.format, 'markdown');
+      assert.equal(state.currentBook!.title, 'alpha');
+      assert.equal(state.currentBook!.fileSize, content.length);
+
+      assert.ok(state.mdParseResult, 'Markdown parse result must be committed');
+      assert.equal(state.epubParseResult, null);
+      assert.deepEqual(
+        flattenToc(state.mdParseResult!.toc).map(item => item.title),
+        ['Alpha', 'Beta'],
+      );
+      assert.deepEqual(state.toc, state.mdParseResult!.toc);
+      assert.equal(state.activeTocId, null);
+      assert.equal(state.currentChapterIndex, 0);
+      assert.equal(state.pendingAnchor, null);
+      assert.equal(state.isLoading, false);
+
+      assert.equal(state.books.length, 1, '书架必须出现且只出现这一本书');
+      assert.equal(state.books[0].id, state.currentBook!.id);
+
+      const storedBook = await modules.StorageService.getBook(state.currentBook!.id);
+      assert.equal(storedBook?.rawContent, content);
+      const storedMeta = await modules.StorageService.getBookMeta(state.currentBook!.id);
+      assert.equal(storedMeta?.format, 'markdown');
+      assert.equal(storedMeta?.title, 'alpha');
+      assert.deepEqual(toasts, [], '成功打开不得产生错误 toast');
+    });
+  },
+);
+
+test(
+  '[稳定] openFilePayload TXT：走纯文本管线（format=txt，无 Markdown 标题）',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const content =
+        'Plain text line one.\n\nSecond paragraph with # hash and _underscore_ and **bold** markers.\n';
+      await actRun(() =>
+        harness.actions.openFilePayload({ name: 'notes.txt', content, isBinary: false }),
+      );
+
+      const state = harness.state();
+      assert.equal(state.currentBook?.format, 'txt');
+      assert.equal(state.currentBook?.title, 'notes');
+      assert.ok(state.mdParseResult, 'TXT still produces a MarkdownParseResult-shaped result');
+      assert.deepEqual(state.mdParseResult!.toc, [], '纯文本没有标题层级');
+      assert.equal(state.mdParseResult!.frontmatter, null);
+      assert.ok(state.mdParseResult!.html.includes('<p>'), '纯文本必须被段落化');
+      assert.ok(
+        state.mdParseResult!.html.includes('Second paragraph with # hash'),
+        '纯文本中的 # 必须保持字面量，不得被当作 Markdown 标题',
+      );
+      assert.ok(!state.mdParseResult!.html.includes('<h1'), 'TXT 不应产生标题元素');
+
+      const storedBook = await modules.StorageService.getBook(state.currentBook!.id);
+      assert.equal(storedBook?.rawContent, content);
+      assert.equal(storedBook?.format, 'txt');
+      assert.deepEqual(toasts, []);
+    });
+  },
+);
+
+test(
+  '[稳定] openFilePayload EPUB：ArrayBuffer payload 解析成功并保持 epubBlob 入库',
+  { timeout: 10000 },
+  async () => {
+    const epubBytes = await makeMinimalEpubBytes();
+    await runHarness(async ({ harness, toasts }) => {
+      await actRun(() =>
+        harness.actions.openFilePayload({
+          name: 'minimal-epub.epub',
+          data: epubBytes,
+          isBinary: true,
+        }),
+      );
+
+      const state = harness.state();
+      assert.equal(state.currentBook?.format, 'epub');
+      assert.equal(state.currentBook?.title, 'minimal-epub');
+      assert.equal(state.mdParseResult, null);
+      assert.ok(state.epubParseResult, 'EPUB parse result must be committed');
+      assert.equal(state.epubParseResult!.chapters.length, 1, '单章 spine 必须解析出一章');
+      assert.equal(state.toc.length, 1, '无 NAV/NCX 时 TOC 回退到 spine 章节');
+
+      const bookId = state.currentBook!.id;
+      const storedBook = await modules.StorageService.getBook(bookId);
+      assert.ok(storedBook?.epubBlob instanceof Blob, 'books 记录必须含 epubBlob');
+      assert.ok((storedBook!.epubBlob as Blob).size > 0);
+      assert.equal(storedBook?.rawContent, undefined);
+      const storedMeta = await modules.StorageService.getBookMeta(bookId);
+      assert.equal(storedMeta?.format, 'epub');
+      assert.equal(storedMeta?.totalChapters, 1);
+      assert.deepEqual(toasts, []);
+    });
+  },
+);
+
+test(
+  '[稳定] openFilePayload 缺少内容/不支持扩展名的三种提示',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      await actRun(() =>
+        harness.actions.openFilePayload({ name: 'missing-content.md', isBinary: false }),
+      );
+      await actRun(() =>
+        harness.actions.openFilePayload({ name: 'missing-data.epub', isBinary: true }),
+      );
+      await actRun(() =>
+        harness.actions.openFilePayload({
+          name: 'unsupported.pdf',
+          content: 'pdf-ish',
+          isBinary: false,
+        }),
+      );
+
+      assert.deepEqual(toasts, [
+        '无法读取文本文件内容',
+        '无法读取 EPUB 文件内容',
+        '仅支持打开 .md, .markdown, .epub, .txt 格式文件',
+      ]);
+      assert.equal(harness.state().currentBook, null);
+      assert.equal(harness.state().books.length, 0);
+      assert.equal((await modules.StorageService.getAllBooks()).length, 0);
+    });
+  },
+);
+
+test(
+  '[稳定] 指纹去重：同一 Markdown 连续打开只保留一条书架记录且复用 addedAt',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const content = '# Dedup\n\nSame content, opened twice.';
+      const payload = mdPayload('same.md', content);
+      await actRun(() => harness.actions.openFilePayload(payload));
+      const firstId = harness.state().currentBook!.id;
+      const firstMeta = await modules.StorageService.getBookMeta(firstId);
+      assert.ok(firstMeta, 'sanity: first open persisted bookMeta');
+
+      await sleep(5);
+      await actRun(() => harness.actions.openFilePayload(payload));
+
+      const state = harness.state();
+      assert.equal(state.books.length, 1, '同一内容不得产生第二条书架记录');
+      assert.equal(state.currentBook!.id, firstId, 'book id 必须稳定');
+      assert.equal((await modules.StorageService.getAllBooks()).length, 1, 'bookMeta 只有一条');
+      assert.equal(
+        (await modules.StorageService.getBookMeta(firstId))?.addedAt,
+        firstMeta!.addedAt,
+        '第二次打开必须复用 existing.addedAt',
+      );
+      assert.deepEqual(toasts, []);
+    });
+  },
+);
+
+test(
+  '[稳定] sourcePath 复用 id：同一路径内容变化后仍只有一条书架记录',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const sourcePath = 'C:\\books\\a.md';
+      await actRun(() =>
+        harness.actions.openFilePayload(
+          mdPayload('a.md', '# Version One\n\nfirst content', { path: sourcePath }),
+        ),
+      );
+      const firstId = harness.state().currentBook!.id;
+
+      await sleep(5);
+      await actRun(() =>
+        harness.actions.openFilePayload(
+          mdPayload('a.md', '# Version Two\n\nchanged content', { path: sourcePath }),
+        ),
+      );
+
+      const state = harness.state();
+      assert.equal(state.books.length, 1, '同一 sourcePath 不得产生第二条书架记录');
+      assert.equal(state.currentBook!.id, firstId, '同一 sourcePath 必须复用第一次的 id');
+      const storedBook = await modules.StorageService.getBook(firstId);
+      assert.equal(storedBook?.rawContent, '# Version Two\n\nchanged content');
+      assert.equal((await modules.StorageService.getAllBooks()).length, 1);
+      assert.deepEqual(toasts, []);
+    });
+  },
+);
+
+test(
+  '[稳定] 保存失败 toast 且重新打开成功后墓碑被清除',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const payload = mdPayload('fail-once.md', '# Fail\n\nbody');
+      const realEnqueue = harness.enqueueImplRef.current;
+      harness.enqueueImplRef.current = () =>
+        harness.queue.run(async () => {
+          throw new Error('simulated book save failure');
+        });
+
+      await actRun(() => harness.actions.openFilePayload(payload));
+
+      assertToast(toasts, '书籍保存失败，本次打开不会被记录到书架');
+      assert.equal(toasts.filter(t => t.includes('书籍保存失败')).length, 1);
+      const bookId = harness.state().currentBook!.id;
+      assert.equal(
+        await modules.StorageService.getBookMeta(bookId),
+        undefined,
+        '保存失败不得落库 bookMeta',
+      );
+      assert.equal(await modules.StorageService.getBook(bookId), undefined);
+      assert.equal(harness.state().books.length, 0);
+
+      // 模拟删除路径留下的墓碑：重新打开同一文件并成功入库后必须被清除。
+      harness.refs().deletedBookIdsRef.current.add(bookId);
+      harness.enqueueImplRef.current = realEnqueue;
+
+      await actRun(() => harness.actions.openFilePayload(payload));
+
+      assert.equal(harness.state().currentBook!.id, bookId, '重开后 book id 仍稳定');
+      assert.ok(await modules.StorageService.getBook(bookId), '重开后必须成功入库');
+      assert.ok(await modules.StorageService.getBookMeta(bookId));
+      assert.equal((await modules.StorageService.getAllBooks()).length, 1);
+      assert.equal(
+        harness.refs().deletedBookIdsRef.current.has(bookId),
+        false,
+        '成功入库后必须清除墓碑',
+      );
+      assertNoToastContaining(toasts, '打开书籍失败');
+    });
+  },
+);
+
+test(
+  '[稳定] handleFileLoaded：文本恰好 50MB 不被“过大”拦截，读取失败提示读取错误',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      let arrayBufferCalled = false;
+      const file = fakeFile('exactly-limit.md', 50 * 1024 * 1024, async () => {
+        arrayBufferCalled = true;
+        throw new Error('simulated file read failure');
+      });
+      await actRun(() => harness.actions.handleFileLoaded(file));
+
+      assert.equal(arrayBufferCalled, true, 'size === 50MB 必须进入读取阶段（上限判断是 >）');
+      assertToast(toasts, '文件内容读取失败，无法打开');
+      assertNoToastContaining(toasts, '过大');
+      assert.equal(harness.state().books.length, 0);
+    });
+  },
+);
+
+test(
+  '[稳定] handleFileLoaded：文本 50MB+1 拒绝并提示超限',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      let arrayBufferCalled = false;
+      const file = fakeFile('over-limit.md', 50 * 1024 * 1024 + 1, async () => {
+        arrayBufferCalled = true;
+        return new ArrayBuffer(0);
+      });
+      await actRun(() => harness.actions.handleFileLoaded(file));
+
+      assertToast(toasts, '文本文件过大（超过 50MB），无法打开');
+      assert.equal(arrayBufferCalled, false, '超限文件不得再读取内容');
+      assert.equal(harness.state().books.length, 0);
+    });
+  },
+);
+
+test(
+  '[稳定] handleFileLoaded：EPUB 500MB+1 拒绝并提示超限',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      let arrayBufferCalled = false;
+      const file = fakeFile('huge.epub', 500 * 1024 * 1024 + 1, async () => {
+        arrayBufferCalled = true;
+        return new ArrayBuffer(0);
+      });
+      await actRun(() => harness.actions.handleFileLoaded(file));
+
+      assertToast(toasts, 'EPUB 文件过大（超过 500MB），无法打开');
+      assert.equal(arrayBufferCalled, false, '超限 EPUB 不得再读取内容');
+      assert.equal(harness.state().books.length, 0);
+    });
+  },
+);
+
+test(
+  '[稳定] handleFileLoaded：arrayBuffer 读取失败提示读取错误',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const file = fakeFile('broken.md', 10, async () => {
+        throw new Error('simulated file read failure');
+      });
+      await actRun(() => harness.actions.handleFileLoaded(file));
+
+      assertToast(toasts, '文件内容读取失败，无法打开');
+      assert.equal(harness.state().books.length, 0);
+      assert.equal(harness.state().currentBook, null);
+    });
+  },
+);
+
+test(
+  '[稳定] handleDeleteBook：级联删除当前书并清空 currentBook/parse/TOC/章节状态',
+  { timeout: 10000 },
+  async () => {
+    const bookA = makeBook({
+      id: 'book-delete-a',
+      title: 'Delete A',
+      rawContent: '# A\n\nAlpha content',
+    });
+    const bookB = makeBook({
+      id: 'book-delete-b',
+      title: 'Delete B',
+      rawContent: '# B\n\nBeta content',
+    });
+    const highlight: Highlight = {
+      id: 'hl-delete-a-1',
+      bookId: bookA.id,
+      text: 'Alpha',
+      color: 'yellow',
+      createdAt: 2000,
+    };
+    const bookmark: Bookmark = {
+      id: 'bm-delete-a-1',
+      bookId: bookA.id,
+      title: 'A mark',
+      location: '0',
+      createdAt: 3000,
+    };
+
+    await runHarness(
+      async ({ harness, toasts }) => {
+        await actRun(() => harness.actions.handleSelectBook(bookA.id));
+        const selected = harness.state();
+        assert.equal(selected.currentBook?.id, bookA.id, 'sanity: A must be the current book');
+        assert.ok(selected.mdParseResult, 'sanity: A must be parsed');
+        assert.ok(selected.toc.length > 0, 'sanity: A must have TOC from its heading');
+
+        await actRun(() => harness.actions.handleDeleteBook(bookA.id));
+
+        assert.equal(await modules.StorageService.getBook(bookA.id), undefined);
+        assert.equal(await modules.StorageService.getBookMeta(bookA.id), undefined);
+        assert.deepEqual(await modules.StorageService.getHighlights(bookA.id), []);
+        assert.deepEqual(await modules.StorageService.getBookmarks(bookA.id), []);
+
+        const state = harness.state();
+        assert.equal(state.currentBook, null, '删除当前书后 currentBook 必须清空');
+        assert.equal(state.mdParseResult, null);
+        assert.equal(state.epubParseResult, null);
+        assert.deepEqual(state.toc, []);
+        assert.equal(state.activeTocId, null);
+        assert.equal(state.currentChapterIndex, 0);
+
+        assert.equal(state.books.length, 1, '书架只剩 B');
+        assert.equal(state.books[0].id, bookB.id);
+        assert.ok(await modules.StorageService.getBook(bookB.id), 'B 不得被级联删除');
+        assert.deepEqual(toasts, [], '成功删除不得产生错误 toast');
+      },
+      async () => {
+        await modules.StorageService.saveBook(bookA);
+        await modules.StorageService.saveBook(bookB);
+        await modules.StorageService.saveHighlight(highlight);
+        await modules.StorageService.saveBookmark(bookmark);
+      },
+    );
+  },
+);
+
+test(
+  '[稳定] handleDeleteBook：删除失败 toast 且墓碑回滚后可重新选择',
+  { timeout: 10000 },
+  async () => {
+    const book = makeBook({ id: 'book-delete-fail', rawContent: '# Rollback\n\nbody' });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        const realEnqueue = harness.enqueueImplRef.current;
+        harness.enqueueImplRef.current = () =>
+          harness.queue.run(async () => {
+            throw new Error('simulated delete failure');
+          });
+        try {
+          await actRun(() => harness.actions.handleDeleteBook(book.id));
+        } finally {
+          harness.enqueueImplRef.current = realEnqueue;
+        }
+
+        assertToast(toasts, '删除书籍失败，请稍后重试');
+        assert.ok(await modules.StorageService.getBook(book.id), '删除失败后书籍必须仍在');
+        assert.ok(await modules.StorageService.getBookMeta(book.id));
+        assert.equal(
+          harness.refs().deletedBookIdsRef.current.has(book.id),
+          false,
+          '删除失败必须回滚墓碑',
+        );
+
+        await actRun(() => harness.actions.handleSelectBook(book.id));
+        assert.equal(harness.state().currentBook?.id, book.id, '墓碑回滚后 A 必须仍可打开');
+        assertNoToastContaining(toasts, '打开书籍失败');
+      },
+      async () => {
+        await modules.StorageService.saveBook(book);
+      },
+    );
+  },
+);
+
+test(
+  '[稳定] handleDeleteBook：删除非当前书不清空当前书 UI 状态',
+  { timeout: 10000 },
+  async () => {
+    const bookA = makeBook({ id: 'book-keep-a', rawContent: '# Keep A\n\ncontent a' });
+    const bookB = makeBook({ id: 'book-drop-b', rawContent: '# Drop B\n\ncontent b' });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        await actRun(() => harness.actions.handleSelectBook(bookA.id));
+        const before = harness.state();
+        assert.equal(before.currentBook?.id, bookA.id);
+        assert.ok(before.mdParseResult);
+        assert.ok(before.toc.length > 0);
+
+        await actRun(() => harness.actions.handleDeleteBook(bookB.id));
+
+        const after = harness.state();
+        assert.equal(after.currentBook?.id, bookA.id, '删除非当前书不得清空 currentBook');
+        assert.equal(after.mdParseResult, before.mdParseResult, '解析结果必须保持不变');
+        assert.deepEqual(after.toc, before.toc, 'TOC 必须保持不变');
+        assert.equal(after.activeTocId, before.activeTocId);
+        assert.equal(after.currentChapterIndex, before.currentChapterIndex);
+        assert.deepEqual(
+          after.books.map(b => b.id),
+          [bookA.id],
+          '书架只应剩下当前书',
+        );
+        assert.equal(await modules.StorageService.getBook(bookB.id), undefined);
+        assert.ok(await modules.StorageService.getBook(bookA.id));
+        assert.deepEqual(toasts, []);
+      },
+      async () => {
+        await modules.StorageService.saveBook(bookA);
+        await modules.StorageService.saveBook(bookB);
+      },
+    );
+  },
+);
+
+test(
+  '[稳定] handleOpenSampleMd：示例 Markdown 成功打开并入库',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      await actRun(() => harness.actions.handleOpenSampleMd());
+
+      const state = harness.state();
+      assert.equal(state.currentBook?.id, 'sample-lumi-markdown-guide');
+      assert.equal(state.currentBook?.format, 'markdown');
+      assert.ok(state.mdParseResult);
+      assert.ok(
+        state.books.some(book => book.id === 'sample-lumi-markdown-guide'),
+        '示例书必须出现在书架',
+      );
+      assert.ok(
+        await modules.StorageService.getBook('sample-lumi-markdown-guide'),
+        '示例书必须真实入库',
+      );
+      assert.ok(await modules.StorageService.getBookMeta('sample-lumi-markdown-guide'));
+      assert.deepEqual(toasts, []);
+    });
+  },
+);
+
+// ============================================================================
+// 目标行为：C-12 / C-27 / C-69 / B-23 回归锚点
+// ============================================================================
+
+test(
+  '[目标 C-12] select 幽灵 bookMeta：提示并从书架移除',
+  { timeout: 10000 },
+  async () => {
+    const ghostId = 'book-ghost-meta-target';
+    await runHarness(
+      async ({ harness, toasts }) => {
+        assert.ok(
+          harness.state().books.some(book => book.id === ghostId),
+          'sanity: 书架初始快照必须包含这条幽灵 meta',
+        );
+
+        await actRun(() => harness.actions.handleSelectBook(ghostId));
+
+        assertToast(toasts, '该书籍数据已损坏，已从书架移除');
+        assert.equal(
+          await modules.StorageService.getBookMeta(ghostId),
+          undefined,
+          '幽灵 bookMeta 必须被清理',
+        );
+        assert.ok(
+          !harness.state().books.some(book => book.id === ghostId),
+          '清理后书架列表不得再包含幽灵条目',
+        );
+        assert.equal(harness.state().currentBook, null);
+      },
+      async () => {
+        // 只写 bookMeta、不写 books：模拟历史迁移中断留下的幽灵书架条目。
+        await mutateRawStore('bookMeta', store => {
+          store.put({
+            id: ghostId,
+            title: 'Ghost Meta Book',
+            format: 'markdown',
+            fileSize: 10,
+            addedAt: 1000,
+            lastReadAt: 1000,
+            readingProgress: 0,
+          });
+        });
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-12] select 损坏记录：提示数据不完整且不刷新 lastReadAt',
+  { timeout: 10000 },
+  async () => {
+    const bookId = 'book-corrupt-record-target';
+    const staleLastReadAt = 123456;
+    await runHarness(
+      async ({ harness, toasts }) => {
+        await sleep(5);
+        await actRun(() => harness.actions.handleSelectBook(bookId));
+
+        assertToast(toasts, '书籍数据不完整，请重新打开该文件');
+        const meta = await modules.StorageService.getBookMeta(bookId);
+        assert.ok(meta, '损坏记录早退不得删除 bookMeta（只要求不刷新）');
+        assert.equal(meta!.lastReadAt, staleLastReadAt, '损坏记录不得刷新 lastReadAt');
+        assert.equal(meta!.readingProgress, 0);
+        assert.equal(harness.state().currentBook, null, '损坏记录不得假装打开成功');
+        assertNoToastContaining(toasts, '打开书籍失败');
+      },
+      async () => {
+        // format 声明 markdown，但 rawContent 与 epubBlob 都缺失。
+        await modules.StorageService.saveBook({
+          id: bookId,
+          title: 'Corrupt Record',
+          format: 'markdown',
+          fileSize: 5,
+          addedAt: 1000,
+          lastReadAt: staleLastReadAt,
+          readingProgress: 0,
+        });
+      },
+    );
+  },
+);
+
+test(
+  '[目标 B-23] select 只写 bookMeta：books 大记录不被整书重写',
+  { timeout: 10000 },
+  async () => {
+    const bookId = 'book-select-metadata-only';
+    const rawContent = '# Metadata\n\nOriginal content';
+    let metaLastReadAtBeforeSelect = 0;
+    await runHarness(
+      async ({ harness, toasts }) => {
+        await sleep(10);
+        await actRun(() => harness.actions.handleSelectBook(bookId));
+
+        const state = harness.state();
+        assert.equal(state.currentBook?.id, bookId);
+        assert.equal(state.currentBook?.readingProgress, 42, 'currentBook 必须采用 bookMeta 进度');
+
+        const storedBook = await modules.StorageService.getBook(bookId);
+        assert.equal(storedBook?.rawContent, rawContent, 'rawContent 必须保持不变');
+        assert.equal(
+          storedBook?.readingProgress,
+          0,
+          'B-23：books 记录不得被整书重写（readingProgress 保持旧值）',
+        );
+        assert.equal(
+          storedBook?.lastReadAt,
+          1000,
+          'B-23：books 记录 lastReadAt 不得被整书重写',
+        );
+
+        const storedMeta = await modules.StorageService.getBookMeta(bookId);
+        assert.equal(storedMeta?.readingProgress, 42, 'bookMeta 必须持有合并后的进度');
+        assert.ok(
+          (storedMeta?.lastReadAt ?? 0) > metaLastReadAtBeforeSelect,
+          'bookMeta.lastReadAt 必须被刷新',
+        );
+        assert.deepEqual(toasts, []);
+      },
+      async () => {
+        await modules.StorageService.saveBook({
+          id: bookId,
+          title: 'Metadata Only',
+          format: 'markdown',
+          fileSize: 120,
+          addedAt: 1000,
+          lastReadAt: 1000,
+          readingProgress: 0,
+          rawContent,
+        });
+        await modules.StorageService.updateProgress(bookId, 42, '42', 1);
+        metaLastReadAtBeforeSelect = (await modules.StorageService.getBookMeta(bookId))!.lastReadAt;
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-69] select 保存失败：提示“书籍保存失败，请重试”',
+  { timeout: 10000 },
+  async () => {
+    const bookId = 'book-select-save-fail';
+    await runHarness(
+      async ({ harness, toasts }) => {
+        const restore = replaceStorageMethod('saveBookMeta', async () => {
+          throw new Error('simulated saveBookMeta failure');
+        });
+        try {
+          await actRun(() => harness.actions.handleSelectBook(bookId));
+        } finally {
+          restore();
+        }
+
+        assertToast(toasts, '书籍保存失败，请重试');
+        assertNoToastContaining(toasts, '打开书籍失败');
+        assert.equal(harness.state().currentBook?.id, bookId, '保存失败不应影响本次打开');
+      },
+      async () => {
+        await modules.StorageService.saveBook(
+          makeBook({ id: bookId, rawContent: '# Select Save Fail\n\nbody' }),
+        );
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-69] 删书后 refreshBooks 失败：提示“书架刷新失败，请重试”',
+  { timeout: 10000 },
+  async () => {
+    const bookId = 'book-refresh-fail';
+    await runHarness(
+      async ({ harness, toasts }) => {
+        const restore = replaceStorageMethod('getAllBooks', async () => {
+          throw new Error('simulated getAllBooks failure');
+        });
+        try {
+          await actRun(() => harness.actions.handleDeleteBook(bookId));
+        } finally {
+          restore();
+        }
+
+        assert.equal(
+          await modules.StorageService.getBook(bookId),
+          undefined,
+          '删除本身必须已经成功',
+        );
+        assertToast(toasts, '书架刷新失败，请重试');
+      },
+      async () => {
+        await modules.StorageService.saveBook(
+          makeBook({ id: bookId, rawContent: '# Refresh Fail\n\nbody' }),
+        );
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-69] 示例读取失败：handleOpenSampleMd 提示“示例读取失败，请重试”',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const restore = replaceStorageMethod('getBook', async () => {
+        throw new Error('simulated getBook failure');
+      });
+      try {
+        await actRun(() => harness.actions.handleOpenSampleMd());
+      } finally {
+        restore();
+      }
+
+      assertToast(toasts, '示例读取失败，请重试');
+      assert.equal(harness.state().currentBook, null, '示例读取失败不得打开任何书');
+    });
+  },
+);
+
+test(
+  '[目标 C-69] 示例读取失败：handleOpenSampleEpub 提示“示例读取失败，请重试”',
+  { timeout: 10000 },
+  async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const restore = replaceStorageMethod('getBook', async () => {
+        throw new Error('simulated getBook failure');
+      });
+      try {
+        await actRun(() => harness.actions.handleOpenSampleEpub());
+      } finally {
+        restore();
+      }
+
+      assertToast(toasts, '示例读取失败，请重试');
+      assert.equal(harness.state().currentBook, null, '示例读取失败不得打开任何书');
+    });
+  },
+);
+
+test(
+  '[目标 C-27] 打开 B 期间删除 A：不得打断 B 的打开',
+  { timeout: 10000 },
+  async () => {
+    const bookA = makeBook({ id: 'book-timing-a', rawContent: '# Timing A\n\ncontent a' });
+    const bookB = makeBook({ id: 'book-timing-b', rawContent: '# Timing B\n\ncontent b' });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        const realGetBook = modules.StorageService.getBook;
+        let releaseGate: () => void = () => {};
+        const gate = new Promise<void>(resolve => {
+          releaseGate = resolve;
+        });
+        let signalEntered: () => void = () => {};
+        const entered = new Promise<void>(resolve => {
+          signalEntered = resolve;
+        });
+        let intercepted = 0;
+        const restoreGetBook = replaceStorageMethod('getBook', async (id: string) => {
+          if (id === bookB.id) {
+            intercepted += 1;
+            signalEntered();
+            // 关键：必须等待 gate 后再调用真实 getBook，禁止只返回过期快照。
+            await gate;
+            return realGetBook.call(modules.StorageService, id);
+          }
+          return realGetBook.call(modules.StorageService, id);
+        });
+
+        let selectPromise: Promise<void> | null = null;
+        try {
+          await actRun(async () => {
+            selectPromise = harness.actions.handleSelectBook(bookB.id);
+            await entered;
+          });
+          assert.equal(intercepted, 1, 'sanity: B 的 getBook 必须被门控拦截');
+
+          await actRun(async () => {
+            await harness.actions.handleDeleteBook(bookA.id);
+          });
+          assert.equal(
+            await modules.StorageService.getBook(bookA.id),
+            undefined,
+            'sanity: A 必须已被删除',
+          );
+
+          await actRun(async () => {
+            releaseGate();
+            await selectPromise!;
+          });
+        } finally {
+          releaseGate();
+          restoreGetBook();
+        }
+
+        const state = harness.state();
+        assert.equal(
+          state.currentBook?.id,
+          bookB.id,
+          '删除无关的 A 不得打断在途打开 B（C-27 定向失效）',
+        );
+        const metaB = await modules.StorageService.getBookMeta(bookB.id);
+        assert.ok(metaB, 'B 的 bookMeta 必须存在');
+        assert.ok(
+          metaB!.lastReadAt > bookB.lastReadAt,
+          'B 的 bookMeta.lastReadAt 必须被刷新，证明 select 没有静默放弃',
+        );
+        assertNoToastContaining(toasts, '打开书籍失败');
+      },
+      async () => {
+        await modules.StorageService.saveBook(bookA);
+        await modules.StorageService.saveBook(bookB);
+      },
+    );
+  },
+);
+
+test(
+  '[目标 C-27] 删除在途打开的 B：取消打开且不写回已删书籍',
+  { timeout: 10000 },
+  async () => {
+    const bookB = makeBook({ id: 'book-timing-delete-b', rawContent: '# Delete B\n\ncontent b' });
+    await runHarness(
+      async ({ harness, toasts }) => {
+        const realGetBook = modules.StorageService.getBook;
+        let releaseGate: () => void = () => {};
+        const gate = new Promise<void>(resolve => {
+          releaseGate = resolve;
+        });
+        let signalEntered: () => void = () => {};
+        const entered = new Promise<void>(resolve => {
+          signalEntered = resolve;
+        });
+        const restoreGetBook = replaceStorageMethod('getBook', async (id: string) => {
+          if (id === bookB.id) {
+            signalEntered();
+            await gate;
+            // gate 释放后再读真实存储：此时 B 已被删除，真实 getBook 返回 undefined。
+            return realGetBook.call(modules.StorageService, id);
+          }
+          return realGetBook.call(modules.StorageService, id);
+        });
+
+        let selectPromise: Promise<void> | null = null;
+        try {
+          await actRun(async () => {
+            selectPromise = harness.actions.handleSelectBook(bookB.id);
+            await entered;
+          });
+
+          await actRun(async () => {
+            await harness.actions.handleDeleteBook(bookB.id);
+          });
+          assert.equal(
+            await realGetBook.call(modules.StorageService, bookB.id),
+            undefined,
+            'sanity: B 必须已被删除',
+          );
+
+          await actRun(async () => {
+            releaseGate();
+            await selectPromise!;
+          });
+        } finally {
+          releaseGate();
+          restoreGetBook();
+        }
+
+        const state = harness.state();
+        assert.notEqual(state.currentBook?.id, bookB.id, '不得显示已删除的 B');
+        assert.ok(
+          !state.books.some(book => book.id === bookB.id),
+          '书架列表不得包含已删除的 B',
+        );
+        assert.equal(
+          await modules.StorageService.getBookMeta(bookB.id),
+          undefined,
+          '已删除书籍不得被在途 select 写回 bookMeta',
+        );
+        assert.equal(await modules.StorageService.getBook(bookB.id), undefined);
+        assertNoToastContaining(toasts, '打开书籍失败');
+      },
+      async () => {
+        await modules.StorageService.saveBook(bookB);
+      },
+    );
+  },
+);

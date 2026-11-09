@@ -49,6 +49,92 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
 
 let dbPromise: Promise<IDBPDatabase<LumiReadDB>> | null = null;
 
+/**
+ * C-28：IDB 写事务超时中止错误。
+ *
+ * saveBook/deleteBook 在超时后会调用 tx.abort() 并抛本错误——事务确定未提交，
+ * 调用方可以据此放心回滚内存/墓碑状态（区别于队列层 WriteTimeoutError 的
+ * “结果未知”）。
+ */
+export class WriteAbortedError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`IndexedDB write aborted after ${timeoutMs}ms timeout`);
+    this.name = 'WriteAbortedError';
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * 单个 IndexedDB 写事务的基础超时。略小于写队列的 30s 默认超时，使
+ * tx.abort() 先于队列层 WriteTimeoutError 发生，结果因此是确定的。
+ */
+export const STORAGE_WRITE_TIMEOUT_MS = 25000;
+
+/** 大书整存按体积放大：每 10MB 追加 5s（结构化克隆/序列化成本随内容增长）。 */
+const WRITE_TIMEOUT_PER_10MB_MS = 5000;
+/** 单次事务超时上限，避免异常体积把计时器放大到不可控。 */
+const MAX_BOOK_WRITE_TIMEOUT_MS = 120000;
+
+function bookWriteTimeoutMs(book: BookData): number {
+  const bytes = (book.rawContent ? book.rawContent.length * 2 : 0) + (book.epubBlob?.size ?? 0);
+  const extra = Math.ceil(bytes / (10 * 1024 * 1024)) * WRITE_TIMEOUT_PER_10MB_MS;
+  return Math.min(STORAGE_WRITE_TIMEOUT_MS + extra, MAX_BOOK_WRITE_TIMEOUT_MS);
+}
+
+/**
+ * C-28：在超时后 abort 事务，并等待 tx.done —— 超时后拒绝 WriteAbortedError，
+ * 事务本身也会被取消，不再拖住后续排队事务（“每次 30s 雪崩”的根因）。
+ */
+async function runTransactionWithTimeout<T>(
+  tx: { abort(): void; done: Promise<unknown> },
+  timeoutMs: number,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    const value = await operation();
+    await tx.done;
+    return value;
+  }
+
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        tx.abort();
+      } catch {
+        // 事务可能已经完成/中止；此时以超时错误语义为准。
+      }
+      reject(new WriteAbortedError(timeoutMs));
+    }, timeoutMs);
+  });
+  const clear = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const task = (async () => {
+    const value = await operation();
+    await tx.done;
+    return value;
+  })();
+
+  try {
+    return await Promise.race([task, timeout]);
+  } catch (err) {
+    // abort 会让在途请求以 AbortError 拒绝；超时语义优先，统一映射为
+    // WriteAbortedError，调用方无需区分底层异常形状。
+    if (timedOut) throw new WriteAbortedError(timeoutMs);
+    throw err;
+  } finally {
+    clear();
+  }
+}
+
 /** 从完整 BookData 提取轻量 BookMetadata（剔除大字段与临时 blob: 封面）。 */
 function toBookMetadata(book: BookData): BookMetadata {
   const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
@@ -125,9 +211,25 @@ export const StorageService = {
     // Persist full book data and lightweight metadata atomically so a quota or
     // I/O failure cannot leave the shelf with a full record but no metadata.
     const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
-    await tx.objectStore('books').put(cleanBook);
-    await tx.objectStore('bookMeta').put(cleanMeta);
-    await tx.done;
+    await runTransactionWithTimeout(tx, bookWriteTimeoutMs(book), async () => {
+      await tx.objectStore('books').put(cleanBook);
+      await tx.objectStore('bookMeta').put(cleanMeta);
+    });
+  },
+
+  /**
+   * B-23：只写轻量 bookMeta，不动含 rawContent/epubBlob 的 books 大记录。
+   *
+   * handleSelectBook 每次点书架只需刷新 lastReadAt/合并后的进度；复用
+   * saveBook 会把 50MB 文本结构化克隆并整条重写，还会长时间占住全局写队列。
+   * books 内的进度/lastReadAt 故意保持滞后，读取侧以 bookMeta 为准。
+   */
+  async saveBookMeta(book: BookData): Promise<void> {
+    const db = await getDB();
+    const tx = db.transaction(['bookMeta'], 'readwrite');
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
+      tx.objectStore('bookMeta').put(toBookMetadata(book)),
+    );
   },
 
   async getBook(id: string): Promise<BookData | undefined> {
@@ -200,27 +302,27 @@ export const StorageService = {
     const db = await getDB();
     const tx = db.transaction(['books', 'bookMeta', 'highlights', 'bookmarks'], 'readwrite');
 
-    // 1. Delete book record + lightweight metadata
-    await tx.objectStore('books').delete(id);
-    await tx.objectStore('bookMeta').delete(id);
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
+      // 1. Delete book record + lightweight metadata
+      await tx.objectStore('books').delete(id);
+      await tx.objectStore('bookMeta').delete(id);
 
-    // 2. Atomically delete all associated highlights via cursor
-    const hlIndex = tx.objectStore('highlights').index('by-bookId');
-    let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
-    while (hlCursor) {
-      await tx.objectStore('highlights').delete(hlCursor.primaryKey);
-      hlCursor = await hlCursor.continue();
-    }
+      // 2. Atomically delete all associated highlights via cursor
+      const hlIndex = tx.objectStore('highlights').index('by-bookId');
+      let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
+      while (hlCursor) {
+        await tx.objectStore('highlights').delete(hlCursor.primaryKey);
+        hlCursor = await hlCursor.continue();
+      }
 
-    // 3. Atomically delete all associated bookmarks via cursor
-    const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
-    let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
-    while (bmCursor) {
-      await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
-      bmCursor = await bmCursor.continue();
-    }
-
-    await tx.done;
+      // 3. Atomically delete all associated bookmarks via cursor
+      const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
+      let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
+      while (bmCursor) {
+        await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
+        bmCursor = await bmCursor.continue();
+      }
+    });
   },
 
   async getStorageUsage(): Promise<{

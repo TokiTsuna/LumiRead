@@ -18,6 +18,11 @@ export interface UseMarkdownScrollProgressOptions {
   contentVersion?: string;
 }
 
+/** B-24：ResizeObserver 突发回调的合并窗口（历史 M13）。 */
+const HEADING_CACHE_RESIZE_DEBOUNCE_MS = 120;
+/** B-06：初始滚动恢复延迟，与 useEpubScrollProgress 的 120ms 恢复窗口对齐。 */
+const INITIAL_SCROLL_RESTORE_DELAY_MS = 100;
+
 /**
  * useMarkdownScrollProgress
  *
@@ -29,6 +34,11 @@ export interface UseMarkdownScrollProgressOptions {
  * changes) so the per-frame scroll handler does pure arithmetic instead of
  * calling getBoundingClientRect() on every heading — the latter forces a
  * synchronous reflow on every scroll frame and janks on large documents.
+ *
+ * B-30: the scroll listener is bound once. Callbacks (persistProgress /
+ * onScrollProgress / onActiveHeadingChange) are read through a ref, so a new
+ * callback identity from a context value rebuild no longer rebinds the
+ * listener on every progress save (≤1.5s).
  */
 export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOptions): void {
   const {
@@ -47,6 +57,20 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
   const headingPositionsRef = useRef<{ id: string; top: number }[]>([]);
   const lastActiveIdRef = useRef<string | null>(null);
   const lastProgressIntRef = useRef<number>(-1);
+
+  // B-21③：初始位置在挂载时冻结一次（Viewer 以 `${bookId}-${openSequence}`
+  // 重挂载）。进度落库会更新 currentBook.currentLocation 并作为 prop 传入，
+  // 冻结后这些高频 prop 变化不再参与恢复目标计算。
+  const initialScrollPositionRef = useRef(initialScrollPosition);
+  // B-06：待执行的初始恢复定时器。重调度前必须清掉旧定时器，否则旧定时器
+  // 会用过期尺寸把视图拉回旧百分比（useSafeTimeout 已覆盖卸载清理）。
+  const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // B-30：滚动回调走 ref，监听只绑定一次。
+  const scrollCallbacksRef = useRef({ onScrollProgress, persistProgress, onActiveHeadingChange });
+  useEffect(() => {
+    scrollCallbacksRef.current = { onScrollProgress, persistProgress, onActiveHeadingChange };
+  }, [onScrollProgress, persistProgress, onActiveHeadingChange]);
 
   // Cache heading positions in scroll coordinates once, then only rebuild when
   // the content or its layout changes. `top` = heading's distance from the
@@ -83,36 +107,43 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
 
     rafPendingRef.current = requestAnimationFrame(() => {
       rafPendingRef.current = null;
-      if (!containerRef.current || !contentRef.current) return;
-
       const container = containerRef.current;
+      const content = contentRef.current;
+      if (!container || !content) return;
+
       const { scrollTop, scrollHeight, clientHeight } = container;
 
       // 1. Calculate reading progress percentage
       const maxScroll = scrollHeight - clientHeight;
       const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
 
+      const {
+        onScrollProgress: notifyScrollProgress,
+        persistProgress: persist,
+        onActiveHeadingChange: notifyActiveHeadingChange,
+      } = scrollCallbacksRef.current;
+
       // Throttle the progress state update to whole-percent changes so the
       // progress bar (and its consumers) don't re-render every frame.
       const progressInt = Math.round(progress);
       if (progressInt !== lastProgressIntRef.current) {
         lastProgressIntRef.current = progressInt;
-        onScrollProgress(progress);
+        notifyScrollProgress(progress);
       }
       // Persist still keeps the precise 2-decimal location for scroll restore;
       // the write itself is already throttled by ReaderContext (200ms quiet /
       // 1500ms continuous).
-      persistProgress(progress, progress.toFixed(2));
+      persist(progress, progress.toFixed(2));
 
       // 2. ScrollSpy: locate the active heading from cached positions — pure
       // arithmetic, no forced layout.
       const activeId = findActiveHeadingId(headingPositionsRef.current, scrollTop, 120);
       if (activeId && activeId !== lastActiveIdRef.current) {
         lastActiveIdRef.current = activeId;
-        onActiveHeadingChange(activeId);
+        notifyActiveHeadingChange(activeId);
       }
     });
-  }, [containerRef, contentRef, onActiveHeadingChange, onScrollProgress, persistProgress]);
+  }, [containerRef, contentRef]);
 
   // Bind scroll handling directly to the container during the layout phase,
   // matching React's onScroll attachment timing. The hook owns the event
@@ -142,27 +173,76 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
   // Rebuild the cache when the content's size changes — font size, max width,
   // sidebar toggle (narrower reading pane), or window resize all shift heading
   // positions without changing the content itself.
+  //
+  // B-24 (历史 M13)：Mermaid 水合、图片/字体加载、折叠与侧栏切换都会让
+  // ResizeObserver 连续触发；每次触发都 O(H) 重建标题缓存会卡顿。这里合并
+  // 120ms 内的突发回调，并跳过 contentRect 宽高与上次相同的重复通知。
   useEffect(() => {
     const content = contentRef.current;
     if (!content || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => rebuildHeadingCache());
+
+    let resizeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastObservedSize: { width: number; height: number } | null = null;
+
+    const observer = new ResizeObserver(entries => {
+      const rect = entries[entries.length - 1]?.contentRect;
+      if (rect) {
+        if (
+          lastObservedSize &&
+          rect.width === lastObservedSize.width &&
+          rect.height === lastObservedSize.height
+        ) {
+          return;
+        }
+        lastObservedSize = { width: rect.width, height: rect.height };
+      }
+      if (resizeDebounceTimer !== null) clearTimeout(resizeDebounceTimer);
+      resizeDebounceTimer = setTimeout(() => {
+        resizeDebounceTimer = null;
+        rebuildHeadingCache();
+      }, HEADING_CACHE_RESIZE_DEBOUNCE_MS);
+    });
     observer.observe(content);
-    return () => observer.disconnect();
+    return () => {
+      if (resizeDebounceTimer !== null) clearTimeout(resizeDebounceTimer);
+      observer.disconnect();
+    };
   }, [contentRef, rebuildHeadingCache]);
 
   // Restore initial scroll position once per mounted viewer instance.
+  //
+  // B-06 / F-D05-01：没有初始位置时必须立即标记「已恢复」，否则首次进度落库
+  // 回写 currentLocation（作为新 prop 传入）后会被当成初始位置再恢复一次，把
+  // 用户刚滚到的位置拉回旧百分比；对齐 useEpubScrollProgress 的
+  // `!frozenLocation` 分支。contentVersion 变化可重试恢复的既有语义保留。
   useEffect(() => {
-    if (initialScrollPosition && !isInitialScrollApplied.current && containerRef.current) {
-      const percent = parseFloat(initialScrollPosition);
-      if (!isNaN(percent)) {
-        safeSetTimeout(() => {
-          if (containerRef.current) {
-            const { scrollHeight, clientHeight } = containerRef.current;
-            containerRef.current.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
-            isInitialScrollApplied.current = true;
-          }
-        }, 100);
-      }
+    if (isInitialScrollApplied.current) return;
+
+    const frozenInitialScrollPosition = initialScrollPositionRef.current;
+    if (!frozenInitialScrollPosition) {
+      isInitialScrollApplied.current = true;
+      return;
     }
-  }, [initialScrollPosition, containerRef, safeSetTimeout, contentVersion]);
+
+    const percent = parseFloat(frozenInitialScrollPosition);
+    if (isNaN(percent)) {
+      // 无效位置视为无位置，避免每次 contentVersion 变化都无意义重试。
+      isInitialScrollApplied.current = true;
+      return;
+    }
+    if (!containerRef.current) return;
+
+    if (restoreTimerRef.current !== null) {
+      clearTimeout(restoreTimerRef.current);
+    }
+    restoreTimerRef.current = safeSetTimeout(() => {
+      restoreTimerRef.current = null;
+      if (isInitialScrollApplied.current) return;
+      const container = containerRef.current;
+      if (!container) return;
+      const { scrollHeight, clientHeight } = container;
+      container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+      isInitialScrollApplied.current = true;
+    }, INITIAL_SCROLL_RESTORE_DELAY_MS);
+  }, [containerRef, contentVersion, safeSetTimeout]);
 }

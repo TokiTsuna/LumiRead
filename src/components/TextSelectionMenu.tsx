@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUI } from '../hooks/useUI';
@@ -16,6 +16,67 @@ interface TextSelectionMenuProps {
   onSpeakText?: (text: string) => void;
 }
 
+export interface SelectionRect {
+  top: number;
+  bottom: number;
+  left: number;
+  width: number;
+}
+
+export interface MenuPosition {
+  top: number;
+  left: number;
+}
+
+/** 工具栏与选区间距 / 与视口边缘的最小留白（px）。 */
+const MENU_GAP = 8;
+/** 工具栏基准宽度（与既有居中算法保持一致）。 */
+const MENU_WIDTH = 260;
+
+const FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'a[href]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+/**
+ * computeMenuPosition
+ *
+ * 划词工具栏的纯定位函数（视口坐标，`position: fixed`）：
+ * 1. 选区下方放得下（含 GAP）就放下方；
+ * 2. 否则上方放得下就放上方；
+ * 3. 上下都不够时把底边夹到 `viewportH - menuH - GAP`（顶部兜底 GAP）。
+ * 水平方向沿用「以选区中心居中、夹在视口内」的既有算法。
+ */
+export function computeMenuPosition(
+  rect: SelectionRect,
+  viewportW: number,
+  viewportH: number,
+  menuW: number,
+  menuH: number,
+): MenuPosition {
+  const belowTop = rect.bottom + MENU_GAP;
+  let top: number;
+  if (belowTop + menuH <= viewportH - MENU_GAP) {
+    top = belowTop;
+  } else if (rect.top - MENU_GAP - menuH >= MENU_GAP) {
+    top = rect.top - MENU_GAP - menuH;
+  } else {
+    top = viewportH - menuH - MENU_GAP;
+  }
+  top = Math.max(MENU_GAP, top);
+
+  const left = Math.max(
+    16,
+    Math.min(viewportW - menuW - 16, rect.left + rect.width / 2 - menuW / 2),
+  );
+
+  return { top, left };
+}
+
 export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const ui = useUI();
   const annotations = useAnnotations();
@@ -31,6 +92,8 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const [noteText, setNoteText] = useState('');
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
   const [isCopied, setIsCopied] = useState(false);
+  // B-15：批注弹层开合会改变工具栏高度，量一次后重新计算 top，避免被视口裁掉。
+  const [menuHeight, setMenuHeight] = useState(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -44,6 +107,22 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     setNoteText('');
     setSelectedColor('yellow');
     setIsCopied(false);
+  }, [selection]);
+
+  // Measure the floating menu before paint so the clamped position is final.
+  useLayoutEffect(() => {
+    if (!selection) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+    const next = menu.getBoundingClientRect().height;
+    setMenuHeight(prev => (Math.abs(prev - next) > 0.5 ? next : prev));
+  }, [selection, isNoteInputOpen]);
+
+  // B-15/C-47：工具栏打开时把焦点移入首个按钮，键盘用户可立即操作。
+  useEffect(() => {
+    if (!selection) return;
+    const first = menuRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    first?.focus();
   }, [selection]);
 
   // Close selection toolbar on scroll or resize to prevent floating mismatch,
@@ -96,13 +175,13 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
 
   const { rect, text } = selection;
 
-  // Viewport-relative positioning for position: fixed (no window.scrollY accumulation)
-  // Smart vertical flipping: if selection is too close to top of viewport (< 60px), flip below selection
-  const toolbarWidth = 260;
-  const top = rect.top < 60 ? rect.bottom + 8 : Math.max(12, rect.top - 46);
-  const left = Math.max(
-    16,
-    Math.min(window.innerWidth - toolbarWidth - 16, rect.left + rect.width / 2 - toolbarWidth / 2),
+  // Viewport-relative positioning for position: fixed (no window.scrollY accumulation).
+  const { top, left } = computeMenuPosition(
+    rect,
+    window.innerWidth,
+    window.innerHeight,
+    MENU_WIDTH,
+    menuHeight,
   );
 
   const colors: { id: Highlight['color']; bg: string }[] = [
@@ -143,13 +222,33 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     }
   };
 
+  // B-15：Escape 先收起批注弹层（保留已输入文字），再按一次才关闭工具栏。
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (isNoteInputOpen) {
+      const noteButton = menuRef.current?.querySelector<HTMLElement>(
+        'button[aria-label="写批注"]',
+      );
+      noteButton?.focus();
+      setIsNoteInputOpen(false);
+      return;
+    }
+    onClose();
+  };
+
   return (
     <div
       ref={menuRef}
+      role="toolbar"
+      aria-label="选中文字操作工具栏"
+      aria-orientation="horizontal"
       className="fixed z-50 selection-toolbar select-none font-mono"
       style={{ top: `${top}px`, left: `${left}px` }}
       onMouseDown={e => e.stopPropagation()}
       onClick={e => e.stopPropagation()}
+      onKeyDown={handleMenuKeyDown}
     >
       <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
         {/* Colors */}
@@ -217,7 +316,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
 
       {/* Note input popup */}
       {isNoteInputOpen && (
-        <div className="mt-1 bg-neutral-950 text-white border-2 border-white p-2 shadow-2xl w-64">
+        <div className="mt-1 bg-neutral-950 text-white border-2 border-white p-2 shadow-2xl w-64 max-h-[60vh] overflow-y-auto">
           <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-white/20">
             <span className="text-[10px] uppercase font-bold text-neutral-400">选择高亮颜色：</span>
             <div className="flex items-center gap-1">
