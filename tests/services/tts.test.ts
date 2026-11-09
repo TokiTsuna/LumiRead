@@ -1,96 +1,282 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超限后彻底停止', async () => {
-  const { ttsService } = await import('../../src/services/tts.ts');
+import {
+  splitTextIntoSentences,
+  TtsService,
+  ttsService,
+  type TtsSynthesisEngine,
+} from '../../src/services/tts';
+import { exportHighlightsToMarkdown } from '../../src/utils/exporter';
 
-  const origSynth = (ttsService as any).synth;
-  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
+interface FakeEngine extends TtsSynthesisEngine {
+  speakCalls: SpeechSynthesisUtterance[];
+  pauseCount: number;
+  resumeCount: number;
+  cancelCount: number;
+  speaking: boolean;
+  pending: boolean;
+}
 
-  // 捕获 speak() 收到的 utterance，便于手动派发外部 cancel 错误
-  let lastSpoken: any = null;
-  let speakCallCount = 0;
-  (globalThis as any).SpeechSynthesisUtterance = class {
+function createFakeEngine(overrides: Partial<FakeEngine> = {}): FakeEngine {
+  const engine: FakeEngine = {
+    speakCalls: [],
+    pauseCount: 0,
+    resumeCount: 0,
+    cancelCount: 0,
+    speaking: false,
+    pending: false,
+    speak(utterance) {
+      engine.speakCalls.push(utterance);
+    },
+    cancel() {
+      engine.cancelCount++;
+    },
+    pause() {
+      engine.pauseCount++;
+    },
+    resume() {
+      engine.resumeCount++;
+    },
+    getVoices() {
+      return [];
+    },
+    ...overrides,
+  };
+  return engine;
+}
+
+/**
+ * B-43：Node 测试环境没有 SpeechSynthesisUtterance 构造器。
+ * 用最小替身记录回调，便于手动派发外部取消/结束事件。
+ */
+function installUtteranceStub(): () => void {
+  const original = (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+  class FakeUtterance {
     text: string;
     rate = 1;
     pitch = 1;
-    voice = null;
-    onstart: any = null;
-    onend: any = null;
-    onerror: any = null;
+    voice: unknown = null;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: ((event: { error: string }) => void) | null = null;
     constructor(text: string) {
       this.text = text;
     }
+  }
+  (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = FakeUtterance;
+  return () => {
+    (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = original;
   };
-  (ttsService as any).synth = {
-    speak: (u: any) => {
-      speakCallCount++;
-      lastSpoken = u;
-    },
-    cancel: () => {},
-    pause: () => {},
-    resume: () => {},
-    speaking: false,
-    pending: false,
-    getVoices: () => [],
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
+}
+
+test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超限后彻底停止', () => {
+
+  const restoreUtterance = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
 
   try {
     // 1. 开始朗读（三句话），首句 speak 一次
-    ttsService.startReading('第一句话。第二句话。第三句话。');
-    assert.equal(ttsService.getState().isPlaying, true);
-    assert.equal(speakCallCount, 1);
+    service.startReading('第一句话。第二句话。第三句话。');
+    assert.equal(service.getState().isPlaying, true);
+    assert.equal(engine.speakCalls.length, 1);
 
     // 2. 模拟外部取消：当前 utterance 收到 canceled 错误（requestId 仍匹配）。
     //    旧实现直接 return，状态机死锁在 isPlaying；新实现必须重播当前句。
-    lastSpoken.onerror({ error: 'canceled' } as SpeechSynthesisErrorEvent);
-    assert.equal(ttsService.getState().isPlaying, true, '外部取消后仍应处于播放态（恢复）');
-    assert.equal(speakCallCount, 2, '外部取消必须触发当前句重播');
-    assert.ok(lastSpoken.text.includes('第一句话'), '重播的应是当前句');
+    const first = engine.speakCalls[0] as unknown as { text: string; onerror: (e: unknown) => void };
+    first.onerror({ error: 'canceled' });
+    assert.equal(service.getState().isPlaying, true, '外部取消后仍应处于播放态（恢复）');
+    assert.equal(engine.speakCalls.length, 2, '外部取消必须触发当前句重播');
+    assert.ok(
+      (engine.speakCalls[1] as unknown as { text: string }).text.includes('第一句话'),
+      '重播的应是当前句',
+    );
 
     // 3. onstart 成功后恢复计数清零
-    lastSpoken.onstart();
-    assert.equal((ttsService as any).consecutiveRecoveries, 0);
+    const replay = engine.speakCalls[1] as unknown as { onstart: () => void };
+    replay.onstart();
+    assert.equal((service as unknown as { consecutiveRecoveries: number }).consecutiveRecoveries, 0);
 
     // 4. 连续外部取消达到上限：不再重试，彻底停止。
     //    onstart 已清零计数；每次错误消耗一次恢复（重播），上限 3 次，
     //    第 4 次错误时计数已达上限 → stop()。
-    const speakCountBefore = speakCallCount;
-    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
-    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
-    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
-    assert.equal(speakCallCount - speakCountBefore, 3, '前三次外部取消各重播一次');
-    assert.equal(ttsService.getState().isPlaying, true, '三次重试内仍保持播放态');
-    lastSpoken.onerror({ error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    const speakCountBefore = engine.speakCalls.length;
+    const cancelLatestUtterance = (): void => {
+      const synthesized = engine.speakCalls[engine.speakCalls.length - 1] as unknown as {
+        onerror: (e: unknown) => void;
+      };
+      synthesized.onerror({ error: 'interrupted' });
+    };
+    cancelLatestUtterance();
+    cancelLatestUtterance();
+    cancelLatestUtterance();
+    assert.equal(engine.speakCalls.length - speakCountBefore, 3, '前三次外部取消各重播一次');
+    assert.equal(service.getState().isPlaying, true, '三次重试内仍保持播放态');
+    cancelLatestUtterance();
     assert.equal(
-      ttsService.getState().isPlaying,
+      service.getState().isPlaying,
       false,
       '连续恢复超过上限（3 次）后必须彻底停止，避免无限重试',
     );
 
     // 5. 暂停状态下的外部取消不得触发重播（由 resume() 处理边界）
-    ttsService.startReading('另一段话。继续。');
-    const baselineAfterStart = speakCallCount;
+    service.startReading('另一段话。继续。');
+    const baselineAfterStart = engine.speakCalls.length;
     assert.ok(baselineAfterStart >= 1);
-    ttsService.pause();
-    lastSpoken.onerror({ error: 'canceled' } as SpeechSynthesisErrorEvent);
+    service.pause();
+    const pausedUtterance = engine.speakCalls[engine.speakCalls.length - 1] as unknown as {
+      onerror: (e: unknown) => void;
+    };
+    pausedUtterance.onerror({ error: 'canceled' });
     assert.equal(
-      speakCallCount,
+      engine.speakCalls.length,
       baselineAfterStart,
       '暂停中的外部取消不应立即重播（保持暂停，由 resume 处理）',
     );
-    assert.equal(ttsService.getState().isPaused, true);
+    assert.equal(service.getState().isPaused, true);
   } finally {
-    ttsService.stop();
-    (ttsService as any).synth = origSynth;
-    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+    service.stop();
+    restoreUtterance();
   }
 });
 
-test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', async () => {
-  const { splitTextIntoSentences } = await import('../../src/services/tts.ts');
+test('[S6] 看门狗：引擎静默死亡超阈值后恢复一次，连续恢复达上限后停止 (B-43)', t => {
+
+  const restoreUtterance = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 1_000_000 });
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+
+  try {
+    service.startReading('第一句话。第二句话。');
+    assert.equal(engine.speakCalls.length, 1);
+
+    // +10s：距上次 utterance 活动 10s，未超过 15s 阈值 → 不恢复
+    t.mock.timers.tick(10_000);
+    assert.equal(engine.speakCalls.length, 1, '阈值内的句间空隙不得误触发恢复');
+
+    // +20s：静默 20s > 15s → 恢复 #1
+    t.mock.timers.tick(10_000);
+    assert.equal(engine.speakCalls.length, 2, '静默死亡超过阈值后必须恢复播放');
+
+    // 连续恢复 #2、#3
+    t.mock.timers.tick(20_000);
+    assert.equal(engine.speakCalls.length, 3);
+    t.mock.timers.tick(20_000);
+    assert.equal(engine.speakCalls.length, 4);
+
+    // 达到 3 次上限后再静默 → 彻底停止，不再无限重试
+    t.mock.timers.tick(20_000);
+    assert.equal(service.getState().isPlaying, false, '连续恢复达到上限后必须停止');
+  } finally {
+    service.stop();
+    restoreUtterance();
+  }
+});
+
+test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍能恢复 (C-11)', t => {
+
+  const restoreUtterance = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 2_000_000 });
+
+  const heartbeatEngine = createFakeEngine({ speaking: true, pending: true });
+  const silentEngine = createFakeEngine({ speaking: true, pending: true });
+  const withHeartbeat = new TtsService({ engine: heartbeatEngine });
+  const withoutHeartbeat = new TtsService({
+    engine: silentEngine,
+    enableLegacyKeepAlive: false,
+  });
+
+  try {
+    withHeartbeat.startReading('长句子。');
+    withoutHeartbeat.startReading('长句子。');
+    t.mock.timers.tick(10_000);
+
+    // 心跳开启：长单句播放时每个 10s 周期都 pause()+resume() 一次
+    assert.ok(heartbeatEngine.pauseCount >= 1, '心跳开启时必须触发 pause()');
+    assert.ok(heartbeatEngine.resumeCount >= 1, '心跳开启时必须触发 resume()');
+    // 心跳关闭：不得再调用 pause()/resume()
+    assert.equal(silentEngine.pauseCount, 0, '关闭心跳后不得调用 pause()');
+    assert.equal(silentEngine.resumeCount, 0, '关闭心跳后不得调用 resume()');
+
+    // 关闭心跳后：引擎静默死亡（speaking/pending 均为 false），看门狗仍须恢复
+    silentEngine.speaking = false;
+    silentEngine.pending = false;
+    const speaksBefore = silentEngine.speakCalls.length;
+    t.mock.timers.tick(10_000); // 距上次活动 20s > 15s
+    assert.ok(
+      silentEngine.speakCalls.length > speaksBefore,
+      '关闭心跳后看门狗仍须在静默超阈值后 recoverPlayback',
+    );
+    assert.equal(withoutHeartbeat.getState().isPlaying, true);
+  } finally {
+    withHeartbeat.stop();
+    withoutHeartbeat.stop();
+    restoreUtterance();
+  }
+});
+
+test('[S6] stop() 摘除 utterance 回调：迟到的 interrupted 不得复活播放 (B-43)', () => {
+
+  const restoreUtterance = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+
+  try {
+    service.startReading('第一句话。');
+    const utterance = engine.speakCalls[0] as unknown as {
+      onstart: (() => void) | null;
+      onend: (() => void) | null;
+      onerror: ((event: { error: string }) => void) | null;
+    };
+    const lateError = utterance.onerror;
+    assert.equal(typeof lateError, 'function');
+
+    service.stop();
+    assert.equal(utterance.onstart, null, 'stop() 必须摘除 onstart');
+    assert.equal(utterance.onend, null, 'stop() 必须摘除 onend');
+    assert.equal(utterance.onerror, null, 'stop() 必须摘除 onerror');
+    assert.equal(service.getState().isPlaying, false);
+
+    // 迟到的外部取消（捕获自 stop 之前的回调）不得把状态机拉回播放态
+    lateError?.({ error: 'interrupted' });
+    assert.equal(service.getState().isPlaying, false);
+  } finally {
+    service.stop();
+    restoreUtterance();
+  }
+});
+
+test('[S6] resume() 在引擎 speaking/pending 均为空时重播当前句 (B-43)', () => {
+
+  const restoreUtterance = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+
+  try {
+    service.startReading('第一句话。第二句话。');
+    const speaksBeforePause = engine.speakCalls.length;
+    service.pause();
+    assert.equal(service.getState().isPaused, true);
+
+    // 引擎没有在途语音（例如刚好停在句子边界）时，resume 必须重播当前句
+    service.resume();
+    assert.equal(service.getState().isPaused, false);
+    assert.ok(engine.speakCalls.length > speaksBeforePause, 'resume() 必须重播当前句');
+    assert.ok(
+      (engine.speakCalls[engine.speakCalls.length - 1] as unknown as { text: string }).text.includes(
+        '第一句话',
+      ),
+      '重播的应是当前句',
+    );
+  } finally {
+    service.stop();
+    restoreUtterance();
+  }
+});
+
+test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', () => {
 
   // Case 1: Decimal number protection
   const res1 = splitTextIntoSentences('商品价格是3.14元，请确认后支付。');
@@ -127,27 +313,26 @@ test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', as
   assert.ok(res5.every(s => s.length <= 200));
 });
 
-test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
-  const { exportHighlightsToMarkdown } = await import('../../src/utils/exporter.ts');
-  const { ttsService } = await import('../../src/services/tts.ts');
+test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
+
 
   // 1. Export Markdown note formatting check
-  const origDoc = (globalThis as any).document;
-  const origBlob = (globalThis as any).Blob;
-  const origURL = (globalThis as any).URL;
+  const origDoc = (globalThis as { document?: unknown }).document;
+  const origBlob = (globalThis as { Blob?: unknown }).Blob;
+  const origURL = (globalThis as { URL?: unknown }).URL;
 
   try {
     let capturedMarkdown = '';
-    (globalThis as any).Blob = class MockBlob {
-      constructor(content: any[]) {
+    (globalThis as { Blob?: unknown }).Blob = class MockBlob {
+      constructor(content: unknown[]) {
         capturedMarkdown = content.join('');
       }
     };
-    (globalThis as any).URL = {
+    (globalThis as { URL?: unknown }).URL = {
       createObjectURL: () => 'blob:mock-url',
       revokeObjectURL: () => {},
     };
-    (globalThis as any).document = {
+    (globalThis as { document?: unknown }).document = {
       body: {
         appendChild: () => {},
         removeChild: () => {},
@@ -188,12 +373,12 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
       'multiline notes must each be prefixed with note blockquote',
     );
   } finally {
-    (globalThis as any).document = origDoc;
-    (globalThis as any).Blob = origBlob;
-    (globalThis as any).URL = origURL;
+    (globalThis as { document?: unknown }).document = origDoc;
+    (globalThis as { Blob?: unknown }).Blob = origBlob;
+    (globalThis as { URL?: unknown }).URL = origURL;
   }
 
-  // 2. TTS Voice Language Preference
+  // 2. TTS Voice Language Preference（B-43：用注入假引擎的独立实例，不改单例全局状态）
   const zhVoice = {
     name: 'Chinese Voice',
     lang: 'zh-CN',
@@ -205,23 +390,25 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', async () => {
     voiceURI: 'en-voice',
   } as SpeechSynthesisVoice;
 
-  (ttsService as any).synth = {
-    getVoices: () => [zhVoice, enVoice],
-    cancel: () => {},
-    speak: () => {},
-  };
+  const voiceService = new TtsService({
+    engine: createFakeEngine({ getVoices: () => [zhVoice, enVoice] }),
+  });
+  const detect = (text: string): SpeechSynthesisVoice | null =>
+    (
+      voiceService as unknown as {
+        getPreferredVoiceForText: (t: string) => SpeechSynthesisVoice | null;
+      }
+    ).getPreferredVoiceForText(text);
 
-  const detectedZh = (ttsService as any).getPreferredVoiceForText('你好，这是中文测试内容。');
-  assert.equal(detectedZh?.lang, 'zh-CN', 'Chinese text must select Chinese voice');
-
-  const detectedEn = (ttsService as any).getPreferredVoiceForText(
-    'Hello, this is pure English text without any CJK.',
+  assert.equal(detect('你好，这是中文测试内容。')?.lang, 'zh-CN', 'Chinese text must select Chinese voice');
+  assert.equal(
+    detect('Hello, this is pure English text without any CJK.')?.lang,
+    'en-US',
+    'English text must select English voice',
   );
-  assert.equal(detectedEn?.lang, 'en-US', 'English text must select English voice');
 });
 
-test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', async () => {
-  const { ttsService } = await import('../../src/services/tts.ts');
+test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', () => {
 
   // 1. 设置自定义语速与音调
   ttsService.setRate(1.75);
@@ -240,105 +427,56 @@ test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', async () =
   assert.equal(ttsService.getPitch(), 0.9);
 });
 
-test('54. EPUB 章节切换或切书停止 TTS (New Bug 4.1)', async () => {
-  const { ttsService } = await import('../../src/services/tts.ts');
+test('54. stop() 后播放状态与当前句归零 (C-54)', () => {
 
-  const origSynth = (ttsService as any).synth;
-  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
-  (globalThis as any).SpeechSynthesisUtterance = class {
-    text: string;
-    rate = 1;
-    pitch = 1;
-    voice = null;
-    onend: any = null;
-    onerror: any = null;
-    constructor(text: string) {
-      this.text = text;
-    }
-  };
-
-  (ttsService as any).synth = {
-    speak: () => {},
-    cancel: () => {},
-    pause: () => {},
-    resume: () => {},
-    getVoices: () => [],
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-
-  let stopCallCount = 0;
-  const origStop = ttsService.stop.bind(ttsService);
-  ttsService.stop = () => {
-    stopCallCount++;
-    origStop();
-  };
+  const restoreUtterance = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
 
   try {
     // 模拟 TTS 正在播放
-    ttsService.startReading('正在朗读第一章的内容...');
-    assert.equal(ttsService.getState().isPlaying, true);
+    service.startReading('正在朗读第一章的内容...');
+    assert.equal(service.getState().isPlaying, true);
+    assert.equal(service.getState().currentSentence, '正在朗读第一章的内容...');
 
-    // 触发停止
-    ttsService.stop();
-    assert.equal(ttsService.getState().isPlaying, false);
-    assert.ok(stopCallCount >= 1, 'ttsService.stop must be called');
+    // stop() 必须真正触发状态归零（不依赖测试自己调用 stop 的自证式断言）
+    service.stop();
+    assert.equal(service.getState().isPlaying, false);
+    assert.equal(service.getState().isPaused, false);
+    assert.equal(service.getState().currentText, '');
+    assert.equal(service.getState().currentSentence, '');
+    assert.ok(engine.cancelCount >= 1, 'stop() 必须取消引擎队列');
   } finally {
-    ttsService.stop = origStop;
-    (ttsService as any).synth = origSynth;
-    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+    service.stop();
+    restoreUtterance();
   }
 });
 
 test('63. TTS 音调/音色修改会重启当前播放以实时生效', async () => {
-  const { ttsService } = await import('../../src/services/tts.ts');
 
-  const origSynth = (ttsService as any).synth;
-  const origUtterance = (globalThis as any).SpeechSynthesisUtterance;
-  const origSpeakSample = ttsService.speakSample.bind(ttsService);
-
-  (globalThis as any).SpeechSynthesisUtterance = class {
-    text: string;
-    rate = 1;
-    pitch = 1;
-    voice = null;
-    onend: any = null;
-    onerror: any = null;
-    constructor(text: string) {
-      this.text = text;
-    }
-  };
-
-  (ttsService as any).synth = {
-    speak: () => {},
-    cancel: () => {},
-    pause: () => {},
-    resume: () => {},
-    getVoices: () => [],
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
+  const restoreUtterance = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
 
   let restartCount = 0;
-  ttsService.speakSample = (text?: string) => {
+  const originalSpeakSample = service.speakSample.bind(service);
+  service.speakSample = (text?: string) => {
     restartCount++;
-    origSpeakSample(text);
+    originalSpeakSample(text);
   };
 
   try {
-    ttsService.stop();
-    ttsService.speakSample('live update test');
-    assert.equal(ttsService.getState().isPlaying, true);
+    service.stop();
+    service.speakSample('live update test');
+    assert.equal(service.getState().isPlaying, true);
     assert.equal(restartCount, 1, 'initial sample should play once');
 
     // Changing pitch while playing must schedule a restart of the active sample
-    ttsService.setPitch(1.5);
+    service.setPitch(1.5);
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.ok(restartCount >= 2, 'pitch change must restart current playback');
   } finally {
-    ttsService.stop();
-    ttsService.speakSample = origSpeakSample;
-    (ttsService as any).synth = origSynth;
-    (globalThis as any).SpeechSynthesisUtterance = origUtterance;
+    service.stop();
+    restoreUtterance();
   }
 });

@@ -8,6 +8,35 @@ export interface TtsState {
 
 type TtsListener = (state: TtsState) => void;
 
+/** C-11：历史心跳 workaround 的默认开关（Chromium 长句约 15s 截断）。 */
+export const TTS_LEGACY_KEEP_ALIVE_ENABLED = true;
+
+/**
+ * B-43：语音引擎的最小结构类型，用于测试注入假引擎。
+ * window.speechSynthesis 在结构上兼容；Node 测试环境没有该对象。
+ */
+export interface TtsSynthesisEngine {
+  speak(utterance: SpeechSynthesisUtterance): void;
+  cancel(): void;
+  pause(): void;
+  resume(): void;
+  getVoices(): SpeechSynthesisVoice[];
+  readonly speaking: boolean;
+  readonly pending: boolean;
+  addEventListener?(type: string, listener: () => void): void;
+  onvoiceschanged?: (() => void) | null;
+}
+
+export interface TtsServiceOptions {
+  /** B-43：注入语音引擎（默认取 window.speechSynthesis；无该对象时为 null）。 */
+  engine?: TtsSynthesisEngine;
+  /**
+   * C-11：是否保留每 10s 的 pause()+resume() 心跳。
+   * 默认开启；关闭前需在目标平台实测 3 分钟连续朗读。
+   */
+  enableLegacyKeepAlive?: boolean;
+}
+
 /**
  * Smart Sentence Segmentation for Chinese and English text
  * Uses Intl.Segmenter with decimal/version protection and length capping
@@ -82,8 +111,10 @@ export function splitTextIntoSentences(fullText: string): string[] {
   return result.length > 0 ? result : [normalized];
 }
 
-class TtsService {
-  private synth: SpeechSynthesis | null = null;
+export class TtsService {
+  private synth: TtsSynthesisEngine | null = null;
+  /** C-11：心跳式 pause()+resume() 开关（看门狗不受其影响）。 */
+  private readonly enableLegacyKeepAlive: boolean;
   private listeners: Set<TtsListener> = new Set();
   private sentences: string[] = [];
   private currentSentenceIndex: number = 0;
@@ -115,17 +146,28 @@ class TtsService {
   private currentRequestId: number = 0;
   private desiredVoiceName: string = '';
 
-  constructor() {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.synth = window.speechSynthesis;
+  /**
+   * B-43：可选构造参数注入语音引擎，便于单元测试覆盖看门狗/恢复/停止回调路径；
+   * 不传时保持原行为（取 window.speechSynthesis）。
+   * C-11：enableLegacyKeepAlive 只控制历史心跳 workaround，看门狗始终保留。
+   */
+  constructor(options: TtsServiceOptions = {}) {
+    this.enableLegacyKeepAlive = options.enableLegacyKeepAlive ?? TTS_LEGACY_KEEP_ALIVE_ENABLED;
+    const engine =
+      options.engine ??
+      (typeof window !== 'undefined' && 'speechSynthesis' in window
+        ? (window.speechSynthesis as unknown as TtsSynthesisEngine)
+        : null);
+    if (engine) {
+      this.synth = engine;
 
       // Listen to asynchronous voice loading with addEventListener to prevent overwriting
-      if (this.synth.addEventListener) {
-        this.synth.addEventListener('voiceschanged', () => {
+      if (engine.addEventListener) {
+        engine.addEventListener('voiceschanged', () => {
           this.getVoices();
         });
-      } else if (this.synth.onvoiceschanged !== undefined) {
-        this.synth.onvoiceschanged = () => {
+      } else if (engine.onvoiceschanged !== undefined) {
+        engine.onvoiceschanged = () => {
           this.getVoices();
         };
       }
@@ -135,20 +177,24 @@ class TtsService {
   // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback after ~15s.
   // S6：同时承载看门狗——引擎报告队列为空且距上次 utterance 活动超过阈值时，
   // 说明 onend/onerror 均未送达（静默死亡），主动恢复而非永久卡在 isPlaying。
+  // C-11：心跳 pause()+resume() 是历史 workaround（enableLegacyKeepAlive，默认开启）；
+  // 看门狗与开关无关，必须始终执行。
   private startKeepAlive() {
     this.stopKeepAlive();
     this.keepAliveTimer = setInterval(() => {
-      if (this.synth && this.state.isPlaying && !this.state.isPaused) {
+      if (!this.synth || !this.state.isPlaying || this.state.isPaused) return;
+      if (this.enableLegacyKeepAlive) {
+        // 关闭前需在目标平台实测 3 分钟连续朗读（Chromium 约 15s 截断）。
         this.synth.pause();
         this.synth.resume();
+      }
 
-        if (
-          !this.synth.speaking &&
-          !this.synth.pending &&
-          Date.now() - this.lastUtteranceActivityAt > TtsService.WATCHDOG_IDLE_MS
-        ) {
-          this.recoverPlayback('watchdog: silent queue');
-        }
+      if (
+        !this.synth.speaking &&
+        !this.synth.pending &&
+        Date.now() - this.lastUtteranceActivityAt > TtsService.WATCHDOG_IDLE_MS
+      ) {
+        this.recoverPlayback('watchdog: silent queue');
       }
     }, 10000);
   }
