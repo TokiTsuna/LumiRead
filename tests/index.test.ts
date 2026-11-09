@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -52,41 +52,110 @@ const registeredTestFiles = [
   'hooks/useMermaidHydration.test.ts',
   'hooks/usePresence.test.ts',
   'hooks/useHotkeys.test.ts',
+  'components/Sidebar.test.ts',
+  'components/ToastHost.test.ts',
+  'electron/filePayload.test.ts',
+  'hooks/useBookFileActions.integration.test.ts',
+  'hooks/useMarkdownContentEvents.test.ts',
+  'services/markdown/preprocessors.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));
+// 自身判定用相对路径：只排除 tests/ 根目录下的 index.test.ts，
+// 子目录里同名的 index.test.ts 仍会像其他文件一样被扫描与登记。
 const selfFile = 'index.test.ts';
+const TEST_FILE_PATTERN = /\.test\.(ts|tsx|js|jsx)$/;
 
 function collectTestFilesOnDisk(dir: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === selfFile) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...collectTestFilesOnDisk(full));
-    } else if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.js')) {
-      files.push(relative(testsRoot, full).replace(/\\/g, '/'));
+      continue;
     }
+    if (!TEST_FILE_PATTERN.test(entry.name)) continue;
+    const relativePath = relative(testsRoot, full).replace(/\\/g, '/');
+    if (relativePath === selfFile) continue;
+    files.push(relativePath);
   }
   return files;
 }
 
-// 注册守卫：磁盘测试文件与注册表必须一一对应，不一致即中断整个入口。
-const onDisk = collectTestFilesOnDisk(testsRoot).sort();
-const unregistered = onDisk.filter(f => !registeredTestFiles.includes(f));
-const stale = registeredTestFiles.filter(f => !onDisk.includes(f));
-if (unregistered.length > 0 || stale.length > 0) {
-  const lines: string[] = [];
+function describeRegistrationProblems(): string[] {
+  const problems: string[] = [];
+  const onDisk = collectTestFilesOnDisk(testsRoot).sort();
+  const unregistered = onDisk.filter(f => !registeredTestFiles.includes(f));
+  const stale = registeredTestFiles.filter(f => !onDisk.includes(f));
+
   if (unregistered.length > 0) {
-    lines.push(
+    problems.push(
       `以下测试文件存在于 tests/ 但未登记到 ${selfFile} 的 registeredTestFiles，将被静默跳过：\n  ${unregistered.join('\n  ')}`,
     );
   }
   if (stale.length > 0) {
-    lines.push(`以下登记项在磁盘上不存在（已被删除或移动）：\n  ${stale.join('\n  ')}`);
+    problems.push(
+      `以下登记项在磁盘上不存在（已被删除或移动）：\n  ${[...new Set(stale)].join('\n  ')}`,
+    );
   }
-  throw new Error(`测试注册守卫失败：\n${lines.join('\n')}`);
+
+  // 注册表去重与格式检查：重复登记会重复执行；非规范化路径会在 Windows
+  // 上产生比较歧义；登记顺序即执行顺序，因此不改写顺序，只校验一致性。
+  const duplicates = [...new Set(registeredTestFiles.filter((f, i) => registeredTestFiles.indexOf(f) !== i))];
+  if (duplicates.length > 0) {
+    problems.push(`registeredTestFiles 存在重复登记项（会重复执行）：\n  ${duplicates.join('\n  ')}`);
+  }
+  const malformed = registeredTestFiles.filter(
+    f => f.includes('\\') || f.startsWith('./') || f.startsWith('/') || f !== f.trim(),
+  );
+  if (malformed.length > 0) {
+    problems.push(
+      `registeredTestFiles 存在未规范化的相对路径（应为 POSIX 风格，如 hooks/useHotkeys.test.ts）：\n  ${[...new Set(malformed)].join('\n  ')}`,
+    );
+  }
+
+  // 每个登记文件必须真的包含用例：文件被清空/整体注释掉/全部 skip 时
+  // 仅仅是“文件存在”并不足以证明有回归保护。
+  for (const file of [...new Set(registeredTestFiles)]) {
+    const absolutePath = join(testsRoot, file);
+    if (!onDisk.includes(file)) continue; // 已由 stale 报告覆盖
+    let source: string;
+    try {
+      source = readFileSync(absolutePath, 'utf8');
+    } catch (error) {
+      problems.push(`测试文件 ${file} 无法读取：${String(error)}`);
+      continue;
+    }
+    const reasons: string[] = [];
+    const hasCase = /(^|[^.\w])test\s*\(/m.test(source) || /(^|[^.\w])it\s*\(/m.test(source);
+    if (!hasCase) {
+      reasons.push('没有任何 test(...) / it(...) 用例（文件可能被清空或整体注释）');
+    }
+    if (/\btest\.skip\s*\(/.test(source) || /\bdescribe\.skip\s*\(/.test(source)) {
+      reasons.push('包含 test.skip( / describe.skip(（禁用用例不被允许）');
+    }
+    if (/\btest\.only\s*\(/.test(source) || /\bdescribe\.only\s*\(/.test(source)) {
+      reasons.push('包含 test.only( / describe.only(（只跑部分用例不被允许）');
+    }
+    if (reasons.length > 0) {
+      problems.push(`测试文件 ${file}：\n    - ${reasons.join('\n    - ')}`);
+    }
+  }
+
+  return problems;
 }
+
+// 注册守卫：磁盘测试文件与注册表必须一一对应、无重复、无非规范化路径，
+// 且每个登记文件必须确实包含可执行用例；任何一条不满足即中断整个入口。
+const registrationProblems = describeRegistrationProblems();
+if (registrationProblems.length > 0) {
+  throw new Error(`测试注册守卫失败：\n${registrationProblems.join('\n\n')}`);
+}
+
+// 入口输出一条注册规模日志，方便 CI 定位“文件被悄悄移除”类回归。
+console.log(
+  `[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`,
+);
 
 await describe('LumiRead regression suite', async () => {
   for (const file of registeredTestFiles) {
