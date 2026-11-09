@@ -137,9 +137,8 @@ test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () 
     });
     await act(async () => {});
 
-    const mermaidContainer = dom.window.document.querySelector<HTMLElement>(
-      '.lumi-mermaid-container',
-    )!;
+    const mermaidContainer =
+      dom.window.document.querySelector<HTMLElement>('.lumi-mermaid-container')!;
     const bodyEl = mermaidContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
     assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
     assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
@@ -153,9 +152,8 @@ test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () 
     });
     await act(async () => {});
 
-    const reenabledContainer = dom.window.document.querySelector<HTMLElement>(
-      '.lumi-mermaid-container',
-    )!;
+    const reenabledContainer =
+      dom.window.document.querySelector<HTMLElement>('.lumi-mermaid-container')!;
     const reenabledBody = reenabledContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
     assert.equal(
       reenabledContainer.getAttribute('data-mermaid-rendered'),
@@ -1264,7 +1262,7 @@ test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在
 
     type ReaderContextValue = import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
     const makeReaderValue = (isLoading: boolean) =>
-      ({ isLoading } as unknown as ReaderContextValue);
+      ({ isLoading }) as unknown as ReaderContextValue;
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
@@ -1395,9 +1393,8 @@ test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变�
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
-    const { useMarkdownContentEvents } = await import(
-      '../../src/hooks/useMarkdownContentEvents.ts'
-    );
+    const { useMarkdownContentEvents } =
+      await import('../../src/hooks/useMarkdownContentEvents.ts');
 
     // 只统计“内容区元素”上的原生监听注册次数（React 根容器委托事件不计入）。
     const contentTargets = new WeakSet<EventTarget>();
@@ -1515,4 +1512,3 @@ test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变�
     restore();
   }
 });
-
