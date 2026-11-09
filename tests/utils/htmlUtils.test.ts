@@ -164,3 +164,41 @@ test('84. getEpubPlainText 内联标签不应产生幽灵空格，块级标签�
   assert.equal(getEpubPlainText('<p>Hello</p><p>World</p>'), 'Hello World');
   assert.equal(getEpubPlainText('<span>foo</span><pre>code</pre><span>bar</span>'), 'foobar');
 });
+
+test('85. sanitizeFilename 对超长伪扩展名/无点/多书名应用 80 码点硬上限', () => {
+  const inputs = [
+    'A.' + 'b'.repeat(200),
+    'doc.' + 'x'.repeat(100),
+    '文'.repeat(250),
+    '第.一.章.' + '长'.repeat(250),
+  ];
+
+  for (const input of inputs) {
+    const out = sanitizeFilename(input);
+    const outCodePoints = Array.from(out).length;
+    assert.ok(
+      outCodePoints <= 80,
+      `输出必须不超过 80 个码点，实际 ${outCodePoints}：${JSON.stringify(input.slice(0, 20))}…`,
+    );
+  }
+});
+
+test('86. sanitizeFilename 保留真实 .md 扩展名且不切断 emoji 代理对', () => {
+  const longRealExt = '长'.repeat(250) + '.md';
+  const safeRealExt = sanitizeFilename(longRealExt);
+  assert.ok(Array.from(safeRealExt).length <= 80, '截断后不得超过 80 个码点');
+  assert.ok(safeRealExt.endsWith('.md'), '真实扩展名 .md 必须保留');
+
+  const emojiName = '😀'.repeat(50);
+  const safeEmoji = sanitizeFilename(emojiName);
+  assert.equal(Array.from(safeEmoji).length <= 80, true);
+  assert.equal(safeEmoji, emojiName, '50 个 emoji 码点应原样返回，不得切断代理对');
+  assert.equal(safeEmoji.includes('\uFFFD'), false, '不得产生替换字符');
+  for (const char of safeEmoji) {
+    const codePoint = char.codePointAt(0);
+    assert.ok(
+      codePoint !== undefined && (codePoint < 0xd800 || codePoint > 0xdfff),
+      '输出不得包含孤立代理项',
+    );
+  }
+});

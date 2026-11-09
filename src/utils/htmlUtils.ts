@@ -334,14 +334,24 @@ export function sanitizeFilename(filename: string): string {
     clean = `_${clean}`;
   }
 
-  // Cap total filename length while preserving the extension (Windows-friendly).
+  // Cap total filename length while preserving a plausible extension (Windows-friendly).
   const MAX_FILENAME_LENGTH = 80;
+  const MAX_EXTENSION_LENGTH = 16;
   if (clean.length > MAX_FILENAME_LENGTH) {
     const extIndex = clean.lastIndexOf('.');
-    const ext = extIndex > 0 ? clean.slice(extIndex) : '';
-    const base = extIndex > 0 ? clean.slice(0, extIndex) : clean;
-    const maxBaseLength = Math.max(1, MAX_FILENAME_LENGTH - ext.length);
-    clean = base.slice(0, maxBaseLength) + ext;
+    const candidateExt = extIndex > 0 ? clean.slice(extIndex) : '';
+    const keepExtension = candidateExt.length > 0 && candidateExt.length <= MAX_EXTENSION_LENGTH;
+    const base = keepExtension ? clean.slice(0, extIndex) : clean;
+    const ext = keepExtension ? candidateExt : '';
+    const maxBaseCodePoints = MAX_FILENAME_LENGTH - Array.from(ext).length;
+    clean = Array.from(base).slice(0, maxBaseCodePoints).join('') + ext;
+  }
+
+  // Hard cap the final result as code points: pathological names can never exceed
+  // the limit, and Array.from avoids cutting surrogate pairs (emoji) in half.
+  const finalCodePoints = Array.from(clean);
+  if (finalCodePoints.length > MAX_FILENAME_LENGTH) {
+    clean = finalCodePoints.slice(0, MAX_FILENAME_LENGTH).join('');
   }
 
   return clean || '未命名文档';

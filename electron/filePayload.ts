@@ -17,18 +17,31 @@ export interface TextPayloadResult {
 export type FilePayloadResult = BinaryPayloadResult | TextPayloadResult;
 
 /**
- * Construct binary file payload with ArrayBuffer for Electron IPC (zero-copy, single transfer)
+ * Construct binary file payload with ArrayBuffer for Electron IPC.
+ *
+ * - Exclusive Buffer (covers its whole backing store): hands off `buffer.buffer`
+ *   directly as a zero-copy ArrayBuffer handoff. Note that Electron IPC still
+ *   copies the bytes once via the structured clone algorithm when the payload
+ *   crosses process boundaries, so "zero-copy" only covers this function.
+ * - Pooled / non-exclusive Buffer: copies only this view, so the rest of the
+ *   shared pool is never transferred and later mutations to the pool cannot
+ *   leak into the payload.
  */
 export function buildBinaryPayload(filePath: string, buffer: Buffer): BinaryPayloadResult {
   const name = path.basename(filePath);
-  const arrayBuffer = buffer.buffer.slice(
-    buffer.byteOffset,
-    buffer.byteOffset + buffer.byteLength,
-  ) as ArrayBuffer;
+  // Only a Buffer spanning its entire backing ArrayBuffer can be handed off
+  // without revealing unrelated bytes or observing later pool mutations.
+  const isExclusive = buffer.byteOffset === 0 && buffer.byteLength === buffer.buffer.byteLength;
+  const data = isExclusive
+    ? (buffer.buffer as ArrayBuffer)
+    : (buffer.buffer.slice(
+        buffer.byteOffset,
+        buffer.byteOffset + buffer.byteLength,
+      ) as ArrayBuffer);
   return {
     name,
     path: filePath,
-    data: arrayBuffer,
+    data,
     isBinary: true,
   };
 }

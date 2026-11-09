@@ -32,7 +32,10 @@ export function buildBookMetadata(input: BuildBookMetadataInput): BookMetadata {
       wordCount: existing.wordCount,
       author: existing.author,
       description: existing.description,
-      sourcePath: existing.sourcePath || sourcePath,
+      // Observed path wins over the stored one: a moved/renamed file must
+      // refresh the by-sourcePath index, otherwise the stale path stays on
+      // this record and can be claimed by a different file later.
+      sourcePath: sourcePath ?? existing.sourcePath,
     };
   }
 

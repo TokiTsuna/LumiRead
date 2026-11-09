@@ -55,3 +55,50 @@ test('buildBookMetadata preserves reading progress and location from an existing
   assert.equal(meta.wordCount, 100);
   assert.equal(meta.addedAt, 1000);
 });
+
+test('buildBookMetadata refreshes sourcePath with the newly observed path (moved/renamed file)', () => {
+  const existing: BookMetadata = {
+    id: 'book-moved',
+    title: 'Moved Book',
+    format: 'markdown',
+    fileSize: 100,
+    addedAt: 1000,
+    lastReadAt: 2000,
+    readingProgress: 0,
+    sourcePath: '/old/path.md',
+  };
+
+  const meta = buildBookMetadata({
+    id: existing.id,
+    title: existing.title,
+    format: 'markdown',
+    fileSize: 100,
+    existing,
+    sourcePath: '/new/location.md',
+  });
+
+  assert.equal(meta.sourcePath, '/new/location.md');
+});
+
+test('buildBookMetadata keeps the existing sourcePath when no path is observed', () => {
+  const existing: BookMetadata = {
+    id: 'book-kept',
+    title: 'Kept Path Book',
+    format: 'epub',
+    fileSize: 300,
+    addedAt: 1000,
+    lastReadAt: 2000,
+    readingProgress: 10,
+    sourcePath: '/library/kept.epub',
+  };
+
+  const meta = buildBookMetadata({
+    id: existing.id,
+    title: existing.title,
+    format: 'epub',
+    fileSize: 300,
+    existing,
+  });
+
+  assert.equal(meta.sourcePath, '/library/kept.epub');
+});
