@@ -275,7 +275,9 @@ interface Harness {
  * - currentBookRef 用 effect 同步，模拟 ReaderContext。
  */
 function BookFileActionsHarness({ runtime }: { runtime: HarnessRuntime }) {
-  const React = modules.React;
+  // modules.React 是 any（动态导入槽），显式标注回 React 模块类型，
+  // 否则 React.useState<T> 这类带类型实参的调用会触发 TS2347。
+  const React: typeof import('react') = modules.React;
   const [books, setBooks] = React.useState<BookMetadata[]>(runtime.initialBooks);
   const [currentBook, setCurrentBook] = React.useState<BookMetadata | null>(null);
   const [mdParseResult, setMdParseResult] = React.useState<MarkdownParseResult | null>(null);

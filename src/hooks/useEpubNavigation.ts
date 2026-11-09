@@ -52,11 +52,21 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
 
   const pendingHashCancelRef = useRef<(() => void) | null>(null);
 
+  // C-08: remembers that the current pendingAnchor belongs to a cross-chapter
+  // link navigation. On poll exhaustion the scroll-progress hook suppresses its
+  // own `scrollTop = 0` while `pendingAnchor` is set, so a bad cross-chapter
+  // anchor would otherwise leave the reader at the previous chapter's offset.
+  const crossChapterAnchorRef = useRef<string | null>(null);
+
   // Robust scrolling to target anchor hash with requestAnimationFrame and polling retry.
   // Callers already decode the hash (ReaderContext and the click handler both call
   // safeDecode), so decoding again here corrupts ids that contain literal "%25".
   const scrollToHashAfterRender = useCallback(
-    (rawHash: string, maxAttempts = 15) => {
+    (
+      rawHash: string,
+      options: { maxAttempts?: number; resetScrollOnExhausted?: boolean } = {},
+    ) => {
+      const { maxAttempts = 15, resetScrollOnExhausted = false } = options;
       const hash = rawHash.replace(/^#/, '');
       let attempts = 0;
       let rafId: number | null = null;
@@ -84,6 +94,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
           }
           if (targetEl) {
             targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            crossChapterAnchorRef.current = null;
             if (setPendingAnchor) setPendingAnchor(null);
             return;
           }
@@ -97,6 +108,15 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
             rafId = requestAnimationFrame(tryScroll);
           }, 50);
         } else {
+          // C-08: cross-chapter link whose anchor never renders in the new
+          // chapter. The scroll-progress hook skips its chapter-change
+          // `scrollTop = 0` while pendingAnchor is set, so reset scroll here to
+          // land at the top of the new chapter (matching persisted progress 0).
+          // In-chapter bad anchors keep the previous behavior (no scroll).
+          if (resetScrollOnExhausted && containerRef.current) {
+            containerRef.current.scrollTop = 0;
+          }
+          crossChapterAnchorRef.current = null;
           if (setPendingAnchor) setPendingAnchor(null);
         }
       };
@@ -134,7 +154,11 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
   // Trigger smooth scrolling to pending anchor after render
   useEffect(() => {
     if (pendingAnchor) {
-      const cancel = scrollToHashAfterRender(pendingAnchor);
+      // C-08: only a pendingAnchor produced by a cross-chapter link navigation
+      // may reset the new chapter's scroll offset when its anchor never renders.
+      const resetScrollOnExhausted =
+        crossChapterAnchorRef.current !== null && crossChapterAnchorRef.current === pendingAnchor;
+      const cancel = scrollToHashAfterRender(pendingAnchor, { resetScrollOnExhausted });
       return () => {
         if (cancel) cancel();
       };
@@ -200,6 +224,9 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
         );
         if (targetChapterIdx !== -1) {
           if (targetChapterIdx !== currentChapterIndex) {
+            // C-08: mark the forwarded anchor as cross-chapter so poll
+            // exhaustion can distinguish it from an in-chapter bad anchor.
+            crossChapterAnchorRef.current = hash ?? null;
             onChapterChange(targetChapterIdx);
             // Always reset the pending anchor for the new chapter: a hash sets a
             // fresh one, while a no-hash navigation must clear any stale anchor
@@ -208,6 +235,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
               setPendingAnchor(hash ?? null);
             }
           } else if (hash) {
+            crossChapterAnchorRef.current = null;
             if (pendingHashCancelRef.current) {
               pendingHashCancelRef.current();
             }
@@ -215,6 +243,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
           }
         }
       } else if (hash) {
+        crossChapterAnchorRef.current = null;
         if (pendingHashCancelRef.current) {
           pendingHashCancelRef.current();
         }

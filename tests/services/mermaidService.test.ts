@@ -23,7 +23,6 @@ test('Mermaid 净化无 SVG 根节点时不重新注入孤立 style', async () =
   assert.equal(sanitizeSvg('<style>.node { fill: red; }</style><script>bad()</script>'), '');
 });
 
-
 test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cache)', async () => {
   const { renderMermaidSvgSafe, getCachedMermaidSvg, clearMermaidCache } =
     await import('../../src/services/mermaidService.ts');

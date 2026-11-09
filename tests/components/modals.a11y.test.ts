@@ -194,13 +194,17 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
 });
 
 test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关闭与焦点归还', async () => {
+  console.log('[dbg] MermaidModal test start');
   const { dom, restore } = await setupJsdom();
+  console.log('[dbg] jsdom ready');
 
   try {
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
+    console.log('[dbg] react imported');
     const { MermaidModal } = await import('../../src/components/MermaidModal.tsx');
+    console.log('[dbg] MermaidModal imported');
 
     const trigger = dom.window.document.createElement('button');
     trigger.type = 'button';
@@ -228,11 +232,14 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
       );
     };
 
+    console.log('[dbg] before first act');
     await act(async () => {
       renderModal(true);
     });
+    console.log('[dbg] after first act');
 
     const panel = container.querySelector('[role="dialog"]');
+    console.log('[dbg] panel found:', !!panel);
     assert.ok(panel, 'MermaidModal 内层面板必须带 role="dialog"');
     assert.equal(panel.getAttribute('aria-modal'), 'true');
     const labelledby = panel.getAttribute('aria-labelledby');
@@ -243,21 +250,26 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     assert.match(title.textContent ?? '', /Mermaid 矢量图表查看器/);
 
     assert.equal(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
+    console.log('[dbg] initial focus ok');
 
     // Tab 环绕
     const elements = focusables(panel);
+    console.log('[dbg] focusables:', elements.length);
     assert.ok(elements.length > 1);
     const first = elements[0];
     const last = elements[elements.length - 1];
     last.focus();
+    console.log('[dbg] before tab act');
     await act(async () => {
       dispatchTab(dom, last);
     });
+    console.log('[dbg] after tab act');
     assert.equal(dom.window.document.activeElement, first, 'Tab 必须环绕回第一个元素');
     first.focus();
     await act(async () => {
       dispatchTab(dom, first, true);
     });
+    console.log('[dbg] after shift-tab act');
     assert.equal(dom.window.document.activeElement, last, 'Shift+Tab 必须环绕到最后一个元素');
 
     // 保留既有 Escape 关闭（window keydown）
@@ -270,23 +282,40 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
         }),
       );
     });
+    console.log('[dbg] after escape act, closeCalls =', closeCalls);
     assert.equal(closeCalls, 1, 'Escape 必须调用既有 onClose');
 
     // 真实关闭路径：isOpen=false → 退出动画结束后卸载并归还焦点
+    console.log('[dbg] before close act');
     await act(async () => {
       renderModal(false);
+      console.log('[dbg] rendered isOpen=false, sleeping 200ms');
       await new Promise(resolve => setTimeout(resolve, 200));
+      console.log('[dbg] slept 200ms');
     });
+    console.log('[dbg] after close act');
+    const dialogAfterClose = container.querySelector('[role="dialog"]');
+    console.log('[dbg] dialog after close:', dialogAfterClose === null ? 'null' : 'present');
+    const activeAfterClose = dom.window.document.activeElement;
+    console.log(
+      '[dbg] activeElement after close:',
+      activeAfterClose === null ? 'null' : activeAfterClose.tagName,
+      activeAfterClose === trigger ? '(=== trigger)' : '(not trigger)',
+      'body children:',
+      dom.window.document.body.children.length,
+    );
     assert.equal(container.querySelector('[role="dialog"]'), null, '关闭后对话框应被卸载');
     assert.equal(
       dom.window.document.activeElement,
       trigger,
       '关闭对话框后焦点必须归还给打开它的元素',
     );
+    console.log('[dbg] focus restored ok');
 
     await act(async () => {
       root.unmount();
     });
+    console.log('[dbg] unmounted');
   } finally {
     restore();
   }

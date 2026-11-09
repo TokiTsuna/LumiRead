@@ -55,7 +55,6 @@ export interface ReaderContextType {
    */
   setCurrentBook: React.Dispatch<React.SetStateAction<BookMetadata | null>>;
   persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
-  scrollToSection: (id: string) => void;
   selectTocItem: (item: TocItem) => void;
   pendingAnchor: string | null;
   setPendingAnchor: (anchor: string | null) => void;
@@ -347,7 +346,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     maxWebTextSizeBytes: MAX_WEB_TEXT_SIZE_BYTES,
   });
 
-  const { scrollToSection, selectTocItem } = useTocNavigation({
+  const { selectTocItem } = useTocNavigation({
     currentBook,
     epubParseResult,
     currentChapterIndex,
@@ -382,7 +381,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setActiveTocId,
       setCurrentBook,
       persistProgress,
-      scrollToSection,
       selectTocItem,
       openSequence,
     }),
@@ -412,7 +410,6 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setActiveTocId,
       setCurrentBook,
       persistProgress,
-      scrollToSection,
       selectTocItem,
     ],
   );

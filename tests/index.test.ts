@@ -62,6 +62,7 @@ const registeredTestFiles = [
   'hooks/useHighlightsGuards.test.ts',
   'hooks/useMarkdownTextSelection.test.ts',
   'components/modals.a11y.test.ts',
+  'hooks/useTTSContextIdentity.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

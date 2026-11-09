@@ -59,7 +59,8 @@ async function createHarness(): Promise<ErrorBoundaryHarness> {
     capturedConsoleErrors,
     // React's defaultOnCaughtError logging does NOT start with this prefix, so
     // this narrows the capture to componentDidCatch's own evidence.
-    boundaryLogs: () => capturedConsoleErrors.filter(args => args[0] === '[LumiRead ErrorBoundary]'),
+    boundaryLogs: () =>
+      capturedConsoleErrors.filter(args => args[0] === '[LumiRead ErrorBoundary]'),
     act,
     render: async node => {
       await act(async () => {
@@ -131,7 +132,9 @@ test('[B-53] 错误子树被重建：重试后 mountCount===2 且内部状态归
       );
     };
 
-    await harness.render(React.createElement(ErrorBoundary, null, React.createElement(FlakySubtree)));
+    await harness.render(
+      React.createElement(ErrorBoundary, null, React.createElement(FlakySubtree)),
+    );
     assert.equal(mountCount, 1, '首次挂载计数');
 
     await harness.click('+1');
@@ -262,7 +265,11 @@ test("[B-53] onError 收到 error 与 errorInfo；日志收窄到 '[LumiRead Err
     // defaultOnCaughtError logs are captured too but are filtered out here — this
     // is why the old `capturedErrors.length > 0` assertion was vacuous.
     const boundaryLogs = harness.boundaryLogs();
-    assert.equal(boundaryLogs.length, 1, "componentDidCatch 必须以 '[LumiRead ErrorBoundary]' 前缀记录一次");
+    assert.equal(
+      boundaryLogs.length,
+      1,
+      "componentDidCatch 必须以 '[LumiRead ErrorBoundary]' 前缀记录一次",
+    );
     assert.equal(boundaryLogs[0][1], thrown);
     assert.equal(
       (boundaryLogs[0][2] as React.ErrorInfo | undefined)?.componentStack,

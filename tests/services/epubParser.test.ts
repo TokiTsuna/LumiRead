@@ -1550,4 +1550,478 @@ test('B-16/B-17 示例 EPUB 样式内联生效（无 head <link>、含 border-le
   }
 });
 
-// __NEXT_CHUNK__
+test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内资源', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const bookCss = `
+      body { font-size: 18px; }
+      p { color: #333333; }
+      .original { border-left: 4px solid #d97706; }
+      @import url("https://evil.example/evil.css");
+      .remote { background: url(https://evil.example/x.png); }
+      .evil { width: expression(alert(1)); }
+      .local-bg { background-image: url("../images/bg.png"); }
+      .missing { background-image: url("../images/missing.png"); }
+      @media (min-width: 600px) { p { font-size: 20px; } }
+    `;
+    const epubUint8 = await buildEpub({
+      title: 'Stylesheet Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'css', href: 'styles/book.css', mediaType: 'text/css' },
+        { id: 'bg', href: 'images/bg.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/styles/book.css': bookCss,
+        'OEBPS/images/bg.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head>
+          <title>样式</title>
+          <link rel="stylesheet" type="text/css" href="styles/book.css"/>
+          <link rel="stylesheet" href="https://evil.example/remote.css"/>
+          <link rel="stylesheet" href="styles/missing.css"/>
+          <style>h1 { color: #ff0000; } :root { --lumi: 1; }</style>
+        </head>
+        <body><h1>样式</h1><p class="original local-bg missing">正文</p></body>
+      </html>`,
+      },
+    });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    // 章节容器带作用域属性；样式在净化后拼入
+    const scope = '[data-epub-chapter="epub-chapter-0"]';
+    assert.ok(html.includes('<style>'), '章节 HTML 必须包含拼入的样式表');
+    assert.ok(
+      html.includes(`<div data-epub-chapter="epub-chapter-0">`),
+      '章节内容必须包裹在 data-epub-chapter 作用域容器中',
+    );
+
+    const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
+    assert.ok(styleMatch, '必须能提取出拼接后的 <style> 内容');
+    const styleText = styleMatch![1];
+
+    // 每个规则块的选择器都必须作用域化（html/body/:root 映射到容器自身）
+    assert.ok(styleText.includes(`${scope} {`), 'body/:root 规则必须映射到作用域容器自身');
+    assert.ok(styleText.includes(`${scope} p`), 'p 规则必须作用域化');
+    assert.ok(styleText.includes(`${scope} .original`), 'class 规则必须作用域化');
+    for (const rulePrelude of Array.from(styleText.matchAll(/([^{}]+)\{/g))) {
+      const prelude = rulePrelude[1].trim();
+      if (!prelude || prelude.startsWith('@')) continue;
+      assert.ok(prelude.includes(scope), `未作用域的全局选择器泄漏： ${prelude}`);
+    }
+    // @media 递归作用域化
+    assert.ok(
+      /@media\s*\(min-width:\s*600px\)\s*\{\s*\[data-epub-chapter/.test(styleText),
+      '@media 内的选择器同样必须作用域化',
+    );
+
+    // 危险 CSS 剥离：@import、远程 url()、expression()
+    assert.ok(!styleText.includes('@import'), '@import 必须删除');
+    assert.ok(!styleText.includes('evil.example'), '远程 url()/样式表必须剥离');
+    assert.ok(!styleText.includes('expression('), 'expression() 必须剥离');
+    // zip 内相对 url() 改写为 blob:；无法解析的 url() 声明整条删除
+    assert.ok(/url\("blob:/.test(styleText), 'zip 内背景图必须改写为 blob URL');
+    assert.ok(!styleText.includes('missing.png'), '无法解析的 url() 声明必须删除');
+    assert.ok(html.includes('background-image'), '可解析的样式声明必须保留');
+
+    // 内联 style 属性与 class 不受影响（既有行为回归）
+    assert.ok(html.includes('class="original local-bg missing"'));
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-02 EPUB srcset/poster/background 相对引用统一重写或删除', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const epubUint8 = await buildEpub({
+      title: 'Resource URL Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'a', href: 'images/a.png', mediaType: 'image/png' },
+        { id: 'b', href: 'images/b.png', mediaType: 'image/png' },
+        { id: 'c', href: 'images/c.png', mediaType: 'image/png' },
+        { id: 'clip', href: 'media/clip.mp4', mediaType: 'video/mp4' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/images/a.png': png,
+        'OEBPS/images/b.png': png,
+        'OEBPS/images/c.png': png,
+        'OEBPS/media/clip.mp4': new Uint8Array([0, 1, 2, 3, 4, 5]),
+        'OEBPS/chapter1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>C1</title></head>
+        <body>
+          <h1>资源 URL</h1>
+          <img src="images/a.png" srcset="images/a.png 1x, images/b.png 2x"/>
+          <img srcset="images/missing.png 1x, images/c.png 2x"/>
+          <video src="media/clip.mp4" poster="images/a.png">
+            <source src="media/clip.mp4" srcset="images/b.png 2x"/>
+          </video>
+          <audio src="media/clip.mp4" poster="images/missing-poster.png"></audio>
+          <table background="images/b.png"><tr><td background="../outside.png">x</td></tr></table>
+        </body>
+        </html>`,
+      },
+    });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    // img 的 srcset 相对候选：两个候选都改写为 blob URL 并保留 descriptor
+    assert.ok(
+      /srcset="blob:[^"]+ 1x, blob:[^"]+ 2x"/.test(html),
+      'srcset 相对候选必须改写为 blob URL 并保留 descriptor',
+    );
+    // srcset 中无法解析的候选被删除，可解析候选保留
+    assert.ok(!html.includes('missing.png'), 'srcset 中无法解析的候选必须删除');
+    assert.ok(/srcset="blob:[^"]+ 2x"/.test(html), 'srcset 中可解析候选必须保留');
+    // video/audio/source 的 src 与 poster 相对引用
+    assert.ok(/<video[^>]+src="blob:[^"]+"/.test(html), 'video src 必须改写为 blob URL');
+    assert.ok(/<video[^>]+poster="blob:[^"]+"/.test(html), 'video poster 必须改写为 blob URL');
+    assert.ok(/<source[^>]+src="blob:[^"]+"/.test(html), 'source src 必须改写为 blob URL');
+    assert.ok(
+      /<source[^>]+srcset="blob:[^"]+ 2x"/.test(html),
+      'source srcset 必须改写为 blob URL',
+    );
+    assert.ok(!html.includes('missing-poster.png'), '无法解析的 poster 必须删除');
+    // background 属性
+    assert.ok(/background="blob:[^"]+"/.test(html), 'table background 必须改写为 blob URL');
+    assert.ok(!html.includes('../outside.png'), '无法解析的 background 必须删除');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-09 正文中 encoding= 文本不得劫持 UTF-8 解码', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    // UTF-8 正文在前 512 字节内出现 encoding="windows-1252" 示例文本。
+    // 旧实现会把整章按 windows-1252 解码成乱码。
+    const chapterXhtml = `<?xml version="1.0" encoding="utf-8"?>
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>编码</title></head>
+        <body><h1>编码</h1><p>正文示例：encoding="windows-1252" 不应影响解码，中文不能乱码</p></body>
+      </html>`;
+    const epubUint8 = await buildEpub({
+      title: 'Encoding Book',
+      manifestItems: [{ id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' }],
+      files: { 'OEBPS/chapter1.xhtml': chapterXhtml },
+    });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    assert.equal(result.chapters[0].title, '编码');
+    assert.ok(html.includes('中文不能乱码'), 'UTF-8 正文必须按 UTF-8 解码（不得被正文示例劫持）');
+    assert.ok(html.includes('windows-1252'), '正文中的示例文本本身必须保留');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-09 <meta charset> 提示在 UTF-8 失败后生效（GBK 正章）', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    // GBK 编码、无 XML 声明，仅靠 head 内 <meta charset="gbk"> 提示。
+    // 正文里又出现 encoding="windows-1252" 示例（旧实现会误采信它）。
+    const chapterXhtml = `<html xmlns="http://www.w3.org/1999/xhtml">
+      <head><meta charset="gbk"/><title>元信息编码章</title></head>
+      <body><h1>元信息编码章</h1><p>这段中文以GBK编码写入，正文里出现 encoding="windows-1252" 也不能让整章按错误编码解码。</p></body>
+    </html>`;
+    const epubUint8 = await buildEpub({
+      title: 'Meta Charset Book',
+      manifestItems: [{ id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' }],
+      files: { 'OEBPS/chapter1.xhtml': iconv.encode(chapterXhtml, 'gbk') },
+    });
+    const result = await parseEpub(epubUint8);
+    const html = result.chapters[0].htmlContent;
+
+    assert.equal(result.chapters[0].title, '元信息编码章');
+    assert.ok(html.includes('这段中文以GBK编码写入'), 'meta charset 提示必须用于 GBK 解码');
+    assert.ok(html.includes('windows-1252'), '正文示例文本必须保留');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-71 NAV 解码失败降级到 NCX，不中止整书解析', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const originalWarn = console.warn;
+    const warnMessages: string[] = [];
+
+    const epubUint8 = await buildEpub({
+      title: 'NAV Fallback Book',
+      manifestItems: [
+        { id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' },
+        { id: 'ncx', href: 'toc.ncx', mediaType: 'application/x-dtbncx+xml' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/nav.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">NAV 标题</a></li></ol></nav></body></html>`,
+        'OEBPS/toc.ncx': `<ncx><navMap><navPoint id="n1"><navLabel><text>NCX 第一</text></navLabel><content src="ch1.xhtml"/></navPoint><navPoint id="n2"><navLabel><text>NCX 第二</text></navLabel><content src="ch1.xhtml"/></navPoint></navMap></ncx>`,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>章</title></head><body><h1>正文</h1></body></html>`,
+      },
+    });
+
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      corruptLoadedZipEntry(loaded, 'OEBPS/nav.xhtml');
+      return loaded;
+    }) as any;
+
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      console.warn = (...args: unknown[]) => {
+        warnMessages.push(args.map(arg => String(arg)).join(' '));
+      };
+      result = await parseEpub(epubUint8);
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+      console.warn = originalWarn;
+    }
+
+    assert.equal(result.chapters.length, 1, 'NAV 损坏不得中止整书');
+    assert.equal(result.toc.length, 2, 'NAV 失败后必须降级使用 NCX 目录');
+    assert.equal(result.toc[0].title, 'NCX 第一');
+    assert.ok(
+      warnMessages.some(message => message.includes('Failed to decode EPUB navigation document')),
+      'NAV 解码失败必须告警后降级',
+    );
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-71 NCX 解码失败降级到 spine TOC，不中止整书解析', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const epubUint8 = await buildEpub({
+      title: 'NCX Fallback Book',
+      manifestItems: [
+        { id: 'ncx', href: 'toc.ncx', mediaType: 'application/x-dtbncx+xml' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/toc.ncx': `<ncx><navMap><navPoint id="n1"><navLabel><text>NCX</text></navLabel><content src="ch1.xhtml"/></navPoint></navMap></ncx>`,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head><body><h1>第一章</h1></body></html>`,
+      },
+    });
+
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      corruptLoadedZipEntry(loaded, 'OEBPS/toc.ncx');
+      return loaded;
+    }) as any;
+
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      result = await parseEpub(epubUint8);
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+    }
+
+    assert.equal(result.chapters.length, 1, 'NCX 损坏不得中止整书');
+    assert.equal(result.toc.length, 1, 'NCX 失败后必须降级到 spine TOC');
+    assert.equal(result.toc[0].title, '第一章');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('C-71 目录嵌套超过深度上限时停止下钻且不抛 RangeError', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const nestingDepth = 300;
+    let nestedList = `<li><a href="ch1.xhtml">Level ${nestingDepth}</a></li>`;
+    for (let level = nestingDepth - 1; level >= 1; level--) {
+      nestedList = `<li><a href="ch1.xhtml">Level ${level}</a><ol>${nestedList}</ol></li>`;
+    }
+    const navXhtml = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${nestedList}</ol></nav></body></html>`;
+
+    const epubUint8 = await buildEpub({
+      title: 'Deep TOC Book',
+      manifestItems: [
+        { id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' },
+        { id: 'ch1', href: 'ch1.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/nav.xhtml': navXhtml,
+        'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>章</title></head><body><h1>正文</h1></body></html>`,
+      },
+    });
+
+    // >200 层嵌套不得抛 RangeError（旧实现无深度上限地递归）。
+    const result = await parseEpub(epubUint8);
+    assert.equal(result.chapters.length, 1);
+    assert.ok(result.toc.length > 0, '深层目录仍须产出可用条目');
+
+    let maxLevel = 0;
+    const walkToc = (items: typeof result.toc): void => {
+      for (const item of items) {
+        maxLevel = Math.max(maxLevel, item.level);
+        if (item.children) walkToc(item.children);
+      }
+    };
+    walkToc(result.toc);
+    assert.ok(maxLevel <= 50, `目录深度必须被上限截断（50 层），实际 ${maxLevel}`);
+    assert.equal(maxLevel, 50, '应完整展开到深度上限而不是提前中止');
+
+    let lastNode = result.toc[0];
+    for (let level = 1; level < 50; level++) {
+      assert.ok(lastNode.children && lastNode.children.length > 0, `第 ${level} 层必须继续下钻`);
+      lastNode = lastNode.children![0];
+    }
+    assert.equal(lastNode.level, 50);
+    assert.equal(lastNode.children, undefined, '达到深度上限后必须停止下钻（按普通条目输出）');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('B-26 多图章节引用去重解码、失败引用只告警一次', async () => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const originalWarn = console.warn;
+    const warnMessages: string[] = [];
+
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const epubUint8 = await buildEpub({
+      title: 'Dedupe Book',
+      manifestItems: [
+        { id: 'ch1', href: 'chapter1.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'a', href: 'images/a.png', mediaType: 'image/png' },
+        { id: 'b', href: 'images/b.png', mediaType: 'image/png' },
+        { id: 'c', href: 'images/c.png', mediaType: 'image/png' },
+        { id: 'd', href: 'images/d.png', mediaType: 'image/png' },
+        { id: 'e', href: 'images/e.png', mediaType: 'image/png' },
+        { id: 'f', href: 'images/f.png', mediaType: 'image/png' },
+        { id: 'broken', href: 'images/broken.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['ch1'],
+      files: {
+        'OEBPS/images/a.png': png,
+        'OEBPS/images/b.png': png,
+        'OEBPS/images/c.png': png,
+        'OEBPS/images/d.png': png,
+        'OEBPS/images/e.png': png,
+        'OEBPS/images/f.png': png,
+        'OEBPS/images/broken.png': new Uint8Array([0, 0, 0]),
+        'OEBPS/chapter1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C1</title></head><body>
+          <h1>去重</h1>
+          <img src="images/a.png" alt="a1"/>
+          <img src="./images/a.png" alt="a2"/>
+          <img src="images/b.png" alt="b1"/>
+          <img src="images/b.png" alt="b2"/>
+          <div style="background-image:url('images/c.png')">c</div>
+          <img src="images/d.png" srcset="images/d.png 1x, images/e.png 2x" alt="de"/>
+          <img src="images/f.png" alt="f"/>
+          <img src="images/broken.png" alt="broken1"/>
+          <img src="images/broken.png" alt="broken2"/>
+        </body></html>`,
+      },
+    });
+
+    const originalLoadAsync = JSZip.loadAsync;
+    JSZip.loadAsync = (async (...args: any[]) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
+      return loaded;
+    }) as any;
+
+    let result: Awaited<ReturnType<typeof parseEpub>>;
+    try {
+      console.warn = (...args: unknown[]) => {
+        warnMessages.push(args.map(arg => String(arg)).join(' '));
+      };
+      result = await parseEpub(epubUint8);
+    } finally {
+      JSZip.loadAsync = originalLoadAsync;
+      console.warn = originalWarn;
+    }
+
+    // 6 张唯一可解析图片（a,b,c,d,e,f）：每张只创建一个 blob URL
+    assert.equal(result.blobUrls.length, 6, '唯一图片只解码一次');
+    assert.equal(stubs.createdUrls.length, 6, 'createObjectURL 不得因重复引用而重复调用');
+    // 损坏图片被重复引用两次：只尝试解码/告警一次
+    assert.equal(
+      warnMessages.filter(message => message.includes('Failed to decode image resource')).length,
+      1,
+      '失败图片重复引用应命中失败缓存，只告警一次',
+    );
+    assert.ok(!result.chapters[0].htmlContent.includes('broken.png'), '失败图片引用必须清空');
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('B-26 100 章 × 20 图规模：分批并发解码且唯一图片只解码一次（记录实测）', async t => {
+  const stubs = await installEpubBrowserStubs();
+
+  try {
+    const imageCount = 20;
+    const chapterCount = 100;
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const manifestItems: EpubManifestItem[] = [];
+    const files: Record<string, string | Uint8Array> = {};
+    for (let index = 0; index < imageCount; index++) {
+      manifestItems.push({
+        id: `img-${index}`,
+        href: `images/img-${index}.png`,
+        mediaType: 'image/png',
+      });
+      files[`OEBPS/images/img-${index}.png`] = png;
+    }
+    const imageTags = Array.from(
+      { length: imageCount },
+      (_, index) => `<img src="images/img-${index}.png" alt="img-${index}"/>`,
+    ).join('');
+    for (let index = 0; index < chapterCount; index++) {
+      manifestItems.push({
+        id: `ch-${index}`,
+        href: `ch-${index}.xhtml`,
+        mediaType: 'application/xhtml+xml',
+      });
+      files[`OEBPS/ch-${index}.xhtml`] =
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第${index + 1} 章</title></head><body><h1>第${index + 1} 章</h1>${imageTags}</body></html>`;
+    }
+
+    const epubUint8 = await buildEpub({
+      title: 'Scale Book',
+      manifestItems,
+      spineIdrefs: Array.from({ length: chapterCount }, (_, index) => `ch-${index}`),
+      files,
+    });
+
+    const startedAt = Date.now();
+    const result = await parseEpub(epubUint8);
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(result.chapters.length, chapterCount);
+    assert.equal(result.blobUrls.length, imageCount, '跨章复用的图片只解码一次');
+    assert.equal(stubs.createdUrls.length, imageCount, 'createObjectURL 调用次数等于唯一图片数');
+    t.diagnostic(
+      `[B-26] ${chapterCount} 章 × ${imageCount} 图实测 ${elapsedMs}ms, blob URLs=${result.blobUrls.length}`,
+    );
+  } finally {
+    stubs.restore();
+  }
+});
+

@@ -1,32 +1,7 @@
-import test, { after } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import type { JSDOM } from 'jsdom';
 import type { EpubChapter } from '../../src/types/reader';
-
-// TEMPORARY PROBE — remove before finalizing.
-const probeHandlesAtLoad =
-  (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [];
-console.error(
-  '### HANDLES_AT_LOAD',
-  probeHandlesAtLoad
-    .map(handle => (handle as { constructor?: { name?: string } }).constructor?.name)
-    .join(','),
-);
-const probeOriginalWatch = fs.watch;
-(fs as unknown as { watch: (...args: unknown[]) => unknown }).watch = (...args: unknown[]) => {
-  console.error(
-    '### FS_WATCH_CREATED',
-    String(args[0]),
-    new Error().stack?.split('\n').slice(1, 9).join(' | '),
-  );
-  return (probeOriginalWatch as (...innerArgs: unknown[]) => unknown)(...args);
-};
-after(() => {
-  setTimeout(() => {
-    process.exit(0);
-  }, 500);
-});
 
 type NavigationMode = 'electron' | 'web';
 
@@ -58,6 +33,8 @@ interface NavHarness {
   parentClickCount(): number;
   pendingAnchorText(): string;
   contentElement(): HTMLElement;
+  /** containerRef element (outer scroll container) — C-08 scrollTop assertions. */
+  containerElement(): HTMLElement;
   unmount(): Promise<void>;
   cleanup(): Promise<void>;
   readonly chapterChangeCalls: number[];

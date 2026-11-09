@@ -2,7 +2,9 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 /**
- * 在 jsdom 全局 document/Node 下执行断言，结束后恢复既有全局（用例之间互不污染）。
+ * 在 jsdom 全局 document/Node/CSS 下执行断言，结束后恢复既有全局（用例之间互不污染）。
+ * 只注入 document 而不注入 CSS 会让 production 的 CSS.escape 分支在测试里不可达
+ * （C-61），因此这里同步注入 dom.window.CSS。
  * jsdom 没有布局引擎，getClientRects 一律为空；需要“可见性”的用例自行 stub。
  */
 async function withJsdomDom<T>(
@@ -13,11 +15,17 @@ async function withJsdomDom<T>(
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousNode = Object.getOwnPropertyDescriptor(globalThis, 'Node');
+  const previousCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'document', {
     value: dom.window.document,
     configurable: true,
   });
   Object.defineProperty(globalThis, 'Node', { value: dom.window.Node, configurable: true });
+  Object.defineProperty(globalThis, 'CSS', {
+    value: dom.window.CSS,
+    configurable: true,
+    writable: true,
+  });
   try {
     return await fn({ window: dom.window, document: dom.window.document });
   } finally {
@@ -25,6 +33,8 @@ async function withJsdomDom<T>(
     else Reflect.deleteProperty(globalThis, 'document');
     if (previousNode) Object.defineProperty(globalThis, 'Node', previousNode);
     else Reflect.deleteProperty(globalThis, 'Node');
+    if (previousCss) Object.defineProperty(globalThis, 'CSS', previousCss);
+    else Reflect.deleteProperty(globalThis, 'CSS');
     dom.window.close();
   }
 }
@@ -48,43 +58,100 @@ function stubRectsByDisplay(win: any): void {
   };
 }
 
-test('Highlight 导航安全处理选择器元字符及不存在的 ID', async () => {
-  const { JSDOM } = await import('jsdom');
+test('C-61 queryHighlightElement 在 CSS.escape 可用时走转义选择器分支（元字符 ID 精确命中）', async () => {
   const { queryHighlightElement } = await import('../../src/utils/readerNavigation.ts');
-  const dom = new JSDOM('<mark></mark>');
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { value: dom.window.document, configurable: true });
-  try {
-    const mark = dom.window.document.querySelector('mark')!;
-    const id = 'quote"\\][data-other="x';
-    mark.setAttribute('data-highlight-id', id);
-    assert.equal(queryHighlightElement(id), mark);
-    assert.equal(queryHighlightElement('missing"\\]'), null);
-  } finally {
-    if (original) Object.defineProperty(globalThis, 'document', original);
-    else Reflect.deleteProperty(globalThis, 'document');
-    dom.window.close();
-  }
+  await withJsdomDom('<mark id="target">x</mark>', ({ window, document }) => {
+    assert.equal(
+      typeof window.CSS?.escape,
+      'function',
+      'jsdom 必须提供 CSS.escape，否则这条用例会静默退回 Array.find 分支',
+    );
+
+    const mark = document.getElementById('target') as Element;
+    const highlightId = 'quote"\\][data-other="x';
+    mark.setAttribute('data-highlight-id', highlightId);
+
+    // 计数包装：证明真的执行了 CSS.escape 选择器分支，而不是 querySelectorAll + Array.find 回退。
+    const cssApi = window.CSS as { escape: (value: string) => string };
+    const originalEscape = cssApi.escape;
+    let escapeCalls = 0;
+    cssApi.escape = (value: string): string => {
+      escapeCalls += 1;
+      return originalEscape.call(cssApi, value);
+    };
+
+    const originalQuerySelectorAll = document.querySelectorAll.bind(document);
+    let querySelectorAllCalls = 0;
+    document.querySelectorAll = (selector: string) => {
+      querySelectorAllCalls += 1;
+      return originalQuerySelectorAll(selector);
+    };
+
+    try {
+      assert.equal(
+        queryHighlightElement(highlightId),
+        mark,
+        'CSS.escape 分支必须精确命中含选择器元字符的 ID',
+      );
+      assert.ok(
+        escapeCalls >= 1,
+        '必须真实调用 CSS.escape（把 CSS.escape(highlightId) 改成裸插值后该计数为 0，用例会失败）',
+      );
+      assert.equal(
+        querySelectorAllCalls,
+        0,
+        'CSS.escape 分支不得退化为 querySelectorAll + Array.find 回退',
+      );
+      assert.equal(queryHighlightElement('missing"\\]'), null, '不存在的 ID 必须返回 null');
+    } finally {
+      cssApi.escape = originalEscape;
+      document.querySelectorAll = originalQuerySelectorAll;
+    }
+  });
 });
 
-test('6. 加权进度计算公式验证 (Weighted EPUB Reading Progress)', () => {
-  // 3 chapters with lengths 1000, 3000, 6000 (total: 10000)
+test('C-61 querySearchHighlightElement 真实 DOM 按 index 精确命中且不回退首个 mark', async () => {
+  const { querySearchHighlightElement } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    '<div class="reader-content"><mark class="search-highlight" data-search-index="0">first</mark><mark class="search-highlight" data-search-index="1">second</mark></div>',
+    ({ document }) => {
+      const marks = Array.from(document.querySelectorAll<HTMLElement>('mark.search-highlight'));
+      assert.equal(marks.length, 2, '夹具必须包含两枚搜索高亮 mark');
+
+      assert.equal(querySearchHighlightElement(1), marks[1], 'index 1 必须返回第二枚 mark');
+      assert.equal(querySearchHighlightElement(0), marks[0], 'index 0 必须返回第一枚 mark');
+      assert.equal(
+        querySearchHighlightElement(999),
+        null,
+        '不存在的 index 必须返回 null，不得静默回退到首个 mark',
+      );
+    },
+  );
+});
+
+test('[B-50] computeProgress 加权进度边界：章节起点/中点/终点百分比（替代自证式 calcProgress 副本）', async () => {
+  const { computeProgress } = await import('../../src/utils/readerNavigation.ts');
+
+  // 与旧自证式 calcProgress 用例相同的六个期望值，但全部经由真实 computeProgress 计算：
+  // 章节长度权重 [1000, 3000, 6000]，总长 10000；容器 maxScroll = 500。
   const chapterLengths = [1000, 3000, 6000];
-  const totalBookLength = 10000;
+  const chaptersCount = chapterLengths.length;
+  const maxScroll = 500;
+  const progressAt = (chapterIndex: number, ratio: number): number =>
+    computeProgress(
+      'epub',
+      { scrollHeight: 1000, clientHeight: 500, scrollTop: maxScroll * ratio } as unknown as HTMLElement,
+      chaptersCount,
+      chapterIndex,
+      chapterLengths,
+    ).currentProgress;
 
-  // Chapter 0, scrollRatio 0.5 -> (0 + 0.5 * 1000) / 10000 = 5%
-  const calcProgress = (chIdx: number, ratio: number) => {
-    const accumulated = chapterLengths.slice(0, chIdx).reduce((sum, l) => sum + l, 0);
-    const chChars = chapterLengths[chIdx] || 1;
-    return ((accumulated + ratio * chChars) / totalBookLength) * 100;
-  };
-
-  assert.equal(calcProgress(0, 0), 0);
-  assert.equal(calcProgress(0, 0.5), 5);
-  assert.equal(calcProgress(1, 0), 10);
-  assert.equal(calcProgress(1, 0.5), 25);
-  assert.equal(calcProgress(2, 0), 40);
-  assert.equal(calcProgress(2, 1.0), 100);
+  assert.equal(progressAt(0, 0), 0);
+  assert.equal(progressAt(0, 0.5), 5);
+  assert.equal(progressAt(1, 0), 10);
+  assert.equal(progressAt(1, 0.5), 25);
+  assert.equal(progressAt(2, 0), 40);
+  assert.equal(progressAt(2, 1), 100);
 });
 
 test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => {

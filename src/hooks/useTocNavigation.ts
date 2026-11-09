@@ -24,7 +24,6 @@ function safeDecode(s?: string): string {
 export function resolveEpubTocJump(
   item: TocItem,
   epubParseResult: EpubParseResult,
-  _currentChapterIndex: number,
 ): EpubTocJump | null {
   let rawPath = item.href || '';
   let rawHash = item.hash || '';
@@ -67,7 +66,6 @@ export interface UseTocNavigationOptions {
 }
 
 export function useTocNavigation(options: UseTocNavigationOptions): {
-  scrollToSection(id: string): void;
   selectTocItem(item: TocItem): void;
 } {
   const {
@@ -82,17 +80,6 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
   // currentBook，若把对象放进 useCallback 依赖，selectTocItem 每次落库都换
   // 身份，进而让 ReaderContext 的 contextValue 与 Sidebar 等消费者失效。
   const currentBookFormat = options.currentBook?.format;
-
-  const scrollToSection = useCallback(
-    (id: string) => {
-      setActiveTocId(id);
-      const element = document.getElementById(id);
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    },
-    [setActiveTocId],
-  );
 
   const selectTocItem = useCallback(
     (item: TocItem) => {
@@ -112,7 +99,7 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
 
       // EPUB jump
       if (currentBookFormat === 'epub' && epubParseResult) {
-        const jump = resolveEpubTocJump(item, epubParseResult, currentChapterIndex);
+        const jump = resolveEpubTocJump(item, epubParseResult);
         if (!jump) return;
 
         if (jump.chapterIndex !== undefined && jump.chapterIndex !== currentChapterIndex) {
@@ -133,5 +120,5 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
     ],
   );
 
-  return { scrollToSection, selectTocItem };
+  return { selectTocItem };
 }
