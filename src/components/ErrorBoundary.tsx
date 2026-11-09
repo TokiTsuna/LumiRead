@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private renderDefaultFallback(error: Error): ReactNode {
     return (
       <div className="flex min-h-[16rem] w-full items-center justify-center p-6 font-sans text-current">
-        <div className="w-full max-w-md border-2 border-current/20 bg-inherit p-6 text-center shadow-2xl">
+        <div className="theme-surface w-full max-w-md border-2 border-current/20 p-6 text-center shadow-2xl">
           <div className="text-3xl leading-none">⚠️</div>
           <h2 className="mt-3 text-sm font-bold text-current">界面加载出错了</h2>
           <p className="mt-2 text-xs leading-relaxed text-current/80">
@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="px-4 py-1.5 bg-current text-theme-paper-bg font-bold text-xs cursor-pointer"
+              className="theme-invert px-4 py-1.5 font-bold text-xs cursor-pointer"
             >
               重试
             </button>

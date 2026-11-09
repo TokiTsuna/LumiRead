@@ -9,6 +9,7 @@ import { ReaderContext } from '../../src/contexts/ReaderContext.tsx';
 import type { ReaderContextType } from '../../src/contexts/ReaderContext.tsx';
 import { DEFAULT_SETTINGS } from '../../src/services/storage.ts';
 import type { BookMetadata } from '../../src/types/reader.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 const UI_STUB = {
   settings: DEFAULT_SETTINGS,
@@ -34,24 +35,8 @@ function makeBook(overrides: Partial<BookMetadata> = {}): BookMetadata {
  * with the same id/format must not change the callback or the TTS context value.
  */
 test('[C-32] 同一本书进度落库后 toggleTts 引用不变', async () => {
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-  };
-
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  (globalThis as { window?: unknown }).window = dom.window;
-  (globalThis as { document?: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   let root: ReturnType<(typeof import('react-dom/client'))['createRoot']> | null = null;
   try {
@@ -120,12 +105,7 @@ test('[C-32] 同一本书进度落库后 toggleTts 引用不变', async () => {
     } catch {
       // ignore teardown failures
     }
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as Record<string, unknown>)[key];
-      } else {
-        (globalThis as Record<string, unknown>)[key] = value;
-      }
-    }
+    // root.unmount 后统一恢复全局并 close window（C-59）。
+    domHandle.restore();
   }
 });

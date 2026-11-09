@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import type {
   BookMetadata,
   EpubChapter,
@@ -146,32 +147,8 @@ async function renderHighlightsHarness(
   initialBook: BookMetadata | null,
   options?: HighlightsHarnessOptions,
 ): Promise<HighlightsHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-    alert: (globalThis as { alert?: unknown }).alert,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
-  // useHighlights 的重复添加/失败路径以裸 alert 提示；Node 环境下无原生 alert
-  (globalThis as { alert?: unknown }).alert = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -301,13 +278,8 @@ async function renderHighlightsHarness(
         delete (dom.window.HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       }
       dom.window.Element.prototype.getClientRects = originalGetClientRects;
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-59）。
+      domHandle.restore();
     },
   };
 }
@@ -342,36 +314,50 @@ test('handleAddHighlight 的写经 serializedWriteQueue 串行：被先入队任
   await StorageService.saveBook(book);
 
   const harness = await renderHighlightsHarness(book);
+  // 确定性屏障：先让一个已入队任务卡在 gate 上，不依赖 20/30/60/80ms 真实计时。
+  let releaseGate!: () => void;
+  const gate = new Promise<void>(resolve => {
+    releaseGate = resolve;
+  });
+  let markGateStarted!: () => void;
+  const gateStarted = new Promise<void>(resolve => {
+    markGateStarted = resolve;
+  });
+  const gateTask = serializedWriteQueue.run(async () => {
+    markGateStarted();
+    await gate;
+  });
+
+  let addPromise: Promise<boolean> | undefined;
+  let settled = false;
   try {
-    let slowDone = false;
-    // 模拟整书保存/删书级联等已在队列中的慢写任务
-    serializedWriteQueue.run(async () => {
-      await sleep(80);
-      slowDone = true;
-    });
+    await gateStarted;
+    addPromise = harness.api().handleAddHighlight('yellow', undefined, makeSelection('串行写入'));
+    void addPromise.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
 
-    let addPromise: Promise<boolean> | undefined;
-    let midCheck: Highlight[] | undefined;
-    await harness.run(async () => {
-      addPromise = harness.api().handleAddHighlight('yellow', undefined, makeSelection('串行写入'));
-      // 慢任务尚未完成：hook 的写必须仍被阻塞在队列尾部
-      await sleep(30);
-      midCheck = await StorageService.getHighlights(book.id);
-    });
-
-    assert.equal(slowDone, false, 'sanity：慢任务仍在执行');
+    // 让 hook 的异步链与微任务尽可能前进；队列被 gate 卡住时写不可能完成。
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(settled, false, '被先入队任务阻塞时高亮写 promise 不得 settle');
     assert.equal(
-      midCheck!.length,
+      (await StorageService.getHighlights(book.id)).length,
       0,
       '高亮写必须排在先入队的写任务之后执行（共用 serializedWriteQueue）',
     );
 
+    releaseGate();
+    await gateTask;
     let result: boolean | undefined;
     await harness.run(async () => {
       result = await addPromise!;
     });
     assert.equal(result, true, '添加必须最终成功');
-    assert.equal(slowDone, true, 'sanity：慢任务已完成');
 
     const stored = await StorageService.getHighlights(book.id);
     assert.equal(stored.length, 1, '高亮必须已落库');
@@ -383,6 +369,9 @@ test('handleAddHighlight 的写经 serializedWriteQueue 串行：被先入队任
       '添加成功后 refetch 结果必须同步到 highlights 状态',
     );
   } finally {
+    // 失败路径也必须释放队列，避免污染后续用例。
+    releaseGate();
+    await gateTask.catch(() => {});
     await harness.cleanup();
   }
 });
@@ -405,31 +394,52 @@ test('handleDeleteHighlight 的写经 serializedWriteQueue 串行并移除高亮
     const stored = await StorageService.getHighlights(book.id);
     assert.equal(stored.length, 1);
 
-    let slowDone = false;
-    serializedWriteQueue.run(async () => {
-      await sleep(60);
-      slowDone = true;
+    let releaseGate!: () => void;
+    const gate = new Promise<void>(resolve => {
+      releaseGate = resolve;
+    });
+    let markGateStarted!: () => void;
+    const gateStarted = new Promise<void>(resolve => {
+      markGateStarted = resolve;
+    });
+    const gateTask = serializedWriteQueue.run(async () => {
+      markGateStarted();
+      await gate;
     });
 
     let deletePromise: Promise<void> | undefined;
-    let midCheck: Highlight[] | undefined;
-    await harness.run(async () => {
+    let settled = false;
+    try {
+      await gateStarted;
       deletePromise = harness.api().handleDeleteHighlight(stored[0].id);
-      await sleep(20);
-      midCheck = await StorageService.getHighlights(book.id);
-    });
-    assert.equal(slowDone, false, 'sanity：慢任务仍在执行');
-    assert.equal(
-      midCheck!.length,
-      1,
-      '删除写必须排在先入队的写任务之后（共用 serializedWriteQueue）',
-    );
+      void deletePromise.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
 
-    await harness.run(async () => {
-      await deletePromise!;
-    });
-    assert.equal((await StorageService.getHighlights(book.id)).length, 0, '删除必须最终落库');
-    assert.equal(harness.api().highlights.length, 0, '删除后 highlights 状态必须同步移除');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(settled, false, '被先入队任务阻塞时删除写 promise 不得 settle');
+      assert.equal(
+        (await StorageService.getHighlights(book.id)).length,
+        1,
+        '删除写必须排在先入队的写任务之后（共用 serializedWriteQueue）',
+      );
+
+      releaseGate();
+      await gateTask;
+      await harness.run(async () => {
+        await deletePromise!;
+      });
+      assert.equal((await StorageService.getHighlights(book.id)).length, 0, '删除必须最终落库');
+      assert.equal(harness.api().highlights.length, 0, '删除后 highlights 状态必须同步移除');
+    } finally {
+      releaseGate();
+      await gateTask.catch(() => {});
+    }
   } finally {
     await harness.cleanup();
   }
@@ -912,6 +922,38 @@ test('C-33 同书仅进度/位置变化时添加、删除、选择回调引用�
       selectHighlight,
       '同书仅进度变化不得重建 handleSelectHighlight',
     );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-20 删除高亮成功后给出可见反馈', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-delete-toast');
+  await StorageService.saveBook(book);
+
+  const harness = await renderHighlightsHarness(book);
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddHighlight('green', undefined, makeSelection('删除反馈'));
+    });
+    const stored = await StorageService.getHighlights(book.id);
+    assert.equal(stored.length, 1);
+
+    const toasts: string[] = [];
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+    const unsubscribeToast = subscribeToast(message => toasts.push(message));
+    try {
+      await harness.run(async () => {
+        await harness.api().handleDeleteHighlight(stored[0].id);
+      });
+    } finally {
+      unsubscribeToast();
+    }
+
+    assert.deepEqual(toasts, ['已删除高亮'], '成功删除必须提示一次');
+    assert.equal((await StorageService.getHighlights(book.id)).length, 0);
   } finally {
     await harness.cleanup();
   }

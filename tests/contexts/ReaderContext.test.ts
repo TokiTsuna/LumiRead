@@ -20,6 +20,7 @@ import {
   MAX_WEB_EPUB_SIZE_BYTES,
   MAX_WEB_TEXT_SIZE_BYTES,
 } from '../../src/contexts/ReaderContext.tsx';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 test('48. 跨章节导航 pendingNavigation 真实 hooks：同章直滚、手动切章失效、重新搜索失效 (New Bug 5)', async () => {
   await resetDatabase();
@@ -342,31 +343,8 @@ async function renderReaderNavigationHarness(
   epubParseResult: EpubParseResult | null,
   initialChapterIndex = 0,
 ): Promise<ReaderNavigationHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-    alert: (globalThis as { alert?: unknown }).alert,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
-  (globalThis as { alert?: unknown }).alert = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -452,13 +430,8 @@ async function renderReaderNavigationHarness(
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-43）。
+      domHandle.restore();
     },
   };
 }
@@ -488,31 +461,8 @@ async function renderReaderHarness(): Promise<{
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-    alert: (globalThis as { alert?: unknown }).alert,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
-  (globalThis as { alert?: unknown }).alert = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -547,13 +497,8 @@ async function renderReaderHarness(): Promise<{
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-43）。
+      domHandle.restore();
     },
   };
 }
@@ -640,7 +585,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
       await sleep(300);
     });
     assert.ok(
-      toasts.some(m => m.includes('进度保存失败')),
+      toasts.some(m => m.includes('部分阅读数据保存失败')),
       '进度写库失败必须给出用户可感知的提示（此前仅 console.error）',
     );
 
@@ -651,7 +596,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
       harness.api().persistProgress(44, '44', 0);
       await sleep(250);
     });
-    const failToastCount = toasts.filter(m => m.includes('进度保存失败')).length;
+    const failToastCount = toasts.filter(m => m.includes('部分阅读数据保存失败')).length;
     assert.equal(failToastCount, 1, '10s 窗口内连续失败只应提示一次（防滚动刷屏）');
 
     // Storage recovery followed by a lifecycle flush must retry the latest

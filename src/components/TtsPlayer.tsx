@@ -20,27 +20,36 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
   const ui = useUI();
 
   const ttsState = props.ttsState || tts.ttsState;
+  // B-22：toggleTts 先异步准备整书文本（EPUB 分片构建会让出主线程），准备期间也要
+  // 让播放条可见并展示“正在准备朗读文本…”，否则用户点击后没有任何反馈。
+  // props.ttsState 由外部完全接管状态时（测试/受控用法）不消费 context 的准备态。
+  const isPreparingText = !props.ttsState && tts.isPreparingText;
   const onTogglePlayPause = props.onTogglePlayPause || tts.togglePlayPause;
   const onPrev = props.onPrev || tts.prevSentence;
   const onNext = props.onNext || tts.nextSentence;
   const onStop = props.onStop || tts.stop;
   const rate = props.rate !== undefined ? props.rate : ui.settings.ttsRate;
   const onChangeRate = props.onChangeRate || tts.setRate;
-  const isVisible = ttsState.isPlaying || ttsState.isPaused;
-  const { shouldRender } = usePresence(isVisible, 120);
+  const isVisible = ttsState.isPlaying || ttsState.isPaused || isPreparingText;
+  // C-22：退出过渡必须与 .tts-player 的 CSS 200ms 对齐，120ms 会在约 60% 处
+  // 卸载元素截断淡出；isExiting 映射为 data-exiting 供测试与样式消费。
+  const { shouldRender, isExiting } = usePresence(isVisible, 200);
 
   if (!shouldRender) return null;
 
   return (
     <div
       data-open={isVisible || undefined}
+      data-exiting={isExiting || undefined}
+      data-preparing={isPreparingText || undefined}
+      aria-busy={isPreparingText || undefined}
       className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-neutral-950 text-white border-2 border-white px-4 py-3 shadow-2xl select-none font-mono"
     >
       {/* Top Sentence Display */}
       <div className="flex items-center gap-2 mb-2">
         <Volume2 className="w-3.5 h-3.5 text-swiss-red shrink-0" />
         <div className="text-[11px] text-neutral-300 truncate font-sans">
-          {ttsState.currentSentence || 'READING STREAM...'}
+          {isPreparingText ? '正在准备朗读文本…' : ttsState.currentSentence || 'READING STREAM...'}
         </div>
       </div>
 

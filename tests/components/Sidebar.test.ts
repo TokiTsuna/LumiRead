@@ -470,7 +470,18 @@ test('Sidebar 五组列表均为按钮主体，删除/折叠按钮是兄弟节�
     await harness.React.act(async () => {
       deleteHighlight.click();
     });
-    assert.deepEqual(harness.calls.deleteHighlight, ['hl-1']);
+    // C-20：破坏性操作必须先弹确认框，未确认前不得执行删除。
+    assert.deepEqual(harness.calls.deleteHighlight, [], '删除高亮前必须先弹确认框');
+    const highlightConfirm = harness.container.querySelector<HTMLElement>('[data-confirm-dialog]');
+    assert.ok(highlightConfirm, '删除高亮必须弹出确认对话框');
+    const highlightConfirmAction = highlightConfirm.querySelector<HTMLButtonElement>(
+      '[data-confirm-action]',
+    );
+    assert.ok(highlightConfirmAction, '确认对话框必须提供确认按钮');
+    await harness.React.act(async () => {
+      highlightConfirmAction.click();
+    });
+    assert.deepEqual(harness.calls.deleteHighlight, ['hl-1'], '确认后必须执行删除');
     assert.equal(harness.calls.selectHighlight.length, 0, '删除按钮不得触发行选中');
 
     // 目录折叠按钮：aria-expanded 翻转且不触发行选择。

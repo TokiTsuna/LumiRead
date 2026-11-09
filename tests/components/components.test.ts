@@ -10,6 +10,7 @@ import type { UIContextType } from '../../src/contexts/UIContext.tsx';
 import type { AnnotationsContextType } from '../../src/contexts/AnnotationsContext.tsx';
 import type { TTSContextType } from '../../src/contexts/TTSContext.tsx';
 import type { TextSelectionData } from '../../src/types/reader.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 test('[S5] resolveViewerSelection 按 format 显式分派，EPUB 解析结果缺失时不得回退渲染 Markdown 残留结果', async () => {
   const { resolveViewerSelection } = await import('../../src/App.tsx');
@@ -102,7 +103,7 @@ test('16. 生产环境 injectHighlightsSafely 与 injectEpubHighlightsSafely 高
 });
 
 test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
   try {
     clearMermaidCache();
     const code = 'graph TD; Reenable-->Render;';
@@ -213,7 +214,7 @@ test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async ()
 });
 
 test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
   try {
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
@@ -298,23 +299,7 @@ test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭'
 });
 
 test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题独立折叠状态 (Task 2)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -407,34 +392,12 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    restore();
   }
 });
 
 test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保持 (Task 3)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -544,34 +507,12 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    restore();
   }
 });
 
 test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 4)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -622,34 +563,12 @@ test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    restore();
   }
 });
 
 test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源码展示', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -697,34 +616,12 @@ test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源�
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    restore();
   }
 });
 
 test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -757,52 +654,21 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    restore();
   }
 });
 
-function setupJSDomGlobals(): { dom: import('jsdom').JSDOM; restore: () => void } {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { JSDOM } = require('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-
+async function setupJSDomGlobals(): Promise<{ dom: import('jsdom').JSDOM; restore: () => void }> {
+  // C-43：统一走 tests/helpers/jsdom.ts（9 项全局 + close window），不再用 require。
+  const domHandle = await installDomGlobals();
   return {
-    dom,
-    restore: () => {
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as any)[key];
-        } else {
-          (globalThis as any)[key] = value;
-        }
-      }
-    },
+    dom: domHandle.dom,
+    restore: () => domHandle.restore(),
   };
 }
 
 test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -843,7 +709,7 @@ test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', 
 });
 
 test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-diagram', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     // 预热缓存：hydration 的同 code/theme 随后命中
@@ -912,7 +778,7 @@ test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-d
 });
 
 test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re-hydrate', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const { renderMermaidSvgSafe, clearMermaidCache } =
@@ -1043,7 +909,7 @@ test('[复审-5] 被屏蔽远程资源携带可见占位样式（data-lumi-block
 });
 
 test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dangerouslySetInnerHTML 对象稳定）', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -1095,7 +961,7 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
 });
 
 test('[B-32] 六个常驻 widget 的局部 ErrorBoundary 各自渲染行内 fallback 与「回到书架」，且不卸载主阅读区', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
   const originalConsoleError = console.error;
   const capturedErrors: unknown[][] = [];
   console.error = (...args: unknown[]) => {
@@ -1195,7 +1061,7 @@ test('[B-32] 六个常驻 widget 的局部 ErrorBoundary 各自渲染行内 fall
 });
 
 test('[B-32] WidgetBoundary 在 resetKey 变化后从错误态恢复渲染子组件', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
   const originalConsoleError = console.error;
   console.error = () => {};
 
@@ -1253,7 +1119,7 @@ test('[B-32] WidgetBoundary 在 resetKey 变化后从错误态恢复渲染子组
 });
 
 test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在解析」提示且空闲不占布局', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -1308,7 +1174,7 @@ test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在
 });
 
 test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现嵌套 button', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
 
   try {
     const React = (await import('react')).default;
@@ -1387,7 +1253,7 @@ test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现�
 });
 
 test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变化后仍调用最新回调', async () => {
-  const { dom, restore } = setupJSDomGlobals();
+  const { dom, restore } = await setupJSDomGlobals();
   const eventTargetPrototype = dom.window.EventTarget.prototype;
   const originalAddEventListener = eventTargetPrototype.addEventListener;
 

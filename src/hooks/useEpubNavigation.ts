@@ -24,6 +24,11 @@ export interface UseEpubNavigationOptions {
    * injection updates the content while an anchor jump is queued).
    */
   processedHtml?: string;
+  /**
+   * B-14：连续滚动与双栏分页渲染的是不同 DOM 节点（article 会重挂载），
+   * 链接委托监听必须随模式切换重新绑定，否则切到分页后章节内链失效。
+   */
+  readingMode?: 'scroll' | 'paginated';
 }
 
 // C-70：与 src/utils/linkUtils 的容错解码统一（畸形百分号编码不抛 URIError）。
@@ -48,6 +53,7 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
     pendingAnchor,
     setPendingAnchor,
     processedHtml,
+    readingMode,
   } = options;
 
   const pendingHashCancelRef = useRef<(() => void) | null>(null);
@@ -264,5 +270,6 @@ export function useEpubNavigation(options: UseEpubNavigationOptions): void {
     setPendingAnchor,
     scrollToHashAfterRender,
     contentRef,
+    readingMode,
   ]);
 }

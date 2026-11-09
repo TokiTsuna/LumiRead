@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type { ContextType } from 'react';
 import type { JSDOM } from 'jsdom';
 import type { ReaderSettings, ThemeMode } from '../../src/types/reader';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -22,38 +23,12 @@ type UiApi = NonNullable<
   ContextType<(typeof import('../../src/contexts/UIContext.tsx'))['UIContext']>
 >;
 
-/** 安装 jsdom 全局；返回还原函数（必须在 finally 中调用）。 */
+/** 安装 jsdom 全局；返回还原函数（必须在 finally 中调用，C-43 统一装置）。 */
 async function installDomEnvironment(): Promise<{ dom: JSDOM; restore: () => void }> {
-  const { JSDOM: JSDOMClass } = await import('jsdom');
-  const dom = new JSDOMClass(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  const domHandle = await installDomGlobals();
   return {
-    dom,
-    restore: () => {
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
-    },
+    dom: domHandle.dom,
+    restore: () => domHandle.restore(),
   };
 }
 
@@ -132,24 +107,8 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
   // 若 pendingRef 未被正确记录，加载完成后主题会变成库中的 dark 而非用户刚切的 sepia。
   await StorageService.saveSettings({ ...DEFAULT_SETTINGS, theme: 'dark' });
 
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   try {
     const React = (await import('react')).default;
@@ -214,13 +173,7 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as Record<string, unknown>)[key];
-      } else {
-        (globalThis as Record<string, unknown>)[key] = value;
-      }
-    }
+    domHandle.restore();
   }
 });
 

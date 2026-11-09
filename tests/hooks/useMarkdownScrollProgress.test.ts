@@ -1,40 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
-test('useMarkdownScrollProgress re-attempts initial scroll restore when content changes before the timer fires', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+interface RecordedTimer {
+  id: number;
+  callback: () => void;
+  cleared: boolean;
+}
 
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消，新恢复使用最新滚动高度', async () => {
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const originalSetTimeout = globalThis.setTimeout;
-  let restoreTimerScheduledCount = 0;
+  const originalClearTimeout = globalThis.clearTimeout;
+  // 记录器只截获调度、不自动执行：由用例手动触发恢复回调，等待仍用原 setTimeout。
+  // 不按延时值识别恢复定时器（C-57：硬编码 100ms 的断言无法证明旧定时器被取消）。
+  const recordedTimers: RecordedTimer[] = [];
+  (globalThis as any).setTimeout = (
+    fn: (...args: any[]) => void,
+    _ms?: number,
+    ...args: any[]
+  ): number => {
+    const id = recordedTimers.length + 1;
+    recordedTimers.push({ id, callback: () => fn(...args), cleared: false });
+    return id;
+  };
+  (globalThis as any).clearTimeout = (id: unknown) => {
+    const record = recordedTimers.find(timer => timer.id === id);
+    if (record) record.cleared = true;
+  };
 
+  let cleanupRoot: (() => Promise<void>) | null = null;
   try {
-    (globalThis as any).setTimeout = (
-      fn: (...args: any[]) => void,
-      ms?: number,
-      ...args: any[]
-    ) => {
-      if (ms === 100) {
-        restoreTimerScheduledCount++;
-      }
-      return originalSetTimeout(fn as any, ms as any, ...args);
-    };
-
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
@@ -65,6 +63,11 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
     const root = createRoot(container);
+    cleanupRoot = async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    };
 
     await act(async () => {
       root.render(React.createElement(Harness));
@@ -73,10 +76,11 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
     const el = containerRef.current!;
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
-    assert.equal(restoreTimerScheduledCount, 1, 'initial content schedules one restore timer');
+    const timersAfterInitialRender = recordedTimers.slice();
+    assert.ok(timersAfterInitialRender.length >= 1, '初始渲染必须调度一个恢复定时器');
 
     // Simulate highlight/search injection changing the rendered content before
-    // the first 100ms restore timer fires.
+    // the first restore timer fires.
     contentVersion = 'after-highlight-injection';
     Object.defineProperty(el, 'scrollHeight', { value: 1000, configurable: true });
 
@@ -84,33 +88,37 @@ test('useMarkdownScrollProgress re-attempts initial scroll restore when content 
       root.render(React.createElement(Harness));
     });
 
-    assert.equal(
-      restoreTimerScheduledCount,
-      2,
-      'content change before the timer fires must schedule a fresh restore attempt',
+    const timersScheduledByContentChange = recordedTimers.filter(
+      timer => !timersAfterInitialRender.includes(timer),
+    );
+    assert.ok(
+      timersScheduledByContentChange.length >= 1,
+      '内容变化必须重新调度恢复回调（不依赖具体延时值）',
+    );
+    assert.ok(
+      timersAfterInitialRender.some(timer => timer.cleared),
+      '重新调度前必须 clearTimeout 掉旧恢复定时器',
     );
 
-    await new Promise(resolve => originalSetTimeout(resolve, 150));
+    // 旧回调已被 clearTimeout，真实运行时不会执行；只执行重新调度后的新回调。
+    // 新回调必须使用内容变化后的 scrollHeight：(1000 - 100) * 50% = 450。
+    const freshRestoreTimer = timersScheduledByContentChange[timersScheduledByContentChange.length - 1];
+    await act(async () => {
+      freshRestoreTimer.callback();
+      await Promise.resolve();
+    });
+    await new Promise<void>(resolve => originalSetTimeout(resolve, 0));
 
-    // The fresh attempt uses the updated scrollHeight: (1000 - 100) * 50% = 450.
     assert.equal(
       el.scrollTop,
       450,
-      'restore should use the updated scrollHeight after content changes',
+      '恢复必须使用内容变化后的 scrollHeight',
     );
-
-    await act(async () => {
-      root.unmount();
-    });
   } finally {
+    if (cleanupRoot) await cleanupRoot();
     (globalThis as any).setTimeout = originalSetTimeout;
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    (globalThis as any).clearTimeout = originalClearTimeout;
+    domHandle.restore();
   }
 });
 
@@ -120,44 +128,21 @@ interface JsdomEnv {
   sleep(ms: number): Promise<void>;
 }
 
-/** 为单个用例安装 jsdom + React act 所需全局，返回恢复句柄。 */
+/** 为单个用例安装 jsdom + React act 所需全局，返回恢复句柄（C-59 统一装置）。 */
 async function setupJsdomEnv(): Promise<JsdomEnv> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-  const keys = [
-    'window',
-    'document',
-    'HTMLElement',
-    'Node',
-    'MutationObserver',
-    'IS_REACT_ACT_ENVIRONMENT',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
-    'ResizeObserver',
-  ];
-  const previous: Record<string, unknown> = {};
-  for (const key of keys) previous[key] = (globalThis as any)[key];
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = (cb: (time: number) => void) =>
-    setTimeout(() => cb(0), 0);
-  (globalThis as any).cancelAnimationFrame = () => {};
-  return {
-    dom,
-    sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
-    restore: () => {
-      for (const key of keys) {
-        if (previous[key] === undefined) {
-          delete (globalThis as any)[key];
-        } else {
-          (globalThis as any)[key] = previous[key];
-        }
-      }
+  const domHandle = await installDomGlobals({
+    overrides: {
+      // 既有用例依赖“下一 tick 执行”的 rAF 语义；需要可控队列的用例会再覆盖。
+      requestAnimationFrame: (cb: (time: number) => void) => setTimeout(() => cb(0), 0),
+      cancelAnimationFrame: () => {},
+      // 让 ResizeObserver 进入恢复集合：B-24 用例会临时换上 MockResizeObserver。
+      ResizeObserver: (globalThis as any).ResizeObserver,
     },
+  });
+  return {
+    dom: domHandle.dom,
+    sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+    restore: () => domHandle.restore(),
   };
 }
 
@@ -497,6 +482,237 @@ test('[B-30] 回调身份变化不重绑滚动监听，监听始终调用最新�
     await act(async () => {
       root.unmount();
     });
+  } finally {
+    env.restore();
+  }
+});
+
+test('[B-31] 初始滚动恢复等待 document.fonts.ready 后再落到保存百分比', async () => {
+  const env = await setupJsdomEnv();
+  const { dom } = env;
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMarkdownScrollProgress } =
+      await import('../../src/hooks/useMarkdownScrollProgress.ts');
+
+    // 模拟 font-display:swap 尚未完成：恢复定时器触发后必须挂起等待。
+    let releaseFonts!: () => void;
+    const fontsReady = new Promise<void>(resolve => {
+      releaseFonts = resolve;
+    });
+    Object.defineProperty(dom.window.document, 'fonts', {
+      value: { ready: fontsReady },
+      configurable: true,
+    });
+
+    const containerRef: { current: HTMLElement | null } = { current: null };
+    const contentRef: { current: HTMLElement | null } = { current: null };
+
+    const Harness = () => {
+      useMarkdownScrollProgress({
+        containerRef,
+        contentRef,
+        onScrollProgress: () => {},
+        persistProgress: () => {},
+        onActiveHeadingChange: () => {},
+        initialScrollPosition: '80',
+        contentVersion: 'v1',
+      });
+      return React.createElement('div', {
+        ref: (el: HTMLElement | null) => {
+          containerRef.current = el;
+        },
+      });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+
+    const el = containerRef.current!;
+    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
+    Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
+
+    await env.sleep(180);
+    assert.equal(el.scrollTop, 0, 'document.fonts.ready 未完成时不得恢复（避免 swap 后错位）');
+
+    await act(async () => {
+      releaseFonts();
+      await fontsReady;
+    });
+    await env.sleep(0);
+    assert.equal(el.scrollTop, 800, '字体就绪后必须恢复到保存的 80%');
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    env.restore();
+  }
+});
+
+test('B-47 可控 rAF：整数节流进度、两位小数持久化、ScrollSpy 与卸载取消 rAF', async () => {
+  const env = await setupJsdomEnv();
+  const { dom } = env;
+  try {
+    interface RafEntry {
+      id: number;
+      callback: (time: number) => void;
+    }
+    const rafQueue: RafEntry[] = [];
+    let nextRafId = 0;
+    (globalThis as any).requestAnimationFrame = (callback: (time: number) => void) => {
+      const id = ++nextRafId;
+      rafQueue.push({ id, callback });
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      const index = rafQueue.findIndex(entry => entry.id === id);
+      if (index >= 0) rafQueue.splice(index, 1);
+    };
+    const flushRaf = () => {
+      while (rafQueue.length > 0) {
+        const batch = rafQueue.splice(0);
+        for (const entry of batch) entry.callback(0);
+      }
+    };
+
+    // jsdom 默认 offsetParent=null、getBoundingClientRect 全 0，标题缓存会为空。
+    // 渲染前覆写标题几何，缓存才能收录两个标题供 ScrollSpy 判定。
+    const headingTops: Record<string, number> = { 'heading-1': 100, 'heading-2': 700 };
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetParent', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains('reader-heading') ? dom.window.document.body : null;
+      },
+    });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains('reader-heading') ? 200 : 0;
+      },
+    });
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains('reader-heading') ? 40 : 0;
+      },
+    });
+    dom.window.Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+      const top = headingTops[(this as HTMLElement).id] ?? 0;
+      return {
+        top,
+        left: 0,
+        right: 200,
+        bottom: top + 40,
+        width: 200,
+        height: 40,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useMarkdownScrollProgress } =
+      await import('../../src/hooks/useMarkdownScrollProgress.ts');
+
+    const containerRef: { current: HTMLElement | null } = { current: null };
+    const contentRef: { current: HTMLElement | null } = { current: null };
+    const progressCalls: number[] = [];
+    const persistCalls: Array<{ progress: number; location?: string }> = [];
+    const activeHeadingCalls: string[] = [];
+
+    const Harness = () => {
+      useMarkdownScrollProgress({
+        containerRef,
+        contentRef,
+        onScrollProgress: progress => progressCalls.push(progress),
+        persistProgress: (progress, location) => persistCalls.push({ progress, location }),
+        onActiveHeadingChange: headingId => activeHeadingCalls.push(headingId),
+        contentVersion: 'v1',
+      });
+      return React.createElement(
+        'div',
+        {
+          ref: (el: HTMLElement | null) => {
+            containerRef.current = el;
+          },
+        },
+        React.createElement(
+          'div',
+          {
+            ref: (el: HTMLElement | null) => {
+              contentRef.current = el;
+            },
+          },
+          React.createElement('h2', { id: 'heading-1', className: 'reader-heading' }, 'One'),
+          React.createElement('h2', { id: 'heading-2', className: 'reader-heading' }, 'Two'),
+        ),
+      );
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+
+    const el = containerRef.current!;
+    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
+    Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
+    const scrollTo = (top: number) => {
+      el.scrollTop = top;
+      el.dispatchEvent(new dom.window.Event('scroll'));
+      flushRaf();
+    };
+
+    // 10%：首次触发进度回调（整数档 10）。
+    scrollTo(100);
+    // 同一帧内的两次滚动只允许一个 rAF；该帧结束时进度 10.3%（整数仍为 10）。
+    el.scrollTop = 102;
+    el.dispatchEvent(new dom.window.Event('scroll'));
+    el.scrollTop = 103;
+    el.dispatchEvent(new dom.window.Event('scroll'));
+    flushRaf();
+    // 10.4% 仍落在同一整数档，进度回调不再触发，但持久化每次 rAF 都执行。
+    scrollTo(104);
+    // 65%：整数档变化，进度回调再次触发；标题 2 越过 120px 阈值线。
+    scrollTo(650);
+
+    assert.deepEqual(progressCalls, [10, 65], '进度通知必须按整数百分比节流');
+    assert.deepEqual(
+      persistCalls.map(call => call.location),
+      ['10.00', '10.30', '10.40', '65.00'],
+      '持久化必须每次 rAF 执行并保留两位小数',
+    );
+    assert.deepEqual(
+      persistCalls.map(call => call.progress.toFixed(2)),
+      ['10.00', '10.30', '10.40', '65.00'],
+      '持久化的进度值必须与两位小数位置一致',
+    );
+    assert.deepEqual(
+      activeHeadingCalls,
+      ['heading-1', 'heading-2'],
+      'ScrollSpy 必须基于标题缓存触发激活标题变化',
+    );
+
+    // 卸载时必须取消待执行的 rAF。
+    el.scrollTop = 200;
+    el.dispatchEvent(new dom.window.Event('scroll'));
+    assert.equal(rafQueue.length, 1, '滚动事件必须恰好调度一个待执行 rAF');
+    await act(async () => {
+      root.unmount();
+    });
+    assert.equal(rafQueue.length, 0, '卸载必须取消待执行的 rAF');
   } finally {
     env.restore();
   }

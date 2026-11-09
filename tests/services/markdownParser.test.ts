@@ -1,7 +1,13 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { isExternalHref } from '../../src/utils/linkUtils.ts';
+
+// B-20：KaTeX 是动态 chunk；解析管线同步，测试必须先显式预加载。
+before(async () => {
+  const { preloadKatex } = await import('../../src/services/markdown/math.ts');
+  await preloadKatex();
+});
 
 test('7. Obsidian Markdown 解析与扩展能力 (Frontmatter, Highlights, WikiLinks, Callouts, Footnotes)', async () => {
   const { parseMarkdown, extractFrontmatter } =

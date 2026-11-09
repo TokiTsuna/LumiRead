@@ -18,14 +18,14 @@ export const HelpModal: React.FC = () => {
     <div
       data-modal="help"
       data-exiting={isExiting || undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs select-none"
+      className="theme-overlay fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs select-none"
     >
-      <div className="w-full max-w-sm bg-inherit border-2 border-current shadow-2xl p-5 space-y-4 font-sans text-current">
+      <div className="theme-surface w-full max-w-sm border-2 border-current shadow-2xl p-5 space-y-4 font-sans text-current">
         <div className="flex items-center justify-between border-b border-current/20 pb-3">
           <h3 className="font-bold text-xs">快捷键指南</h3>
           <button
             onClick={() => setIsHelpOpen(false)}
-            className="p-1 hover:bg-current hover:text-theme-paper-bg cursor-pointer"
+            className="theme-invert-hover p-1 cursor-pointer"
           >
             ✕
           </button>
@@ -66,7 +66,7 @@ export const HelpModal: React.FC = () => {
         </div>
         <button
           onClick={() => setIsHelpOpen(false)}
-          className="w-full py-1.5 bg-current text-theme-paper-bg font-bold text-xs cursor-pointer"
+          className="theme-invert w-full py-1.5 font-bold text-xs cursor-pointer"
         >
           关闭
         </button>

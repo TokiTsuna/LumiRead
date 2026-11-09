@@ -6,6 +6,7 @@ import { StorageService, StorageUnavailableError, WriteAbortedError } from '../s
 import type { MarkdownParseResult } from '../services/markdownParser';
 import type { EpubParseResult } from '../services/epubParser';
 import { cleanupEpubBlobUrls } from '../services/epubParser';
+import { preloadKatex } from '../services/markdown/math';
 import { clearChapterSearchCache } from '../services/search';
 import { SAMPLE_MARKDOWN } from '../assets/sampleMarkdown';
 import { createSampleEpubBlob } from '../assets/sampleEpub';
@@ -368,6 +369,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           'Failed to save EPUB to storage',
         );
       } else if (payload.content !== undefined) {
+        // B-20：KaTeX 是动态 chunk；解析管线同步，先确保公式渲染器就绪再 parse。
+        if (metadata.format === 'markdown') await preloadKatex();
+        if (seq !== loadSeqRef.current) return;
         const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
         if (!mdLoaded || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
@@ -455,6 +459,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       });
 
       if (isMd) {
+        // B-20：README 附带公式的 Markdown 必须先加载 KaTeX 动态 chunk。
+        if (metadata.format === 'markdown') await preloadKatex();
+        if (seq !== loadSeqRef.current) return;
         const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
         if (!mdLoaded || seq !== loadSeqRef.current) return;
         await persistLoadedBook(
@@ -556,6 +563,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           readingProgress: 0,
         };
 
+    // B-20：示例 Markdown 含公式，解析前先加载动态 KaTeX chunk。
+    await preloadKatex();
+    if (seq !== loadSeqRef.current) return;
     const mdLoaded = loadMarkdownContent(SAMPLE_MARKDOWN, metadata, seq);
     if (seq !== loadSeqRef.current || !mdLoaded) return;
     await persistLoadedBook(
@@ -701,6 +711,11 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           (fullBook.format === 'markdown' || fullBook.format === 'txt') &&
           typeof fullBook.rawContent === 'string'
         ) {
+          // B-20：KaTeX 动态 chunk 必须在同步 parseMarkdown 之前就绪。
+          if (fullBook.format === 'markdown') {
+            await preloadKatex();
+            if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
+          }
           const mdLoaded = loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
           // Markdown parse failure is surfaced by loadMarkdownContent; do not mark
           // a failed open as the most recently read book.
@@ -766,7 +781,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
   );
 
   const handleDeleteBook = useCallback(
-    async (bookId: string) => {
+    async (bookId: string): Promise<boolean> => {
       // Tombstone the id immediately: even if a select later increments the load
       // sequence, it must never resurrect this book.
       deletedBookIdsRef.current.add(bookId);
@@ -794,14 +809,14 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           console.error('Delete book timed out, result unknown:', err);
           showToast('删除超时，结果未知');
           await refreshBooks();
-          return;
+          return false;
         }
         console.error('Failed to delete book from storage:', err);
         // The delete failed, so the shelf entry still exists and must remain
         // selectable. Do not leave a permanent tombstone behind.
         clearTombstone(bookId);
         showToast('删除书籍失败，请稍后重试');
-        return;
+        return false;
       }
 
       if (currentBookRef.current?.id === bookId) {
@@ -817,6 +832,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       }
 
       await refreshBooks();
+      return true;
     },
     [
       flushPendingProgress,

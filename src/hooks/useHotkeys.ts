@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useUI } from './useUI';
 import { useTTS } from './useTTS';
 
@@ -17,6 +17,16 @@ export function useHotkeys() {
     toggleFullscreen,
   } = useUI();
   const { ttsState, pause, resume } = useTTS();
+
+  // C-31: cycleTheme closes over the whole settings object, so its identity
+  // changes on every settings write (slider drags, progress-driven updates).
+  // Keeping it in a ref avoids tearing down and re-adding the document-wide
+  // keydown listener for unrelated setting changes; the handler always calls
+  // the latest theme-cycling closure.
+  const cycleThemeRef = useRef(cycleTheme);
+  useEffect(() => {
+    cycleThemeRef.current = cycleTheme;
+  }, [cycleTheme]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -93,7 +103,7 @@ export function useHotkeys() {
         case 'T':
           if (!hasModifiers) {
             e.preventDefault();
-            cycleTheme();
+            cycleThemeRef.current();
           }
           break;
         case 'Escape':
@@ -137,7 +147,6 @@ export function useHotkeys() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    cycleTheme,
     setIsSidebarOpen,
     setSidebarTab,
     setIsSettingsOpen,

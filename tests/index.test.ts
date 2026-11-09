@@ -64,6 +64,16 @@ const registeredTestFiles = [
   'components/modals.a11y.test.ts',
   'hooks/useTTSContextIdentity.test.ts',
   'contexts/ReaderContextQueueFailure.test.ts',
+  'components/EpubChapterPagination.test.ts',
+  'components/TextSelectionMenu.test.ts',
+  'components/themeInversion.test.ts',
+  'components/TtsPlayerPresence.test.ts',
+  'utils/fonts.test.ts',
+  'components/sidebar/deleteFlows.test.ts',
+  'components/sidebar/tocUtils.test.ts',
+  'hooks/useSettingsTts.test.ts',
+  'services/ttsText.test.ts',
+  'contexts/StrictMode.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

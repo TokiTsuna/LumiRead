@@ -46,7 +46,11 @@ export interface ReaderContextType {
   handleOpenSampleMd: () => Promise<void>;
   handleOpenSampleEpub: () => Promise<void>;
   handleSelectBook: (bookId: string, opts?: { keepPendingAnchor?: boolean }) => Promise<void>;
-  handleDeleteBook: (bookId: string) => Promise<void>;
+  /**
+   * C-20：返回是否真正删除成功，供 Sidebar 在确认对话框中区分「成功提示」与
+   * 「handler 已自行提示的失败路径」。
+   */
+  handleDeleteBook: (bookId: string) => Promise<boolean>;
   setCurrentChapterIndex: (index: number | ((prev: number) => number)) => void;
   setActiveTocId: (id: string | null) => void;
   /**
@@ -239,28 +243,25 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
    * 已落库后更新的 currentBook）。打开/重开书时 loaders 在提交 currentBook 前用
    * 该回调覆盖点击时的快照，避免 Viewer 按旧位置重挂载并再次写回旧进度。
    */
-  const resolveLatestProgress = useCallback(
-    (bookId: string): LatestBookProgress | null => {
-      const pending = pendingProgressRef.current;
-      if (pending && pending.bookId === bookId) {
-        return {
-          readingProgress: pending.progress,
-          currentLocation: pending.currentLocation,
-          currentChapterIndex: pending.chapterIndex,
-        };
-      }
-      const live = currentBookRef.current;
-      if (live && live.id === bookId) {
-        return {
-          readingProgress: live.readingProgress,
-          currentLocation: live.currentLocation,
-          currentChapterIndex: live.currentChapterIndex,
-        };
-      }
-      return null;
-    },
-    [],
-  );
+  const resolveLatestProgress = useCallback((bookId: string): LatestBookProgress | null => {
+    const pending = pendingProgressRef.current;
+    if (pending && pending.bookId === bookId) {
+      return {
+        readingProgress: pending.progress,
+        currentLocation: pending.currentLocation,
+        currentChapterIndex: pending.chapterIndex,
+      };
+    }
+    const live = currentBookRef.current;
+    if (live && live.id === bookId) {
+      return {
+        readingProgress: live.readingProgress,
+        currentLocation: live.currentLocation,
+        currentChapterIndex: live.currentChapterIndex,
+      };
+    }
+    return null;
+  }, []);
 
   // Read the latest owned URLs at cleanup time: the loader replaces this array
   // whenever a different book opens, so an effect-time snapshot would leak URLs.
@@ -305,6 +306,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       } catch (err) {
         // B-09：存储不可用（开库超时等）与普通读取失败区分提示，避免书架永远空白而
         // 用户不知道原因；StorageService 其余方法的行为不变。
+        // StrictMode（开发模式）双挂载：首次挂载的 cleanup 已把 cancelled 置 true，
+        // 失败提示只能由仍存活的那次加载发出，否则会弹两次「本地存储不可用」。
+        if (cancelled) return;
         if (err instanceof StorageUnavailableError) {
           showToast('本地存储不可用，无法读取书架，请重启应用后重试');
         }

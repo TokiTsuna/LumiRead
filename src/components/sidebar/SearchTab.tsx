@@ -1,0 +1,93 @@
+import React from 'react';
+import type { SearchMatch } from '../../types/reader';
+
+export interface SearchTabProps {
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+  searchInputValue: string;
+  onSearchInputChange: (value: string) => void;
+  onSearchSubmit: (event: React.FormEvent) => void;
+  searchQuery: string;
+  searchResults: SearchMatch[];
+  searchTruncated: boolean;
+  searchTotal: number;
+  onSelectResult: (match: SearchMatch) => void;
+}
+
+/** B-34：全文搜索 Tab（纯展示；输入状态与提交逻辑由 Sidebar 持有）。 */
+export const SearchTab: React.FC<SearchTabProps> = ({
+  searchInputRef,
+  searchInputValue,
+  onSearchInputChange,
+  onSearchSubmit,
+  searchQuery,
+  searchResults,
+  searchTruncated,
+  searchTotal,
+  onSelectResult,
+}) => (
+  <div className="space-y-3">
+    <form onSubmit={onSearchSubmit} className="relative">
+      <input
+        ref={searchInputRef}
+        type="text"
+        placeholder="搜索文档全文内容..."
+        aria-label="搜索文档全文"
+        value={searchInputValue}
+        onChange={e => onSearchInputChange(e.target.value)}
+        className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-16"
+      />
+      <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1">
+        {searchInputValue && (
+          <button
+            type="button"
+            onClick={() => onSearchInputChange('')}
+            className="p-1 text-xs opacity-50 hover:opacity-100 cursor-pointer"
+            title="清空"
+            aria-label="清空搜索"
+          >
+            ✕
+          </button>
+        )}
+        <button
+          type="submit"
+          className="px-2 py-0.5 border border-current/20 hover:bg-current/10 text-[10px] font-mono cursor-pointer"
+        >
+          查找
+        </button>
+      </div>
+    </form>
+
+    {searchResults.length > 0 ? (
+      <div className="space-y-2">
+        <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
+          {searchTruncated
+            ? `显示前 ${searchResults.length} 条（共 ${searchTotal} 条，未覆盖全部章节）`
+            : `找到 ${searchResults.length} 条匹配结果`}
+        </div>
+        {searchResults.map(match => (
+          <div
+            key={match.id}
+            className="border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => onSelectResult(match)}
+              className="w-full p-2 text-left cursor-pointer"
+            >
+              {match.chapterTitle && (
+                <span className="block font-mono text-[10px] opacity-50 mb-1 truncate">
+                  {match.chapterTitle}
+                </span>
+              )}
+              <span className="line-clamp-2 leading-relaxed opacity-90 block">{match.snippet}</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    ) : searchQuery ? (
+      <div className="py-12 text-center text-xs opacity-40">未找到匹配内容</div>
+    ) : (
+      <div className="py-12 text-center text-xs opacity-40">输入关键词并回车开始搜索</div>
+    )}
+  </div>
+);

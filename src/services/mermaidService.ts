@@ -1,8 +1,32 @@
-import mermaid from 'mermaid';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 
+/**
+ * B-20：Mermaid（约 700kB）不再静态进入首屏模块图。API 本来就是异步的，
+ * 在首次真正渲染图表时才动态 import；`getCachedMermaidSvg` / `sanitizeSvg`
+ * 等同步接口不会触发下载。
+ */
+type MermaidApi = typeof import('mermaid').default;
+
 let isInitialized = false;
+let initPromise: Promise<void> | null = null;
+let mermaidApi: MermaidApi | null = null;
+let mermaidLoadPromise: Promise<MermaidApi> | null = null;
 let diagramCounter = 0;
+
+async function loadMermaid(): Promise<MermaidApi> {
+  if (mermaidApi) return mermaidApi;
+  mermaidLoadPromise ??= import('mermaid')
+    .then(mod => {
+      mermaidApi = mod.default;
+      return mod.default;
+    })
+    .catch(err => {
+      // 失败的动态 import 不永久缓存：下次渲染仍可重试加载。
+      mermaidLoadPromise = null;
+      throw err;
+    });
+  return mermaidLoadPromise;
+}
 
 // In-Memory SVG Cache keyed by `${theme}:${fnvHash(cleanCode)}`. Map insertion
 // order encodes LRU order (a hit re-inserts the key), and eviction is driven by
@@ -107,23 +131,28 @@ function scheduleRender<T>(task: () => ScheduledTask<T>): Promise<T> {
 }
 
 // Global initialization of Mermaid instance
-export function initMermaidOnce(): void {
-  if (isInitialized) return;
-  try {
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      logLevel: 'error',
-      fontFamily: 'Inter, system-ui, sans-serif',
-      flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
-      sequence: { useMaxWidth: true },
-      gantt: { useMaxWidth: true },
-    });
-    isInitialized = true;
-  } catch (err) {
-    console.warn('Mermaid global init warning:', err);
-  }
+export function initMermaidOnce(): Promise<void> {
+  if (isInitialized) return Promise.resolve();
+  initPromise ??= (async () => {
+    try {
+      const mermaid = await loadMermaid();
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        suppressErrorRendering: true,
+        logLevel: 'error',
+        fontFamily: 'Inter, system-ui, sans-serif',
+        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+        sequence: { useMaxWidth: true },
+        gantt: { useMaxWidth: true },
+      });
+      isInitialized = true;
+    } catch (err) {
+      console.warn('Mermaid global init warning:', err);
+      initPromise = null;
+    }
+  })();
+  return initPromise;
 }
 
 // Unescape any HTML entities if present in raw string
@@ -321,7 +350,7 @@ export async function renderMermaidSvgSafe(
   theme: string,
   options: MermaidRenderOptions = {},
 ): Promise<MermaidRenderResult> {
-  initMermaidOnce();
+  await initMermaidOnce();
 
   const {
     hardLimitTimeoutMs = MERMAID_DEFAULT_HARD_LIMIT_MS,
@@ -385,7 +414,12 @@ export async function renderMermaidSvgSafe(
       }
     };
 
-    const renderFn = customRenderFn || ((id: string, code: string) => mermaid.render(id, code));
+    const renderFn =
+      customRenderFn ||
+      (async (id: string, code: string) => {
+        const mermaid = await loadMermaid();
+        return mermaid.render(id, code);
+      });
 
     // The actual background render execution
     const underlyingRenderPromise = (async (): Promise<string> => {

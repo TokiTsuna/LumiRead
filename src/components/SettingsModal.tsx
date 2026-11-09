@@ -71,7 +71,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const settings = props.settings || ui.settings;
   const onUpdateSettings = props.onUpdateSettings || ui.updateSettings;
   const onResetSettings = props.onResetSettings || ui.resetSettings;
-  const isLightTheme = settings.theme === 'paper' || settings.theme === 'sepia';
   const { shouldRender, isExiting } = usePresence(isOpen);
   const { registerModal } = ui;
 
@@ -161,7 +160,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
     <div
       data-modal="settings"
       data-exiting={isExiting || undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60  select-none font-sans animate-fade-in"
+      className="theme-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 select-none font-sans animate-fade-in"
       onClick={onClose}
     >
       <div
@@ -171,7 +170,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleDialogKeyDown}
-        className={`w-full max-w-2xl max-h-[92vh] ${isLightTheme ? 'bg-white' : 'bg-inherit'} text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col relative outline-none`}
+        className="theme-surface w-full max-w-2xl max-h-[92vh] text-current border-2 border-current shadow-2xl rounded-none overflow-hidden flex flex-col relative outline-none"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Header */}

@@ -1,28 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 test('101. [L5] Frontmatter 数组值渲染：重复值不丢失且无 React key 告警', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = () => 1;
-  (globalThis as any).cancelAnimationFrame = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   // 捕获 React 的 duplicate-key / missing-key 告警
   const originalConsoleError = console.error;
@@ -98,12 +80,7 @@ test('101. [L5] Frontmatter 数组值渲染：重复值不丢失且无 React key
     assert.deepEqual(keyWarnings, [], 'no React key warnings (duplicate/missing keys)');
   } finally {
     console.error = originalConsoleError;
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    // root.unmount 后统一恢复全局并 close window（C-43）。
+    domHandle.restore();
   }
 });

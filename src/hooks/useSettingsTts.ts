@@ -1,5 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
-import { UIContext } from '../contexts/UIContext';
+import { useCallback, useEffect, useState } from 'react';
 import { ReaderSettings } from '../types/reader';
 import { ttsService, TtsState } from '../services/tts';
 
@@ -17,21 +16,19 @@ export interface UseSettingsTtsResult {
 /**
  * useSettingsTts
  *
- * Owns the Settings modal TTS integration: system voice loading, live TTS
- * playback state subscription, and synchronizing the current reader settings
- * (voice/rate/pitch) into ttsService while the modal is open.
+ * Owns the Settings modal TTS integration: system voice loading and live TTS
+ * playback state subscription while the modal is open.
  *
- * When called without options it uses the UI context; callers that support
- * controlled props may pass explicit settings/isOpen values instead.
+ * C-38: options are required. The old optional-options signature read the UI
+ * context and threw *after* no hooks had run yet, leaving a conditional-hook
+ * call site, and it also duplicated the settings→ttsService sync that
+ * TTSProvider already performs globally. Settings → TTS synchronization is
+ * owned by TTSContext; this hook stays focused on the modal-local UI data.
  */
-export function useSettingsTts(options?: UseSettingsTtsOptions): UseSettingsTtsResult {
-  const ui = useContext(UIContext);
-  const isOpen = options?.isOpen ?? ui?.isSettingsOpen ?? false;
-  const settings = options?.settings ?? ui?.settings;
-
-  if (!settings) {
-    throw new Error('useSettingsTts requires settings or a UIProvider');
-  }
+export function useSettingsTts(options: UseSettingsTtsOptions): UseSettingsTtsResult {
+  // `settings` remains part of the call contract (the modal owns the values and
+  // TTSProvider applies them globally); only the open/closed gate is local.
+  const { isOpen } = options;
 
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [ttsState, setTtsState] = useState<TtsState>(ttsService.getState());
@@ -68,18 +65,6 @@ export function useSettingsTts(options?: UseSettingsTtsOptions): UseSettingsTtsR
       }
     }
   }, [isOpen, loadVoices]);
-
-  // Synchronize TTS settings to ttsService immediately whenever settings change
-  useEffect(() => {
-    if (!isOpen) return;
-    ttsService.setVoiceByName(settings.ttsVoice || '');
-    if (typeof settings.ttsRate === 'number') {
-      ttsService.setRate(settings.ttsRate);
-    }
-    if (typeof settings.ttsPitch === 'number') {
-      ttsService.setPitch(settings.ttsPitch);
-    }
-  }, [isOpen, settings.ttsVoice, settings.ttsRate, settings.ttsPitch]);
 
   return {
     voices: systemVoices,

@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import type { BookMetadata, Bookmark, EpubChapter } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
 
@@ -103,32 +104,8 @@ async function renderBookmarksHarness(
   switchChapter: (index: number) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-    alert: (globalThis as { alert?: unknown }).alert,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
-  // useBookmarks 的失败路径以裸 alert 提示；Node 环境下无原生 alert
-  (globalThis as { alert?: unknown }).alert = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -200,13 +177,8 @@ async function renderBookmarksHarness(
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-59）。
+      domHandle.restore();
     },
   };
 }
@@ -240,19 +212,108 @@ test('handleAddBookmark 正常保存书签并同步状态（不报失败）', as
   await StorageService.saveBook(book);
 
   const harness = await renderBookmarksHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
   try {
-    const alerts: string[] = [];
-    (globalThis as { alert?: unknown }).alert = (msg: string) => alerts.push(String(msg));
-
     await harness.run(async () => {
       await harness.api().handleAddBookmark();
     });
 
-    assert.equal(alerts.length, 0, '正常保存不得弹任何失败/未保存提示');
+    assert.deepEqual(
+      toasts.filter(message => message.includes('失败') || message.includes('未保存')),
+      [],
+      '正常保存不得弹任何失败/未保存提示',
+    );
+    assert.ok(toasts.includes('已添加书签'), '正常保存必须提示已添加书签');
     const stored = await StorageService.getBookmarks(book.id);
     assert.equal(stored.length, 1, '书签必须已落库');
     assert.equal(stored[0].bookId, book.id);
     assert.equal(harness.api().bookmarks.length, 1, 'refetch 结果必须同步到 bookmarks 状态');
+  } finally {
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('saveBookmark 抛错时提示保存书签失败，且不落库、不进入状态', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+
+  const book = makeBook('bm-save-failure');
+  await StorageService.saveBook(book);
+
+  const harness = await renderBookmarksHarness(book);
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  const consoleError = mock.method(console, 'error', () => {});
+  const saveBookmark = mock.method(StorageService, 'saveBookmark', async () => {
+    throw new Error('disk full');
+  });
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddBookmark();
+    });
+
+    assert.deepEqual(
+      toasts.filter(message => message.includes('失败')),
+      ['保存书签失败，请稍后重试'],
+      '写库抛错必须提示保存书签失败，而不是静默或误报成功',
+    );
+    assert.equal((await StorageService.getBookmarks(book.id)).length, 0, '写库失败不得落库');
+    assert.equal(harness.api().bookmarks.length, 0, '写库失败不得进入书签状态');
+  } finally {
+    saveBookmark.mock.restore();
+    consoleError.mock.restore();
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('deleteBookmark 抛错时提示删除书签失败，且库中记录保留', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+
+  const book = makeBook('bm-delete-failure');
+  await StorageService.saveBook(book);
+
+  const harness = await renderBookmarksHarness(book);
+  try {
+    await harness.run(async () => {
+      await harness.api().handleAddBookmark();
+    });
+    const stored = await StorageService.getBookmarks(book.id);
+    assert.equal(stored.length, 1, 'sanity：删除前必须先有一条书签');
+
+    const toasts: string[] = [];
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+    const unsubscribeToast = subscribeToast(message => toasts.push(message));
+    const consoleError = mock.method(console, 'error', () => {});
+    const deleteBookmark = mock.method(StorageService, 'deleteBookmark', async () => {
+      throw new Error('idb delete failed');
+    });
+    try {
+      await harness.run(async () => {
+        await harness.api().handleDeleteBookmark(stored[0].id);
+      });
+
+      assert.deepEqual(
+        toasts.filter(message => message.includes('失败')),
+        ['删除书签失败，请稍后重试'],
+        '删除抛错必须提示删除书签失败',
+      );
+      assert.equal(
+        (await StorageService.getBookmarks(book.id)).length,
+        1,
+        '删除失败时库中记录必须保留',
+      );
+      assert.equal(harness.api().bookmarks.length, 1, '删除失败不得把书签从状态中移除');
+    } finally {
+      deleteBookmark.mock.restore();
+      consoleError.mock.restore();
+      unsubscribeToast();
+    }
   } finally {
     await harness.cleanup();
   }
@@ -603,6 +664,37 @@ test('C-33 同书仅 readingProgress 变化时书签回调引用保持稳定', a
       after.handleSelectBookmark,
       captured.select,
       '仅阅读进度变化不得重建 handleSelectBookmark',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('C-20 删除书签成功后给出可见反馈', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('bm-delete-toast');
+  await StorageService.saveBook(book);
+  const bookmark = makeBookmark(book.id);
+  await StorageService.saveBookmark(bookmark);
+
+  const harness = await renderBookmarksHarness(book);
+  try {
+    const toasts: string[] = [];
+    const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+    const unsubscribeToast = subscribeToast(message => toasts.push(message));
+    try {
+      await harness.run(async () => {
+        await harness.api().handleDeleteBookmark(bookmark.id);
+      });
+    } finally {
+      unsubscribeToast();
+    }
+
+    assert.deepEqual(toasts, ['已删除书签'], '成功删除必须提示一次');
+    assert.equal(
+      (await StorageService.getBookmarks(book.id)).some(item => item.id === bookmark.id),
+      false,
     );
   } finally {
     await harness.cleanup();

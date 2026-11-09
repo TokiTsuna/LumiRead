@@ -270,6 +270,61 @@ export function getEpubPlainText(html: string): string {
 }
 
 /**
+ * B-22：整书朗读需要逐章纯文本，而 `getEpubPlainText` 每次都会重新剥离标签
+ * 并解码实体。这里给「按书 + 章节」键提供带上限的 LRU 缓存：单书重复点击朗读
+ * 不再重解析同一章 HTML，同时字符预算避免整本书（数十 MB 字符串）常驻。
+ */
+const EPUB_PLAIN_TEXT_CACHE_MAX_CHARS = 4_000_000;
+const epubPlainTextCache = new Map<string, string>();
+let epubPlainTextCachedChars = 0;
+
+export interface EpubPlainTextCacheStats {
+  entries: number;
+  chars: number;
+}
+
+/** 取得（并缓存）一段 EPUB 章节 HTML 的纯文本；同一键的旧条目先逐出再写入。 */
+export function getEpubPlainTextCached(cacheKey: string, html: string): string {
+  const cached = epubPlainTextCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Map 插入顺序即 LRU 顺序：命中后移到队尾。
+    epubPlainTextCache.delete(cacheKey);
+    epubPlainTextCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const text = getEpubPlainText(html);
+  // 单条超过总预算就不缓存：不能只为一条撑爆整个预算并逐出全部常驻章节。
+  if (text.length > EPUB_PLAIN_TEXT_CACHE_MAX_CHARS) return text;
+
+  while (
+    epubPlainTextCachedChars + text.length > EPUB_PLAIN_TEXT_CACHE_MAX_CHARS &&
+    epubPlainTextCache.size > 0
+  ) {
+    const oldestKey = epubPlainTextCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = epubPlainTextCache.get(oldestKey);
+    if (evicted !== undefined) epubPlainTextCachedChars -= evicted.length;
+    epubPlainTextCache.delete(oldestKey);
+  }
+
+  epubPlainTextCache.set(cacheKey, text);
+  epubPlainTextCachedChars += text.length;
+  return text;
+}
+
+/** 清空章节纯文本缓存（换书/清理阅读会话时调用）。 */
+export function clearEpubPlainTextCache(): void {
+  epubPlainTextCache.clear();
+  epubPlainTextCachedChars = 0;
+}
+
+/** 供测试与诊断读取缓存规模；不暴露缓存内容。 */
+export function getEpubPlainTextCacheStats(): EpubPlainTextCacheStats {
+  return { entries: epubPlainTextCache.size, chars: epubPlainTextCachedChars };
+}
+
+/**
  * Search-oriented plain text. Protected blocks are replaced with a non-whitespace
  * separator so queries cannot match across code/pre/svg/etc. The separator is
  * stripped when building display snippets.

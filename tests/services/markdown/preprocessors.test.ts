@@ -1,5 +1,11 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
+
+// B-20：KaTeX 动态 chunk 必须在 parseMarkdown 前加载（本文件含未闭合公式用例）。
+before(async () => {
+  const { preloadKatex } = await import('../../../src/services/markdown/math.ts');
+  await preloadKatex();
+});
 
 /**
  * Regression coverage for the shared Markdown code protection (F-D06-08) and

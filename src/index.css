@@ -156,6 +156,12 @@
   background-color: var(--theme-fg, currentColor);
   color: var(--theme-bg, #ffffff);
 }
+/* 仅悬停/聚焦时反色的独立按钮（不受 .group 约束）。 */
+.theme-invert-hover:hover,
+.theme-invert-hover:focus-visible {
+  background-color: var(--theme-fg, currentColor);
+  color: var(--theme-bg, #ffffff);
+}
 /* 主题表面（弹窗/卡片）：浅色与暗色主题都取各自 surface，不再用 bg-inherit
  * 继承遮罩颜色导致暗底暗字 / 亮底亮字。 */
 .theme-surface {
@@ -174,21 +180,18 @@
  * （见 src/hooks/useEpubPageNavigation.ts 与 EpubViewer 的翻页按钮）。 */
 .epub-content--paginated {
   column-fill: auto;
-  /* 列高 = 分页视口内容高度；100% 依赖 flex 布局给出的确定高度。 */
-  height: var(--epub-page-height, 100%);
-  /* 多列溢出方向是 inline，纵向不允许滚动。 */
-  overflow-y: hidden;
+  /* 列高 = 分页视口内容高度（flex-1 + min-h-0 给出确定高度）。 */
+  height: 100%;
+  /* 注意：这里不能写 overflow-y:hidden——单轴 hidden 会把另一轴的 visible
+   * 计算为 auto，让 article 自己变成横向滚动容器，列溢出就到不了外层视口。 */
 }
 .epub-page-viewport {
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
   overscroll-behavior-x: contain;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .epub-page-viewport {
-    scroll-behavior: smooth;
-  }
+  /* 翻页由按钮直接设置 scrollLeft；不做 CSS 平滑滚动，避免动画中间帧
+   * 让「第 x / y 页」显示回跳。 */
 }
 
 /* Minimalist Swiss Hairline Scrollbar */
@@ -544,7 +547,9 @@
   }
 }
 
-/* ===== TTS 播放条：上浮淡入（usePresence 提供退出延迟）===== */
+/* ===== TTS 播放条：上浮淡入（usePresence 提供退出延迟）=====
+ * C-22：usePresence 的 exitMs 与这里的 200ms 过渡对齐；退出期元素保持挂载并
+ * 带 data-exiting，淡出完成后才卸载。 */
 .tts-player {
   opacity: 0;
   translate: 0 8px;
@@ -559,6 +564,11 @@
     opacity: 0;
     translate: 0 8px;
   }
+}
+.tts-player[data-exiting='true'] {
+  opacity: 0;
+  translate: 0 8px;
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .tts-player {

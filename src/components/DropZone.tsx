@@ -102,7 +102,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
             className="hidden"
           />
 
-          <div className="w-10 h-10 border border-current flex items-center justify-center mb-3 group-hover:bg-current group-hover:text-theme-paper-bg transition-colors">
+          <div className="w-10 h-10 border border-current flex items-center justify-center mb-3 theme-invert-on-group transition-colors">
             <UploadCloud className="w-5 h-5" />
           </div>
 

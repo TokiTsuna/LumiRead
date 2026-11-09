@@ -4,7 +4,11 @@ import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import { queryHighlightElement, pollAndScrollToElement, revealFoldScope } from '../utils/readerNavigation';
+import {
+  queryHighlightElement,
+  pollAndScrollToElement,
+  revealFoldScope,
+} from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
@@ -154,7 +158,8 @@ export function useHighlights({
                 ? existing.chapterHref === candidateChapterHref
                 : existing.targetId === effectiveSelection.targetId;
             if (!sameTarget) return false;
-            const overlap = Math.min(candidateEnd, existingEnd) - Math.max(candidateStart, existingStart);
+            const overlap =
+              Math.min(candidateEnd, existingEnd) - Math.max(candidateStart, existingStart);
             return overlap > 2;
           });
           if (hasOverlap) {
@@ -230,6 +235,9 @@ export function useHighlights({
         showToast('删除划线失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
         setHighlights(prev => prev.filter(h => h.id !== id));
+      } else if (res.ok) {
+        // C-20：删除成功要有可见反馈（失败路径已各自提示）。
+        showToast('已删除高亮');
       }
     },
     [currentBookId, highlightGuard],

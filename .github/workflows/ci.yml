@@ -89,6 +89,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # B-20：首屏 gzip JS（入口 + modulepreload）必须 ≤ 800kB，且不得把
+      # Mermaid/KaTeX 的按需 chunk 重新塞回 preload。
+      - name: Assert first-screen JS budget (B-20)
+        run: npm run check:first-screen
+
       # B-56：preload 必须由 Rollup 以 CJS 直接产出（vite.config.ts 关闭 lib 模式并设
       # format: 'cjs' + external electron），产物必须 require('electron') 且不得残留
       # ESM import/export 语句（sandbox 预加载脚本只能是 CommonJS）。

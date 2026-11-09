@@ -3,7 +3,11 @@ import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import { computeProgress, pollAndScrollContainer, resolveWeightedProgress } from '../utils/readerNavigation';
+import {
+  computeProgress,
+  pollAndScrollContainer,
+  resolveWeightedProgress,
+} from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
@@ -201,6 +205,9 @@ export function useBookmarks({
         showToast('删除书签失败，请稍后重试');
       } else if (res.status === 'refetch_error') {
         setBookmarks(prev => prev.filter(b => b.id !== id));
+      } else if (res.ok) {
+        // C-20：删除成功要有可见反馈（失败路径已各自提示）。
+        showToast('已删除书签');
       }
     },
     [currentBookId, bookmarkGuard],

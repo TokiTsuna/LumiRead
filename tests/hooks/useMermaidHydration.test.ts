@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
 import { clearMermaidCache, getCachedMermaidSvg } from '../../src/services/mermaidService.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 interface RicOptions {
   timeout?: number;
@@ -41,33 +42,14 @@ function buildMermaidContainer(doc: Document): HTMLElement {
 }
 
 async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<MermaidHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+  // mermaidService 的模块级串行渲染队列会跨用例推进并读写 document；关闭旧 window
+  // 会让后续用例的队列推进失效（实测）。此文件为 C-59 的有记录例外，不 close。
+  const domHandle = await installDomGlobals({ closeWindow: false });
+  const dom = domHandle.dom;
 
   if (options.installRic) {
     options.installRic(dom.window, options.ricRecorded ?? []);
   }
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -132,13 +114,8 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
         });
         unmounted = true;
       }
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-59）。
+      domHandle.restore();
     },
   };
 }
@@ -624,6 +601,28 @@ test('[C-42] onLateSettled 迟到成功不得覆盖已 error 的容器', async (
   } finally {
     globalThis.setTimeout = realSetTimeout;
     await seam.restore();
+    clearMermaidCache();
+    await harness.cleanup();
+  }
+});
+
+test('C-59 mermaid：卸载后 MutationObserver 必须 disconnect，不留观察者', async () => {
+  clearMermaidCache();
+  const harness = await renderMermaidHarness({ enableMermaid: true });
+  const observerCtor = (globalThis as unknown as { MutationObserver: typeof MutationObserver })
+    .MutationObserver;
+  const originalDisconnect = observerCtor.prototype.disconnect;
+  let disconnects = 0;
+  observerCtor.prototype.disconnect = function (this: MutationObserver): void {
+    disconnects += 1;
+    originalDisconnect.call(this);
+  };
+  try {
+    harness.contentEl.appendChild(buildMermaidContainer(harness.contentEl.ownerDocument));
+    await harness.unmount();
+    assert.ok(disconnects >= 1, '卸载必须 disconnect hook 安装的 MutationObserver');
+  } finally {
+    observerCtor.prototype.disconnect = originalDisconnect;
     clearMermaidCache();
     await harness.cleanup();
   }

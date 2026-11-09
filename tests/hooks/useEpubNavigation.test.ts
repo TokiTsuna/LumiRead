@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import type { EpubChapter } from '../../src/types/reader';
 
 type NavigationMode = 'electron' | 'web';
@@ -555,27 +556,8 @@ test('useEpubNavigation performs no external calls for clicks after unmount', as
 });
 
 test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapter without a hash', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = () => 1;
-  (globalThis as any).cancelAnimationFrame = () => {};
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   try {
     const React = (await import('react')).default;
@@ -643,36 +625,15 @@ test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapt
       root.unmount();
     });
   } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    // root.unmount 后统一恢复全局并 close window（C-59）。
+    domHandle.restore();
   }
 });
 
 test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-looking text only once', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
+  // 该用例依赖真实下一帧轮询锚点；helper 默认 rAF 是 no-op，此处替换为真实调度。
   (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) =>
     setTimeout(() => cb(Date.now()), 0) as unknown as number;
   (globalThis as any).cancelAnimationFrame = (id: number) => clearTimeout(id);
@@ -742,13 +703,8 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
     });
   } finally {
     dom.window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
-    }
+    // root.unmount 后统一恢复全局并 close window（C-59）。
+    domHandle.restore();
   }
 });
 

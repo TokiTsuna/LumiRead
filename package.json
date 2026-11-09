@@ -18,6 +18,7 @@
     "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.test.json",
     "type-check:tests": "tsc --noEmit -p tsconfig.test.json",
     "generate:icons": "node scripts/generate-icons.mjs",
+    "check:first-screen": "node scripts/assert-first-screen-budget.mjs",
     "generate:installer-assets": "node build/generate-installer-assets.js",
     "prepare": "husky",
     "preview": "vite preview",

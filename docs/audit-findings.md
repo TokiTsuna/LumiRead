@@ -481,3 +481,17 @@
 - 交付：docs/code-review-2026-11-09.md（主报告）、docs/code-logic-2026-11-09.md（逻辑总览）、docs/fix-prompts-2026-11-09.md（129 条修复提示词）。
 - 过程工件：.audit/2026-11-09-review/（13 份审查报告 D01-D13、13 份复核报告 V01-V13、merged-findings.json、GATE-RESULTS.md；git 忽略，本地保留）。
 - 历史修复复核：S1/S2/S3/M1/M2/M5/M6/M11/M33/M34/L29/L38 等在 HEAD 成立；M3/M9/M13/M18/M20/M21-M25/M27/M29/M32/S4 仍未修复；M30（ErrorBoundary 重试）经复核证伪，不再作为缺陷跟踪。
+
+## 2026-11-10 修复战役（129 条修复提示词落地）
+
+- 轮次性质：按 `docs/fix-prompts-2026-11-09.md` 的 129 条提示词分批实施（Lead + Team 持久成员 + 多波次并行子智能体；每波独立写域、任务看板登记、检查点提交）。基线分支 `dev`。
+- 完成度：**123 条 DONE / 4 条 PARTIAL / 2 条 REMAINING（共 129）**。剩余项均为测试装置重构或低风险 UI 清理，不阻塞发布：
+  - PARTIAL：B-50（6 个假绿用例中仍剩 components.test「任务清单复选框」1 个手抄副本）、C-43 / C-59（jsdom 测试装置统一 helper 已建立并迁移 14 个文件，另有 ~10 个 hook/组件文件仍用内联装置；`tests/helpers/jsdom.ts`、`jsdomHarness.ts` 已就绪）、C-48（组件可访问性断言仅部分覆盖，FrontmatterPropertiesCard 折叠交互已驱动）。
+  - REMAINING：C-39（HelpModal 死 UI 与 SettingsShortcutsTab 双份维护）、C-40（SettingsModal/MermaidModal 的 usePresence 退出动画；同类问题已在 TtsPlayer/MermaidModal 修复，两个弹窗待迁移）。B-21 的高频重渲染已修复（persistProgress 引用稳定 + Viewer 脱离高频订阅），「拆 Book/Actions Context」结构化阶段按计划留作后续。
+- 关键成果：
+  - **安全/正确性**：EPUB 解压预算按真实字节校验、媒体 fake-indexeddb 生命周期修复、设置读取失败三态（ok/empty/error）不再掩盖存储故障、B-18 打开路径进度快照回滚修复（resolveLatestProgress）、C-67 全局写队列失败不再被误报为「阅读进度保存失败」、C-70 畸形 URI 编码不再抛 URIError。
+  - **性能**：首屏 JS **933.9 → 686.8 KB gzip**（Mermaid/KaTeX 真动态化 + CI 预算脚本 `npm run check:first-screen`，阈值 800KB）；构建产物 **91.78 → 8.29 MB**（删除 83.2MB 内置 CJK OTF，改系统衬线栈 + `document.fonts.ready` 门控首屏滚动恢复）；进度落库减少全树重渲染。
+  - **类型/测试**：`npm run type-check` 扩为 4 个 tsconfig（新增 `tsconfig.test.json`，全测试树 0 error）；测试套件 495 → **546 项**，全部通过；`widget` 级 ErrorBoundary、Sidebar 拆分（682→299 行 + `src/components/sidebar/`）、C-20 应用内删除确认框（book/highlight/bookmark）。
+- 门禁实测（最终稳定树）：`npm run type-check` PASS（4 配置）、`npm run lint` 0 warning PASS、`npm test` **546/546 PASS**（exit 0）、`npm run build` PASS、`npm run check:first-screen` PASS（686.8KB/800KB）、`npm ci` CI 工作流新增首屏预算步骤。
+- 环境备注：本机 Windows 上 esbuild 在默认 `%TEMP%` 清理临时文件会 `Access is denied`，构建/测试需把 `TEMP`/`TMP` 指到工作区内目录（CI/Linux 不受影响）；vite-node 运行时会跳过 Electron 开发插件以避免 Windows 上 chokidar 对瞬时目录 `fs.watch` 的 EBUSY 异步错误污染退出码。
+- 过程细节：WIP 检查点提交链、修复项与子任务映射、门禁日志保留在本地 `.audit/fix-campaign/`（git 忽略）。

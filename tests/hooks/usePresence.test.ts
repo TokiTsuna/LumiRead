@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 
 interface PresenceApi {
   shouldRender: boolean;
@@ -13,24 +14,8 @@ async function renderPresenceHarness(initialOpen: boolean): Promise<{
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -78,13 +63,8 @@ async function renderPresenceHarness(initialOpen: boolean): Promise<{
         });
         unmounted = true;
       }
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      // root.unmount 后统一恢复全局并 close window（C-59）。
+      domHandle.restore();
     },
   };
 }
