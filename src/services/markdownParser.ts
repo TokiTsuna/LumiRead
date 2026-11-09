@@ -113,7 +113,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   const { content: cleanMarkdown, frontmatter } = extractFrontmatter(markdownText);
 
   // 2. Preprocess Math (Katex)
-  const { processed: withMath, mathMap } = processMath(cleanMarkdown);
+  const { processed: withMath, mathMap, mathTextMap } = processMath(cleanMarkdown);
 
   // 3. Preprocess Obsidian Highlights (==...==)
   const withHighlights = processObsidianHighlights(withMath);
@@ -133,12 +133,21 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens);
         const plainTitle = text.replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g, '').trim();
+        // Sidebar TOC title must be human-readable plain text (F-D06-05):
+        // marked escapes inline HTML entities (& -> &amp;) and math was replaced
+        // by %%KATEX_*%% placeholders, so decode entities and backfill the raw
+        // equation text (never the KaTeX HTML) before pushing the heading node.
+        // Rendered body HTML (`text`) keeps the KaTeX placeholders untouched.
+        const titleWithMath = decodeHtmlEntities(plainTitle).replace(
+          /%%KATEX_(?:BLOCK|INLINE)_[^%]+%%/g,
+          token => mathTextMap.get(token) ?? token,
+        );
         const id = `heading-${headingCounter++}`;
-        flatHeadings.push({ id, title: plainTitle || `Heading ${depth}`, level: depth });
+        flatHeadings.push({ id, title: titleWithMath || `Heading ${depth}`, level: depth });
 
         return `
           <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative flex items-center gap-2" data-heading-level="${depth}" data-heading-id="${id}">
-            <button type="button" class="heading-fold-btn -ml-6 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-current/40 hover:text-current hover:bg-current/10 rounded cursor-pointer select-none" data-heading-id="${id}" data-heading-level="${depth}" title="折叠/展开当前章节 (Fold/Unfold Section)">
+            <button type="button" class="heading-fold-btn -ml-6 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-current/40 hover:text-current hover:bg-current/10 rounded cursor-pointer select-none" aria-expanded="true" data-heading-id="${id}" data-heading-level="${depth}" title="折叠/展开当前章节 (Fold/Unfold Section)">
               <svg class="w-3.5 h-3.5 fold-icon transform transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7" />
               </svg>

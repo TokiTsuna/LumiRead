@@ -7,7 +7,7 @@ import {
   ttsService,
   type TtsSynthesisEngine,
 } from '../../src/services/tts';
-import { exportHighlightsToMarkdown } from '../../src/utils/exporter';
+import { exportHighlightsToMarkdown, flushPendingObjectUrls } from '../../src/utils/exporter';
 
 interface FakeEngine extends TtsSynthesisEngine {
   speakCalls: SpeechSynthesisUtterance[];
@@ -363,6 +363,10 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
     ];
 
     exportHighlightsToMarkdown(book, highlights);
+    // B-52：导出会登记 120s 的 revoke 定时器与 pending URL 集合（模块级状态）。
+    // 本用例跑在 tests/utils/exporter.test.ts 之前，必须清空这些全局状态，
+    // 否则后续关于 pending 集合的断言会被本用例污染（测试顺序耦合）。
+    flushPendingObjectUrls();
     assert.ok(capturedMarkdown.includes('> 重点摘录内容'), 'quoted text must be blockquoted');
     assert.ok(
       capturedMarkdown.includes('> ✍️ 这是一条深入思考的批注内容'),

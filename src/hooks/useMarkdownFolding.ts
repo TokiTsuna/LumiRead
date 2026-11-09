@@ -88,6 +88,11 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     }
 
     headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
+    // Expose the fold state to assistive technology (F-D04-N02): the button
+    // lives inside the heading and starts as aria-expanded="true" in the
+    // markdownParser heading renderer; folded sections report "false".
+    const foldButton = headingEl.querySelector('.heading-fold-btn');
+    foldButton?.setAttribute('aria-expanded', isFolded ? 'false' : 'true');
     // The fold indicator is the .fold-icon svg rendered inside .heading-fold-btn
     // by the markdownParser heading renderer (M7: the previous
     // .heading-fold-indicator selector never matched any real element).

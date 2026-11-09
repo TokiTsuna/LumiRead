@@ -76,6 +76,8 @@ rating: 5
   // Check Section Folding button on Heading
   assert.equal(result.html.includes('heading-fold-btn'), true);
   assert.equal(result.html.includes('data-heading-level="1"'), true);
+  // [F-D04-N02] fold button initial state must be announced as expanded
+  assert.equal(result.html.includes('aria-expanded="true"'), true);
 });
 
 test('11. Markdown 行内公式非跨段落与 Mermaid 扩展 (Inline Math & Mermaid Containers)', async () => {
@@ -684,4 +686,218 @@ test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 
   const nes = parseMarkdown(nested);
   assert.equal((nes.html.match(/obsidian-callout/g) || []).length, 2, '嵌套 callout 必须双层渲染');
   assert.ok(nes.html.includes('inner body'));
+});
+
+// [F-D11-04] parseMarkdown().toc 是 Sidebar 目录与标题跳转的唯一数据源。
+// 以下用例锁定 heading 树构造（含 >= 弹栈边界）以及 id / targetId /
+// data-heading-id 三者的对应关系。预期值一律按文档字面推导，不从实现反算。
+
+interface TocNodeLike {
+  id: string;
+  title: string;
+  level: number;
+  targetId?: string;
+  children?: TocNodeLike[];
+}
+
+/** Pre-order 展平：父节点先于子节点，同级按文档顺序。 */
+function flattenToc(items: TocNodeLike[]): TocNodeLike[] {
+  const flat: TocNodeLike[] = [];
+  for (const item of items) {
+    flat.push(item);
+    flat.push(...flattenToc(item.children ?? []));
+  }
+  return flat;
+}
+
+const NESTED_TOC_DOC = '# 甲\n\n## 甲1\n\n### 甲1a\n\n## 甲2\n\n# 乙';
+
+test('[F-D11-04] Markdown toc 嵌套层级与 targetId 契约（完整树 deepEqual）', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  const result = parseMarkdown(NESTED_TOC_DOC);
+
+  // 完整树：level、targetId、children 层级与叶子 children: [] 全部锁定。
+  assert.deepEqual(result.toc, [
+    {
+      id: 'heading-0',
+      title: '甲',
+      level: 1,
+      targetId: 'heading-0',
+      children: [
+        {
+          id: 'heading-1',
+          title: '甲1',
+          level: 2,
+          targetId: 'heading-1',
+          children: [
+            {
+              id: 'heading-2',
+              title: '甲1a',
+              level: 3,
+              targetId: 'heading-2',
+              children: [],
+            },
+          ],
+        },
+        {
+          id: 'heading-3',
+          title: '甲2',
+          level: 2,
+          targetId: 'heading-3',
+          children: [],
+        },
+      ],
+    },
+    {
+      id: 'heading-4',
+      title: '乙',
+      level: 1,
+      targetId: 'heading-4',
+      children: [],
+    },
+  ]);
+
+  // 文档顺序的层级序列：甲(1) → 甲1(2) → 甲1a(3) → 甲2(2) → 乙(1)。
+  assert.deepEqual(
+    flattenToc(result.toc).map(node => node.level),
+    [1, 2, 3, 2, 1],
+  );
+
+  // 显式嵌套断言，失败时给出比整树 deepEqual 更直观的位置信息。
+  assert.equal(result.toc.length, 2, '甲 / 乙 必须是两个根节点');
+  assert.deepEqual(
+    result.toc.map(node => node.title),
+    ['甲', '乙'],
+  );
+  const jia = result.toc[0];
+  assert.ok(jia, '首个根节点必须是甲');
+  assert.deepEqual(
+    jia.children?.map(node => node.title),
+    ['甲1', '甲2'],
+    '甲1 / 甲2 必须是甲的兄弟子节点',
+  );
+  assert.deepEqual(
+    jia.children?.[0]?.children?.map(node => node.title),
+    ['甲1a'],
+    '甲1a 必须嵌在甲1之下',
+  );
+  assert.deepEqual(jia.children?.[1]?.children, [], '甲2 是叶子，children 为空数组');
+
+  // Markdown 的 toc 节点 targetId 必须与 id 相同（标题跳转的点击目标）。
+  const nodes = flattenToc(result.toc);
+  assert.equal(nodes.length, 5);
+  for (const node of nodes) {
+    assert.equal(node.targetId, node.id, `节点 ${node.id} 的 targetId 必须等于 id`);
+  }
+});
+
+test('[F-D11-04] Markdown toc 边界：跳级标题不产生幻影父节点', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  // 首个标题即 h3，随后直接回到 h1：两者都必须是根，丙不能被挂到不存在的 h2 下。
+  const skipped = parseMarkdown('### 丙\n\n# 丁');
+  assert.deepEqual(skipped.toc, [
+    { id: 'heading-0', title: '丙', level: 3, targetId: 'heading-0', children: [] },
+    { id: 'heading-1', title: '丁', level: 1, targetId: 'heading-1', children: [] },
+  ]);
+
+  // 反向跳级：h1 后直接 h3。孙必须以父为父节点，而不是被提升为根。
+  const down = parseMarkdown('# 父\n\n### 孙');
+  assert.deepEqual(down.toc, [
+    {
+      id: 'heading-0',
+      title: '父',
+      level: 1,
+      targetId: 'heading-0',
+      children: [{ id: 'heading-1', title: '孙', level: 3, targetId: 'heading-1', children: [] }],
+    },
+  ]);
+});
+
+test('[F-D11-04] Markdown toc 边界：连续同级标题保持兄弟关系', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  const result = parseMarkdown('# 父\n\n## 一\n\n## 二\n\n## 三');
+  assert.equal(result.toc.length, 1, '只应有一个根节点');
+  const parent = result.toc[0];
+  assert.ok(parent, '根节点必须存在');
+  assert.deepEqual(
+    parent.children?.map(child => child.title),
+    ['一', '二', '三'],
+    '同级标题必须按顺序平铺为兄弟',
+  );
+  assert.deepEqual(
+    parent.children?.map(child => [child.level, child.targetId]),
+    [
+      [2, 'heading-1'],
+      [2, 'heading-2'],
+      [2, 'heading-3'],
+    ],
+  );
+  for (const child of parent.children ?? []) {
+    assert.deepEqual(child.children, [], '同级叶子节点不得互相嵌套');
+  }
+});
+
+test('[F-D11-04] Markdown toc targetId 全部出现在 html data-heading-id 中（防 id 漂移）', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  const result = parseMarkdown(NESTED_TOC_DOC);
+  const tocTargetIds = flattenToc(result.toc).map(node => {
+    assert.ok(node.targetId, `toc 节点 ${node.id} 缺少 targetId`);
+    return node.targetId;
+  });
+  assert.equal(tocTargetIds.length, 5);
+
+  const htmlHeadingIds = new Set<string>();
+  for (const match of result.html.matchAll(/data-heading-id="([^"]+)"/g)) {
+    htmlHeadingIds.add(match[1]);
+  }
+
+  // 每个 targetId 必须能在 html 的 data-heading-id 上找到，否则侧栏点击无反应。
+  for (const targetId of tocTargetIds) {
+    assert.ok(
+      htmlHeadingIds.has(targetId),
+      `toc targetId "${targetId}" 在 html 中找不到 data-heading-id`,
+    );
+  }
+  // 唯一 id 数量必须一致：多出来说明 toc 漏节点，少说明 id 漂移。
+  assert.equal(htmlHeadingIds.size, tocTargetIds.length);
+  assert.deepEqual([...htmlHeadingIds].sort(), [...tocTargetIds].sort());
+});
+
+test('[F-D06-05] Markdown toc 标题解码实体并回填数学占位符（Q&A / 公式可读）', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+
+  // 覆盖 & 实体、字面 <、行内代码、行内公式 $...$、展示公式 $$...$$。
+  const doc = [
+    '# Q&A 与 x < y',
+    '',
+    '## 行内代码 `a & b` 与公式 $E=mc^2$',
+    '',
+    '### 展示公式 $$x^2 + y^2$$',
+    '',
+    '## <em>强调</em>标题',
+  ].join('\n');
+  const result = parseMarkdown(doc);
+
+  // 目录标题必须是可读纯文本：实体解码、数学占位符回填为原始公式文本。
+  assert.equal(result.toc[0].title, 'Q&A 与 x < y');
+  assert.equal(result.toc[0].children?.[0]?.title, '行内代码 a & b 与公式 E=mc^2');
+  assert.equal(result.toc[0].children?.[0]?.children?.[0]?.title, '展示公式 x^2 + y^2');
+  assert.equal(result.toc[0].children?.[1]?.title, '强调标题');
+
+  const allTitles = JSON.stringify(result.toc);
+  assert.equal(allTitles.includes('&amp;'), false, 'toc 标题不得残留 HTML 实体');
+  assert.equal(allTitles.includes('&lt;'), false, 'toc 标题不得残留 HTML 实体');
+  assert.equal(allTitles.includes('%%KATEX'), false, 'toc 标题不得残留 KaTeX 占位符');
+  assert.equal(allTitles.includes('katex-display-wrapper'), false, '不得把 KaTeX HTML 当标题');
+
+  // 正文 HTML 路径不变：标题里的行内代码/数学仍正常渲染，实体仍按 marked 输出。
+  assert.ok(result.html.includes('<code>a &amp; b</code>'), '标题行内代码必须原样渲染');
+  assert.ok(result.html.includes('Q&amp;A 与 x &lt; y'), '正文标题实体输出保持不变');
+  assert.ok(result.html.includes('katex-inline-wrapper'), '标题行内公式仍渲染为 KaTeX');
+  assert.ok(result.html.includes('katex-display-wrapper'), '标题展示公式仍渲染为 KaTeX');
+  assert.equal(result.toc[0].targetId, result.toc[0].id, 'targetId 契约不受标题修复影响');
 });

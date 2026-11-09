@@ -3,20 +3,15 @@
  * 占位 <a>（点击行为由 useMarkdownContentEvents 处理）。
  */
 import { escapeHtml } from '../../utils/htmlUtils';
-import { generateRandomPrefix } from './randomPrefix';
+import { protectCodeBlocks } from './protectCodeBlocks';
 
 export function processWikiLinks(markdown: string): string {
-  const randPrefix = generateRandomPrefix();
-  // Protect fenced code and inline code
-  const codeBlocks: string[] = [];
-  let temp = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
-    const token = `%%LUMI_WL_CODE_${randPrefix}_${codeBlocks.length}%%`;
-    codeBlocks.push(match);
-    return token;
-  });
+  // Protect fenced/inline code with the shared single-pass scanner
+  // (F-D06-08), then backfill all placeholders in one pass (F-D06-04).
+  const { processed, restore } = protectCodeBlocks(markdown, 'WL_CODE');
 
   // Regex matching [[targetDoc#heading|alias]], [[targetDoc|alias]], [[#heading]], [[targetDoc]]
-  temp = temp.replace(
+  const withWikiLinks = processed.replace(
     /\[\[([^\]|#\r\n]+)?(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]/g,
     (_, doc, heading, alias) => {
       const targetDoc = (doc || '').trim();
@@ -46,9 +41,5 @@ export function processWikiLinks(markdown: string): string {
     },
   );
 
-  codeBlocks.forEach((code, idx) => {
-    temp = temp.replace(`%%LUMI_WL_CODE_${randPrefix}_${idx}%%`, () => code);
-  });
-
-  return temp;
+  return restore(withWikiLinks);
 }

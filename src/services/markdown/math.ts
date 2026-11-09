@@ -6,23 +6,27 @@ import katex from 'katex';
 import { escapeHtml } from '../../utils/htmlUtils';
 import { makeProtectSpan } from '../../utils/protectTokens';
 import { generateRandomPrefix } from './randomPrefix';
+import { protectCodeBlocks } from './protectCodeBlocks';
 
-export function processMath(markdown: string): { processed: string; mathMap: Map<string, string> } {
+export function processMath(markdown: string): {
+  processed: string;
+  mathMap: Map<string, string>;
+  mathTextMap: Map<string, string>;
+} {
   const mathMap = new Map<string, string>();
+  // Token -> original equation text (used for TOC titles: no KaTeX HTML in titles).
+  const mathTextMap = new Map<string, string>();
   const randPrefix = generateRandomPrefix();
   let placeholderCount = 0;
 
-  // Protect fenced code blocks (``` or ~~~) and inline code (`...`) from math regex
-  const protectedCodeBlocks: string[] = [];
-  let processed = markdown.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, match => {
-    const token = `%%LUMI_CODE_PROT_${randPrefix}_${protectedCodeBlocks.length}%%`;
-    protectedCodeBlocks.push(match);
-    return token;
-  });
+  // Protect fenced/inline code with the shared single-pass scanner (F-D06-08).
+  const { processed: protectedMarkdown, restore } = protectCodeBlocks(markdown, 'CODE_PROT');
+  let processed = protectedMarkdown;
 
   // 1. Display math: $$...$$
   processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
     const placeholder = `%%KATEX_BLOCK_${randPrefix}_${placeholderCount++}%%`;
+    mathTextMap.set(placeholder, equation.trim());
     try {
       const rendered = katex.renderToString(equation.trim(), {
         displayMode: true,
@@ -48,6 +52,7 @@ export function processMath(markdown: string): { processed: string; mathMap: Map
     (_, equation) => {
       if (!equation.trim()) return '$' + equation + '$';
       const placeholder = `%%KATEX_INLINE_${randPrefix}_${placeholderCount++}%%`;
+      mathTextMap.set(placeholder, equation.trim());
       try {
         const rendered = katex.renderToString(equation.trim(), {
           displayMode: false,
@@ -67,11 +72,8 @@ export function processMath(markdown: string): { processed: string; mathMap: Map
     },
   );
 
-  // 3. Restore protected code blocks
-  processed = processed.replace(
-    new RegExp(`%%LUMI_CODE_PROT_${randPrefix}_(\\d+)%%`, 'g'),
-    (token, index: string) => protectedCodeBlocks[Number(index)] ?? token,
-  );
+  // 3. Restore protected code blocks with a single global regex pass (F-D06-04).
+  processed = restore(processed);
 
-  return { processed, mathMap };
+  return { processed, mathMap, mathTextMap };
 }
