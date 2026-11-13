@@ -18,6 +18,7 @@ import {
   EPUB_MAX_SINGLE_ENTRY_BYTES,
   EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES,
   EPUB_DOMPURIFY_CONFIG,
+  sanitizeAndScopeEpubCss,
 } from '../../src/services/epubParser.ts';
 
 // —— C-53：EPUB 夹具 helper ——
@@ -680,8 +681,7 @@ test('45. EPUB SVG image/use 元素未解析相对路径与外部本地文件安
       spineIdrefs: ['ch1'],
       files: {
         'OEBPS/images/valid.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-        'OEBPS/images/icons.svg':
-          `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`,
+        'OEBPS/images/icons.svg': `<svg xmlns="http://www.w3.org/2000/svg"><g id="target-symbol"><rect width="10" height="10"/></g></svg>`,
         'OEBPS/chapter1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
       <!DOCTYPE html>
       <html xmlns="http://www.w3.org/1999/xhtml">
@@ -1038,16 +1038,16 @@ test('[C-52] 章节图片已生成 blob 后预算中止，失败路径仍回收�
         maxTotalUncompressedBytes: 64 * 1024,
       }),
       (err: unknown) => {
-        assert.ok(err instanceof EpubBudgetExceededError, `expected budget error, got ${String(err)}`);
+        assert.ok(
+          err instanceof EpubBudgetExceededError,
+          `expected budget error, got ${String(err)}`,
+        );
         return true;
       },
       '第二章解压超总量预算必须中止整书',
     );
 
-    assert.ok(
-      stubs.createdUrls.length > 0,
-      '第一章图片必须在预算中止前已解码出 blob URL',
-    );
+    assert.ok(stubs.createdUrls.length > 0, '第一章图片必须在预算中止前已解码出 blob URL');
     assert.deepEqual(
       new Set(stubs.revokedUrls),
       new Set(stubs.createdUrls),
@@ -1278,7 +1278,10 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
       (err: unknown) => {
         isBudgetError('total', 'actual-bytes')(err);
         // 前两章各 2MB 已提交，第三章流式读取中途触发上限
-        assert.equal((err as InstanceType<typeof EpubBudgetExceededError>).entryLabel, 'OEBPS/ch3.xhtml');
+        assert.equal(
+          (err as InstanceType<typeof EpubBudgetExceededError>).entryLabel,
+          'OEBPS/ch3.xhtml',
+        );
         return true;
       },
       '总量超限必须中止整本书，而不是跳过超限章节返回部分书籍',
@@ -1331,7 +1334,10 @@ test('[S4] EPUB 解压炸弹防护：按实际解压字节记账，超限中止�
       }),
       (err: unknown) => {
         assert.ok(err instanceof Error);
-        assert.ok(!(err instanceof EpubBudgetExceededError), 'damaged entry must not be a budget error');
+        assert.ok(
+          !(err instanceof EpubBudgetExceededError),
+          'damaged entry must not be a budget error',
+        );
         assert.match(err.message, /有效章节/);
         return true;
       },
@@ -1550,14 +1556,14 @@ test('B-16/B-17 示例 EPUB 样式内联生效（无 head <link>、含 border-le
   }
 });
 
-test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内资源', async () => {
+test('B-02/B-17 EPUB head 样式经 sanitizeAndScopeEpubCss 过滤并与正文分离', async () => {
   const stubs = await installEpubBrowserStubs();
 
   try {
     const bookCss = `
-      body { font-size: 18px; }
-      p { color: #333333; }
-      .original { border-left: 4px solid #d97706; }
+      body { font-size: 18px; text-align: center; }
+      p { color: #333333; text-indent: 2em; }
+      .original { border-left: 4px solid #d97706; position: fixed; inset: 0; z-index: 999; }
       @import url("https://evil.example/evil.css");
       .remote { background: url(https://evil.example/x.png); }
       .evil { width: expression(alert(1)); }
@@ -1583,7 +1589,7 @@ test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内
           <link rel="stylesheet" type="text/css" href="styles/book.css"/>
           <link rel="stylesheet" href="https://evil.example/remote.css"/>
           <link rel="stylesheet" href="styles/missing.css"/>
-          <style>h1 { color: #ff0000; } :root { --lumi: 1; }</style>
+          <style>h1 { color: #ff0000; font-weight: 700; } :root { --lumi: 1; }</style>
         </head>
         <body><h1>样式</h1><p class="original local-bg missing">正文</p></body>
       </html>`,
@@ -1592,20 +1598,19 @@ test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内
     const result = await parseEpub(epubUint8);
     const html = result.chapters[0].htmlContent;
 
-    // 章节容器带作用域属性；样式在净化后拼入
-    const scope = '[data-epub-chapter="epub-chapter-0"]';
-    assert.ok(html.includes('<style>'), '章节 HTML 必须包含拼入的样式表');
+    // CSS 不参与正文搜索/高亮二次净化，由 EpubViewer 单独挂载。
+    const scope = '.epub-content .epub-chapter-0';
+    assert.ok(!html.includes('<style>'), '样式必须与章节正文分离');
     assert.ok(
-      html.includes(`<div data-epub-chapter="epub-chapter-0">`),
+      html.includes('class="epub-chapter-0"'),
       '章节内容必须包裹在 data-epub-chapter 作用域容器中',
     );
 
-    const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
-    assert.ok(styleMatch, '必须能提取出拼接后的 <style> 内容');
-    const styleText = styleMatch![1];
+    const styleText = result.chapters[0].scopedCss ?? '';
+    assert.ok(styleText, '必须保留净化后的章节样式');
 
-    // 每个规则块的选择器都必须作用域化（html/body/:root 映射到容器自身）
-    assert.ok(styleText.includes(`${scope} {`), 'body/:root 规则必须映射到作用域容器自身');
+    // 每个规则块的选择器都必须作用域化，html/body 映射到容器自身。
+    assert.ok(styleText.includes(`${scope} {`), 'body 规则必须映射到作用域容器自身');
     assert.ok(styleText.includes(`${scope} p`), 'p 规则必须作用域化');
     assert.ok(styleText.includes(`${scope} .original`), 'class 规则必须作用域化');
     for (const rulePrelude of Array.from(styleText.matchAll(/([^{}]+)\{/g))) {
@@ -1613,11 +1618,14 @@ test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内
       if (!prelude || prelude.startsWith('@')) continue;
       assert.ok(prelude.includes(scope), `未作用域的全局选择器泄漏： ${prelude}`);
     }
-    // @media 递归作用域化
-    assert.ok(
-      /@media\s*\(min-width:\s*600px\)\s*\{\s*\[data-epub-chapter/.test(styleText),
-      '@media 内的选择器同样必须作用域化',
+    assert.ok(!styleText.includes('@media'), '仅保留安全的普通规则块');
+    assert.ok(!/position|inset|z-index|font-size|color:|--lumi/.test(styleText));
+    const expectedRule = '.epub-content .epub-chapter-0 .original {border-left: 4px solid #d97706}';
+    assert.equal(
+      sanitizeAndScopeEpubCss('.original { border-left: 4px solid #d97706; }', scope),
+      expectedRule,
     );
+    assert.ok(styleText.includes(expectedRule));
 
     // 危险 CSS 剥离：@import、远程 url()、expression()
     assert.ok(!styleText.includes('@import'), '@import 必须删除');
@@ -1626,10 +1634,52 @@ test('B-17 EPUB head <style>/<link> 样式作用域化、净化并改写 zip 内
     // zip 内相对 url() 改写为 blob:；无法解析的 url() 声明整条删除
     assert.ok(/url\("blob:/.test(styleText), 'zip 内背景图必须改写为 blob URL');
     assert.ok(!styleText.includes('missing.png'), '无法解析的 url() 声明必须删除');
-    assert.ok(html.includes('background-image'), '可解析的样式声明必须保留');
+    assert.ok(styleText.includes('background-image'), '可解析的样式声明必须保留');
 
     // 内联 style 属性与 class 不受影响（既有行为回归）
     assert.ok(html.includes('class="original local-bg missing"'));
+  } finally {
+    stubs.restore();
+  }
+});
+
+test('EPUB 章节 CSS 保留来源顺序、相对路径和根类名，剥离正文中的未净化样式', async () => {
+  const stubs = await installEpubBrowserStubs();
+  try {
+    const bytes = await buildEpub({
+      manifestItems: [
+        { id: 'one', href: 'text/one.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'two', href: 'text/two.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      files: {
+        'OEBPS/styles/book layout.css': '.center { text-align:right; }',
+        'OEBPS/text/one.xhtml': `<html><head>
+          <style>.center { text-align:left; }</style>
+          <link rel="STYLESHEET" href="../styles/book%20layout.css?v=1#sheet">
+          <style>body.frontmatter > p.center { text-align:center; }</style>
+        </head><body class="frontmatter"><p class="center">章节正文</p>
+          <style>body { position:fixed; }</style>
+          <svg><style>.toolbar { position:fixed; }</style></svg>
+        </body></html>`,
+        'OEBPS/text/two.xhtml':
+          '<head><style>.center { text-align:justify; }</style></head><body><p class="center">下一章</p></body>',
+      },
+    });
+    const result = await parseEpub(bytes);
+    const [one, two] = result.chapters;
+    const css = one.scopedCss ?? '';
+    assert.ok(css.indexOf('text-align:left') < css.indexOf('text-align:right'));
+    assert.ok(css.indexOf('text-align:right') < css.indexOf('text-align:center'));
+    assert.ok(one.htmlContent.includes('class="epub-chapter-0 frontmatter"'));
+    assert.ok(css.includes('.epub-content .epub-chapter-0.frontmatter > p.center'));
+    assert.ok(two.scopedCss?.includes('.epub-content .epub-chapter-1 .center'));
+    assert.ok(!css.includes('justify'), '其他章节的规则不能合并进当前章节');
+    assert.ok(!one.htmlContent.includes('<style'), '正文与 SVG 中的原始 style 标签不得进入渲染');
+    assert.ok(!one.htmlContent.includes('position:fixed'));
+    const { buildMatchCorpus } = await import('../../src/utils/documentStream.ts');
+    const corpus = buildMatchCorpus(one.htmlContent, 'epub');
+    assert.ok(corpus.includes('章节正文'));
+    assert.ok(!/text-align|position|\.center/.test(corpus), 'CSS 不得进入章节搜索语料');
   } finally {
     stubs.restore();
   }
@@ -1685,10 +1735,7 @@ test('C-02 EPUB srcset/poster/background 相对引用统一重写或删除', asy
     assert.ok(/<video[^>]+src="blob:[^"]+"/.test(html), 'video src 必须改写为 blob URL');
     assert.ok(/<video[^>]+poster="blob:[^"]+"/.test(html), 'video poster 必须改写为 blob URL');
     assert.ok(/<source[^>]+src="blob:[^"]+"/.test(html), 'source src 必须改写为 blob URL');
-    assert.ok(
-      /<source[^>]+srcset="blob:[^"]+ 2x"/.test(html),
-      'source srcset 必须改写为 blob URL',
-    );
+    assert.ok(/<source[^>]+srcset="blob:[^"]+ 2x"/.test(html), 'source srcset 必须改写为 blob URL');
     assert.ok(!html.includes('missing-poster.png'), '无法解析的 poster 必须删除');
     // background 属性
     assert.ok(/background="blob:[^"]+"/.test(html), 'table background 必须改写为 blob URL');
@@ -2024,4 +2071,3 @@ test('B-26 100 章 × 20 图规模：分批并发解码且唯一图片只解码�
     stubs.restore();
   }
 });
-

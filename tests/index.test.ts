@@ -19,19 +19,23 @@ const registeredTestFiles = [
   'utils/readerNavigation.test.ts',
   'utils/sanitizeFactory.test.ts',
   'utils/documentStream.test.ts',
+  'utils/highlightUpdates.test.ts',
   'utils/exporter.test.ts',
   'utils/withBookGuard.test.ts',
   'utils/writeQueue.test.ts',
+  'utils/timers.test.ts',
   'shared/textEncoding.test.ts',
   'utils/bookMetadata.test.ts',
   'utils/codeTheme.test.ts',
   'utils/fileFingerprint.test.ts',
   'utils/linkUtils.test.ts',
+  'utils/wikiLinks.test.ts',
   'utils/toastBus.test.ts',
   'utils/schemas.test.ts',
   'contexts/ReaderContext.test.ts',
   'contexts/UIContext.test.ts',
   'contexts/ProgressContext.test.ts',
+  'contexts/TTSContext.test.ts',
   'hooks/useMarkdownScrollProgress.test.ts',
   'hooks/useEpubNavigation.test.ts',
   'hooks/useTocNavigation.test.ts',
@@ -50,6 +54,7 @@ const registeredTestFiles = [
   'hooks/useHighlights.test.ts',
   'hooks/useBookmarks.test.ts',
   'hooks/useMermaidHydration.test.ts',
+  'components/MarkdownMermaidHydration.test.ts',
   'hooks/usePresence.test.ts',
   'hooks/useHotkeys.test.ts',
   'components/Sidebar.test.ts',
@@ -63,6 +68,7 @@ const registeredTestFiles = [
   'hooks/useMarkdownTextSelection.test.ts',
   'components/modals.a11y.test.ts',
   'hooks/useTTSContextIdentity.test.ts',
+  'hooks/useTtsSentenceHighlighter.test.ts',
   'contexts/ReaderContextQueueFailure.test.ts',
   'components/EpubChapterPagination.test.ts',
   'components/TextSelectionMenu.test.ts',
@@ -74,6 +80,8 @@ const registeredTestFiles = [
   'hooks/useSettingsTts.test.ts',
   'services/ttsText.test.ts',
   'contexts/StrictMode.test.ts',
+  'components/MarkdownPagination.test.ts',
+  'components/MarkdownWikiLinks.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));
@@ -117,9 +125,13 @@ function describeRegistrationProblems(): string[] {
 
   // 注册表去重与格式检查：重复登记会重复执行；非规范化路径会在 Windows
   // 上产生比较歧义；登记顺序即执行顺序，因此不改写顺序，只校验一致性。
-  const duplicates = [...new Set(registeredTestFiles.filter((f, i) => registeredTestFiles.indexOf(f) !== i))];
+  const duplicates = [
+    ...new Set(registeredTestFiles.filter((f, i) => registeredTestFiles.indexOf(f) !== i)),
+  ];
   if (duplicates.length > 0) {
-    problems.push(`registeredTestFiles 存在重复登记项（会重复执行）：\n  ${duplicates.join('\n  ')}`);
+    problems.push(
+      `registeredTestFiles 存在重复登记项（会重复执行）：\n  ${duplicates.join('\n  ')}`,
+    );
   }
   const malformed = registeredTestFiles.filter(
     f => f.includes('\\') || f.startsWith('./') || f.startsWith('/') || f !== f.trim(),
@@ -169,9 +181,7 @@ if (registrationProblems.length > 0) {
 }
 
 // 入口输出一条注册规模日志，方便 CI 定位“文件被悄悄移除”类回归。
-console.log(
-  `[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`,
-);
+console.log(`[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`);
 
 await describe('LumiRead regression suite', async () => {
   for (const file of registeredTestFiles) {

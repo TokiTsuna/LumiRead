@@ -103,20 +103,38 @@ export default defineConfig({
     // 单 chunk 告警阈值同步收紧到 700kB（KaTeX/Mermaid 已改为按需动态加载）。
     chunkSizeWarningLimit: 700,
     rollupOptions: {
+      onwarn(warning, defaultWarn) {
+        // Zod's prose mentions the PURE marker without annotating a call.
+        // Rollup safely removes these two explanatory comments; preserve every
+        // other annotation warning, including real misplaced call annotations.
+        if (
+          warning.code === 'INVALID_ANNOTATION' &&
+          /node_modules[\\/]zod[\\/]v4[\\/]core[\\/](regexes|util)\.js$/.test(warning.id ?? '') &&
+          (warning.message.includes('Anchors a pattern source.') ||
+            warning.message.includes('Wrapped in a `@__PURE__` IIFE:'))
+        )
+          return;
+        defaultWarn(warning);
+      },
       output: {
-        /**
-         * B-20：Mermaid 不再列入 manualChunks。object 形式会把 Vite 的 preload
-         * helper 归入 diagram chunk，导致入口静态 import diagram chunk，
-         * index.html 反而 modulepreload 了本应懒加载的 Mermaid（实测 721kB）。
-         * 交给 Rollup 自动切分后，Mermaid 保持纯动态 chunk；KaTeX 仍固定为
-         * math chunk，但其动态 import 无内部动态依赖，不会被首屏引用。
-         */
-        manualChunks: {
-          vendor: ['react', 'react-dom'],
-          markdown: ['marked', 'marked-highlight', 'highlight.js', 'dompurify'],
-          math: ['katex'],
-          epub: ['jszip', 'idb'],
-          icons: ['lucide-react'],
+        onlyExplicitManualChunks: true,
+        // Keep Mermaid and KaTeX lazy. Explicitly group the large synchronous
+        // parser dependencies without raising the existing 700 kB budget.
+        manualChunks(id) {
+          const moduleId = id.replace(/\\/g, '/');
+          if (moduleId.includes('commonjsHelpers') || moduleId.includes('vite/preload-helper')) return 'vendor';
+          if (!moduleId.includes('/node_modules/') || /\.css(?:\?|$)/.test(moduleId)) return;
+          const language = moduleId.match(/\/highlight\.js\/lib\/languages\/([^/]+)/)?.[1];
+          if (language) return language[0] < 'n' ? 'syntax-languages-a-m' : 'syntax-languages-n-z';
+          if (moduleId.includes('/highlight.js/')) return 'syntax-core';
+          if (/\/(react|react-dom|scheduler)\//.test(moduleId)) return 'vendor';
+          if (/\/(marked|marked-highlight|dompurify)\//.test(moduleId)) return 'markdown';
+          if (/\/(iconv-lite|jschardet|safer-buffer)\//.test(moduleId)) return 'encoding';
+          if (moduleId.includes('/yaml/')) return 'yaml';
+          if (moduleId.includes('/zod/')) return 'schema';
+          if (moduleId.includes('/katex/')) return 'math';
+          if (/\/(jszip|idb)\//.test(moduleId)) return 'epub';
+          if (moduleId.includes('/lucide-react/')) return 'icons';
         },
       },
     },

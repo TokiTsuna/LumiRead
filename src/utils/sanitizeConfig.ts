@@ -26,8 +26,8 @@ export const SHARED_FORBID_ATTR = [
  *
  * DOMPurify 放行 style 属性时不校验属性里的 CSS 值，恶意文档可用
  * position:fixed / inset / z-index 等覆盖式声明做元素级 UI redressing（遮挡
- * 或伪造应用 UI）。这里按「声明」粒度过滤，只保留排版/展示属性；布局与覆盖
- * 属性不在白名单内，必然被丢弃。声明值再做 URL 与转义层面的校验。
+ * 或伪造应用 UI）。这里按「声明」粒度过滤，只保留排版/展示属性；KaTeX span
+ * 另允许受限的相对定位与 em 偏移，覆盖式定位仍丢弃。声明值再校验 URL 与转义。
  *
  * 该函数为纯函数，任何异常都 fail-closed 返回 ''。
  */
@@ -153,6 +153,15 @@ function isAllowedCssProperty(property: string): boolean {
   );
 }
 
+function isKatexLayoutDeclaration(property: string, value: string): boolean {
+  // KaTeX 用 em 偏移排列上下标、分式和重音；只允许局部相对定位，
+  // 不放行 fixed/absolute、任意单位、CSS 函数或 !important。
+  return (
+    (property === 'position' && value === 'relative') ||
+    ((property === 'top' || property === 'left') && /^-?(?:\d+(?:\.\d+)?|\.\d+)em$/.test(value))
+  );
+}
+
 /** Split a style attribute on ';' only at paren-depth 0 and outside quotes. */
 function splitCssDeclarations(style: string): string[] {
   const declarations: string[] = [];
@@ -236,13 +245,17 @@ function isSafeCssDeclarationValue(value: string): boolean {
  * B-02: filter an inline style attribute down to allowlisted CSS declarations.
  * Used by the `afterSanitizeAttributes` hook in sanitizeFactory (only when the
  * config opts in via SANITIZE_STYLE_ATTRS). Returns '' when nothing survives.
+ * katexLayout 仅增加数值 em 偏移和 position:relative，不跳过声明值校验。
  *
  * Property names are normalized to lowercase, but the authored colon spacing is
  * preserved (e.g. `border-left:4px` stays `border-left:4px`): existing EPUB
  * inline-style regression assertions depend on the exact authored form, and
  * rewriting it would be an unnecessary rendered-HTML change.
  */
-export function sanitizeCssDeclarations(style: string): string {
+export function sanitizeCssDeclarations(
+  style: string,
+  options?: { katexLayout?: boolean },
+): string {
   if (!style) return '';
   try {
     const kept: string[] = [];
@@ -254,7 +267,11 @@ export function sanitizeCssDeclarations(style: string): string {
       const property = declaration.slice(0, colonIndex).trim().toLowerCase();
       const value = declaration.slice(colonIndex + 1).trim();
       if (!value || !CSS_PROPERTY_NAME_PATTERN.test(property)) continue;
-      if (!isAllowedCssProperty(property)) continue;
+      if (
+        !isAllowedCssProperty(property) &&
+        !(options?.katexLayout === true && isKatexLayoutDeclaration(property, value))
+      )
+        continue;
       if (!isSafeCssDeclarationValue(value)) continue;
       kept.push(`${property}${declaration.slice(colonIndex)}`);
     }
@@ -262,6 +279,121 @@ export function sanitizeCssDeclarations(style: string): string {
   } catch {
     return '';
   }
+}
+
+interface EpubCssRule {
+  selector: string;
+  declarations: string;
+}
+
+/** Only flat rules are supported; discard entire at-rule/nested blocks. */
+function* epubCssRules(rawCss: string): Generator<EpubCssRule> {
+  const css = rawCss.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  let start = 0;
+  let bodyStart = 0;
+  let depth = 0;
+  let nested = false;
+  let quote = '';
+  let selector = '';
+  for (let i = 0; i < css.length; i++) {
+    const char = css[i];
+    if (quote) {
+      if (char === '\\') i++;
+      else if (char === quote) quote = '';
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === '{') {
+      if (depth === 0) {
+        selector = css.slice(start, i).trim();
+        bodyStart = i + 1;
+        nested = false;
+      } else nested = true;
+      depth++;
+    } else if (char === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && !nested && !selector.startsWith('@')) {
+          yield { selector, declarations: css.slice(bodyStart, i) };
+        }
+      }
+      if (depth === 0) start = i + 1;
+    } else if (char === ';' && depth === 0) start = i + 1;
+  }
+}
+
+function isSimpleEpubSelector(selector: string): boolean {
+  return selector.split(/\s*>\s*|\s+/).every(
+    part =>
+      // No IDs, attributes, escapes, sibling combinators or pseudo selectors:
+      // these can target app UI or escape the chapter via :is() / :has() / nesting.
+      /^(?:[a-z][\w-]*)?(?:\.[a-z_][\w-]*)*$/i.test(part) && part.length > 0,
+  );
+}
+
+function scopeEpubSelector(selector: string, scopeSelector: string): string {
+  const parts = selector.replace(/\s*>\s*/g, ' > ').split(/\s+/);
+  let rootClasses = '';
+  // XHTML html/body disappear from the chapter fragment; their layout belongs
+  // on the chapter wrapper, whose classes are preserved by epubParser.
+  while (/^(?:html|body)(?=\.|$)/i.test(parts[0] ?? '')) {
+    rootClasses += (parts.shift() ?? '').replace(/^(?:html|body)/i, '');
+    if (parts[0] === '>' && /^(?:html|body)(?=\.|$)/i.test(parts[1] ?? '')) parts.shift();
+  }
+  return `${scopeSelector}${rootClasses}${parts.length ? ` ${parts.join(' ')}` : ''}`;
+}
+
+function sanitizeEpubCssDeclarations(declarations: string): string {
+  // B-02 remains the only declaration allowlist. Stylesheets additionally defer
+  // theme, font and line-height to ReaderSettings, and cannot use !important.
+  const safe = sanitizeCssDeclarations(declarations);
+  return splitCssDeclarations(safe)
+    .map(declaration => declaration.trim().replace(/\s*!important\s*$/i, ''))
+    .filter(declaration => {
+      const colon = declaration.indexOf(':');
+      const property = declaration.slice(0, colon).trim();
+      const value = declaration.slice(colon + 1);
+      if (property === 'color' || property === 'font' || property === 'line-height') return false;
+      if (property.startsWith('font-') && !/^font-(?:style|weight)$/.test(property)) return false;
+      if (property.startsWith('background') && property !== 'background-image') return false;
+      // image-set("https:...") and var() can bypass a url()-only check. Keep
+      // only an explicit local url() for decorative background images.
+      if (
+        property === 'background-image' &&
+        !/^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^"'()\s]+)\s*\)\s*$/i.test(value)
+      )
+        return false;
+      return (
+        !/[<>{}@!]/.test(value) &&
+        Array.from(value.matchAll(/([\w-]+)\s*\(/g)).every(match =>
+          /^(?:url|rgb|rgba|hsl|hsla|calc|min|max|clamp)$/i.test(match[1]),
+        )
+      );
+    })
+    .join('; ');
+}
+
+/**
+ * B-02: pure, fail-closed stylesheet sanitizer for EPUB chapter layout.
+ * Only ordinary tag/class rules survive; every declaration uses the shared
+ * allowlist. At-rules (including imports/fonts/media/keyframes) never survive.
+ */
+export function sanitizeAndScopeEpubCss(rawCss: string, scopeSelector = '.epub-content'): string {
+  const scope = scopeSelector.trim();
+  if (!scope.startsWith('.') || !isSimpleEpubSelector(scope) || scope.includes('>')) return '';
+  const rules: string[] = [];
+  for (const { selector, declarations } of epubCssRules(rawCss)) {
+    const selectors = selector
+      .split(',')
+      .map(part => part.trim())
+      .filter(isSimpleEpubSelector)
+      .map(part => scopeEpubSelector(part, scope));
+    const safeDeclarations = sanitizeEpubCssDeclarations(declarations);
+    if (selectors.length && safeDeclarations) {
+      rules.push(`${selectors.join(', ')} {${safeDeclarations}}`);
+    }
+  }
+  return rules.join('\n');
 }
 
 // URI whitelist: standard protocols + blob: + embedded image data: URIs without disabling URI validation
@@ -309,6 +441,7 @@ export const MARKDOWN_DOMPURIFY_CONFIG = {
     'data-wikilink-heading',
     'data-heading-level',
     'data-heading-id',
+    'data-heading-slug',
     'data-footnote-ref',
     'data-footnote-backref',
     ...SANITIZE_EXTRAS.ADD_ATTR,
@@ -321,8 +454,8 @@ export const MARKDOWN_DOMPURIFY_CONFIG = {
   // while keeping <a href> click-through links and local blob:/data: URIs.
   BLOCK_REMOTE_RESOURCES: true,
   // B-02: style attributes stay whitelisted, but their declarations are filtered
-  // by sanitizeCssDeclarations (sanitizeFactory hook) — position/inset/z-index
-  // and other layout-overlay properties are dropped. Mermaid config has no flag
+  // by sanitizeCssDeclarations (sanitizeFactory hook) — fixed/absolute positioning,
+  // inset/z-index and other overlay properties are dropped. Mermaid config has no flag
   // and keeps its own SVG styling pipeline untouched.
   SANITIZE_STYLE_ATTRS: true,
 };
@@ -368,6 +501,6 @@ export const EPUB_DOMPURIFY_CONFIG = {
   BLOCK_REMOTE_RESOURCES: true,
   // B-02: declaration-level CSS allowlist keeps typical EPUB inline styles
   // (color/font/text-indent/border-left/background-color/padding/margin/...)
-  // while stripping position/inset/z-index overlay attempts.
+  // while stripping fixed/absolute positioning and inset/z-index overlay attempts.
   SANITIZE_STYLE_ATTRS: true,
 };

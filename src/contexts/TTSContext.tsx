@@ -5,9 +5,12 @@ import React, {
   useCallback,
   useMemo,
   useRef,
+  useContext,
   ReactNode,
 } from 'react';
-import { ttsService, TtsState } from '../services/tts';
+import { ttsService, splitTextIntoSentences, TtsState } from '@/services/tts';
+import { ProgressStateContext } from '@/contexts/ProgressContext';
+import { getEpubPlainTextCached } from '@/utils/htmlUtils';
 import {
   buildRemainingBookTextChunked,
   TTS_TEXT_BUDGET_CHARS,
@@ -18,6 +21,23 @@ import { useReader } from '../hooks/useReader';
 import { clearEpubPlainTextCache } from '../utils/htmlUtils';
 import { showToast } from '../utils/toastBus';
 
+export interface TtsReadingPosition {
+  chapterIndex: number | null;
+  sentenceIndex: number;
+  sentences: readonly string[];
+}
+
+interface ReadingSection {
+  chapterIndex: number | null;
+  startIndex: number;
+  sentences: string[];
+}
+
+interface ReadingSession {
+  text: string;
+  sections: ReadingSection[];
+}
+
 export interface TTSContextType {
   ttsState: TtsState;
   /**
@@ -27,6 +47,8 @@ export interface TTSContextType {
   isPreparingText: boolean;
   voices: SpeechSynthesisVoice[];
   startReading: (fullText: string, startIndex?: number) => void;
+  startFromCurrentPosition: () => void;
+  readingPosition: TtsReadingPosition | null;
   speakSample: (sampleText?: string) => void;
   toggleTts: () => void;
   togglePlayPause: () => void;
@@ -44,7 +66,19 @@ export const TTSContext = createContext<TTSContextType | undefined>(undefined);
 
 export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { settings, updateSettings } = useUI();
-  const { currentBook, mdParseResult, epubParseResult, currentChapterIndex } = useReader();
+  const {
+    currentBook,
+    mdParseResult,
+    epubParseResult,
+    currentChapterIndex,
+    setCurrentChapterIndex,
+  } = useReader();
+  const progress = useContext(ProgressStateContext) ?? currentBook?.readingProgress ?? 0;
+  const activeBookId = currentBook?.id;
+  const progressRef = useRef(progress);
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
 
   const [ttsState, setTtsState] = useState<TtsState>({
     isPlaying: false,
@@ -52,7 +86,17 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     currentText: '',
     progress: 0,
     currentSentence: '',
+    currentSentenceIndex: 0,
+    totalSentences: 0,
   });
+  const [session, setSession] = useState<ReadingSession | null>(null);
+  const automaticChapterRef = useRef<number | null>(null);
+  const rememberedPositionRef = useRef<{
+    bookId: string;
+    index: number;
+    progress: number;
+    session: ReadingSession;
+  } | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isPreparingText, setIsPreparingText] = useState(false);
   // B-22：准备任务的代号；换书/停止/二次点击都会递增，让在途构建结果作废。
@@ -75,13 +119,50 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return unsubscribe;
   }, []);
 
-  // Stop TTS playback immediately when switching books, or when switching chapters in EPUB format
+  // Manual EPUB navigation stops playback; a chapter selected by TTS keeps its queue.
   const activeEpubChapter = currentBook?.format === 'epub' ? currentChapterIndex : undefined;
+  const previousLocationRef = useRef({ bookId: currentBook?.id, chapter: activeEpubChapter });
   useEffect(() => {
-    // B-22：换书/换章时在途的「准备中」构建也必须作废，不能在新书里突然出声。
+    const previous = previousLocationRef.current;
+    previousLocationRef.current = { bookId: currentBook?.id, chapter: activeEpubChapter };
+    if (previous.bookId === currentBook?.id && automaticChapterRef.current === activeEpubChapter) {
+      automaticChapterRef.current = null;
+      return;
+    }
     cancelTextPreparation();
     ttsService.stop();
+    setSession(null);
+    rememberedPositionRef.current = null;
+    automaticChapterRef.current = null;
   }, [currentBook?.id, activeEpubChapter, cancelTextPreparation]);
+
+  useEffect(
+    () => () => {
+      ttsService.stop();
+      preparationRequestRef.current += 1;
+    },
+    [],
+  );
+
+  const readingPosition = useMemo<TtsReadingPosition | null>(() => {
+    if (!session || session.text !== ttsState.currentText || !ttsState.isPlaying) return null;
+    const section = session.sections.findLast(s => s.startIndex <= ttsState.currentSentenceIndex);
+    return section
+      ? {
+          chapterIndex: section.chapterIndex,
+          sentenceIndex: ttsState.currentSentenceIndex - section.startIndex,
+          sentences: section.sentences,
+        }
+      : null;
+  }, [session, ttsState.currentText, ttsState.currentSentenceIndex, ttsState.isPlaying]);
+
+  useEffect(() => {
+    const chapter = readingPosition?.chapterIndex;
+    if (chapter == null || chapter === currentChapterIndex || !ttsService.getState().isPlaying)
+      return;
+    automaticChapterRef.current = chapter;
+    setCurrentChapterIndex(chapter);
+  }, [readingPosition, currentChapterIndex, setCurrentChapterIndex]);
 
   // B-22：章节纯文本缓存按书隔离；换书即丢弃，避免旧书字符串常驻。
   useEffect(() => {
@@ -123,112 +204,199 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   }, [settings.ttsVoice]);
 
-  const startReading = useCallback((fullText: string, startIndex?: number) => {
-    if (!fullText.trim()) return;
-    ttsService.startReading(fullText, startIndex);
-  }, []);
+  const startReading = useCallback(
+    (fullText: string, startIndex?: number) => {
+      if (!fullText.trim()) return;
+      cancelTextPreparation();
+      const sentences = splitTextIntoSentences(fullText);
+      setSession({ text: fullText, sections: [{ chapterIndex: null, startIndex: 0, sentences }] });
+      const index = startIndex ?? Math.floor((progressRef.current / 100) * sentences.length);
+      ttsService.startReading(fullText, index, sentences);
+    },
+    [cancelTextPreparation],
+  );
 
-  const speakSample = useCallback((sampleText?: string) => {
-    ttsService.speakSample(sampleText);
-  }, []);
+  const speakSample = useCallback(
+    (sampleText?: string) => {
+      cancelTextPreparation();
+      setSession(null);
+      ttsService.speakSample(sampleText);
+    },
+    [cancelTextPreparation],
+  );
 
-  const toggleTts = useCallback(() => {
-    if (ttsState.isPlaying) {
+  const prepareBookReading = useCallback(
+    (fromScreen: boolean = false) => {
       cancelTextPreparation();
       ttsService.stop();
-      return;
-    }
+      const remembered = rememberedPositionRef.current;
+      if (
+        !fromScreen &&
+        remembered &&
+        remembered.bookId === currentBook?.id &&
+        Math.abs(remembered.progress - progressRef.current) < 1
+      ) {
+        setSession(remembered.session);
+        const sentences = remembered.session.sections.flatMap(section => section.sentences);
+        ttsService.startReading(remembered.session.text, remembered.index, sentences);
+        return;
+      }
+      const startingProgress = progressRef.current;
+      // C-32: depend on the scalar format instead of the whole currentBook object —
+      // progress persistence rebuilds currentBook every ~1.5s, which would otherwise
+      // change toggleTts identity and rebuild the TTS context value for all consumers.
+      const format = currentBook?.format;
+      const bookId = currentBook?.id;
 
-    // B-22：准备中再点一次视为取消；正在准备的任务通过请求代号作废。
-    if (isPreparingTextRef.current) {
+      if (format === 'epub' && epubParseResult) {
+        const requestId = ++preparationRequestRef.current;
+        isPreparingTextRef.current = true;
+        setIsPreparingText(true);
+        const chapters = epubParseResult.chapters;
+        const startIndex = currentChapterIndex;
+
+        void (async () => {
+          try {
+            // 先让出一帧，让 TtsPlayer 能渲染「准备中」，再开始逐章构建。
+            await yieldToMainThread();
+            if (requestId !== preparationRequestRef.current) return;
+            const built = await buildRemainingBookTextChunked(chapters, startIndex, { bookId });
+            if (requestId !== preparationRequestRef.current) return;
+            if (!built.text.trim()) {
+              showToast('未找到可朗读的文本');
+              return;
+            }
+            if (built.truncated) {
+              showToast('书籍较长，本次朗读仅包含前 200 万字符');
+            }
+            const sections: ReadingSection[] = [];
+            const sentences: string[] = [];
+            for (let index = startIndex; index < built.nextChapterIndex; index++) {
+              const chapter = chapters[index];
+              const chapterSentences = splitTextIntoSentences(
+                getEpubPlainTextCached(`${bookId ?? ''}\u0000${chapter.id}`, chapter.htmlContent),
+              );
+              if (chapterSentences.length) {
+                sections.push({
+                  chapterIndex: index,
+                  startIndex: sentences.length,
+                  sentences: chapterSentences,
+                });
+                for (const sentence of chapterSentences) sentences.push(sentence);
+              }
+              await yieldToMainThread();
+              if (requestId !== preparationRequestRef.current) return;
+            }
+            // EPUB reading progress is weighted by chapter HTML length, like useEpubScrollProgress.
+            const lengths = chapters.map(chapter => Math.max(1, chapter.htmlContent.length));
+            const total = lengths.reduce((sum, length) => sum + length, 0);
+            const before = lengths.slice(0, startIndex).reduce((sum, length) => sum + length, 0);
+            const fraction = Math.max(
+              0,
+              Math.min(1, ((startingProgress / 100) * total - before) / lengths[startIndex]),
+            );
+            const firstSection = sections[0];
+            const offset =
+              firstSection?.chapterIndex === startIndex
+                ? Math.min(
+                    firstSection.sentences.length - 1,
+                    Math.floor(fraction * firstSection.sentences.length),
+                  )
+                : 0;
+            setSession({ text: built.text, sections });
+            ttsService.startReading(built.text, offset, sentences);
+          } catch (err) {
+            console.error('Failed to prepare TTS text:', err);
+            if (requestId === preparationRequestRef.current) {
+              showToast('朗读文本准备失败，请重试');
+            }
+          } finally {
+            if (requestId === preparationRequestRef.current) {
+              isPreparingTextRef.current = false;
+              setIsPreparingText(false);
+            }
+          }
+        })();
+        return;
+      }
+
+      if ((format === 'markdown' || format === 'txt') && mdParseResult) {
+        const requestId = ++preparationRequestRef.current;
+        isPreparingTextRef.current = true;
+        setIsPreparingText(true);
+        const plainText = mdParseResult.plainText;
+
+        void (async () => {
+          try {
+            await yieldToMainThread();
+            if (requestId !== preparationRequestRef.current) return;
+            // 整本 50MB 文本不直接交给 splitTextIntoSentences：只切预算内的前缀，
+            // 避免一次性主线程切句与数十 MB 字符串峰值。
+            const truncated = plainText.length > TTS_TEXT_BUDGET_CHARS;
+            const textToRead = truncated ? plainText.slice(0, TTS_TEXT_BUDGET_CHARS) : plainText;
+            if (!textToRead.trim()) return;
+            if (truncated) {
+              showToast('文本较长，本次朗读仅包含前 200 万字符');
+            }
+            const sentences = splitTextIntoSentences(textToRead);
+            setSession({
+              text: textToRead,
+              sections: [{ chapterIndex: null, startIndex: 0, sentences }],
+            });
+            ttsService.startReading(
+              textToRead,
+              Math.floor((startingProgress / 100) * sentences.length),
+              sentences,
+            );
+          } catch (err) {
+            console.error('Failed to prepare TTS text:', err);
+            if (requestId === preparationRequestRef.current) {
+              showToast('朗读文本准备失败，请重试');
+            }
+          } finally {
+            if (requestId === preparationRequestRef.current) {
+              isPreparingTextRef.current = false;
+              setIsPreparingText(false);
+            }
+          }
+        })();
+      }
+    },
+    [
+      currentBook?.format,
+      currentBook?.id,
+      mdParseResult,
+      epubParseResult,
+      currentChapterIndex,
+      cancelTextPreparation,
+    ],
+  );
+
+  const rememberPosition = useCallback(() => {
+    const state = ttsService.getState();
+    if (activeBookId && session && session.text === state.currentText && state.isPlaying) {
+      rememberedPositionRef.current = {
+        bookId: activeBookId,
+        index: state.currentSentenceIndex,
+        progress: progressRef.current,
+        session,
+      };
+    }
+  }, [activeBookId, session]);
+
+  const startFromCurrentPosition = useCallback(() => {
+    prepareBookReading(true);
+  }, [prepareBookReading]);
+
+  const toggleTts = useCallback(() => {
+    if (ttsService.getState().isPlaying || isPreparingTextRef.current) {
+      rememberPosition();
       cancelTextPreparation();
-      return;
+      ttsService.stop();
+    } else {
+      prepareBookReading();
     }
-
-    // C-32: depend on the scalar format instead of the whole currentBook object —
-    // progress persistence rebuilds currentBook every ~1.5s, which would otherwise
-    // change toggleTts identity and rebuild the TTS context value for all consumers.
-    const format = currentBook?.format;
-    const bookId = currentBook?.id;
-
-    if (format === 'epub' && epubParseResult) {
-      const requestId = ++preparationRequestRef.current;
-      isPreparingTextRef.current = true;
-      setIsPreparingText(true);
-      const chapters = epubParseResult.chapters;
-      const startIndex = currentChapterIndex;
-
-      void (async () => {
-        try {
-          // 先让出一帧，让 TtsPlayer 能渲染「准备中」，再开始逐章构建。
-          await yieldToMainThread();
-          if (requestId !== preparationRequestRef.current) return;
-          const built = await buildRemainingBookTextChunked(chapters, startIndex, { bookId });
-          if (requestId !== preparationRequestRef.current) return;
-          if (!built.text.trim()) {
-            showToast('未找到可朗读的文本');
-            return;
-          }
-          if (built.truncated) {
-            showToast('书籍较长，本次朗读仅包含前 200 万字符');
-          }
-          ttsService.startReading(built.text);
-        } catch (err) {
-          console.error('Failed to prepare TTS text:', err);
-          if (requestId === preparationRequestRef.current) {
-            showToast('朗读文本准备失败，请重试');
-          }
-        } finally {
-          if (requestId === preparationRequestRef.current) {
-            isPreparingTextRef.current = false;
-            setIsPreparingText(false);
-          }
-        }
-      })();
-      return;
-    }
-
-    if ((format === 'markdown' || format === 'txt') && mdParseResult) {
-      const requestId = ++preparationRequestRef.current;
-      isPreparingTextRef.current = true;
-      setIsPreparingText(true);
-      const plainText = mdParseResult.plainText;
-
-      void (async () => {
-        try {
-          await yieldToMainThread();
-          if (requestId !== preparationRequestRef.current) return;
-          // 整本 50MB 文本不直接交给 splitTextIntoSentences：只切预算内的前缀，
-          // 避免一次性主线程切句与数十 MB 字符串峰值。
-          const truncated = plainText.length > TTS_TEXT_BUDGET_CHARS;
-          const textToRead = truncated ? plainText.slice(0, TTS_TEXT_BUDGET_CHARS) : plainText;
-          if (!textToRead.trim()) return;
-          if (truncated) {
-            showToast('文本较长，本次朗读仅包含前 200 万字符');
-          }
-          ttsService.startReading(textToRead);
-        } catch (err) {
-          console.error('Failed to prepare TTS text:', err);
-          if (requestId === preparationRequestRef.current) {
-            showToast('朗读文本准备失败，请重试');
-          }
-        } finally {
-          if (requestId === preparationRequestRef.current) {
-            isPreparingTextRef.current = false;
-            setIsPreparingText(false);
-          }
-        }
-      })();
-    }
-  }, [
-    ttsState.isPlaying,
-    currentBook?.format,
-    currentBook?.id,
-    mdParseResult,
-    epubParseResult,
-    currentChapterIndex,
-    cancelTextPreparation,
-  ]);
+  }, [rememberPosition, cancelTextPreparation, prepareBookReading]);
 
   const togglePlayPause = useCallback(() => {
     ttsService.togglePlayPause();
@@ -243,9 +411,10 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   const stop = useCallback(() => {
+    rememberPosition();
     cancelTextPreparation();
     ttsService.stop();
-  }, [cancelTextPreparation]);
+  }, [cancelTextPreparation, rememberPosition]);
 
   const nextSentence = useCallback(() => {
     ttsService.nextSentence();
@@ -285,6 +454,8 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       isPreparingText,
       voices,
       startReading,
+      startFromCurrentPosition,
+      readingPosition,
       speakSample,
       toggleTts,
       togglePlayPause,
@@ -302,6 +473,8 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       isPreparingText,
       voices,
       startReading,
+      startFromCurrentPosition,
+      readingPosition,
       speakSample,
       toggleTts,
       togglePlayPause,

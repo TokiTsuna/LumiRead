@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
 import { escapeHtml } from '../utils/htmlUtils';
@@ -6,6 +6,8 @@ import { escapeHtml } from '../utils/htmlUtils';
 export interface UseMermaidHydrationOptions {
   contentRef: RefObject<HTMLElement | null>;
   settings: { enableMermaid: boolean; theme: string };
+  /** Changes whenever React replaces the viewer's innerHTML. */
+  contentVersion?: string;
 }
 
 export interface UseMermaidHydrationResult {
@@ -38,7 +40,7 @@ function isStillCurrentRender(container: HTMLElement, themeAtRender: string): bo
 export function useMermaidHydration(
   options: UseMermaidHydrationOptions,
 ): UseMermaidHydrationResult {
-  const { contentRef, settings } = options;
+  const { contentRef, settings, contentVersion } = options;
 
   /**
    * Native DOM Hydration Pipeline for Mermaid Diagrams
@@ -101,9 +103,9 @@ export function useMermaidHydration(
       if (cachedSvg) {
         if (renderedTheme !== settings.theme || !hasSvg) {
           bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${cachedSvg}</div>`;
-          container.setAttribute('data-mermaid-rendered', 'rendered');
-          container.setAttribute('data-mermaid-theme', settings.theme);
         }
+        container.setAttribute('data-mermaid-rendered', 'rendered');
+        container.setAttribute('data-mermaid-theme', settings.theme);
         continue;
       }
 
@@ -203,10 +205,15 @@ export function useMermaidHydration(
     }
   }, [settings.theme, settings.enableMermaid, contentRef]);
 
-  // Initial and reactive hydration + MutationObserver guardian
-  useEffect(() => {
+  // Cache hits are restored synchronously before paint, including innerHTML
+  // replacements caused by search/Highlight updates. Cache misses still use
+  // the existing async queue and stale-render guards.
+  useLayoutEffect(() => {
     hydrateMermaidContainers();
+  }, [hydrateMermaidContainers, contentVersion]);
 
+  // Guardian for containers inserted outside React commits.
+  useEffect(() => {
     if (!contentRef.current) return;
 
     // Debounced scan scheduling (L11): the observer fires on EVERY subtree

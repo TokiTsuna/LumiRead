@@ -236,6 +236,46 @@ test('handleAddBookmark 正常保存书签并同步状态（不报失败）', as
   }
 });
 
+for (const format of ['markdown', 'epub'] as const) {
+  test(`${format} 分页模式保存不同位置的 Bookmark，并能恢复横向位置`, async () => {
+    await resetDatabase();
+    const { StorageService } = await import('../../src/services/storage.ts');
+    const book = format === 'epub' ? makeEpubBook('bm-pages') : makeBook('bm-pages');
+    await StorageService.saveBook(book);
+    const harness = await renderBookmarksHarness(book, {
+      epubParseResult:
+        format === 'epub' ? makeParseResult(book, [makeChapter(0, '第一章', 1000)]) : null,
+    });
+    try {
+      const container = attachScrollContainer(600, 600);
+      container.dataset.readingMode = 'paginated';
+      Object.defineProperties(container, {
+        scrollWidth: { value: 2400 },
+        clientWidth: { value: 800 },
+      });
+      container.scrollLeft = 400;
+      await harness.run(() => harness.api().handleAddBookmark());
+      container.scrollLeft = 1200;
+      await harness.run(() => harness.api().handleAddBookmark());
+      const bookmarks = harness.api().bookmarks;
+      assert.equal(bookmarks.length, 2, '不同分页位置不得误报书签已存在');
+      assert.deepEqual(
+        bookmarks.map(bookmark => Number(bookmark.location)).sort((a, b) => a - b),
+        [25, 75],
+      );
+      for (const bookmark of bookmarks) {
+        container.scrollLeft = 0;
+        await harness.run(async () => {
+          harness.api().handleSelectBookmark(bookmark);
+        });
+        assert.equal(container.scrollLeft, bookmark.location === '25' ? 400 : 1200);
+      }
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
 test('saveBookmark 抛错时提示保存书签失败，且不落库、不进入状态', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
@@ -700,4 +740,3 @@ test('C-20 删除书签成功后给出可见反馈', async () => {
     await harness.cleanup();
   }
 });
-

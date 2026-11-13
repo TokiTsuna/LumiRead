@@ -207,6 +207,16 @@ test('isEqualSettings 逐字段判等：等值、键顺序无关、单字段变�
   );
   assert.equal(isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, theme: 'dark' }), false);
   assert.equal(
+    isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, txtHeuristicUnwrap: false }),
+    false,
+    'TXT 伪断行开关变化必须触发持久化',
+  );
+  assert.equal(
+    isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, cjkCornerQuotes: true }),
+    false,
+    '直角引号开关变化必须触发持久化',
+  );
+  assert.equal(
     isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, ttsVoice: 'voice-a' }),
     false,
     '可选字段 ttsVoice 出现也必须参与比较',
@@ -318,7 +328,11 @@ test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改
   try {
     harness = await renderUiProvider(env.dom);
 
-    assert.deepEqual(toasts, ['设置读取失败，本次修改可能不会保存'], '读取失败必须给出用户可见提示');
+    assert.deepEqual(
+      toasts,
+      ['设置读取失败，本次修改可能不会保存'],
+      '读取失败必须给出用户可见提示',
+    );
     assert.deepEqual(
       harness.api().settings,
       DEFAULT_SETTINGS,

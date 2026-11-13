@@ -92,7 +92,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const defaultOnClose = useCallback(() => setTextSelection(null), [setTextSelection]);
   const onClose = props.onClose || defaultOnClose;
   const onAddHighlight = props.onAddHighlight || annotations.handleAddHighlight;
-  const onSpeakText = props.onSpeakText || tts.startReading;
+  const onSpeakText = props.onSpeakText || ((text: string) => tts.startReading(text, 0));
 
   const [isNoteInputOpen, setIsNoteInputOpen] = useState(false);
   const [noteText, setNoteText] = useState('');
@@ -234,9 +234,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     e.preventDefault();
     e.stopPropagation();
     if (isNoteInputOpen) {
-      const noteButton = menuRef.current?.querySelector<HTMLElement>(
-        'button[aria-label="写批注"]',
-      );
+      const noteButton = menuRef.current?.querySelector<HTMLElement>('button[aria-label="写批注"]');
       noteButton?.focus();
       setIsNoteInputOpen(false);
       return;

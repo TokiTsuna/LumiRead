@@ -3,7 +3,8 @@ import hljs from 'highlight.js';
 import type { Config } from 'dompurify';
 import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
-import { decodeHtmlEntities, HTML_TAG_REGEX } from '../utils/htmlUtils';
+import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '../utils/htmlUtils';
+import { normalizeHeadingSlug } from '@/utils/wikiLinks';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
 import { RENDER_DECORATION_PATTERNS, buildMatchCorpus } from '../utils/documentStream';
@@ -146,7 +147,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         flatHeadings.push({ id, title: titleWithMath || `Heading ${depth}`, level: depth });
 
         return `
-          <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative flex items-center gap-2" data-heading-level="${depth}" data-heading-id="${id}">
+          <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative flex items-center gap-2" data-heading-level="${depth}" data-heading-id="${id}" data-heading-slug="${escapeHtml(normalizeHeadingSlug(titleWithMath))}">
             <button type="button" class="heading-fold-btn -ml-6 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-current/40 hover:text-current hover:bg-current/10 rounded cursor-pointer select-none" aria-expanded="true" data-heading-id="${id}" data-heading-level="${depth}" title="折叠/展开当前章节 (Fold/Unfold Section)">
               <svg class="w-3.5 h-3.5 fold-icon transform transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7" />

@@ -1,6 +1,84 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('sanitizeAndScopeEpubCss 保留章节安全排版并逐个作用域化选择器', async () => {
+  const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+  assert.equal(
+    sanitizeAndScopeEpubCss(`
+      /* publisher layout */
+      .center, p.caption { text-align:center; position:fixed; margin:1em auto; }
+      blockquote { border-left:2px solid; font-style:italic; text-indent:2em; }
+    `),
+    '.epub-content .center, .epub-content p.caption {text-align:center; margin:1em auto}\n' +
+      '.epub-content blockquote {border-left:2px solid; font-style:italic; text-indent:2em}',
+  );
+});
+
+test('sanitizeAndScopeEpubCss 剥离加载规则、覆盖属性与选择器逃逸', async () => {
+  const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+  const css = sanitizeAndScopeEpubCss(String.raw`
+    @import "https://evil.example/style.css";
+    @font-face { font-family:evil; src:url(https://evil.example/font); }
+    @media screen { .nested { position:fixed; text-align:right; } }
+    @keyframes evil { from { opacity:0; } to { opacity:1; } }
+    @page { margin:0; }
+    .safe {
+      position:fixed; inset:0; z-index:999; transform:scale(100);
+      width:expression(alert(1)); border-image:url(javascript:alert(1));
+      background-image:url(https://evil.example/image);
+      list-style-image:url(\\68ttps://evil.example/escape);
+      text-indent:var(--untrusted); padding:1em !important;
+      text-align:right; font-weight:700;
+    }
+    .epub-content + .toolbar, :is(.safe, body), #app, [class], * {
+      text-align:left;
+    }
+  `);
+  assert.equal(css, '.epub-content .safe {padding:1em; text-align:right; font-weight:700}');
+  assert.equal(sanitizeAndScopeEpubCss('.safe { margin:1em }', '.chapter, body'), '');
+  assert.equal(sanitizeAndScopeEpubCss('.safe { margin:1em }', '.chapter + .toolbar'), '');
+});
+
+test('sanitizeAndScopeEpubCss 尊重 ReaderSettings 并映射 XHTML 根元素', async () => {
+  const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+  const css = sanitizeAndScopeEpubCss(
+    `
+    html body { color:black; background:white; font:12px serif; font-size:12px;
+      font-family:serif; line-height:1; text-align:center; }
+    body.chapter > p.caption { background-color:#fff; font-size:10px;
+      padding:1em; max-width:90%; border:1px solid; }
+    .quote { font-size:8px; color:red; background-color:white; font-style:italic; }
+  `,
+    '.epub-content .chapter-one',
+  );
+  assert.equal(
+    css,
+    '.epub-content .chapter-one {text-align:center}\n' +
+      '.epub-content .chapter-one.chapter > p.caption {padding:1em; max-width:90%; border:1px solid}\n' +
+      '.epub-content .chapter-one .quote {font-style:italic}',
+  );
+});
+
+test('sanitizeAndScopeEpubCss 畸形规则 fail-closed，声明不能闭合 style 标签', async () => {
+  const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+  assert.equal(sanitizeAndScopeEpubCss(''), '');
+  assert.equal(sanitizeAndScopeEpubCss('.broken { text-align:center;'), '');
+  assert.equal(sanitizeAndScopeEpubCss('.outer { p { text-align:center; } }'), '');
+  assert.equal(sanitizeAndScopeEpubCss('.bad { border:"</style><script>evil</script>"; }'), '');
+  assert.equal(
+    sanitizeAndScopeEpubCss('.quote { border:";}"; text-align:center; } .next { margin:1em; }'),
+    '.epub-content .quote {text-align:center}\n.epub-content .next {margin:1em}',
+  );
+  assert.equal(sanitizeAndScopeEpubCss('/* unclosed .bad { text-align:right; }'), '');
+  assert.equal(
+    sanitizeAndScopeEpubCss(
+      '.local { background-image:url("blob:http://localhost/image"); }' +
+        '.remote { background-image:image-set("https://evil.example/image" 1x); }',
+    ),
+    '.epub-content .local {background-image:url("blob:http://localhost/image")}',
+  );
+});
+
 test('Markdown 只保留图片 data URI，剥离可执行文档链接', async () => {
   const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
   const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');

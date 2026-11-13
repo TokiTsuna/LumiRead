@@ -13,6 +13,7 @@ import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
 import { MAX_HIGHLIGHT_TEXT_LENGTH } from '../utils/documentStream';
+import { planHighlightUpdate } from '@/utils/highlightUpdates';
 
 export interface UseHighlightsOptions {
   currentBook: BookMetadata | null;
@@ -110,73 +111,37 @@ export function useHighlights({
         return false;
       }
 
-      // Avoid creating exact duplicate highlights for the same text/range/color,
-      // including adds that are still in flight before the state refetch lands.
-      const duplicateKey = [
-        bookId,
-        textToHighlight,
-        effectiveSelection.targetId ?? '',
-        effectiveSelection.occurrenceIndex ?? '',
-        color,
-      ].join('|');
-      const isDuplicate =
-        highlights.some(
-          h =>
-            h.bookId === bookId &&
-            h.text === textToHighlight &&
-            h.targetId === effectiveSelection.targetId &&
-            h.occurrenceIndex === effectiveSelection.occurrenceIndex &&
-            h.color === color,
-        ) || pendingHighlightKeysRef.current.has(duplicateKey);
-      if (isDuplicate) {
-        showToast('该段文字已存在相同颜色的高亮');
-        return false;
-      }
-
       const currentChapterHref =
         currentBookFormat === 'epub' && epubParseResult
           ? epubParseResult.chapters[currentChapterIndex]?.href
           : undefined;
-
-      // B-12: reject overlapping highlight ranges before persisting. The
-      // injection-side mark scan is non-overlapping, so an overlapping entry
-      // would be persisted but never rendered (silent orphan). Both ranges must
-      // exist and point at the same target (Markdown: same targetId; EPUB: same
-      // chapterHref); a ±2 tolerance absorbs whitespace-normalization drift.
-      const candidateRange = effectiveSelection.range;
       const candidateChapterHref = effectiveSelection.chapterHref || currentChapterHref;
-      if (candidateRange) {
-        const { startOffset: candidateStart, endOffset: candidateEnd } = candidateRange;
-        if (typeof candidateStart === 'number' && typeof candidateEnd === 'number') {
-          const hasOverlap = highlights.some(existing => {
-            const existingRange = existing.range;
-            if (!existingRange) return false;
-            const { startOffset: existingStart, endOffset: existingEnd } = existingRange;
-            if (typeof existingStart !== 'number' || typeof existingEnd !== 'number') return false;
-            const sameTarget =
-              currentBookFormat === 'epub'
-                ? existing.chapterHref === candidateChapterHref
-                : existing.targetId === effectiveSelection.targetId;
-            if (!sameTarget) return false;
-            const overlap =
-              Math.min(candidateEnd, existingEnd) - Math.max(candidateStart, existingStart);
-            return overlap > 2;
-          });
-          if (hasOverlap) {
-            showToast('所选范围与已有高亮重叠，请先删除或错开范围');
-            return false;
-          }
-        }
+      // Include chapter, range and note so recoloring/annotation updates are
+      // allowed while identical in-flight requests remain deduplicated.
+      const duplicateKey = JSON.stringify([
+        bookId,
+        textToHighlight,
+        effectiveSelection.targetId ?? '',
+        effectiveSelection.occurrenceIndex ?? '',
+        candidateChapterHref,
+        effectiveSelection.range?.startOffset,
+        effectiveSelection.range?.endOffset,
+        color,
+        note?.trim(),
+      ]);
+      if (pendingHighlightKeysRef.current.has(duplicateKey)) {
+        showToast('该段文字已存在相同颜色的高亮');
+        return false;
       }
 
-      const newHighlight: Highlight = {
+      let newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         bookId,
         text: textToHighlight,
         color,
-        note: note ? note.trim() : undefined,
+        note: note?.trim(),
         targetId: effectiveSelection.targetId,
-        chapterHref: effectiveSelection.chapterHref || currentChapterHref,
+        chapterHref: candidateChapterHref,
         occurrenceIndex: effectiveSelection.occurrenceIndex,
         range: effectiveSelection.range,
         createdAt: Date.now(),
@@ -187,11 +152,27 @@ export function useHighlights({
         // H1：高亮写入与删书级联/整书保存共用 serializedWriteQueue，
         // 与 ReaderContext 的 enqueueBookSave 同链串行，避免并发写库竞态。
         let saved = true;
+        let duplicate = false;
+        let replacedIds: string[] = [];
         const res = await highlightGuard.run(async () => {
-          saved = await serializedWriteQueue.run(() => StorageService.saveHighlight(newHighlight));
+          await serializedWriteQueue.run(async () => {
+            // Read inside the queue: consecutive overlapping updates must see
+            // earlier writes even before React has refreshed its state.
+            const existing = await StorageService.getHighlights(bookId);
+            const update = planHighlightUpdate(newHighlight, existing);
+            duplicate = update.duplicate;
+            if (duplicate) return;
+            newHighlight = update.highlight;
+            replacedIds = update.replacedIds;
+            saved = await StorageService.saveHighlight(newHighlight, replacedIds);
+          });
         });
         if (res.status === 'mutate_error') {
           showToast('保存划线失败，请稍后重试');
+          return false;
+        }
+        if (duplicate) {
+          showToast('该段文字已存在相同颜色的高亮');
           return false;
         }
         if (!saved) {
@@ -203,7 +184,7 @@ export function useHighlights({
 
         // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
         if (res.status === 'refetch_error') {
-          setHighlights(prev => [...prev, newHighlight]);
+          setHighlights(prev => [...prev.filter(h => !replacedIds.includes(h.id)), newHighlight]);
         }
 
         setTextSelection(null);
@@ -219,7 +200,6 @@ export function useHighlights({
       epubParseResult,
       currentChapterIndex,
       setTextSelection,
-      highlights,
       highlightGuard,
     ],
   );

@@ -3,13 +3,23 @@ import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../ty
 import { getFontFamilyClass } from '../utils/typography';
 import { matchEpubHref } from '../services/epubParser';
 import { injectHighlightsSafely } from '../utils/documentStream';
+import type { HighlightInjectionOptions } from '@/utils/documentStream';
 
 export const injectEpubHighlightsSafely = (
   html: string,
   chapterHighlights: Highlight[],
   activeSearchQuery?: string,
   expectedMatchCount?: number,
-) => injectHighlightsSafely(html, chapterHighlights, activeSearchQuery, 'epub', expectedMatchCount);
+  options?: HighlightInjectionOptions,
+): string =>
+  injectHighlightsSafely(
+    html,
+    chapterHighlights,
+    activeSearchQuery,
+    'epub',
+    expectedMatchCount,
+    options,
+  );
 
 import { useReader } from '../hooks/useReader';
 import { useProgressSetter } from '../hooks/useProgress';
@@ -17,6 +27,7 @@ import { useEpubScrollProgress } from '../hooks/useEpubScrollProgress';
 import { useEpubNavigation } from '../hooks/useEpubNavigation';
 import { useEpubTextSelection } from '../hooks/useEpubTextSelection';
 import { useEpubPageNavigation } from '../hooks/useEpubPageNavigation';
+import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import { EpubChapterHeader } from './epub/EpubChapterHeader';
 import { EpubChapterPagination } from './epub/EpubChapterPagination';
 import { DEFAULT_SETTINGS } from '../services/storage';
@@ -37,6 +48,8 @@ interface EpubViewerProps {
   onPendingAnchorChange?: (anchor: string | null) => void;
 }
 
+const EMPTY_HIGHLIGHTS: Highlight[] = [];
+
 const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const {
     epubParseResult,
@@ -56,13 +69,15 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     override !== undefined ? override : fallback;
 
   const chapters = props.chapters || epubParseResult?.chapters || [];
+  // Parser output has sanitized body HTML and separately sanitized scopedCss.
+  const skipReSanitize = chapters === epubParseResult?.chapters;
   const currentChapterIndex = resolveOverride(props.currentChapterIndex, readerChapterIndex);
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || DEFAULT_SETTINGS;
   const onScrollProgress = props.onScrollProgress || setReadingProgress;
   const onActiveTocChange = props.onActiveTocChange || setActiveTocId;
   const onTextSelected = props.onTextSelected || (() => {});
-  const highlights = resolveOverride(props.highlights, []);
+  const highlights = resolveOverride(props.highlights, EMPTY_HIGHLIGHTS);
   const activeSearchQuery = props.activeSearchQuery;
   const expectedMatchCount = props.expectedMatchCount;
 
@@ -88,8 +103,9 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       chapterHighlights,
       activeSearchQuery,
       expectedMatchCount,
+      { skipReSanitize },
     );
-  }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount]);
+  }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount, skipReSanitize]);
 
   // Keep the dangerouslySetInnerHTML object referentially stable: a fresh object
   // on every render makes React re-set innerHTML even for identical HTML, which
@@ -134,6 +150,14 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     contentVersion: processedHtml,
     chapterIndex: currentChapterIndex,
   });
+  useTtsSentenceHighlighter({
+    contentRef,
+    containerRef,
+    contentVersion: processedHtml,
+    chapterIndex: currentChapterIndex,
+    isPaginated,
+    goToPage: pageNavigation.goToPage,
+  });
 
   // Notify active TOC item when chapter changes
   useEffect(() => {
@@ -145,11 +169,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const contentStyle: React.CSSProperties & { '--paragraph-spacing': string } = {
     // 分页模式用整条视口的宽度做两列（列宽由视口决定），不再套 maxWidth，
     // 否则列宽与「一页 = 容器 clientWidth」的翻页步长会错位。
-    maxWidth: isPaginated
-      ? '100%'
-      : settings.maxWidth >= 1400
-        ? '100%'
-        : `${settings.maxWidth}px`,
+    maxWidth: isPaginated ? '100%' : settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
     fontSize: `${settings.fontSize}px`,
     lineHeight: settings.lineHeight,
     letterSpacing: `${settings.letterSpacing || 0}px`,
@@ -162,6 +182,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   if (isPaginated) {
     return (
       <div className="flex-1 h-full min-h-0 flex flex-col transition-colors duration-200">
+        {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
         <div className="shrink-0 px-4 sm:px-8 pt-6 md:pt-8">
           <EpubChapterHeader
             title={currentChapter?.title || 'Chapter'}
@@ -213,6 +234,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200 flex flex-col justify-between"
     >
       <div className="w-full">
+        {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
         {/* Chapter Header meta */}
         <EpubChapterHeader
           title={currentChapter?.title || 'Chapter'}

@@ -1,3 +1,4 @@
+import { unrefTimer } from '@/utils/timers';
 /**
  * A minimal promise-chain write queue.
  *
@@ -62,6 +63,7 @@ export class SerializedWriteQueue {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeout = new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => reject(new WriteTimeoutError(timeoutMs)), timeoutMs);
+        unrefTimer(timeoutId);
       });
       const clear = () => {
         if (timeoutId !== null) {

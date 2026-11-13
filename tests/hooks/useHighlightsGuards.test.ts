@@ -82,15 +82,13 @@ async function resetDatabase(): Promise<void> {
 function makeEpubParseResult(book: BookMetadata, hrefs: string[]): EpubParseResult {
   return {
     metadata: book,
-    chapters: hrefs.map(
-      (href, index): EpubChapter => ({
-        id: `ch-${index}`,
-        title: href,
-        href,
-        htmlContent: '',
-        order: index,
-      }),
-    ),
+    chapters: hrefs.map((href, index): EpubChapter => ({
+      id: `ch-${index}`,
+      title: href,
+      href,
+      htmlContent: '',
+      order: index,
+    })),
     toc: [],
     blobUrls: [],
   };
@@ -193,7 +191,7 @@ async function renderHarness(
  * Guarantees the hook modules are already transformed before the first test:
  * a cold dynamic src import inside a node:test callback can hang under vite-node.
  */
-test('[B-12] Markdown 包含式重叠（整句 → 句中词）在落库前被拒绝', async () => {
+test('[B-12] Markdown 包含式重叠允许保存，旧 Highlight 保留未重叠部分', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
   const { subscribeToast } = await import('../../src/utils/toastBus.ts');
@@ -225,12 +223,17 @@ test('[B-12] Markdown 包含式重叠（整句 → 句中词）在落库前被�
           makeSelection('World', { targetId: 'sec-1', startOffset: 6, endOffset: 11 }),
         );
     });
-    assert.equal(contained, false, 'contained overlapping range must be rejected before persisting');
-    assert.ok(
+    assert.equal(contained, true, 'contained selection must persist with its new color');
+    assert.equal(
       toasts.some(message => message.includes('重叠')),
-      'user must be told the range overlaps an existing highlight',
+      false,
     );
-    assert.equal((await StorageService.getHighlights(book.id)).length, 1, 'only the first must persist');
+    const stored = await StorageService.getHighlights(book.id);
+    assert.equal(stored.length, 2);
+    const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+    const html = injectHighlightsSafely('<p>Hello World</p>', stored);
+    assert.match(html, /class="hl-yellow[^>]*>Hello <\/mark>/);
+    assert.match(html, /class="hl-blue[^>]*>World<\/mark>/);
 
     let disjoint = false;
     await harness.run(async () => {
@@ -243,7 +246,7 @@ test('[B-12] Markdown 包含式重叠（整句 → 句中词）在落库前被�
         );
     });
     assert.equal(disjoint, true, 'disjoint range in the same target must persist');
-    assert.equal((await StorageService.getHighlights(book.id)).length, 2);
+    assert.equal((await StorageService.getHighlights(book.id)).length, 3);
 
     // 不同段落（不同 targetId）即使 range 偏移相同也互不影响，不得误判重叠。
     let otherParagraph = false;
@@ -261,9 +264,97 @@ test('[B-12] Markdown 包含式重叠（整句 → 句中词）在落库前被�
       true,
       'same offsets in a different target must not be treated as an overlap',
     );
-    assert.equal((await StorageService.getHighlights(book.id)).length, 3);
+    assert.equal((await StorageService.getHighlights(book.id)).length, 4);
   } finally {
     unsubscribe();
+    await harness.cleanup();
+  }
+});
+
+test('[B-12] 同区间 Highlight 更新颜色与批注并保留 id，扩大选区合并被包含条目', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-update-merge');
+  await StorageService.saveBook(book);
+  const harness = await renderHarness(book, null);
+  const first = makeSelection('Hello', { targetId: 'sec-1', startOffset: 0, endOffset: 5 });
+  const second = makeSelection('World', { targetId: 'sec-1', startOffset: 6, endOffset: 11 });
+  try {
+    await harness.run(async () => {
+      assert.equal(await harness.api().handleAddHighlight('yellow', 'first note', first), true);
+    });
+    const id = harness.api().highlights[0].id;
+    await harness.run(async () => {
+      assert.equal(await harness.api().handleAddHighlight('blue', undefined, first), true);
+    });
+    assert.equal(harness.api().highlights[0].id, id);
+    assert.equal(harness.api().highlights[0].note, 'first note');
+    await harness.run(async () => {
+      assert.equal(await harness.api().handleAddHighlight('blue', 'edited note', first), true);
+      assert.equal(await harness.api().handleAddHighlight('green', 'second note', second), true);
+    });
+    assert.equal((await StorageService.getHighlights(book.id)).length, 2);
+    await harness.run(async () => {
+      assert.equal(
+        await harness
+          .api()
+          .handleAddHighlight(
+            'pink',
+            undefined,
+            makeSelection('Hello World', { targetId: 'sec-1', startOffset: 0, endOffset: 11 }),
+          ),
+        true,
+      );
+    });
+    const merged = await StorageService.getHighlights(book.id);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].text, 'Hello World');
+    assert.equal(merged[0].color, 'pink');
+    assert.deepEqual(
+      new Set(merged[0].note?.split('\n\n')),
+      new Set(['edited note', 'second note']),
+    );
+    assert.deepEqual(harness.api().highlights, merged);
+    await harness.run(async () => {
+      assert.equal(
+        await harness
+          .api()
+          .handleAddHighlight(
+            'pink',
+            '',
+            makeSelection('Hello World', { targetId: 'sec-1', startOffset: 0, endOffset: 11 }),
+          ),
+        true,
+      );
+    });
+    assert.equal((await StorageService.getHighlights(book.id))[0].note, undefined);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('[B-12] 连续在途的同区间 Highlight 更新按队列替换，最终只保存最后的颜色和批注', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const book = makeBook('hl-concurrent-update');
+  await StorageService.saveBook(book);
+  const harness = await renderHarness(book, null);
+  const selection = makeSelection('Hello', { startOffset: 0, endOffset: 5 });
+  try {
+    await harness.run(async () => {
+      const results = await Promise.all([
+        harness.api().handleAddHighlight('yellow', 'first', selection),
+        harness.api().handleAddHighlight('blue', undefined, selection),
+        harness.api().handleAddHighlight('green', 'last', selection),
+      ]);
+      assert.deepEqual(results, [true, true, true]);
+    });
+    const stored = await StorageService.getHighlights(book.id);
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].color, 'green');
+    assert.equal(stored[0].note, 'last');
+    assert.deepEqual(harness.api().highlights, stored);
+  } finally {
     await harness.cleanup();
   }
 });
@@ -280,7 +371,11 @@ test('[B-12] EPUB 跨章同文本不误判重叠', async () => {
     await harness.run(async () => {
       chapterOne = await harness
         .api()
-        .handleAddHighlight('yellow', undefined, makeSelection('echo', { startOffset: 0, endOffset: 4 }));
+        .handleAddHighlight(
+          'yellow',
+          undefined,
+          makeSelection('echo', { startOffset: 0, endOffset: 4 }),
+        );
     });
     assert.equal(chapterOne, true);
 
@@ -289,9 +384,17 @@ test('[B-12] EPUB 跨章同文本不误判重叠', async () => {
     await harness.run(async () => {
       chapterTwo = await harness
         .api()
-        .handleAddHighlight('blue', undefined, makeSelection('echo', { startOffset: 0, endOffset: 4 }));
+        .handleAddHighlight(
+          'blue',
+          undefined,
+          makeSelection('echo', { startOffset: 0, endOffset: 4 }),
+        );
     });
-    assert.equal(chapterTwo, true, 'same text in a different EPUB chapter must not be treated as overlap');
+    assert.equal(
+      chapterTwo,
+      true,
+      'same text in a different EPUB chapter must not be treated as overlap',
+    );
     assert.equal((await StorageService.getHighlights(book.id)).length, 2);
   } finally {
     await harness.cleanup();
@@ -315,7 +418,11 @@ test('[B-28] 超长高亮文本（100000 字符）被拒绝并提示', async () 
         .api()
         .handleAddHighlight('yellow', undefined, makeSelection(oversized));
     });
-    assert.equal(result, false, 'oversized highlight must be rejected before any trie/storage work');
+    assert.equal(
+      result,
+      false,
+      'oversized highlight must be rejected before any trie/storage work',
+    );
     assert.ok(toasts.some(message => message.includes('过长')));
     assert.equal((await StorageService.getHighlights(book.id)).length, 0, 'nothing may persist');
   } finally {

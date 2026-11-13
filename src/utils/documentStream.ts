@@ -21,7 +21,6 @@ const VALID_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purp
  */
 export const MAX_HIGHLIGHT_TEXT_LENGTH = MAX_MATCH_PATTERN_LENGTH;
 
-
 /**
  * Rendered-only decorations emitted by the markdown renderer (heading anchor
  * '#', the footnote section heading, back-reference '↩' arrows). They must
@@ -43,6 +42,7 @@ interface MarkRange {
   priority: number;
   /** B-12: highlight id, present only for user-highlight marks (priority 1). */
   highlightId?: string;
+  createdAt?: number;
 }
 
 interface TextSegInfo {
@@ -365,9 +365,16 @@ const EPUB_SANITIZE_CONFIG = {
   BLOCK_REMOTE_RESOURCES: true,
 };
 
+export interface HighlightInjectionOptions {
+  /** Only for HTML already sanitized by the format's parser/config. */
+  skipReSanitize?: boolean;
+}
+
 /**
  * Universal safe HTML highlight and search marker injection algorithm
  * Protects verbatim/code blocks, splits HTML tags, aligns entity offsets, and sanitizes output.
+ * Parser-sanitized input may opt out of the final full-document sanitization:
+ * injected marks use fixed tags, allowlisted colors and escaped attributes.
  */
 export function injectHighlightsSafely(
   html: string,
@@ -375,6 +382,7 @@ export function injectHighlightsSafely(
   activeSearchQuery?: string,
   format: 'markdown' | 'epub' = 'markdown',
   expectedMatchCount?: number,
+  options?: HighlightInjectionOptions,
 ): string {
   if (!html) return '';
 
@@ -481,6 +489,7 @@ export function injectHighlightsSafely(
     tagClose: string,
     priority: number,
     highlightId?: string,
+    createdAt?: number,
   ) => {
     let low = 0;
     let high = textSegInfos.length;
@@ -514,6 +523,7 @@ export function injectHighlightsSafely(
             tagClose,
             priority,
             highlightId,
+            createdAt,
           });
         }
       }
@@ -544,6 +554,7 @@ export function injectHighlightsSafely(
         '</mark>',
         1,
         h.id,
+        h.createdAt,
       );
     },
   );
@@ -601,7 +612,15 @@ export function injectHighlightsSafely(
     // marks (highlights=1). Process high-priority marks first, then clip every
     // lower-priority mark around already-accepted marks so only the truly
     // overlapped part is removed (partial overlaps keep their prefix/suffix).
-    marks.sort((a, b) => b.priority - a.priority || a.start - b.start || b.end - a.end);
+    // Newer Highlight entries own the overlap; older ones keep their remaining
+    // fragments. Search marks still have the highest priority.
+    marks.sort(
+      (a, b) =>
+        b.priority - a.priority ||
+        (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+        a.start - b.start ||
+        b.end - a.end,
+    );
 
     const nonOverlapping: MarkRange[] = [];
     for (const mark of marks) {
@@ -648,16 +667,15 @@ export function injectHighlightsSafely(
     segments[segInfo.segIndex] = rebuilt;
   }
 
-  // B-12: legacy dirty data can contain highlights fully covered by a search
-  // mark: the entry persists but never renders. Warn once (with highlight ids)
-  // so the data is observable; search-mark clipping behavior itself is unchanged.
+  // Legacy or overlapping Highlight entries can be fully covered by search
+  // marks or newer Highlight entries. Report these together for observability.
   if (matchedHighlightIds.size > 0) {
     const clippedHighlightIds = [...matchedHighlightIds].filter(
       id => !renderedHighlightIds.has(id),
     );
     if (clippedHighlightIds.length > 0) {
       console.warn(
-        `[LumiRead highlights] ${clippedHighlightIds.length} highlight(s) were fully clipped by higher-priority search marks and will not render: ${clippedHighlightIds.join(', ')}`,
+        `[LumiRead highlights] ${clippedHighlightIds.length} highlight(s) were fully clipped by higher-priority marks and will not render: ${clippedHighlightIds.join(', ')}`,
       );
     }
   }
@@ -675,6 +693,8 @@ export function injectHighlightsSafely(
   // The separator only exists to keep search matches from crossing protected
   // blocks; it must never appear in the rendered output.
   resultHtml = resultHtml.split(SEARCH_BLOCK_SEPARATOR).join('');
+
+  if (options?.skipReSanitize === true) return resultHtml;
 
   const sanitizeConfig = format === 'epub' ? EPUB_SANITIZE_CONFIG : MARKDOWN_SANITIZE_CONFIG;
   return sanitizeSafe(resultHtml, sanitizeConfig);

@@ -1,5 +1,5 @@
-import { useCallback } from 'react';
-import { BookMetadata, TocItem } from '../types/reader';
+import { useCallback, useEffect, useRef } from 'react';
+import { BookMetadata, ReaderSettings, TocItem } from '../types/reader';
 import { parseMarkdown, MarkdownParseResult } from '../services/markdownParser';
 import { parsePlainText } from '../services/textParser';
 import {
@@ -71,6 +71,8 @@ function countTocNodes(items: TocItem[]): number {
 export interface UseBookContentLoaderOptions {
   loadSeqRef: { current: number };
   activeBlobUrlsRef: { current: string[] };
+  settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+  currentBookId?: string | null;
   /**
    * B-18：解析期间的新进度来源。若返回非 null，则在提交 currentBook 前用它覆盖
    * 点击时快照，避免异步解析完成后按旧位置重挂载 Viewer 并回写旧进度。
@@ -85,6 +87,13 @@ export interface UseBookContentLoaderOptions {
   setCurrentChapterIndex(index: number | ((prev: number) => number)): void;
   setCurrentBook(book: BookMetadata | null): void;
   setOpenSequence(seq: number): void;
+}
+
+interface LoadedPlainText {
+  bookId: string;
+  rawText: string;
+  heuristicUnwrap: boolean;
+  cjkCornerQuotes: boolean;
 }
 
 export function useBookContentLoader(options: UseBookContentLoaderOptions): {
@@ -105,6 +114,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     loadSeqRef,
     activeBlobUrlsRef,
     resolveLatestProgress,
+    currentBookId,
     setPendingAnchor,
     setIsLoading,
     setMdParseResult,
@@ -115,6 +125,26 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     setCurrentBook,
     setOpenSequence,
   } = options;
+  const heuristicUnwrap = options.settings?.txtHeuristicUnwrap ?? true;
+  const cjkCornerQuotes = options.settings?.cjkCornerQuotes ?? false;
+  const loadedPlainTextRef = useRef<LoadedPlainText | null>(null);
+
+  useEffect(() => {
+    if (currentBookId === null) {
+      loadedPlainTextRef.current = null;
+      return;
+    }
+    const source = loadedPlainTextRef.current;
+    if (!source || (currentBookId !== undefined && currentBookId !== source.bookId)) return;
+    if (source.heuristicUnwrap === heuristicUnwrap && source.cjkCornerQuotes === cjkCornerQuotes) {
+      return;
+    }
+    // 只更新解析结果，避免切换排版开关时重开书籍、重置进度或锚点。
+    const result = parsePlainText(source.rawText, { heuristicUnwrap, cjkCornerQuotes });
+    loadedPlainTextRef.current = { ...source, heuristicUnwrap, cjkCornerQuotes };
+    setMdParseResult(result);
+    setToc(result.toc);
+  }, [currentBookId, heuristicUnwrap, cjkCornerQuotes, setMdParseResult, setToc]);
 
   const loadMarkdownContent = useCallback(
     (
@@ -132,7 +162,10 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         // Parse first so a failure does not destroy the currently displayed
         // book's active assets (e.g. EPUB blob URLs). TXT books use the
         // plain-text pipeline so Markdown syntax characters stay literal.
-        const result = metadata.format === 'txt' ? parsePlainText(rawText) : parseMarkdown(rawText);
+        const result =
+          metadata.format === 'txt'
+            ? parsePlainText(rawText, { heuristicUnwrap, cjkCornerQuotes })
+            : parseMarkdown(rawText);
         if (seq !== loadSeqRef.current) return false;
 
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
@@ -163,6 +196,10 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
           committedMetadata = { ...committedMetadata, currentChapterIndex: committedChapterIndex };
         }
 
+        loadedPlainTextRef.current =
+          metadata.format === 'txt'
+            ? { bookId: metadata.id, rawText, heuristicUnwrap, cjkCornerQuotes }
+            : null;
         setMdParseResult(result);
         setEpubParseResult(null);
         setToc(result.toc);
@@ -187,6 +224,8 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       loadSeqRef,
       activeBlobUrlsRef,
       resolveLatestProgress,
+      heuristicUnwrap,
+      cjkCornerQuotes,
       setPendingAnchor,
       setIsLoading,
       setMdParseResult,
@@ -256,6 +295,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         // search cache (both are keyed to content that is no longer displayed).
         clearChapterSearchCache();
         clearMermaidCache();
+        loadedPlainTextRef.current = null;
         setEpubParseResult(result);
         setMdParseResult(null);
         setToc(result.toc);

@@ -47,6 +47,7 @@ function hasHiddenAncestor(element: Element | null): boolean {
   let node = element as HTMLElement | null;
   while (node) {
     if (node.style && node.style.display === 'none') return true;
+    if (node.matches('details:not([open])') && node !== element) return true;
     node = node.parentElement as HTMLElement | null;
   }
   return false;
@@ -129,6 +130,100 @@ test('C-61 querySearchHighlightElement 真实 DOM 按 index 精确命中且不�
   );
 });
 
+test('isHorizontalScrollContainer 识别自身或祖先的分页模式，以及仅横向溢出的容器', async () => {
+  const { isHorizontalScrollContainer } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom('<section><div id="reader"></div></section>', ({ document }) => {
+    const container = document.getElementById('reader') as HTMLElement;
+    const parent = container.parentElement!;
+    assert.equal(isHorizontalScrollContainer(null), false);
+    assert.equal(isHorizontalScrollContainer(container), false);
+
+    container.dataset.readingMode = 'paginated';
+    assert.equal(isHorizontalScrollContainer(container), true, '单页尚未溢出时也识别分页模式');
+    delete container.dataset.readingMode;
+    parent.dataset.readingMode = 'paginated';
+    assert.equal(isHorizontalScrollContainer(container), true, '识别分页祖先');
+    delete parent.dataset.readingMode;
+
+    Object.defineProperties(container, {
+      scrollWidth: { value: 2400 },
+      clientWidth: { value: 800 },
+      scrollHeight: { value: 600, configurable: true },
+      clientHeight: { value: 600 },
+    });
+    assert.equal(isHorizontalScrollContainer(container), true, '仅横向溢出也使用横轴');
+    Object.defineProperty(container, 'scrollHeight', { value: 1200 });
+    assert.equal(isHorizontalScrollContainer(container), false, '双轴溢出不误判为横向分页');
+  });
+});
+
+test('computeProgress 按横向分页位置记录 Markdown 书签及 EPUB 章节与加权全书进度', async () => {
+  const { computeProgress } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom('<div id="reader" data-reading-mode="paginated"></div>', ({ document }) => {
+    const container = document.getElementById('reader') as HTMLElement;
+    Object.defineProperties(container, {
+      scrollWidth: { value: 2400 },
+      clientWidth: { value: 800, configurable: true },
+      scrollHeight: { value: 1200 },
+      clientHeight: { value: 600 },
+    });
+    container.scrollLeft = 800;
+    assert.deepEqual(computeProgress('markdown', container, 0, 0), {
+      currentProgress: 50,
+      chapterLocalPercent: 0,
+    });
+    assert.deepEqual(computeProgress('epub', container, 3, 1), {
+      currentProgress: 50,
+      chapterLocalPercent: 50,
+    });
+    assert.deepEqual(computeProgress('epub', container, 3, 1, [1000, 3000, 6000]), {
+      currentProgress: 25,
+      chapterLocalPercent: 50,
+    });
+    container.scrollLeft = 1600;
+    assert.equal(computeProgress('markdown', container, 0, 0).currentProgress, 100);
+    container.scrollLeft = 0;
+    assert.equal(computeProgress('markdown', container, 0, 0).currentProgress, 0);
+    Object.defineProperty(container, 'clientWidth', { value: 2400, configurable: true });
+    assert.deepEqual(computeProgress('epub', container, 3, 0), {
+      currentProgress: 0,
+      chapterLocalPercent: 0,
+    });
+  });
+});
+
+test('pollAndScrollContainer 将书签比例应用到分页横轴，并保留连续滚动的纵轴行为', async () => {
+  const { pollAndScrollContainer } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    '<section data-reading-mode="paginated"><div id="reader"></div></section>',
+    async ({ document }) => {
+      const container = document.getElementById('reader') as HTMLElement;
+      Object.defineProperties(container, {
+        scrollWidth: { value: 2400 },
+        clientWidth: { value: 800 },
+        scrollHeight: { value: 0, configurable: true },
+        clientHeight: { value: 0, configurable: true },
+      });
+      container.scrollTop = 75;
+      const cancel = pollAndScrollContainer('reader', 0.5, { maxRetries: 1 });
+      assert.equal(typeof cancel, 'function');
+      await Promise.resolve();
+      assert.equal(container.scrollLeft, 800, 'scrollHeight 为零时仍能恢复横向书签');
+      assert.equal(container.scrollTop, 75, '横向恢复不改变纵轴');
+
+      delete container.parentElement!.dataset.readingMode;
+      Object.defineProperties(container, {
+        scrollHeight: { value: 1200 },
+        clientHeight: { value: 400 },
+      });
+      pollAndScrollContainer('reader', 0.25, { maxRetries: 1 });
+      await Promise.resolve();
+      assert.equal(container.scrollTop, 200, '连续滚动继续恢复纵向书签');
+      assert.equal(container.scrollLeft, 800, '纵向恢复不改变横轴');
+    },
+  );
+});
+
 test('[B-50] computeProgress 加权进度边界：章节起点/中点/终点百分比（替代自证式 calcProgress 副本）', async () => {
   const { computeProgress } = await import('../../src/utils/readerNavigation.ts');
 
@@ -140,7 +235,11 @@ test('[B-50] computeProgress 加权进度边界：章节起点/中点/终点百�
   const progressAt = (chapterIndex: number, ratio: number): number =>
     computeProgress(
       'epub',
-      { scrollHeight: 1000, clientHeight: 500, scrollTop: maxScroll * ratio } as unknown as HTMLElement,
+      {
+        scrollHeight: 1000,
+        clientHeight: 500,
+        scrollTop: maxScroll * ratio,
+      } as unknown as HTMLElement,
       chaptersCount,
       chapterIndex,
       chapterLengths,
@@ -340,6 +439,100 @@ test('B-04 revealFoldScope 目标已可见时直接返回 true 且不触发折�
   );
 });
 
+test('revealFoldScope 展开第 2 章闭合 Callout 中的 Highlight，不点击已结束的第 1 章折叠按钮', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+      <h2 class="reader-heading" data-heading-level="2" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>第 1 章
+      </h2>
+      <p style="display:none">第 1 章正文</p>
+      <h2 class="reader-heading" data-heading-level="2">第 2 章</h2>
+      <details class="obsidian-callout">
+        <summary>提示</summary>
+        <details><summary>嵌套提示</summary><mark data-highlight-id="m2">target</mark></details>
+      </details>
+    </div>`,
+    ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const button = document.querySelector('.heading-fold-btn') as HTMLElement;
+      let clicks = 0;
+      button.addEventListener('click', () => clicks++);
+      const mark = document.querySelector('mark') as HTMLElement;
+      assert.equal(mark.getClientRects().length, 0, '闭合 details 内的目标起初不可见');
+
+      assert.equal(revealFoldScope(mark), true, '必须展开全部闭合 details 祖先');
+      const details = Array.from(document.querySelectorAll('details')) as HTMLDetailsElement[];
+      assert.ok(
+        details.every(detail => detail.open),
+        '内外两层 details 都应展开',
+      );
+      assert.equal(clicks, 0, '第 1 章的折叠按钮绝对不能被点击');
+      assert.equal(button.closest('.reader-heading')?.getAttribute('data-section-folded'), 'true');
+    },
+  );
+});
+
+for (const boundaryLevel of [2, 1]) {
+  test(`revealFoldScope 等级 ${boundaryLevel} 的标题已结束前置折叠章节作用域`, async () => {
+    const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+    await withJsdomDom(
+      `<div class="reader-content">
+        <h2 class="reader-heading" data-heading-level="2" data-section-folded="true">
+          <button class="heading-fold-btn">fold</button>旧章节
+        </h2>
+        <h${boundaryLevel} class="reader-heading" data-heading-level="${boundaryLevel}">当前章节</h${boundaryLevel}>
+        <h3 class="reader-heading" data-heading-level="3">当前小节</h3>
+        <mark style="display:none">target</mark>
+      </div>`,
+      ({ window, document }) => {
+        stubRectsByDisplay(window);
+        let clicks = 0;
+        document.querySelector('.heading-fold-btn')!.addEventListener('click', () => clicks++);
+        assert.equal(revealFoldScope(document.querySelector('mark')!), false);
+        assert.equal(clicks, 0, '同级或更高级标题结束作用域后，旧章节按钮不能被点击');
+      },
+    );
+  });
+}
+
+test('revealFoldScope 先展开 details，再只点击包含 Highlight 的父子标题，跳过结束的小节', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+      <h2 id="parent" class="reader-heading" data-heading-level="2" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>父章节
+      </h2>
+      <h3 id="old-child" class="reader-heading" data-heading-level="3" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>旧小节
+      </h3>
+      <h3 id="child" class="reader-heading" data-heading-level="3" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>当前小节
+      </h3>
+      <details><summary>提示</summary><mark style="display:none">target</mark></details>
+    </div>`,
+    ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const clicked: string[] = [];
+      const mark = document.querySelector('mark') as HTMLElement;
+      const parent = document.getElementById('parent') as HTMLElement;
+      const child = document.getElementById('child') as HTMLElement;
+      document.querySelector('.reader-content')!.addEventListener('click', (event: Event) => {
+        const heading = (event.target as Element).closest<HTMLElement>('.reader-heading')!;
+        assert.equal(document.querySelector('details')!.open, true, 'details 必须优先展开');
+        clicked.push(heading.id);
+        heading.dataset.sectionFolded = 'false';
+        if (parent.dataset.sectionFolded === 'false' && child.dataset.sectionFolded === 'false') {
+          mark.style.display = '';
+        }
+      });
+      assert.equal(revealFoldScope(mark), true);
+      assert.deepEqual(clicked, ['child', 'parent']);
+      assert.equal(document.getElementById('old-child')!.dataset.sectionFolded, 'true');
+    },
+  );
+});
+
 test('B-04 revealFoldScope 折叠区内目标：点击最近的折叠按钮（委托点击）后再滚动', async () => {
   const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
@@ -403,12 +596,15 @@ test('B-04 revealFoldScope 不在 .reader-content 内或文档缺失时安全返
   // 文档缺失（Node 环境）：直接 false，不抛异常
   assert.equal(revealFoldScope({} as Element), false);
 
-  await withJsdomDom('<div><mark data-highlight-id="m1" style="display:none">x</mark></div>', () => {
-    const detachedHtml = document.createElement('div');
-    detachedHtml.innerHTML = '<mark data-highlight-id="m2" style="display:none">y</mark>';
-    const mark = detachedHtml.querySelector('mark') as Element;
-    assert.equal(revealFoldScope(mark), false, '找不到 .reader-content 作用域时必须返回 false');
-  });
+  await withJsdomDom(
+    '<div><mark data-highlight-id="m1" style="display:none">x</mark></div>',
+    () => {
+      const detachedHtml = document.createElement('div');
+      detachedHtml.innerHTML = '<mark data-highlight-id="m2" style="display:none">y</mark>';
+      const mark = detachedHtml.querySelector('mark') as Element;
+      assert.equal(revealFoldScope(mark), false, '找不到 .reader-content 作用域时必须返回 false');
+    },
+  );
 });
 
 test('C-05 resolveWeightedProgress 与 computeProgress 加权公式互逆（章节长度极端）', async () => {

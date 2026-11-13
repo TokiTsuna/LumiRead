@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Volume2, X, LocateFixed } from 'lucide-react';
 import { TtsState } from '../services/tts';
 import { useTTS } from '../hooks/useTTS';
 import { useUI } from '../hooks/useUI';
@@ -84,6 +84,15 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
 
         {/* Media Controls */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={tts.startFromCurrentPosition}
+            title="从当前屏幕位置开始读"
+            aria-label="从当前屏幕位置开始读"
+            className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </button>
           <button
             onClick={onPrev}
             className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"

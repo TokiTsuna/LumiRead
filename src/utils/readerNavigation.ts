@@ -128,6 +128,27 @@ export function pollAndScrollToElement(
   return handle.cancel;
 }
 
+function findFoldedHeading(scope: Element, target: Element): HTMLElement | undefined {
+  const headings = Array.from(scope.querySelectorAll<HTMLElement>('.reader-heading'));
+  let boundaryLevel = 7;
+  for (let index = headings.length - 1; index >= 0; index--) {
+    const heading = headings[index];
+    if (
+      heading !== target &&
+      (heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) === 0
+    ) {
+      continue;
+    }
+    // Tag fallback supports headings without parser metadata (e.g. imported HTML).
+    const level = Number(heading.dataset.headingLevel ?? heading.tagName.slice(1));
+    if (!Number.isInteger(level) || level < 1 || level > 6 || level >= boundaryLevel) continue;
+    // A same/higher heading between this heading and the target ends its scope.
+    boundaryLevel = level;
+    if (!heading.contains(target) && heading.dataset.sectionFolded === 'true') return heading;
+  }
+  return undefined;
+}
+
 /**
  * Idempotently reveals a target hidden inside a folded Markdown section.
  *
@@ -148,21 +169,19 @@ export function revealFoldScope(target: Element): boolean {
   if (target.getClientRects().length > 0) return true;
 
   const scope = target.closest('.reader-content');
-  if (!scope || typeof Node === 'undefined') return false;
+  if (!scope) return false;
+
+  let details = target.closest<HTMLDetailsElement>('details:not([open])');
+  while (details) {
+    details.open = true;
+    if (target.getClientRects().length > 0) return true;
+    details = target.closest<HTMLDetailsElement>('details:not([open])');
+  }
+  if (typeof Node === 'undefined') return false;
 
   for (let attempt = 0; attempt < 10; attempt++) {
-    const foldedHeadings = Array.from(
-      scope.querySelectorAll<HTMLElement>('.reader-heading[data-section-folded="true"]'),
-    ).filter(
-      heading =>
-        heading !== target &&
-        (heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-    );
-    if (foldedHeadings.length === 0) break;
-
-    // Nearest preceding folded heading in document order.
-    const nearest = foldedHeadings[foldedHeadings.length - 1];
-    const foldButton = nearest.querySelector<HTMLElement>('.heading-fold-btn');
+    const nearest = findFoldedHeading(scope, target);
+    const foldButton = nearest?.querySelector<HTMLElement>('.heading-fold-btn');
     if (!foldButton) break;
 
     foldButton.click();
@@ -170,6 +189,17 @@ export function revealFoldScope(target: Element): boolean {
   }
 
   return target.getClientRects().length > 0;
+}
+
+/** Detect the paginated axis without depending on global DOM state. */
+export function isHorizontalScrollContainer(container: HTMLElement | null): boolean {
+  if (!container) return false;
+  return (
+    container.dataset?.readingMode === 'paginated' ||
+    Boolean(container.closest?.('[data-reading-mode="paginated"]')) ||
+    (container.scrollWidth > container.clientWidth &&
+      container.scrollHeight <= container.clientHeight)
+  );
 }
 
 /**
@@ -186,14 +216,19 @@ export function pollAndScrollContainer(
   const queryContainer = () => {
     if (typeof document === 'undefined') return null;
     const container = document.getElementById(containerId);
-    return container && container.scrollHeight > 0 ? container : null;
+    return container && (container.scrollWidth > 0 || container.scrollHeight > 0)
+      ? container
+      : null;
   };
 
   const handle = pollUntil(queryContainer, { attempts: maxRetries, intervalMs });
   void handle.promise.then(container => {
     if (container) {
-      const { scrollHeight, clientHeight } = container;
-      container.scrollTop = (scrollHeight - clientHeight) * ratio;
+      if (isHorizontalScrollContainer(container)) {
+        container.scrollLeft = (container.scrollWidth - container.clientWidth) * ratio;
+      } else {
+        container.scrollTop = (container.scrollHeight - container.clientHeight) * ratio;
+      }
     }
   });
   return handle.cancel;
@@ -248,8 +283,14 @@ export function computeProgress(
   currentChapterIndex: number,
   chapterLengths?: number[],
 ): { currentProgress: number; chapterLocalPercent: number } {
-  const maxScroll = container ? container.scrollHeight - container.clientHeight : 0;
-  const containerPercent = maxScroll > 0 && container ? (container.scrollTop / maxScroll) * 100 : 0;
+  const horizontal = isHorizontalScrollContainer(container);
+  const maxScroll = container
+    ? horizontal
+      ? container.scrollWidth - container.clientWidth
+      : container.scrollHeight - container.clientHeight
+    : 0;
+  const scrollPosition = container ? (horizontal ? container.scrollLeft : container.scrollTop) : 0;
+  const containerPercent = maxScroll > 0 ? (scrollPosition / maxScroll) * 100 : 0;
 
   if (format === 'epub' && epubChaptersLength > 0) {
     const chapterLocalPercent = containerPercent;
@@ -317,7 +358,9 @@ export function resolveWeightedProgress(
     const chapterLength = safeLengths[index];
     if (targetChars < accumulated + chapterLength || index === safeLengths.length - 1) {
       const localRatio =
-        chapterLength > 0 ? Math.max(0, Math.min(1, (targetChars - accumulated) / chapterLength)) : 0;
+        chapterLength > 0
+          ? Math.max(0, Math.min(1, (targetChars - accumulated) / chapterLength))
+          : 0;
       return { chapterIndex: index, localRatio };
     }
     accumulated += chapterLength;

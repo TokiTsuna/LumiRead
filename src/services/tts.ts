@@ -1,9 +1,12 @@
+import { unrefTimer } from '@/utils/timers';
 export interface TtsState {
   isPlaying: boolean;
   isPaused: boolean;
   currentText: string;
   progress: number; // 0 to 100
   currentSentence: string;
+  currentSentenceIndex: number;
+  totalSentences: number;
 }
 
 type TtsListener = (state: TtsState) => void;
@@ -139,6 +142,8 @@ export class TtsService {
     currentText: '',
     progress: 0,
     currentSentence: '',
+    currentSentenceIndex: 0,
+    totalSentences: 0,
   };
 
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -197,6 +202,7 @@ export class TtsService {
         this.recoverPlayback('watchdog: silent queue');
       }
     }, 10000);
+    unrefTimer(this.keepAliveTimer);
   }
 
   /**
@@ -323,6 +329,8 @@ export class TtsService {
       isPaused: false,
       currentText: sampleText,
       currentSentence: sampleText,
+      currentSentenceIndex: 0,
+      totalSentences: 1,
       progress: 0,
     });
 
@@ -345,13 +353,8 @@ export class TtsService {
       this.activeUtterance = null;
       this.isSampleMode = false;
       this.stopKeepAlive();
-      this.updateState({
-        isPlaying: false,
-        isPaused: false,
-        currentText: '',
-        currentSentence: '',
-        progress: 100,
-      });
+      this.stop();
+      this.updateState({ progress: 100 });
     };
 
     utterance.onerror = e => {
@@ -363,23 +366,13 @@ export class TtsService {
         if (this.isSampleMode) {
           this.isSampleMode = false;
           this.stopKeepAlive();
-          this.updateState({
-            isPlaying: false,
-            isPaused: false,
-            currentText: '',
-            currentSentence: '',
-          });
+          this.stop();
         }
         return;
       }
       this.isSampleMode = false;
       this.stopKeepAlive();
-      this.updateState({
-        isPlaying: false,
-        isPaused: false,
-        currentText: '',
-        currentSentence: '',
-      });
+      this.stop();
     };
 
     this.startKeepAlive();
@@ -397,6 +390,7 @@ export class TtsService {
         this.speakSentence(this.currentSentenceIndex);
       }
     }, 150);
+    unrefTimer(this.rateDebounceTimer);
   }
 
   public setRate(rate: number) {
@@ -423,21 +417,32 @@ export class TtsService {
     return this.desiredVoiceName;
   }
 
-  public startReading(fullText: string, startIndex: number = 0) {
+  public startReading(
+    fullText: string,
+    startIndex: number = 0,
+    preparedSentences?: readonly string[],
+  ) {
     if (!this.synth) return;
     this.stop();
     this.isSampleMode = false;
     this.consecutiveRecoveries = 0;
 
-    this.sentences = splitTextIntoSentences(fullText);
+    // EPUB prepares each chapter separately so sentences never straddle chapters.
+    this.sentences = preparedSentences ? [...preparedSentences] : splitTextIntoSentences(fullText);
 
     if (this.sentences.length === 0) return;
 
-    this.currentSentenceIndex = Math.max(0, Math.min(startIndex, this.sentences.length - 1));
+    this.currentSentenceIndex = Number.isFinite(startIndex)
+      ? Math.max(0, Math.min(Math.floor(startIndex), this.sentences.length - 1))
+      : 0;
     this.updateState({
       isPlaying: true,
       isPaused: false,
       currentText: fullText,
+      currentSentence: this.sentences[this.currentSentenceIndex],
+      currentSentenceIndex: this.currentSentenceIndex,
+      totalSentences: this.sentences.length,
+      progress: Math.round((this.currentSentenceIndex / this.sentences.length) * 100),
     });
 
     this.startKeepAlive();
@@ -460,6 +465,8 @@ export class TtsService {
       isPlaying: true,
       isPaused: false,
       currentSentence: text,
+      currentSentenceIndex: index,
+      totalSentences: this.sentences.length,
       progress,
     });
     this.startKeepAlive();
@@ -567,6 +574,8 @@ export class TtsService {
 
   public stop() {
     this.currentRequestId++;
+    this.currentSentenceIndex = 0;
+    this.sentences = [];
     this.isSampleMode = false;
     this.consecutiveRecoveries = 0;
     if (this.activeUtterance) {
@@ -584,6 +593,8 @@ export class TtsService {
       isPaused: false,
       currentText: '',
       currentSentence: '',
+      currentSentenceIndex: 0,
+      totalSentences: 0,
       progress: 0,
     });
   }

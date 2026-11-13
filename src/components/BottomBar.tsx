@@ -2,10 +2,12 @@ import React from 'react';
 import { ArrowUp } from 'lucide-react';
 import { useReader } from '../hooks/useReader';
 import { useProgress } from '../hooks/useProgress';
+import { useUI } from '@/hooks/useUI';
 
 export const BottomBar: React.FC = () => {
   const { currentBook, mdParseResult } = useReader();
   const { readingProgress } = useProgress();
+  const { settings } = useUI();
 
   if (!currentBook) return null;
 
@@ -16,7 +18,12 @@ export const BottomBar: React.FC = () => {
   const handleScrollToTop = () => {
     const container = document.getElementById('reader-scroll-container');
     if (container) {
-      container.scrollTo({ top: 0, behavior: 'smooth' });
+      container.scrollTo({
+        top: 0,
+        left: 0,
+        // Also handle eink from runtime settings; it is not in the current theme picker.
+        behavior: String(settings.theme) === 'eink' ? 'auto' : 'smooth',
+      });
     }
   };
 

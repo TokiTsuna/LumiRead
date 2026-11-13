@@ -76,6 +76,8 @@ export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {
     a.textAlign === b.textAlign &&
     a.readingMode === b.readingMode &&
     a.enableMermaid === b.enableMermaid &&
+    (a.txtHeuristicUnwrap ?? true) === (b.txtHeuristicUnwrap ?? true) &&
+    (a.cjkCornerQuotes ?? false) === (b.cjkCornerQuotes ?? false) &&
     a.ttsRate === b.ttsRate &&
     a.ttsPitch === b.ttsPitch &&
     a.ttsVoice === b.ttsVoice

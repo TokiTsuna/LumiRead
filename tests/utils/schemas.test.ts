@@ -106,6 +106,34 @@ test('parseSettings 对每个被丢弃的字段恰好告警一次（C-68）', as
   }
 });
 
+test('ReaderSettings 的 TXT 排版选项向后兼容并按字段校验（C-68）', async () => {
+  const { parseSettings, settingsSchema } = await import('../../src/schemas/reader.ts');
+  const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+  assert.equal(settingsSchema.safeParse({ theme: 'dark' }).success, true);
+  assert.equal(DEFAULT_SETTINGS.txtHeuristicUnwrap, true);
+  assert.equal(DEFAULT_SETTINGS.cjkCornerQuotes, false);
+  assert.deepEqual(parseSettings({ txtHeuristicUnwrap: false, cjkCornerQuotes: true }), {
+    txtHeuristicUnwrap: false,
+    cjkCornerQuotes: true,
+  });
+  assert.deepEqual(parseSettings({ txtHeuristicUnwrap: true, cjkCornerQuotes: false }), {
+    txtHeuristicUnwrap: true,
+    cjkCornerQuotes: false,
+  });
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    assert.deepEqual(parseSettings({ txtHeuristicUnwrap: 'true', cjkCornerQuotes: true }), {
+      cjkCornerQuotes: true,
+    });
+    assert.deepEqual(parseSettings({ txtHeuristicUnwrap: false, cjkCornerQuotes: 1 }), {
+      txtHeuristicUnwrap: false,
+    });
+    assert.equal(warnMock.mock.callCount(), 2);
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
 test('parseHighlight 拒绝超过 10000 字符的高亮文本但不限制 note（B-28）', async () => {
   const { parseHighlight } = await import('../../src/schemas/reader.ts');
   const highlight = { id: 'h-1', bookId: 'b-1', color: 'yellow', createdAt: 1 };

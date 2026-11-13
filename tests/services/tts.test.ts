@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
@@ -71,7 +71,6 @@ function installUtteranceStub(): () => void {
 }
 
 test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超限后彻底停止', () => {
-
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -84,7 +83,10 @@ test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超�
 
     // 2. 模拟外部取消：当前 utterance 收到 canceled 错误（requestId 仍匹配）。
     //    旧实现直接 return，状态机死锁在 isPlaying；新实现必须重播当前句。
-    const first = engine.speakCalls[0] as unknown as { text: string; onerror: (e: unknown) => void };
+    const first = engine.speakCalls[0] as unknown as {
+      text: string;
+      onerror: (e: unknown) => void;
+    };
     first.onerror({ error: 'canceled' });
     assert.equal(service.getState().isPlaying, true, '外部取消后仍应处于播放态（恢复）');
     assert.equal(engine.speakCalls.length, 2, '外部取消必须触发当前句重播');
@@ -96,7 +98,10 @@ test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超�
     // 3. onstart 成功后恢复计数清零
     const replay = engine.speakCalls[1] as unknown as { onstart: () => void };
     replay.onstart();
-    assert.equal((service as unknown as { consecutiveRecoveries: number }).consecutiveRecoveries, 0);
+    assert.equal(
+      (service as unknown as { consecutiveRecoveries: number }).consecutiveRecoveries,
+      0,
+    );
 
     // 4. 连续外部取消达到上限：不再重试，彻底停止。
     //    onstart 已清零计数；每次错误消耗一次恢复（重播），上限 3 次，
@@ -142,7 +147,6 @@ test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超�
 });
 
 test('[S6] 看门狗：引擎静默死亡超阈值后恢复一次，连续恢复达上限后停止 (B-43)', t => {
-
   const restoreUtterance = installUtteranceStub();
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 1_000_000 });
   const engine = createFakeEngine();
@@ -176,7 +180,6 @@ test('[S6] 看门狗：引擎静默死亡超阈值后恢复一次，连续恢复
 });
 
 test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍能恢复 (C-11)', t => {
-
   const restoreUtterance = installUtteranceStub();
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 2_000_000 });
 
@@ -218,7 +221,6 @@ test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍�
 });
 
 test('[S6] stop() 摘除 utterance 回调：迟到的 interrupted 不得复活播放 (B-43)', () => {
-
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -249,7 +251,6 @@ test('[S6] stop() 摘除 utterance 回调：迟到的 interrupted 不得复活�
 });
 
 test('[S6] resume() 在引擎 speaking/pending 均为空时重播当前句 (B-43)', () => {
-
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -265,9 +266,9 @@ test('[S6] resume() 在引擎 speaking/pending 均为空时重播当前句 (B-43
     assert.equal(service.getState().isPaused, false);
     assert.ok(engine.speakCalls.length > speaksBeforePause, 'resume() 必须重播当前句');
     assert.ok(
-      (engine.speakCalls[engine.speakCalls.length - 1] as unknown as { text: string }).text.includes(
-        '第一句话',
-      ),
+      (
+        engine.speakCalls[engine.speakCalls.length - 1] as unknown as { text: string }
+      ).text.includes('第一句话'),
       '重播的应是当前句',
     );
   } finally {
@@ -277,7 +278,6 @@ test('[S6] resume() 在引擎 speaking/pending 均为空时重播当前句 (B-43
 });
 
 test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', () => {
-
   // Case 1: Decimal number protection
   const res1 = splitTextIntoSentences('商品价格是3.14元，请确认后支付。');
   assert.equal(
@@ -314,8 +314,6 @@ test('8. TTS 智能分句与小数/版本号保护 (splitTextIntoSentences)', ()
 });
 
 test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
-
-
   // 1. Export Markdown note formatting check
   const origDoc = (globalThis as { document?: unknown }).document;
   const origBlob = (globalThis as { Blob?: unknown }).Blob;
@@ -406,7 +404,11 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
       }
     ).getPreferredVoiceForText(text);
 
-  assert.equal(detect('你好，这是中文测试内容。')?.lang, 'zh-CN', 'Chinese text must select Chinese voice');
+  assert.equal(
+    detect('你好，这是中文测试内容。')?.lang,
+    'zh-CN',
+    'Chinese text must select Chinese voice',
+  );
   assert.equal(
     detect('Hello, this is pure English text without any CJK.')?.lang,
     'en-US',
@@ -415,7 +417,6 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
 });
 
 test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', () => {
-
   // 1. 设置自定义语速与音调
   ttsService.setRate(1.75);
   ttsService.setPitch(1.2);
@@ -434,7 +435,6 @@ test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', () => {
 });
 
 test('54. stop() 后播放状态与当前句归零 (C-54)', () => {
-
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -459,7 +459,6 @@ test('54. stop() 后播放状态与当前句归零 (C-54)', () => {
 });
 
 test('63. TTS 音调/音色修改会重启当前播放以实时生效', async () => {
-
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -484,5 +483,88 @@ test('63. TTS 音调/音色修改会重启当前播放以实时生效', async ()
   } finally {
     service.stop();
     restoreUtterance();
+  }
+});
+
+afterEach(() => ttsService.stop());
+
+test('TTS 精确句子索引随起点、切句、暂停和停止同步', () => {
+  const restore = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+  try {
+    service.startReading('第一句。第二句。第三句。', 1);
+    assert.equal(service.getState().currentSentenceIndex, 1);
+    assert.equal(service.getState().totalSentences, 3);
+    assert.equal(service.getState().currentSentence, '第二句。');
+    service.pause();
+    assert.equal(service.getState().currentSentenceIndex, 1);
+    service.nextSentence();
+    assert.equal(service.getState().currentSentenceIndex, 2);
+    service.prevSentence();
+    assert.equal(service.getState().currentSentenceIndex, 1);
+    service.stop();
+    assert.equal(service.getState().currentSentenceIndex, 0);
+    assert.equal(service.getState().totalSentences, 0);
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
+test('TTS 自然切句与章节预分句保持索引映射，完成后清空句子状态', () => {
+  const restore = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+  const states: ReturnType<TtsService['getState']>[] = [];
+  const unsubscribe = service.subscribe(state => states.push(state));
+  try {
+    // Chapters without terminal punctuation must remain separate utterances.
+    service.startReading('第一章\n\n第二章', 0, ['第一章', '第二章']);
+    assert.equal(service.getState().totalSentences, 2);
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    assert.equal(service.getState().currentSentenceIndex, 1);
+    assert.equal(service.getState().currentSentence, '第二章');
+    assert.ok(
+      states
+        .filter(state => state.isPlaying)
+        .every(state => state.currentSentence === ['第一章', '第二章'][state.currentSentenceIndex]),
+    );
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    assert.equal(service.getState().isPlaying, false);
+    assert.equal(service.getState().totalSentences, 0);
+    assert.equal(service.getState().currentSentenceIndex, 0);
+    assert.equal(service.getState().progress, 100);
+    service.speakSample('试听。');
+    assert.equal(service.getState().totalSentences, 1);
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    assert.equal(service.getState().totalSentences, 0);
+  } finally {
+    unsubscribe();
+    service.stop();
+    restore();
+  }
+});
+
+test('TTS 起始句索引夹紧到有效整数，空文本不保留旧句子状态', () => {
+  const restore = installUtteranceStub();
+  const service = new TtsService({ engine: createFakeEngine() });
+  try {
+    for (const [input, expected] of [
+      [-2, 0],
+      [100, 1],
+      [1.9, 1],
+      [NaN, 0],
+    ]) {
+      service.startReading('首句。末句。', input);
+      assert.equal(service.getState().currentSentenceIndex, expected);
+    }
+    service.startReading('  ');
+    assert.equal(service.getState().isPlaying, false);
+    assert.equal(service.getState().totalSentences, 0);
+    assert.equal(service.getState().currentSentence, '');
+  } finally {
+    service.stop();
+    restore();
   }
 });

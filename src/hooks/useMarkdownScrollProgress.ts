@@ -17,6 +17,7 @@ export interface UseMarkdownScrollProgressOptions {
    * fires, and to rebuild the ScrollSpy heading-position cache.
    */
   contentVersion?: string;
+  scrollAxis?: 'vertical' | 'horizontal';
 }
 
 /** B-24：ResizeObserver 突发回调的合并窗口（历史 M13）。 */
@@ -50,8 +51,11 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
     onActiveHeadingChange,
     initialScrollPosition,
     contentVersion,
+    scrollAxis = 'vertical',
   } = options;
 
+  const horizontal = scrollAxis === 'horizontal';
+  const latestPercent = useRef<number | null>(null);
   const rafPendingRef = useRef<number | null>(null);
   const isInitialScrollApplied = useRef(false);
   const { safeSetTimeout } = useSafeTimeout();
@@ -84,7 +88,7 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
       headingPositionsRef.current = [];
       return;
     }
-    const containerTop = container.getBoundingClientRect().top;
+    const containerTop = container.getBoundingClientRect()[horizontal ? 'left' : 'top'];
     const headings = content.querySelectorAll<HTMLElement>('.reader-heading');
     const positions: { id: string; top: number }[] = [];
     headings.forEach(heading => {
@@ -96,12 +100,15 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
       }
       positions.push({
         id: heading.id,
-        top: heading.getBoundingClientRect().top - containerTop + container.scrollTop,
+        top:
+          heading.getBoundingClientRect()[horizontal ? 'left' : 'top'] -
+          containerTop +
+          (horizontal ? container.scrollLeft : container.scrollTop),
       });
     });
     headingPositionsRef.current = positions;
     lastActiveIdRef.current = null;
-  }, [containerRef, contentRef]);
+  }, [containerRef, contentRef, horizontal]);
 
   const handleScroll = useCallback(() => {
     if (rafPendingRef.current !== null) return;
@@ -112,11 +119,14 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
       const content = contentRef.current;
       if (!container || !content) return;
 
-      const { scrollTop, scrollHeight, clientHeight } = container;
+      const scrollTop = horizontal ? container.scrollLeft : container.scrollTop;
+      const scrollHeight = horizontal ? container.scrollWidth : container.scrollHeight;
+      const clientHeight = horizontal ? container.clientWidth : container.clientHeight;
 
       // 1. Calculate reading progress percentage
       const maxScroll = scrollHeight - clientHeight;
       const progress = maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0;
+      latestPercent.current = progress;
 
       const {
         onScrollProgress: notifyScrollProgress,
@@ -144,7 +154,7 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
         notifyActiveHeadingChange(activeId);
       }
     });
-  }, [containerRef, contentRef]);
+  }, [containerRef, contentRef, horizontal]);
 
   // Bind scroll handling directly to the container during the layout phase,
   // matching React's onScroll attachment timing. The hook owns the event
@@ -210,6 +220,20 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
     };
   }, [contentRef, rebuildHeadingCache]);
 
+  const previousAxis = useRef(horizontal);
+  useLayoutEffect(() => {
+    if (previousAxis.current === horizontal) return;
+    previousAxis.current = horizontal;
+    const container = containerRef.current;
+    if (!container || !isInitialScrollApplied.current) return;
+    const percent = latestPercent.current ?? parseFloat(initialScrollPositionRef.current || '0');
+    const extent = horizontal
+      ? container.scrollWidth - container.clientWidth
+      : container.scrollHeight - container.clientHeight;
+    container[horizontal ? 'scrollLeft' : 'scrollTop'] = (Math.max(0, extent) * percent) / 100;
+    lastProgressIntRef.current = -1;
+  }, [horizontal, containerRef]);
+
   // Restore initial scroll position once per mounted viewer instance.
   //
   // B-06 / F-D05-01：没有初始位置时必须立即标记「已恢复」，否则首次进度落库
@@ -236,18 +260,26 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
     if (restoreTimerRef.current !== null) {
       clearTimeout(restoreTimerRef.current);
     }
+    let cancelled = false;
     restoreTimerRef.current = safeSetTimeout(() => {
       restoreTimerRef.current = null;
       // B-31：等字体就绪再恢复，避免 font-display:swap 改变行高后把保存的
       // 百分比恢复到错误位置；无 document.fonts 的环境立即 resolve。
       void waitForFontsReady().then(() => {
-        if (isInitialScrollApplied.current) return;
+        if (cancelled || isInitialScrollApplied.current) return;
         const container = containerRef.current;
         if (!container) return;
-        const { scrollHeight, clientHeight } = container;
-        container.scrollTop = ((scrollHeight - clientHeight) * percent) / 100;
+        const extent = horizontal
+          ? container.scrollWidth - container.clientWidth
+          : container.scrollHeight - container.clientHeight;
+        container[horizontal ? 'scrollLeft' : 'scrollTop'] = (Math.max(0, extent) * percent) / 100;
+        container.dispatchEvent(new window.Event('scroll'));
         isInitialScrollApplied.current = true;
       });
     }, INITIAL_SCROLL_RESTORE_DELAY_MS);
-  }, [containerRef, contentVersion, safeSetTimeout]);
+    return () => {
+      cancelled = true;
+      if (restoreTimerRef.current !== null) clearTimeout(restoreTimerRef.current);
+    };
+  }, [containerRef, contentVersion, safeSetTimeout, horizontal]);
 }

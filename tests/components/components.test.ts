@@ -9,8 +9,331 @@ import { TTSContext } from '../../src/contexts/TTSContext.tsx';
 import type { UIContextType } from '../../src/contexts/UIContext.tsx';
 import type { AnnotationsContextType } from '../../src/contexts/AnnotationsContext.tsx';
 import type { TTSContextType } from '../../src/contexts/TTSContext.tsx';
-import type { TextSelectionData } from '../../src/types/reader.ts';
+import type { ReaderSettings, TextSelectionData } from '../../src/types/reader.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
+
+for (const format of ['markdown', 'epub'] as const) {
+  test(`${format} Viewer 的解析结果与外部 HTML 覆盖均安全注入 Highlight 和搜索标记`, async () => {
+    const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+    const harness = await createDomHarness();
+    try {
+      const React = await import('react');
+      const { MarkdownViewer } = await import('../../src/components/MarkdownViewer.tsx');
+      const { EpubViewer } = await import('../../src/components/EpubViewer.tsx');
+      const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
+      const { ProgressSetContext } = await import('../../src/contexts/ProgressContext.tsx');
+      const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+      const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+      const { sanitizeEpubHtml } = await import('../../src/services/epubParser.ts');
+      const dirty =
+        '<p onclick="alert(1)">Hello <em>World</em></p>' +
+        '<script>alert(1)</script><img src="https://attacker.example/beacon" onerror="alert(1)">' +
+        '<pre><code>World</code></pre>';
+      const parsed = parseMarkdown(dirty);
+      const chapter = {
+        id: 'one',
+        title: 'Chapter',
+        href: 'one.xhtml',
+        order: 0,
+        htmlContent: sanitizeEpubHtml(dirty),
+      };
+      const value = {
+        books: [],
+        currentBook: { id: 'book', format },
+        mdParseResult: parsed,
+        epubParseResult: { chapters: [chapter] },
+        currentChapterIndex: 0,
+        setCurrentChapterIndex: () => {},
+        setActiveTocId: () => {},
+        persistProgress: () => {},
+        pendingAnchor: null,
+        setPendingAnchor: () => {},
+      } as unknown as import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
+      const highlight = {
+        id: 'hl"><img src=x onerror="alert(1)">',
+        bookId: 'book',
+        text: 'Hello',
+        color: 'green' as const,
+        note: 'note " <b>批注</b> &amp;',
+        createdAt: 0,
+      };
+      for (const override of [false, true]) {
+        const props = {
+          settings: { ...DEFAULT_SETTINGS, enableMermaid: false },
+          highlights: [highlight],
+          activeSearchQuery: 'World',
+          expectedMatchCount: 1,
+        };
+        const viewer =
+          format === 'epub'
+            ? React.createElement(EpubViewer, {
+                ...props,
+                chapters: override ? [{ ...chapter, htmlContent: dirty }] : undefined,
+              })
+            : React.createElement(MarkdownViewer, {
+                ...props,
+                htmlContent: override ? dirty : undefined,
+              });
+        await harness.render(
+          React.createElement(
+            ReaderContext.Provider,
+            { value },
+            React.createElement(ProgressSetContext.Provider, { value: () => {} }, viewer),
+          ),
+        );
+        const mark = harness.container.querySelector('mark[data-highlight-id]')!;
+        assert.equal(mark.getAttribute('data-highlight-id'), highlight.id);
+        assert.equal(mark.getAttribute('title'), highlight.note);
+        assert.equal(mark.className, 'hl-green cursor-pointer transition-all');
+        assert.equal(harness.container.querySelectorAll('mark.search-highlight').length, 1);
+        assert.equal(
+          harness.container.querySelector('pre mark, script, [onclick], [onerror]'),
+          null,
+        );
+        assert.equal(harness.container.querySelector('img')?.hasAttribute('src'), false);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+}
+
+test('BottomBar 回到顶部同时复位横纵轴，eink 主题不使用平滑滚动', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const { BottomBar } = await import('../../src/components/BottomBar.tsx');
+    const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
+    const { ProgressStateContext } = await import('../../src/contexts/ProgressContext.tsx');
+    const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    const readerValue = {
+      currentBook: { id: 'bottom-bar-book', format: 'markdown' },
+      mdParseResult: null,
+    } as unknown as import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
+    const container = harness.document.createElement('div');
+    container.id = 'reader-scroll-container';
+    container.dataset.readingMode = 'paginated';
+    harness.document.body.append(container);
+    const scrollCalls: ScrollToOptions[] = [];
+    Object.defineProperty(container, 'scrollTo', {
+      value: (options: ScrollToOptions) => {
+        scrollCalls.push(options);
+        container.scrollTop = options.top ?? container.scrollTop;
+        container.scrollLeft = options.left ?? container.scrollLeft;
+      },
+    });
+
+    for (const theme of ['paper', 'eink'] as const) {
+      const uiValue = { settings: { ...DEFAULT_SETTINGS, theme } } as UIContextType;
+      await harness.render(
+        React.createElement(
+          UIContext.Provider,
+          { value: uiValue },
+          React.createElement(
+            ReaderContext.Provider,
+            { value: readerValue },
+            React.createElement(
+              ProgressStateContext.Provider,
+              { value: 50 },
+              React.createElement(BottomBar),
+            ),
+          ),
+        ),
+      );
+      container.scrollTop = 120;
+      container.scrollLeft = 1600;
+      const button = harness.container.querySelector<HTMLButtonElement>('[aria-label="回到顶部"]')!;
+      await harness.run(() => button.click());
+      assert.equal(container.scrollTop, 0);
+      assert.equal(container.scrollLeft, 0, `${theme} 主题必须返回横向第一页`);
+      assert.equal(scrollCalls.at(-1)?.behavior, theme === 'eink' ? 'auto' : 'smooth');
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+test('EpubViewer 搜索、切章和切换阅读模式时保留当前章节样式并卸载旧样式', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = (await import('react')).default;
+    const { EpubViewer } = await import('../../src/components/EpubViewer.tsx');
+    const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
+    const { ProgressSetContext } = await import('../../src/contexts/ProgressContext.tsx');
+    const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+    const chapters = [
+      {
+        id: 'one',
+        title: '第一章',
+        href: 'one.xhtml',
+        order: 0,
+        htmlContent: '<div class="epub-chapter-0"><p class="center">章节正文</p></div>',
+        scopedCss: sanitizeAndScopeEpubCss(
+          '.center { text-align:center }',
+          '.epub-content .epub-chapter-0',
+        ),
+      },
+      {
+        id: 'two',
+        title: '第二章',
+        href: 'two.xhtml',
+        order: 1,
+        htmlContent: '<div class="epub-chapter-1"><p class="right">下一章</p></div>',
+        scopedCss: sanitizeAndScopeEpubCss(
+          '.right { text-align:right }',
+          '.epub-content .epub-chapter-1',
+        ),
+      },
+    ];
+    const value = {
+      currentChapterIndex: 0,
+      setCurrentChapterIndex: () => {},
+      setActiveTocId: () => {},
+      persistProgress: () => {},
+      pendingAnchor: null,
+      setPendingAnchor: () => {},
+    } as unknown as import('../../src/contexts/ReaderContext.tsx').ReaderContextType;
+    const render = (
+      chapterIndex: number,
+      readingMode: 'paginated' | 'scroll',
+      activeSearchQuery?: string,
+    ) =>
+      harness.render(
+        React.createElement(
+          ReaderContext.Provider,
+          { value },
+          React.createElement(
+            ProgressSetContext.Provider,
+            { value: () => {} },
+            React.createElement(EpubViewer, {
+              chapters,
+              currentChapterIndex: chapterIndex,
+              settings: { ...DEFAULT_SETTINGS, readingMode },
+              activeSearchQuery,
+            }),
+          ),
+        ),
+      );
+    for (const readingMode of ['scroll', 'paginated'] as const) {
+      await render(0, readingMode, '正文');
+      assert.equal(harness.document.querySelectorAll('style').length, 1);
+      assert.equal(harness.document.querySelector('style')?.textContent, chapters[0].scopedCss);
+      assert.ok(harness.container.querySelector('mark.search-highlight'));
+      assert.equal(
+        harness.window.getComputedStyle(harness.container.querySelector('p')!).textAlign,
+        'center',
+      );
+      await render(1, readingMode);
+      assert.equal(harness.document.querySelectorAll('style').length, 1);
+      assert.equal(harness.document.querySelector('style')?.textContent, chapters[1].scopedCss);
+      assert.equal(
+        harness.window.getComputedStyle(harness.container.querySelector('p')!).textAlign,
+        'right',
+      );
+      const outside = harness.document.createElement('p');
+      outside.className = 'right';
+      harness.document.body.append(outside);
+      assert.notEqual(
+        harness.window.getComputedStyle(outside).textAlign,
+        'right',
+        '章节 CSS 不影响应用 UI',
+      );
+      outside.remove();
+    }
+    await harness.unmount();
+    assert.equal(harness.document.querySelectorAll('style').length, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('EPUB 与 Markdown 分页内容防止整块跨列截断，并限制媒体尺寸', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { default: postcss } = await import('postcss');
+  const { JSDOM } = await import('jsdom');
+  const sheet = postcss.parse(
+    readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8'),
+  );
+  const rules: string[] = [];
+  sheet.walkRules(rule => {
+    if (rule.selector.startsWith('.epub-content--paginated')) rules.push(rule.toString());
+  });
+  const dom = new JSDOM(`<style>${rules.join('\n')}</style>`);
+  try {
+    for (const formatClass of ['epub-content', 'markdown-content']) {
+      const article = dom.window.document.createElement('article');
+      article.className = `reader-content ${formatClass} epub-content--paginated`;
+      article.innerHTML =
+        '<img><svg></svg><figure></figure><table></table><pre></pre>' +
+        '<blockquote></blockquote><div class="lumi-mermaid-container"></div><aside class="callout"></aside><video></video>';
+      dom.window.document.body.append(article);
+      for (const el of article.querySelectorAll(
+        'img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout',
+      )) {
+        const style = dom.window.getComputedStyle(el);
+        assert.equal(style.breakInside, 'avoid', `${formatClass}: ${el.tagName}`);
+        assert.equal(style.pageBreakInside, 'avoid');
+      }
+      for (const el of article.querySelectorAll('img, svg, video')) {
+        const style = dom.window.getComputedStyle(el);
+        // JSDOM resolves 768px viewport - 14 * 16px reserved reader space.
+        assert.equal(style.maxHeight, '544px');
+        assert.equal(style.width, 'auto');
+        assert.equal(style.maxWidth, '100%');
+        assert.equal(style.objectFit, 'contain');
+      }
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('SettingsTypographyTab 的 TXT 开关有可访问名称并更新 ReaderSettings', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = (await import('react')).default;
+    const { SettingsTypographyTab } =
+      await import('../../src/components/settings/SettingsTypographyTab.tsx');
+    const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    const updates: Partial<ReaderSettings>[] = [];
+    function Harness() {
+      const [settings, setSettings] = React.useState<ReaderSettings>(DEFAULT_SETTINGS);
+      return React.createElement(SettingsTypographyTab, {
+        settings,
+        onUpdateSettings: partial => {
+          updates.push(partial);
+          setSettings(previous => ({ ...previous, ...partial }));
+        },
+      });
+    }
+    await harness.render(React.createElement(Harness));
+    const switches = harness.container.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    assert.equal(switches.length, 2);
+    const [unwrap, quotes] = switches;
+    assert.equal(unwrap.getAttribute('aria-checked'), 'true');
+    assert.equal(quotes.getAttribute('aria-checked'), 'false');
+    assert.equal(
+      harness.document.getElementById(unwrap.getAttribute('aria-labelledby') ?? '')?.textContent,
+      'TXT 智能合并断行',
+    );
+    assert.equal(
+      harness.document.getElementById(quotes.getAttribute('aria-labelledby') ?? '')?.textContent,
+      'TXT 中文直角引号',
+    );
+
+    await harness.run(() => unwrap.click());
+    await harness.run(() => quotes.click());
+    assert.deepEqual(updates, [{ txtHeuristicUnwrap: false }, { cjkCornerQuotes: true }]);
+    assert.equal(unwrap.getAttribute('aria-checked'), 'false');
+    assert.equal(quotes.getAttribute('aria-checked'), 'true');
+  } finally {
+    await harness.close();
+  }
+});
 
 test('[S5] resolveViewerSelection 按 format 显式分派，EPUB 解析结果缺失时不得回退渲染 Markdown 残留结果', async () => {
   const { resolveViewerSelection } = await import('../../src/App.tsx');

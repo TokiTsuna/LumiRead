@@ -2,6 +2,22 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_MATCH_PATTERN_LENGTH, forEachTextMatch } from '../../src/utils/textMatches';
 
+test('非 ASCII 折叠边界与原生非 /u RegExp i 一致：ſ/S、ı/I、K/K 不互相匹配', () => {
+  for (const [corpus, target] of [
+    ['ſ', 'S'],
+    ['S', 'ſ'],
+    ['ı', 'I'],
+    ['I', 'ı'],
+    ['K', 'K'],
+    ['K', 'K'],
+  ]) {
+    assert.equal(new RegExp(target, 'i').test(corpus), false);
+    const matches: number[][] = [];
+    forEachTextMatch(corpus, [target], (_pattern, start, end) => matches.push([start, end]));
+    assert.deepEqual(matches, [], `${target} must not match ${corpus}`);
+  }
+});
+
 test('多高亮匹配保留重叠、出现次数、空白与非 ASCII 大小写语义', () => {
   const corpus = 'ababa ABC\n\tDEF abc def 😀 Ωω ıI ſS &lt;';
   const targets = ['aba', 'bab', 'abc def', 'ABC', '😀', 'ω', 'ı', 'ſ', '&lt;', 'aba'];

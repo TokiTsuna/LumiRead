@@ -48,14 +48,22 @@ function snapshotTaskState(container: HTMLElement): TaskStateSnapshot {
   };
 }
 
-async function renderTaskListHarness(initialResetKey: string): Promise<{
+async function renderTaskListHarness(
+  initialResetKey: string,
+  options: { storage?: Storage; restoreInLayout?: boolean; html?: string } = {},
+): Promise<{
   container: HTMLElement;
+  storage: Storage;
   api: TaskListApi;
   reRenderContent: () => Promise<void>;
   switchResetKey: (key: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`, {
+    url: 'https://lumiread.test',
+  });
+  if (options.storage)
+    Object.defineProperty(dom.window, 'localStorage', { value: options.storage });
 
   const previousGlobals = {
     window: (globalThis as { window?: unknown }).window,
@@ -94,10 +102,14 @@ async function renderTaskListHarness(initialResetKey: string): Promise<{
     const [renderKey, setRenderKey] = React.useState(0);
     bumpRenderKey = setRenderKey;
     api = useMarkdownTaskList({ contentRef, resetKey });
+    const { restoreTaskState } = api;
+    React.useLayoutEffect(() => {
+      if (options.restoreInLayout) restoreTaskState();
+    }, [restoreTaskState]);
     return React.createElement('div', {
       key: renderKey,
       ref: contentRef,
-      dangerouslySetInnerHTML: { __html: TASK_LIST_HTML },
+      dangerouslySetInnerHTML: { __html: options.html ?? TASK_LIST_HTML },
     });
   };
 
@@ -118,16 +130,26 @@ async function renderTaskListHarness(initialResetKey: string): Promise<{
    * 生产路径由 useMarkdownContentEvents 在内容容器上委托一次 change 监听；
    * 这里同样只在内容根节点绑定一次（内容重渲染后重新绑定到新根节点）。
    */
+  let delegatedRoot: HTMLElement | null = null;
+  let delegatedHandler: ((event: Event) => void) | null = null;
   const bindDelegatedChangeListener = (): void => {
+    if (delegatedRoot && delegatedHandler) {
+      delegatedRoot.removeEventListener('change', delegatedHandler);
+    }
     const contentRoot = container.firstElementChild as HTMLElement | null;
     if (!contentRoot || !api) return;
     contentRoot.addEventListener('change', api.handleTaskChange);
+    delegatedRoot = contentRoot;
+    delegatedHandler = api.handleTaskChange;
   };
   bindDelegatedChangeListener();
 
   return {
     container,
-    api: api as unknown as TaskListApi,
+    storage: dom.window.localStorage,
+    get api() {
+      return api!;
+    },
     reRenderContent: async () => {
       await act(async () => {
         bumpRenderKey!(k => k + 1);
@@ -139,10 +161,7 @@ async function renderTaskListHarness(initialResetKey: string): Promise<{
       await act(async () => {
         setResetKeyState!(key);
       });
-      // 允许 resetKey 清理 effect 跑完
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 10));
-      });
+      bindDelegatedChangeListener();
     },
     cleanup: async () => {
       await act(async () => {
@@ -155,6 +174,7 @@ async function renderTaskListHarness(initialResetKey: string): Promise<{
           (globalThis as Record<string, unknown>)[key] = value;
         }
       }
+      dom.window.close();
     },
   };
 }
@@ -287,28 +307,131 @@ test('useMarkdownTaskList 内容重渲染后 restoreTaskState 恢复勾选与视
   }
 });
 
-test('useMarkdownTaskList resetKey 变化后旧任务状态被清空', async () => {
-  const harness = await renderTaskListHarness('task-book-5');
+test('useMarkdownTaskList 按 BookId 隔离任务勾选，切书返回时在布局恢复阶段保留全部状态', async () => {
+  const harness = await renderTaskListHarness('task-book-5', { restoreInLayout: true });
   try {
     const firstCheckbox =
       harness.container.querySelectorAll<HTMLInputElement>('.task-list-checkbox')[0]!;
     firstCheckbox.checked = true;
     dispatchBubblingChange(firstCheckbox);
 
-    // 切书：resetKey 变化触发状态清空
     await harness.switchResetKey('task-book-5-next');
+    assert.deepEqual(snapshotTaskState(harness.container).checked, [false, false]);
+    const secondCheckbox =
+      harness.container.querySelectorAll<HTMLInputElement>('.task-list-checkbox')[1]!;
+    secondCheckbox.checked = true;
+    dispatchBubblingChange(secondCheckbox);
 
-    // 重渲染后 restore：旧书的勾选状态不应复活
-    await harness.reRenderContent();
-    harness.api.restoreTaskState();
-    const freshFirst =
-      harness.container.querySelectorAll<HTMLInputElement>('.task-list-checkbox')[0]!;
-    const freshFirstContent = harness.container.querySelector<HTMLElement>(
-      '.task-list-item .task-content',
-    )!;
-    assert.equal(freshFirst.checked, false, '切书后旧勾选状态必须被清空');
-    assert.equal(freshFirstContent.classList.contains('line-through'), false);
+    await harness.switchResetKey('task-book-5');
+    assert.deepEqual(snapshotTaskState(harness.container).checked, [true, false]);
+    assert.match(snapshotTaskState(harness.container).contentClasses[0]!, /line-through/);
+    await harness.switchResetKey('task-book-5-next');
+    assert.deepEqual(snapshotTaskState(harness.container).checked, [false, true]);
   } finally {
     await harness.cleanup();
   }
 });
+
+test('useMarkdownTaskList 重新打开 BookId 从 localStorage 恢复勾选与取消勾选', async () => {
+  const html = TASK_LIST_HTML.replaceAll(
+    'class="task-list-checkbox"',
+    'class="task-list-checkbox" checked',
+  );
+  const first = await renderTaskListHarness('task-reopen', { html });
+  const storage = first.storage;
+  try {
+    const checkboxes = first.container.querySelectorAll<HTMLInputElement>('.task-list-checkbox');
+    checkboxes[0]!.checked = true;
+    dispatchBubblingChange(checkboxes[0]!);
+    checkboxes[1]!.checked = true;
+    dispatchBubblingChange(checkboxes[1]!);
+    checkboxes[1]!.checked = false;
+    dispatchBubblingChange(checkboxes[1]!);
+    assert.notEqual(storage.getItem('lumiread:tasks:task-reopen'), null);
+  } finally {
+    await first.cleanup();
+  }
+
+  const reopened = await renderTaskListHarness('task-reopen', {
+    storage,
+    html,
+    restoreInLayout: true,
+  });
+  try {
+    assert.deepEqual(snapshotTaskState(reopened.container).checked, [true, false]);
+    assert.match(snapshotTaskState(reopened.container).contentClasses[0]!, /line-through/);
+    assert.doesNotMatch(snapshotTaskState(reopened.container).contentClasses[1]!, /line-through/);
+  } finally {
+    await reopened.cleanup();
+  }
+});
+
+for (const failure of ['QuotaExceededError', 'SecurityError']) {
+  test(`useMarkdownTaskList ${failure} 时仍可勾选、重建内容与切书返回`, async t => {
+    t.mock.method(console, 'warn', () => {});
+    const storage: Storage = {
+      length: 0,
+      clear: () => {},
+      key: () => null,
+      removeItem: () => {},
+      getItem: () => {
+        if (failure === 'SecurityError') throw new DOMException('Storage blocked', failure);
+        return null;
+      },
+      setItem: () => {
+        throw new DOMException('Storage unavailable', failure);
+      },
+    };
+    const harness = await renderTaskListHarness('task-fallback', {
+      storage,
+      restoreInLayout: true,
+    });
+    try {
+      const checkbox = harness.container.querySelector<HTMLInputElement>('.task-list-checkbox')!;
+      checkbox.checked = true;
+      dispatchBubblingChange(checkbox);
+      await harness.reRenderContent();
+      harness.api.restoreTaskState();
+      assert.deepEqual(snapshotTaskState(harness.container).checked, [true, false]);
+      await harness.switchResetKey('task-fallback-other');
+      assert.deepEqual(snapshotTaskState(harness.container).checked, [false, false]);
+      await harness.switchResetKey('task-fallback');
+      assert.deepEqual(snapshotTaskState(harness.container).checked, [true, false]);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
+for (const [description, serialized] of [
+  ['损坏 JSON', '{'],
+  ['非法任务索引', '[[-1,true]]'],
+  ['错误状态类型', '[[0,"true"]]'],
+  ['过大数据', ' '.repeat(256 * 1024 + 1)],
+]) {
+  test(`useMarkdownTaskList 忽略${description}，仍可保存并重新打开 BookId`, async t => {
+    t.mock.method(console, 'warn', () => {});
+    const storageDom = new JSDOM('', { url: 'https://lumiread.test' });
+    const storage = storageDom.window.localStorage;
+    storage.setItem('lumiread:tasks:task-invalid', serialized!);
+    const first = await renderTaskListHarness('task-invalid', { storage, restoreInLayout: true });
+    try {
+      assert.deepEqual(snapshotTaskState(first.container).checked, [false, false]);
+      const checkbox = first.container.querySelector<HTMLInputElement>('.task-list-checkbox')!;
+      checkbox.checked = true;
+      dispatchBubblingChange(checkbox);
+    } finally {
+      await first.cleanup();
+    }
+    const reopened = await renderTaskListHarness('task-invalid', {
+      storage,
+      restoreInLayout: true,
+    });
+    try {
+      assert.deepEqual(snapshotTaskState(reopened.container).checked, [true, false]);
+    } finally {
+      await reopened.cleanup();
+      storageDom.window.close();
+    }
+  });
+}

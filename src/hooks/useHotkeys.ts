@@ -30,6 +30,8 @@ export function useHotkeys() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const reader = document.getElementById('reader-scroll-container');
       // 0. When any modal is open, only Escape is handled globally; other shortcuts must
       // not mutate the reader behind Settings/Help/Mermaid. Modal presence is tracked in
       // UIContext (registerModal) instead of a document-wide [data-modal] query.
@@ -64,6 +66,22 @@ export function useHotkeys() {
 
       // Ignore navigation keys if modifier keys (Ctrl/Alt/Meta) are pressed (e.g. system shortcuts or text selection)
       const hasModifiers = e.ctrlKey || e.metaKey || e.altKey;
+
+      if (reader?.dataset.readingMode === 'paginated' && !hasModifiers) {
+        const pageLabel = ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
+          ? '下一页'
+          : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
+            ? '上一页'
+            : null;
+        if (pageLabel) {
+          e.preventDefault();
+          // Reuse the Viewer's page step (including column gaps) and disabled boundaries.
+          reader.parentElement
+            ?.querySelector<HTMLButtonElement>(`button[aria-label="${pageLabel}"]`)
+            ?.click();
+          return;
+        }
+      }
 
       switch (e.key) {
         case 'j':

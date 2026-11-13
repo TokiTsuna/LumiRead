@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import React from 'react';
 import { useMarkdownContentEvents } from '../../src/hooks/useMarkdownContentEvents.ts';
 import type { BookMetadata } from '../../src/types/reader.ts';
+import { parseMarkdown } from '../../src/services/markdownParser';
 
 function makeBook(id: string, title: string): BookMetadata {
   return {
@@ -199,11 +200,71 @@ test('C-07 跨文档 WikiLink 正常跳转到其他书并设置 pendingAnchor', 
       ['book-other'],
       '跨文档链接必须打开目标书籍',
     );
-    assert.deepEqual(
-      harness.pendingAnchors,
-      ['heading-Section%20X'],
-      '目标标题锚点必须精确设置',
-    );
+    assert.deepEqual(harness.pendingAnchors, ['section-x'], '目标标题锚点必须精确设置');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('WikiLink [[#第三章 总结]] 跳转到 Markdown 中文标题且不重载书籍', async () => {
+  const currentBook = makeBook('chinese', '中文笔记');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: parseMarkdown('# 前言\n\n## 第三章   总结\n\n[[#第三章 总结]]').html,
+    books: [currentBook],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(harness.scrolledIds, ['heading-1']);
+    assert.deepEqual(harness.onSelectBookCalls, []);
+    assert.deepEqual(harness.toasts, []);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('WikiLink 同文档优先 slug，其次标题纯文本，最后兼容数字目录 ID', async () => {
+  const currentBook = makeBook('priority', 'Priority');
+  for (const [headings, heading, expectedId] of [
+    [
+      '<h2 class="reader-heading" id="heading-2">Chapter 2</h2><h2 class="reader-heading" id="slug" data-heading-slug="chapter-2">Other</h2>',
+      'Chapter 2',
+      'slug',
+    ],
+    [
+      '<h2 class="reader-heading" id="heading-2">Other</h2><h2 class="reader-heading" id="text"><span class="heading-anchor">#</span><span class="heading-text">2</span></h2>',
+      '2',
+      'text',
+    ],
+    ['<h2 class="reader-heading" id="heading-2">Other</h2>', '2', 'heading-2'],
+  ]) {
+    const harness = await renderWikiLinkHarness({
+      contentHtml: headings + wikiLinkMarkup('', encodeURIComponent(heading), 'jump'),
+      books: [currentBook],
+      currentBook,
+    });
+    try {
+      await harness.clickWikiLink();
+      assert.deepEqual(harness.scrolledIds, [expectedId]);
+    } finally {
+      await harness.cleanup();
+    }
+  }
+});
+
+test('WikiLink [[Go]] 优先完整书名，不能误跳到书架上更早的 Good Morning', async () => {
+  const currentBook = makeBook('current', 'Current');
+  const harness = await renderWikiLinkHarness({
+    contentHtml: wikiLinkMarkup('Go', '', 'Go'),
+    books: [currentBook, makeBook('good', 'Good Morning'), makeBook('go', 'Go')],
+    currentBook,
+  });
+  try {
+    await harness.clickWikiLink();
+    assert.deepEqual(harness.onSelectBookCalls, [
+      { bookId: 'go', opts: { keepPendingAnchor: true } },
+    ]);
+    assert.deepEqual(harness.pendingAnchors, []);
   } finally {
     await harness.cleanup();
   }

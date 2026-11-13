@@ -26,15 +26,97 @@ interface FoldingApi {
   toggleFold(headingEl: HTMLElement): void;
 }
 
-async function renderFoldingHarness(): Promise<{
+test('useMarkdownFolding 按 BookId 恢复布局中的折叠状态，同样的 Markdown DOM 也不串书', async () => {
+  const harness = await renderFoldingHarness({ bookId: 'fold-a', restoreInLayout: true });
+  try {
+    const heading = () => harness.container.querySelector<HTMLElement>('#heading-0')!;
+    const body = () => harness.container.querySelector<HTMLElement>('.chapter-body')!;
+    harness.api.toggleFold(heading());
+    assert.equal(body().style.display, 'none');
+
+    await harness.switchBook('fold-b');
+    assert.equal(body().style.display, '', '新书不能继承旧书在 DOM 上的隐藏状态');
+    assert.equal(
+      heading().querySelector('.heading-fold-btn')?.getAttribute('aria-expanded'),
+      'true',
+    );
+    await harness.switchBook('fold-a');
+    assert.equal(body().style.display, 'none', '切回原书恢复折叠');
+    assert.equal(
+      heading().querySelector('.heading-fold-btn')?.getAttribute('aria-expanded'),
+      'false',
+    );
+
+    harness.api.toggleFold(heading());
+    await harness.switchBook('fold-b');
+    await harness.switchBook('fold-a');
+    assert.equal(body().style.display, '', '主动展开也必须持久保留');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('useMarkdownFolding 重新打开 BookId 恢复嵌套折叠，展开父标题仍保留子标题折叠', async () => {
+  const html = `<h2 class="reader-heading" id="parent" data-heading-level="2">
+      <button class="heading-fold-btn" aria-expanded="true"></button>父标题</h2>
+    <p id="parent-body">父章节正文</p>
+    <h3 class="reader-heading" id="child" data-heading-level="3">
+      <button class="heading-fold-btn" aria-expanded="true"></button>子标题</h3>
+    <p id="child-body">子章节正文</p>
+    <h2 class="reader-heading" id="next" data-heading-level="2">下一章</h2>`;
+  const first = await renderFoldingHarness({ bookId: 'fold-reopen', html });
+  const storage = first.dom.window.localStorage;
+  try {
+    first.api.toggleFold(first.container.querySelector<HTMLElement>('#child')!);
+    first.api.toggleFold(first.container.querySelector<HTMLElement>('#parent')!);
+    assert.notEqual(storage.getItem('lumiread:folds:fold-reopen'), null);
+  } finally {
+    await first.cleanup();
+  }
+
+  const reopened = await renderFoldingHarness({
+    bookId: 'fold-reopen',
+    storage,
+    html,
+    restoreInLayout: true,
+  });
+  try {
+    const parent = reopened.container.querySelector<HTMLElement>('#parent')!;
+    const child = reopened.container.querySelector<HTMLElement>('#child')!;
+    const childBody = reopened.container.querySelector<HTMLElement>('#child-body')!;
+    assert.equal(parent.dataset.sectionFolded, 'true');
+    assert.equal(child.style.display, 'none');
+    assert.equal(child.dataset.sectionFolded, 'true');
+    reopened.api.toggleFold(parent);
+    assert.equal(child.style.display, '');
+    assert.equal(childBody.style.display, 'none', '展开父章节仍保留独立的子章节折叠');
+    assert.equal(child.querySelector('.heading-fold-btn')?.getAttribute('aria-expanded'), 'false');
+  } finally {
+    await reopened.cleanup();
+  }
+});
+
+async function renderFoldingHarness(
+  options: {
+    bookId?: string;
+    storage?: Storage;
+    restoreInLayout?: boolean;
+    html?: string;
+  } = {},
+): Promise<{
   dom: import('jsdom').JSDOM;
   container: HTMLElement;
   api: FoldingApi;
   reRenderContent: () => Promise<void>;
+  switchBook: (bookId: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
   const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+  const dom = new JSDOM(`<!doctype html><html><body></body></html>`, {
+    url: 'https://lumiread.test',
+  });
+  if (options.storage)
+    Object.defineProperty(dom.window, 'localStorage', { value: options.storage });
 
   const previousGlobals = {
     window: (globalThis as any).window,
@@ -62,15 +144,22 @@ async function renderFoldingHarness(): Promise<{
 
   let api: FoldingApi | null = null;
   let bumpRenderKey: ((updater: (k: number) => number) => void) | null = null;
+  let setBookId: ((bookId: string) => void) | null = null;
   const Harness = () => {
     const contentRef = React.useRef<HTMLElement | null>(null);
     const [renderKey, setRenderKey] = React.useState(0);
     bumpRenderKey = setRenderKey;
-    api = useMarkdownFolding({ contentRef, resetKey: 'book-1' });
+    const [bookId, updateBookId] = React.useState(options.bookId ?? 'book-1');
+    setBookId = updateBookId;
+    api = useMarkdownFolding({ contentRef, resetKey: bookId });
+    const { restoreFoldAndTaskState } = api;
+    React.useLayoutEffect(() => {
+      if (options.restoreInLayout) restoreFoldAndTaskState();
+    }, [restoreFoldAndTaskState]);
     return React.createElement('div', {
       key: renderKey,
       ref: contentRef,
-      dangerouslySetInnerHTML: { __html: HEADING_HTML },
+      dangerouslySetInnerHTML: { __html: options.html ?? HEADING_HTML },
     });
   };
 
@@ -84,10 +173,17 @@ async function renderFoldingHarness(): Promise<{
   return {
     dom,
     container,
-    api: api as unknown as FoldingApi,
+    get api() {
+      return api!;
+    },
     reRenderContent: async () => {
       await act(async () => {
         bumpRenderKey!(k => k + 1);
+      });
+    },
+    switchBook: async bookId => {
+      await act(async () => {
+        setBookId!(bookId);
       });
     },
     cleanup: async () => {
@@ -101,6 +197,7 @@ async function renderFoldingHarness(): Promise<{
           (globalThis as any)[key] = value;
         }
       }
+      dom.window.close();
     },
   };
 }
@@ -225,7 +322,10 @@ test('102. [F-D04-N02] 内容重建后 restore 恢复折叠时 aria-expanded 同
   try {
     const heading = harness.container.querySelector<HTMLElement>('h2#heading-0')!;
     harness.api.toggleFold(heading);
-    assert.equal(heading.querySelector('.heading-fold-btn')!.getAttribute('aria-expanded'), 'false');
+    assert.equal(
+      heading.querySelector('.heading-fold-btn')!.getAttribute('aria-expanded'),
+      'false',
+    );
 
     // 模拟内容重渲染：新的 DOM 子树回到 markdownParser 的初始展开态
     await harness.reRenderContent();

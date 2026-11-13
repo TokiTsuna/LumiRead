@@ -22,11 +22,7 @@ interface HotkeysHarness {
   exitFullscreenCalls: () => number;
   keydownListeners: () => { added: number; removed: number };
   setFullscreenElement: (element: Element | null) => void;
-  press: (
-    key: string,
-    init?: KeyboardEventInit,
-    target?: EventTarget,
-  ) => Promise<KeyboardEvent>;
+  press: (key: string, init?: KeyboardEventInit, target?: EventTarget) => Promise<KeyboardEvent>;
   stopTts: () => Promise<void>;
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
@@ -92,7 +88,12 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
     options?: boolean | EventListenerOptions,
   ) {
     if (type === 'keydown') keydownListenerCounts.removed++;
-    return originalWindowRemove.call(dom.window, type as never, listener as never, options as never);
+    return originalWindowRemove.call(
+      dom.window,
+      type as never,
+      listener as never,
+      options as never,
+    );
   } as unknown as typeof dom.window.removeEventListener;
 
   const scrollCalls: ScrollCall[] = [];
@@ -109,9 +110,11 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
     configurable: true,
     get: () => fullscreenElement,
   });
-  (dom.window.document.documentElement as unknown as {
-    requestFullscreen: () => Promise<void>;
-  }).requestFullscreen = () => Promise.resolve();
+  (
+    dom.window.document.documentElement as unknown as {
+      requestFullscreen: () => Promise<void>;
+    }
+  ).requestFullscreen = () => Promise.resolve();
   (dom.window.document as unknown as { exitFullscreen: () => Promise<void> }).exitFullscreen =
     () => {
       exitFullscreenCalls++;
@@ -422,6 +425,78 @@ test('j/k/Arrow 滚动阅读容器 ±120，修饰键组合被忽略', async () =
     assert.equal(ctrlJ.defaultPrevented, false);
     assert.equal(altDown.defaultPrevented, false);
     assert.equal(metaK.defaultPrevented, false);
+    assert.deepEqual(harness.errors, []);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('分页模式 J/K、方向键与 PageUp/PageDown 只触发一次分页导航并遵守隔离规则', async () => {
+  const harness = await mountHotkeysHarness();
+  try {
+    const { document } = harness.dom.window;
+    const reader = document.getElementById('reader-scroll-container')!;
+    reader.dataset.readingMode = 'paginated';
+    const directions: string[] = [];
+    const prev = document.createElement('button');
+    prev.setAttribute('aria-label', '上一页');
+    prev.addEventListener('click', () => directions.push('prev'));
+    const next = document.createElement('button');
+    next.setAttribute('aria-label', '下一页');
+    next.addEventListener('click', () => directions.push('next'));
+    reader.parentElement!.append(prev, next);
+
+    for (const key of ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown']) {
+      const event = await harness.press(key);
+      assert.equal(event.defaultPrevented, true, key);
+    }
+    for (const key of ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp']) {
+      const event = await harness.press(key);
+      assert.equal(event.defaultPrevented, true, key);
+    }
+    assert.deepEqual(directions, [
+      'next',
+      'next',
+      'next',
+      'next',
+      'next',
+      'prev',
+      'prev',
+      'prev',
+      'prev',
+      'prev',
+    ]);
+    assert.deepEqual(harness.scrollCalls, [], '分页按键不得执行纵向滚动');
+
+    next.disabled = true;
+    await harness.press('ArrowDown');
+    prev.disabled = true;
+    await harness.press('K');
+    assert.equal(directions.length, 10, '分页边界不得触发禁用按钮');
+    next.disabled = false;
+    prev.disabled = false;
+
+    const textarea = document.querySelector('textarea')!;
+    for (const key of ['J', 'K', 'ArrowDown', 'PageUp']) {
+      assert.equal((await harness.press(key, { ctrlKey: true })).defaultPrevented, false);
+      assert.equal((await harness.press(key, { altKey: true })).defaultPrevented, false);
+      assert.equal((await harness.press(key, { metaKey: true })).defaultPrevented, false);
+      assert.equal((await harness.press(key, {}, textarea)).defaultPrevented, false);
+    }
+    const consumedByViewer = (event: Event) => event.preventDefault();
+    document.addEventListener('keydown', consumedByViewer);
+    await harness.press('J');
+    document.removeEventListener('keydown', consumedByViewer);
+    assert.equal(directions.length, 10, 'Viewer 已处理的按键不得再次翻页');
+
+    await harness.React.act(async () => {
+      harness.ui().registerModal('pagination-modal');
+    });
+    for (const key of ['J', 'K', 'ArrowDown', 'PageDown']) {
+      assert.equal((await harness.press(key)).defaultPrevented, false);
+    }
+    assert.equal(directions.length, 10, '模态、输入框与修饰键均不得翻页');
+    assert.deepEqual(harness.scrollCalls, []);
     assert.deepEqual(harness.errors, []);
   } finally {
     await harness.cleanup();

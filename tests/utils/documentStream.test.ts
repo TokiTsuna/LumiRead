@@ -1,12 +1,90 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Highlight } from '../../src/types/reader';
+
+test('已净化的 Markdown/EPUB 跳过二次净化时仍转义 Highlight 属性并保留搜索和保护块', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG, EPUB_DOMPURIFY_CONFIG } =
+    await import('../../src/utils/sanitizeConfig.ts');
+  const { JSDOM } = await import('jsdom');
+  const highlight: Highlight = {
+    id: 'hl"><img src=x onerror="alert(1)">',
+    bookId: 'book-1',
+    text: 'Hello & friend',
+    note: 'note " \' <script>alert(1)</script> &amp;',
+    // Simulate invalid persisted color data at the public injection boundary.
+    color: 'pink" onmouseover="alert(1)' as Highlight['color'],
+    createdAt: 0,
+  };
+  const protectedBlock = '<pre><code>search &lt;script&gt;</code></pre>';
+  for (const format of ['markdown', 'epub'] as const) {
+    const html = sanitizeSafe(
+      `<p>Hello &amp; friend <em>search</em></p>${protectedBlock}`,
+      format === 'epub' ? EPUB_DOMPURIFY_CONFIG : MARKDOWN_DOMPURIFY_CONFIG,
+    );
+    const result = injectHighlightsSafely(html, [highlight], 'search', format, 1, {
+      skipReSanitize: true,
+    });
+    // A second DOM serialization would normalize these escapes. The trusted
+    // path must preserve the injector's escaped attribute strings verbatim.
+    assert.ok(result.includes('data-highlight-id="hl&quot;&gt;&lt;img'));
+    assert.ok(result.includes('title="note &quot; &#39; &lt;script&gt;'));
+    assert.ok(result.includes(protectedBlock), 'protected markup must stay unchanged');
+    const fragment = JSDOM.fragment(result);
+    const mark = fragment.querySelector('mark[data-highlight-id]')!;
+    assert.equal(mark.getAttribute('data-highlight-id'), highlight.id);
+    assert.equal(mark.getAttribute('title'), highlight.note);
+    assert.equal(mark.className, 'hl-yellow cursor-pointer transition-all');
+    assert.deepEqual(mark.getAttributeNames().sort(), ['class', 'data-highlight-id', 'title']);
+    assert.equal(mark.textContent, highlight.text);
+    assert.equal(fragment.querySelector('p')?.textContent, 'Hello & friend search');
+    assert.equal(fragment.querySelectorAll('mark.search-highlight').length, 1);
+    assert.equal(
+      fragment.querySelector('mark.search-highlight')?.getAttribute('data-search-index'),
+      '0',
+    );
+    assert.equal(fragment.querySelector('pre mark, script, img, [onmouseover], [onerror]'), null);
+  }
+});
+
+test('默认或显式要求二次净化时仍过滤 Markdown/EPUB 脏 HTML', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const dirty =
+    '<p onclick="alert(1)">search</p><script>alert(1)</script>' +
+    '<img src="https://attacker.example/beacon" onerror="alert(1)">' +
+    '<a href="javascript:alert(1)">link</a>';
+  for (const format of ['markdown', 'epub'] as const) {
+    for (const options of [undefined, { skipReSanitize: false }]) {
+      const result = injectHighlightsSafely(dirty, [], 'search', format, 1, options);
+      const fragment = JSDOM.fragment(result);
+      assert.equal(fragment.querySelector('script, [onclick], [onerror], a[href], img[src]'), null);
+      assert.equal(fragment.querySelectorAll('mark.search-highlight').length, 1);
+    }
+  }
+});
 
 test('多个 Highlight 的出现序号独立计数且跨标签实体偏移不损坏正文', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const html = '<p>ababa</p><p>ababa</p><p>A&amp;<em>B</em> 😀</p>';
   const result = injectHighlightsSafely(html, [
-    { id: 'second-aba', bookId: 'book-1', text: 'aba', occurrenceIndex: 1, color: 'yellow', createdAt: 0 },
-    { id: 'first-bab', bookId: 'book-1', text: 'bab', occurrenceIndex: 0, color: 'blue', createdAt: 0 },
+    {
+      id: 'second-aba',
+      bookId: 'book-1',
+      text: 'aba',
+      occurrenceIndex: 1,
+      color: 'yellow',
+      createdAt: 0,
+    },
+    {
+      id: 'first-bab',
+      bookId: 'book-1',
+      text: 'bab',
+      occurrenceIndex: 0,
+      color: 'blue',
+      createdAt: 0,
+    },
     { id: 'entity', bookId: 'book-1', text: 'A&B 😀', color: 'green', createdAt: 0 },
   ]);
   assert.match(result, /<p>a<mark[^>]*data-highlight-id="first-bab"[^>]*>bab<\/mark>a<\/p>/);
@@ -178,7 +256,15 @@ test('43. EPUB 高亮注入与搜索流 SVG 完整子结构保留 (Item 3)', asy
 
   const injected = injectHighlightsSafely(
     epubHtmlWithSvg,
-    [{ id: 'hl-svg-1', bookId: 'book-1', text: 'Overview', color: 'yellow' as const, createdAt: Date.now() }],
+    [
+      {
+        id: 'hl-svg-1',
+        bookId: 'book-1',
+        text: 'Overview',
+        color: 'yellow' as const,
+        createdAt: Date.now(),
+      },
+    ],
     'paragraph',
     'epub',
   );
@@ -502,6 +588,50 @@ test('[C-15] 字面 &amp; 文本的高亮与搜索不再二次实体解码', asy
   assert.equal(countMatchesInCorpus('a & b c', '&'), 1, 'plain "&" queries still count');
 });
 
+test('[B-12] 新 Highlight 优先显示，重叠裁剪保留旧 Highlight 的前缀和后缀且搜索优先', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const old = {
+    id: 'old',
+    bookId: 'book',
+    text: 'Hello World again',
+    color: 'yellow' as const,
+    createdAt: 1,
+  };
+  const latest = {
+    id: 'latest',
+    bookId: 'book',
+    text: 'World',
+    color: 'blue' as const,
+    createdAt: 2,
+  };
+  const html = '<p>Hello <em>World</em> again</p>';
+  const result = injectHighlightsSafely(html, [old, latest]);
+  assert.match(result, /data-highlight-id="old"[^>]*>Hello <\/mark><em>/);
+  assert.match(result, /data-highlight-id="latest"[^>]*>World<\/mark><\/em>/);
+  assert.match(result, /data-highlight-id="old"[^>]*> again<\/mark>/);
+  assert.equal(
+    injectHighlightsSafely(html, [latest, old]),
+    result,
+    '存储返回顺序不得改变更新优先级',
+  );
+  const searched = injectHighlightsSafely(html, [old, latest], 'orl');
+  assert.match(searched, /data-highlight-id="latest"[^>]*>W<\/mark>/);
+  assert.match(searched, /data-search-index="0"[^>]*>orl<\/mark>/);
+  assert.match(searched, /data-highlight-id="latest"[^>]*>d<\/mark>/);
+  for (const [oldText, newText, prefix, suffix] of [
+    ['Hello World', 'World again', 'Hello ', 'World again'],
+    ['World again', 'Hello World', 'Hello World', ' again'],
+  ]) {
+    const partial = injectHighlightsSafely('<p>Hello World again</p>', [
+      { ...old, text: oldText },
+      { ...latest, text: newText },
+    ]);
+    assert.ok(partial.includes(`>${prefix}</mark>`));
+    assert.ok(partial.includes(`>${suffix}</mark>`));
+    assert.equal((partial.match(/<mark\b/g) ?? []).length, 2, '部分重叠保留两个不嵌套的分片');
+  }
+});
+
 test('[B-12] 被搜索 mark 完全覆盖的高亮聚合告警；部分覆盖仍保留前缀', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
@@ -521,7 +651,11 @@ test('[B-12] 被搜索 mark 完全覆盖的高亮聚合告警；部分覆盖仍�
       'search mark (priority 2) must clip the fully overlapped highlight',
     );
     assert.ok(fullyClipped.includes('data-search-index="0"'), 'search mark must still render');
-    assert.equal(warnMock.mock.callCount(), 1, 'clipped highlight must produce one aggregated warn');
+    assert.equal(
+      warnMock.mock.callCount(),
+      1,
+      'clipped highlight must produce one aggregated warn',
+    );
     const warning = String(warnMock.mock.calls[0].arguments[0]);
     assert.ok(warning.includes('hl-clipped'), 'warning must carry the highlight id');
 
@@ -573,8 +707,7 @@ test('[B-28] 超长存量高亮被过滤并聚合告警，常规高亮不受影�
 test('[B-02] hidden 属性的保护占位 span 仍被识别为保护块（不再依赖 style=display:none）', async () => {
   const { buildMatchCorpus, injectHighlightsSafely } =
     await import('../../src/utils/documentStream.ts');
-  const { makeProtectStart, makeProtectEnd } =
-    await import('../../src/utils/protectTokens.ts');
+  const { makeProtectStart, makeProtectEnd } = await import('../../src/utils/protectTokens.ts');
 
   const html =
     '<p>before</p>' +

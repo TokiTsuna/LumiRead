@@ -1,3 +1,4 @@
+import { unrefTimer } from '@/utils/timers';
 import { BookMetadata, Highlight } from '../types/reader';
 import { sanitizeFilename } from './htmlUtils';
 
@@ -99,8 +100,7 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   // Node returns a Timeout object and a ref'd 120s timer would keep the whole
   // test process alive after the export case finishes; browsers return a
   // numeric id without unref, so the export behavior is unchanged there.
-  const nodeTimer = timer as unknown as { unref?: () => void };
-  if (typeof nodeTimer.unref === 'function') nodeTimer.unref();
+  unrefTimer(timer);
   pendingRevokeTimers.add(timer);
   return true;
 }

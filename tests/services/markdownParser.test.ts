@@ -9,6 +9,31 @@ before(async () => {
   await preloadKatex();
 });
 
+test('Markdown 标题保留目录 ID，并生成净化和 Highlight 注入后稳定的标题 slug', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+  const result = parseMarkdown(
+    '# 第三章   总结\n\n## Chapter\t 2\n\n### **A & "B"**\n\n#### Four\n\n##### Five\n\n###### Six',
+  );
+  const expectedSlugs = ['第三章-总结', 'chapter-2', 'a-&-"b"', 'four', 'five', 'six'];
+  for (const html of [result.html, injectHighlightsSafely(result.html, [], '总结', 'markdown')]) {
+    const headings = Array.from(JSDOM.fragment(html).querySelectorAll('h1,h2,h3,h4,h5,h6'));
+    assert.deepEqual(
+      headings.map(heading => heading.id),
+      ['heading-0', 'heading-1', 'heading-2', 'heading-3', 'heading-4', 'heading-5'],
+    );
+    assert.deepEqual(
+      headings.map(heading => heading.getAttribute('data-heading-slug')),
+      expectedSlugs,
+    );
+    assert.equal(headings[2].attributes.length, headings[1].attributes.length);
+  }
+  assert.equal(result.toc[0].targetId, 'heading-0');
+  assert.ok(MARKDOWN_DOMPURIFY_CONFIG.ADD_ATTR.includes('data-heading-slug'));
+});
+
 test('7. Obsidian Markdown 解析与扩展能力 (Frontmatter, Highlights, WikiLinks, Callouts, Footnotes)', async () => {
   const { parseMarkdown, extractFrontmatter } =
     await import('../../src/services/markdownParser.ts');
@@ -103,6 +128,47 @@ test('11. Markdown 行内公式非跨段落与 Mermaid 扩展 (Inline Math & Mer
   // plainText must not contain Mermaid diagram placeholder text
   assert.equal(parsedMermaid.plainText.includes('MERMAID DIAGRAM'), false);
   assert.equal(parsedMermaid.plainText.includes('RENDERING DIAGRAM'), false);
+});
+
+test('Markdown 数学公式在解析和搜索高亮后保留 KaTeX 上下标、分式与根号的布局样式', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { default: katex } = await import('katex');
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const equations = [
+    { equation: String.raw`e^{i\pi} + 1 = 0`, displayMode: true },
+    {
+      equation: String.raw`f(x) = \frac{1}{\sigma \sqrt{2\pi}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)`,
+      displayMode: true,
+    },
+    { equation: 'E = mc^2', displayMode: false },
+    { equation: 'a^2 + b^2 = c^2', displayMode: false },
+    { equation: String.raw`S = k_B \ln \Omega`, displayMode: false },
+    { equation: String.raw`\int_0^\infty e^{-x^2}dx=\frac{\sqrt\pi}{2}`, displayMode: true },
+    { equation: String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`, displayMode: true },
+    { equation: String.raw`\overbrace{a+b}^{n}\quad\hat{x}\quad\underline{y}`, displayMode: true },
+  ];
+  const layoutStyles = (html: string): string[] =>
+    Array.from(JSDOM.fragment(html).querySelectorAll<HTMLElement>('.katex-html [style]')).map(
+      element => element.style.cssText,
+    );
+
+  for (const { equation, displayMode } of equations) {
+    const delimiter = displayMode ? '$$' : '$';
+    const expectedStyles = layoutStyles(katex.renderToString(equation, { displayMode }));
+    assert.ok(
+      expectedStyles.some(style => /\btop:/.test(style)),
+      '公式必须包含上下标或分式定位',
+    );
+    const result = parseMarkdown(`前言\n\n${delimiter}${equation}${delimiter}\n\n后文`);
+    assert.deepEqual(layoutStyles(result.html), expectedStyles, `解析保留公式布局：${equation}`);
+    const highlighted = injectHighlightsSafely(result.html, [], '前言', 'markdown');
+    assert.deepEqual(
+      layoutStyles(highlighted),
+      expectedStyles,
+      `搜索高亮保留公式布局：${equation}`,
+    );
+  }
 });
 
 test('15. Markdown plainText 剥离排除 KATEX 保护块以保证搜索与 DOM 流一致 (M6)', async () => {
@@ -566,8 +632,7 @@ meta:
   assert.equal(res.frontmatter?.description, '第一行\n第二行\n');
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
   const meta = res.frontmatter?.['meta'] as
-    | { author?: unknown; nested?: { enabled?: unknown } }
-    | undefined;
+    { author?: unknown; nested?: { enabled?: unknown } } | undefined;
   assert.equal(meta?.author, 'Lumi');
   assert.equal(meta?.nested?.enabled, true);
 });

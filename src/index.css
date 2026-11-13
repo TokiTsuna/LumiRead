@@ -185,6 +185,23 @@
   /* 注意：这里不能写 overflow-y:hidden——单轴 hidden 会把另一轴的 visible
    * 计算为 auto，让 article 自己变成横向滚动容器，列溢出就到不了外层视口。 */
 }
+/* EPUB and Markdown share this pagination class. Keep illustrations and
+ * structured blocks in one column; constrain tall media to the reading area.
+ * Reader constraints take priority over publisher CSS and inline dimensions. */
+.epub-content--paginated
+  :is(img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout) {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+.epub-content--paginated :is(img, svg, video) {
+  max-height: calc(100vh - 14rem) !important;
+  min-height: 0 !important;
+  height: auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  object-fit: contain;
+}
 .epub-page-viewport {
   overflow-x: auto;
   overflow-y: hidden;
@@ -293,6 +310,12 @@
 .reader-content.font-sans h2 {
   font-weight: 800;
   letter-spacing: -0.02em;
+}
+
+.reader-content [data-tts-active='true'] {
+  @apply bg-current/5 transition-colors duration-200;
+  /* Inset border avoids changing line wrapping or the pagination geometry. */
+  box-shadow: inset 2px 0 0 theme('colors.swiss.red');
 }
 
 .reader-content p {

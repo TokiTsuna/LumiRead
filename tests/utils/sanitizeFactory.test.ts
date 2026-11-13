@@ -52,3 +52,44 @@ test('[B-02] style 声明白名单 hook 仅在 SANITIZE_STYLE_ATTRS 配置下启
     'config without SANITIZE_STYLE_ATTRS must keep style attributes untouched',
   );
 });
+
+test('KaTeX 布局兼容仅放行公式 span 的 em 偏移和相对定位，伪造类名不能绕过净化', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG, EPUB_DOMPURIFY_CONFIG } =
+    await import('../../src/utils/sanitizeConfig.ts');
+  const dirty =
+    '<span class="katex">' +
+    '<span data-case="math" style="top:-3.113em;left:-0.2222em;position:relative;color:red">math</span>' +
+    '<span data-case="forged" style="position:fixed;top:0px;left:calc(-100em);inset:0;z-index:99999;' +
+    'transform:scale(10);display:block;background:url(https://evil.example/x);color:blue" onclick="evil()">forged</span>' +
+    '<span data-case="invalid" style="top:1em!important;left:var(--offset);position:absolute">invalid</span>' +
+    '<svg><g data-case="svg" style="top:-3em;left:1em;position:relative"></g></svg>' +
+    '</span>' +
+    '<span data-case="body" style="top:-3em;left:1em;position:relative;color:green">body</span>' +
+    '<span class="katex-overlay" data-case="lookalike" style="top:-3em;position:relative">lookalike</span>' +
+    '<script>evil()</script>';
+
+  for (const config of [MARKDOWN_DOMPURIFY_CONFIG, EPUB_DOMPURIFY_CONFIG]) {
+    const clean = sanitizeSafe(dirty, config);
+    const fragment = JSDOM.fragment(clean);
+    const mathStyle = fragment.querySelector<HTMLElement>('[data-case="math"]')?.style;
+    assert.equal(mathStyle?.top, '-3.113em');
+    assert.equal(mathStyle?.left, '-0.2222em');
+    assert.equal(mathStyle?.position, 'relative');
+    assert.equal(
+      fragment.querySelector<HTMLElement>('[data-case="forged"]')?.style.cssText,
+      'color: blue;',
+    );
+    for (const name of ['invalid', 'svg', 'lookalike']) {
+      assert.equal(fragment.querySelector(`[data-case="${name}"]`)?.getAttribute('style'), null);
+    }
+    assert.equal(
+      fragment.querySelector<HTMLElement>('[data-case="body"]')?.style.cssText,
+      'color: green;',
+    );
+    assert.ok(!clean.includes('onclick'));
+    assert.ok(!clean.includes('<script'));
+    assert.ok(!clean.includes('evil.example'));
+  }
+});

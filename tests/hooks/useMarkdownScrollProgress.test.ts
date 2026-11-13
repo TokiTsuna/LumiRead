@@ -102,18 +102,17 @@ test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消
 
     // 旧回调已被 clearTimeout，真实运行时不会执行；只执行重新调度后的新回调。
     // 新回调必须使用内容变化后的 scrollHeight：(1000 - 100) * 50% = 450。
-    const freshRestoreTimer = timersScheduledByContentChange[timersScheduledByContentChange.length - 1];
+    // React/Vite may also schedule timers while act() flushes. Drive all live
+    // callbacks from this update instead of assuming the last timer belongs to
+    // the progress hook (that ordering is nondeterministic).
+    const freshTimers = timersScheduledByContentChange.filter(timer => !timer.cleared);
     await act(async () => {
-      freshRestoreTimer.callback();
+      freshTimers.forEach(timer => timer.callback());
       await Promise.resolve();
     });
     await new Promise<void>(resolve => originalSetTimeout(resolve, 0));
 
-    assert.equal(
-      el.scrollTop,
-      450,
-      '恢复必须使用内容变化后的 scrollHeight',
-    );
+    assert.equal(el.scrollTop, 450, '恢复必须使用内容变化后的 scrollHeight');
   } finally {
     if (cleanupRoot) await cleanupRoot();
     (globalThis as any).setTimeout = originalSetTimeout;
@@ -717,4 +716,3 @@ test('B-47 可控 rAF：整数节流进度、两位小数持久化、ScrollSpy �
     env.restore();
   }
 });
-

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Bookmark, BookMetadata, Highlight, ReaderSettings } from '../types/reader';
 
-// 13 个 settings 字段各自独立校验：parseSettings 据此按字段回退，避免单字段
+// settings 字段各自独立校验：parseSettings 据此按字段回退，避免单字段
 // 损坏就丢弃全部用户设置（C-68）。settingsSchema 继续由同一份字段定义构建。
 const settingsFieldSchemas = {
   theme: z.enum(['paper', 'sepia', 'dark', 'forest', 'amber']).optional(),
@@ -14,6 +14,8 @@ const settingsFieldSchemas = {
   textAlign: z.enum(['left', 'justify']).optional(),
   readingMode: z.enum(['scroll', 'paginated']).optional(),
   enableMermaid: z.boolean().optional(),
+  txtHeuristicUnwrap: z.boolean().optional(),
+  cjkCornerQuotes: z.boolean().optional(),
   ttsRate: z.number().min(0.5).max(2.5).optional(),
   ttsPitch: z.number().min(0.5).max(1.5).optional(),
   ttsVoice: z.string().optional(),

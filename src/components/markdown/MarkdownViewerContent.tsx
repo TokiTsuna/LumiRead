@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
 import { safeDecodeURIComponent } from '../../utils/linkUtils';
+import { findMarkdownHeading } from '@/utils/wikiLinks';
 
 interface MarkdownViewerContentProps {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -30,26 +31,20 @@ export function MarkdownViewerContent({
   // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
   useEffect(() => {
     if (!pendingAnchor || !contentRef.current) return;
-    const rawAnchor = pendingAnchor.replace(/^#/, '');
-    const targetHeadingText = rawAnchor.startsWith('heading-')
-      ? safeDecodeURIComponent(rawAnchor.replace(/^heading-/, ''))
-      : rawAnchor;
+    const anchor = safeDecodeURIComponent(pendingAnchor.replace(/^#/, ''));
 
     const timer = safeSetTimeout(() => {
-      let matchedEl: HTMLElement | null = document.getElementById(rawAnchor);
-      if (!matchedEl && contentRef.current) {
-        const headings = contentRef.current.querySelectorAll<HTMLElement>('.reader-heading');
-        for (const h of Array.from(headings)) {
-          const text = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
-          if (
-            text.toLowerCase() === targetHeadingText.toLowerCase() ||
-            h.id === `heading-${targetHeadingText}`
-          ) {
-            matchedEl = h;
-            break;
-          }
-        }
-      }
+      const content = contentRef.current;
+      const css = content?.ownerDocument.defaultView?.CSS;
+      const idMatch =
+        content && anchor
+          ? css?.escape
+            ? content.querySelector<HTMLElement>(`#${css.escape(anchor)}`)
+            : Array.from(content.querySelectorAll<HTMLElement>('[id]')).find(
+                element => element.id === anchor,
+              )
+          : null;
+      const matchedEl = idMatch ?? (content ? findMarkdownHeading(content, anchor) : null);
       if (matchedEl) {
         matchedEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
@@ -73,7 +68,7 @@ export function MarkdownViewerContent({
   return (
     <article
       ref={contentRef}
-      className={`reader-content select-text ${getFontFamilyClass(settings.fontFamily)}`}
+      className={`reader-content select-text ${settings.readingMode === 'paginated' ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12' : ''} ${getFontFamilyClass(settings.fontFamily)}`}
       style={contentStyle}
       dangerouslySetInnerHTML={htmlObject}
     />

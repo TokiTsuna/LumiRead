@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useMemo,
   useRef,
+  useContext,
   ReactNode,
 } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
@@ -17,6 +18,7 @@ import { showToast } from '../utils/toastBus';
 import { useTocNavigation } from '../hooks/useTocNavigation';
 import { useBookContentLoader, type LatestBookProgress } from '../hooks/useBookContentLoader';
 import { useBookFileActions } from '../hooks/useBookFileActions';
+import { UIContext } from '@/contexts/UIContext';
 
 export interface ReaderContextType {
   books: BookMetadata[];
@@ -95,6 +97,7 @@ export async function settleQueueFailureForBarrier(
 }
 
 export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const settings = useContext(UIContext)?.settings;
   const [books, setBooks] = useState<BookMetadata[]>([]);
   const [currentBook, setCurrentBook] = useState<BookMetadata | null>(null);
   const [mdParseResult, setMdParseResult] = useState<MarkdownParseResult | null>(null);
@@ -368,6 +371,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
     loadSeqRef,
     activeBlobUrlsRef,
+    settings,
+    currentBookId: currentBook?.id ?? null,
     // B-18：解析期间的最新进度来源（覆盖点击时快照，防止进度回退）。
     resolveLatestProgress,
     setPendingAnchor,

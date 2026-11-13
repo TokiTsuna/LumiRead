@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import React from 'react';
 import JSZip from 'jszip';
 
-import type { BookMetadata, TocItem } from '../../src/types/reader';
+import type { BookMetadata, ReaderSettings, TocItem } from '../../src/types/reader';
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
 import { applyLatestProgress, useBookContentLoader } from '../../src/hooks/useBookContentLoader';
@@ -98,12 +98,15 @@ interface LoaderHarness {
   api: () => ReturnType<typeof useBookContentLoader>;
   recorder: LoaderRecorder;
   loadSeqRef: { current: number };
+  rerender: () => Promise<void>;
   unmount: () => Promise<void>;
 }
 
 /** 渲染真实 useBookContentLoader，setter 用可记录实现（不 mock hook 内部）。 */
 async function createLoaderHarness(options: {
   resolveLatestProgress?: (bookId: string) => LatestBookProgress | null;
+  settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+  currentBookId?: string | null;
 }): Promise<{ harness: LoaderHarness; container: HTMLDivElement }> {
   const recorder: LoaderRecorder = {
     currentBook: null,
@@ -124,6 +127,8 @@ async function createLoaderHarness(options: {
       loadSeqRef,
       activeBlobUrlsRef,
       resolveLatestProgress: options.resolveLatestProgress,
+      settings: options.settings,
+      currentBookId: options.currentBookId,
       setPendingAnchor: () => undefined,
       setIsLoading: () => undefined,
       setMdParseResult: result => {
@@ -167,6 +172,11 @@ async function createLoaderHarness(options: {
       api: () => api as ReturnType<typeof useBookContentLoader>,
       recorder,
       loadSeqRef,
+      rerender: async () => {
+        await act(async () => {
+          root.render(React.createElement(Harness));
+        });
+      },
       unmount: async () => {
         await act(async () => {
           root.unmount();
@@ -235,6 +245,59 @@ function makeMetadata(overrides: Partial<BookMetadata> = {}): BookMetadata {
 function flattenToc(items: TocItem[]): TocItem[] {
   return items.flatMap(item => [item, ...(item.children ? flattenToc(item.children) : [])]);
 }
+
+test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读会话与进度', async () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const restoreDom = installDomGlobals(dom);
+  const options = {
+    settings: { txtHeuristicUnwrap: false, cjkCornerQuotes: true },
+    currentBookId: 'txt-settings-book' as string | null,
+  };
+  let harness: LoaderHarness | null = null;
+  try {
+    harness = (await createLoaderHarness(options)).harness;
+    const metadata = makeMetadata({
+      id: 'txt-settings-book',
+      format: 'txt',
+      readingProgress: 42,
+      currentLocation: '42',
+    });
+    const rawText = `第一卷\n第一章 “起点”\n${'春'.repeat(35)}\n夏天“到了”。`;
+    assert.equal(harness.api().loadMarkdownContent(rawText, metadata), true);
+    assert.ok(
+      harness.recorder.mdParseResult?.html.includes(
+        `<p>${'春'.repeat(35)}</p>\n<p>夏天「到了」。</p>`,
+      ),
+    );
+    assert.ok(harness.recorder.mdParseResult?.html.includes('「到了」'));
+    assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 「起点」');
+
+    options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
+    await harness.rerender();
+    const updatedResult = harness.recorder.mdParseResult;
+    assert.ok(updatedResult?.html.includes(`${'春'.repeat(35)}夏天“到了”。`));
+    assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 “起点”');
+    assert.equal(harness.recorder.currentBook, metadata);
+    assert.deepEqual(harness.recorder.openSequences, [1], '重排不重开阅读会话');
+    assert.deepEqual(harness.recorder.chapterIndexes, [0], '重排不重置章节进度');
+
+    options.currentBookId = null;
+    await harness.rerender();
+    options.settings = { txtHeuristicUnwrap: false, cjkCornerQuotes: true };
+    await harness.rerender();
+    assert.equal(harness.recorder.mdParseResult, updatedResult, '关闭书籍后不重排旧 TXT');
+
+    harness.api().loadMarkdownContent('# 普通 Markdown “标题”', makeMetadata());
+    const markdownResult = harness.recorder.mdParseResult;
+    assert.ok(markdownResult?.html.includes('“标题”'));
+    options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
+    await harness.rerender();
+    assert.equal(harness.recorder.mdParseResult, markdownResult, 'TXT 设置不重排 Markdown');
+  } finally {
+    if (harness) await harness.unmount();
+    restoreDom();
+  }
+});
 
 // [S4] 端到端：解压预算错误必须中止整本书，并通过 toast 明确提示用户，
 // 而不是降级成普通解析失败或静默返回部分书籍。

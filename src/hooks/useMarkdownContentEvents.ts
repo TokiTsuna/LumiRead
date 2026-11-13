@@ -2,8 +2,19 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
-import { getHrefScheme, isExternalHref, isBlockedEmbeddedHref, safeDecodeURIComponent } from '../utils/linkUtils';
+import {
+  getHrefScheme,
+  isExternalHref,
+  isBlockedEmbeddedHref,
+  safeDecodeURIComponent,
+} from '../utils/linkUtils';
 import { useSafeTimeout } from './useSafeTimeout';
+import {
+  findBestWikiTargetBook,
+  findMarkdownHeading,
+  normalizeHeadingSlug,
+  normalizeWikiDocName,
+} from '@/utils/wikiLinks';
 
 export interface UseMarkdownContentEventsOptions {
   contentRef: RefObject<HTMLElement | null>;
@@ -27,17 +38,6 @@ export interface UseMarkdownContentEventsOptions {
  * footnote/backreference navigation, task-list checkbox changes, and standard
  * anchor-link interception.
  */
-/**
- * Normalize a WikiLink document reference for same-document comparison: keep
- * only the basename, strip a known document extension, compare case-insensitively.
- * `[[mynote#H]]` and `[[MyNote.md#H]]` must both resolve inside the current book.
- */
-function normalizeWikiDocName(name: string): string {
-  const trimmed = name.trim();
-  const basename = trimmed.split(/[\\/]/).pop() ?? trimmed;
-  return basename.replace(/\.(md|markdown|txt)$/i, '').toLowerCase();
-}
-
 export function useMarkdownContentEvents(options: UseMarkdownContentEventsOptions): void {
   const {
     contentRef,
@@ -217,20 +217,13 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
             normalizeWikiDocName(targetDoc) ===
               normalizeWikiDocName(latest.currentBook?.title ?? ''))
         ) {
-          const headings = contentRef.current?.querySelectorAll<HTMLElement>('.reader-heading');
-          let matchedEl: HTMLElement | null = null;
-          if (headings) {
-            for (const h of Array.from(headings)) {
-              const plain = (h.innerText || h.textContent || '').replace(/^#\s*/, '').trim();
-              if (
-                plain.toLowerCase() === targetHeading.toLowerCase() ||
-                h.id === `heading-${targetHeading}`
-              ) {
-                matchedEl = h;
-                break;
-              }
-            }
-          }
+          const content = contentRef.current;
+          const matchedEl = content
+            ? (findMarkdownHeading(content, targetHeading) ??
+              Array.from(content.querySelectorAll<HTMLElement>('[id]')).find(
+                element => element.id === `heading-${targetHeading}`,
+              ))
+            : null;
           if (matchedEl) {
             matchedEl.scrollIntoView({ behavior: 'smooth' });
             matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
@@ -245,19 +238,18 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
 
         // B. Cross-document Link: Search in Bookshelf (never reload the current book)
         if (targetDoc) {
-          const matchedBook = latest.books.find(
-            b =>
-              b.id !== latest.currentBook?.id &&
-              (b.title.toLowerCase() === targetDoc.toLowerCase() ||
-                b.title.toLowerCase().includes(targetDoc.toLowerCase())),
+          const matchedBook = findBestWikiTargetBook(
+            latest.books.filter(book => book.id !== latest.currentBook?.id),
+            targetDoc,
           );
 
           if (matchedBook) {
             latest.showToast(`正在跳转至书架笔记: "${matchedBook.title}"...`);
-            if (targetHeading) {
-              latest.setPendingAnchor(`heading-${encodeURIComponent(targetHeading)}`);
-            }
+            // Publish the anchor only after loading, so the old document cannot consume it.
             await latest.onSelectBook(matchedBook.id, { keepPendingAnchor: true });
+            if (targetHeading) {
+              latest.setPendingAnchor(normalizeHeadingSlug(targetHeading));
+            }
           } else {
             latest.showToast(`未在本地书架找到文档: "${targetDoc}"`);
           }

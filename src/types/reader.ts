@@ -99,6 +99,8 @@ export interface EpubChapter {
   title: string;
   href: string;
   htmlContent: string;
+  /** B-02 filtered chapter CSS, kept outside the search/highlight HTML corpus. */
+  scopedCss?: string;
   order: number;
 }
 
@@ -153,6 +155,8 @@ export interface ReaderSettings {
   textAlign: 'left' | 'justify';
   readingMode: ReadingMode;
   enableMermaid: boolean;
+  txtHeuristicUnwrap?: boolean;
+  cjkCornerQuotes?: boolean;
   ttsRate: number;
   ttsPitch: number;
   ttsVoice?: string;

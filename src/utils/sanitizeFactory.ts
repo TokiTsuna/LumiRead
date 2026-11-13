@@ -117,7 +117,12 @@ function blockRemoteAutoLoadHook(node: Element): void {
 function sanitizeStyleAttributesHook(node: Element): void {
   const styleValue = node.getAttribute('style');
   if (styleValue === null) return;
-  const sanitizedStyle = sanitizeCssDeclarations(styleValue);
+  // katex 类名只限定兼容范围，不构成可信标记：每条布局声明仍需受限值校验。
+  const katexLayout =
+    node.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+    node.tagName.toLowerCase() === 'span' &&
+    node.closest('span.katex') !== null;
+  const sanitizedStyle = sanitizeCssDeclarations(styleValue, { katexLayout });
   if (sanitizedStyle) {
     node.setAttribute('style', sanitizedStyle);
   } else {

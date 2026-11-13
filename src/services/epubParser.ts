@@ -1,10 +1,10 @@
 import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
-import { EPUB_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
+import { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss } from '@/utils/sanitizeConfig';
 import { decodeTextBuffer } from '../../shared/textEncoding';
 
-export { EPUB_DOMPURIFY_CONFIG };
+export { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss };
 
 // S4：解压炸弹防护。主进程只校验压缩包文件本身大小（500MB，main.ts），不校验
 // 解压后体积；ZIP 对高度重复内容的压缩比可达 1000:1，恶意 EPUB 可在解压阶段
@@ -206,7 +206,7 @@ const IMAGE_DECODE_BATCH_SIZE = 6;
 // —— B-17：EPUB 章节样式表（head <style> / <link rel="stylesheet">）——
 // 章节管线此前只保留 body.innerHTML，head 的样式全部丢失。现在把 zip 内样式
 // 收集起来：净化危险声明 → 将相对 url() 改写为 blob: → 把选择器作用域限定
-// 到本章容器（data-epub-chapter）→ 拼回 htmlContent。
+// 到本章容器 → 交给 B-02 声明白名单过滤，CSS 与 htmlContent 分开保存。
 const EPUB_CHAPTER_SCOPE_ATTR = 'data-epub-chapter';
 const CSS_URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
 const CSS_URL_DECLARATION_PATTERN = /[-\w]+\s*:\s*[^;{}]*url\([^)]*\)[^;{}]*(?=;|})/gi;
@@ -319,61 +319,6 @@ function rewriteCssUrls(
   });
 }
 
-/** B-17：把选择器作用域限定到章节容器；html/body/:root 映射为容器自身。 */
-function scopeEpubSelector(selector: string, scopeSelector: string): string {
-  let sel = selector.trim();
-  if (!sel) return '';
-  if (sel.includes(scopeSelector)) return sel;
-  sel = sel.replace(/^(?:(?::root|html|body)(?:[#.][\w-]+)?\s*(?:>\s*|\s+))+/, '').trim();
-  if (!sel || /^(?::root|html|body)(?:[#.][\w-]+)?$/i.test(sel)) return scopeSelector;
-  return `${scopeSelector} ${sel}`;
-}
-
-function scopeEpubSelectorList(selectorList: string, scopeSelector: string): string {
-  return selectorList
-    .split(',')
-    .map(selector => scopeEpubSelector(selector, scopeSelector))
-    .filter(selector => selector.length > 0)
-    .join(', ');
-}
-
-/**
- * B-17：与 mermaidService.scopeCss 同思路的防御式作用域化（不是完整 CSS parser，
- * 只处理 EPub 常见的扁平规则块）：@media/@supports 递归作用域化，
- * @keyframes/@font-face/@page 保留内部内容（其 body 不是选择器语义）。
- */
-function scopeEpubCss(css: string, scopeSelector: string): string {
-  let out = '';
-  let i = 0;
-  while (i < css.length) {
-    const braceStart = css.indexOf('{', i);
-    if (braceStart === -1) break;
-    const prelude = css.slice(i, braceStart).trim();
-    let depth = 1;
-    let j = braceStart + 1;
-    while (j < css.length && depth > 0) {
-      const ch = css[j];
-      if (ch === '{') depth++;
-      else if (ch === '}') depth--;
-      j++;
-    }
-    const bodyEnd = depth === 0 ? j - 1 : css.length;
-    const body = css.slice(braceStart + 1, bodyEnd);
-    if (prelude.startsWith('@')) {
-      if (/^@(?:media|supports)\b/i.test(prelude)) {
-        out += `${prelude} {${scopeEpubCss(body, scopeSelector)}}`;
-      } else {
-        out += `${prelude} {${body}}`;
-      }
-    } else {
-      const scoped = scopeEpubSelectorList(prelude, scopeSelector);
-      if (scoped) out += `${scoped} {${body}}`;
-    }
-    i = bodyEnd + 1;
-  }
-  return out;
-}
-
 const CHAPTER_RESOURCE_SRC_TAGS = new Set(['source', 'video', 'audio', 'track', 'input']);
 const CHAPTER_MEDIA_POSTER_TAGS = new Set(['video', 'audio']);
 
@@ -437,7 +382,10 @@ function planChapterResources(chapterDoc: Document, chapterDir: string): Chapter
     const hashIdx = ref.indexOf('#');
     const filePath = hashIdx !== -1 ? ref.substring(0, hashIdx) : ref;
     const hashPart = hashIdx !== -1 ? ref.substring(hashIdx) : '';
-    plan.refs.push({ resolvedPath: resolvePath(chapterDir, filePath), rawRef: safeDecodeURI(filePath) });
+    plan.refs.push({
+      resolvedPath: resolvePath(chapterDir, filePath),
+      rawRef: safeDecodeURI(filePath),
+    });
     plan.useTargets.push({ el, hashPart, resolvedPath: resolvePath(chapterDir, filePath) });
   }
 
@@ -598,9 +546,7 @@ function extractXmlEncodingHint(bytes: Uint8Array): string | null {
   // 允许 UTF-8 BOM（原始字节 EF BB BF，按 Latin-1 扫描为 U+00EF U+00BB U+00BF）。
   const withoutBom =
     head.startsWith('\u00ef\u00bb\u00bf') || head.startsWith('\uFEFF') ? head.slice(3) : head;
-  const xmlDecl = withoutBom.match(
-    /^<\?xml\s[^>]*?\bencoding\s*=\s*["']([a-zA-Z0-9_.\-]+)["']/,
-  );
+  const xmlDecl = withoutBom.match(/^<\?xml\s[^>]*?\bencoding\s*=\s*["']([a-zA-Z0-9_.\-]+)["']/);
   if (xmlDecl) return xmlDecl[1];
 
   const bodyIdx = head.search(/<body\b/i);
@@ -663,9 +609,7 @@ function asBlobPart(bytes: Uint8Array): BlobPart {
   return bytes as unknown as BlobPart;
 }
 
-function createDecompressionBudget(
-  limits: Required<EpubDecompressionLimits>,
-): DecompressionBudget {
+function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): DecompressionBudget {
   // 只有完整成功读取的条目才提交到这里；失败条目（损坏、长度校验失败、
   // 预算中止）消耗的字节全部回滚，因此重复引用失败条目不会重复记账。
   let committedTotalBytes = 0;
@@ -1018,18 +962,21 @@ export async function parseEpub(
       chapterPath: string,
     ): Promise<CssSource[]> => {
       const sources: CssSource[] = [];
-      for (const styleEl of Array.from(chapterDoc.querySelectorAll('head style'))) {
-        const css = styleEl.textContent || '';
-        if (css.trim()) sources.push({ css, baseDir: chapterDir });
-      }
-      for (const linkEl of Array.from(chapterDoc.querySelectorAll('head link'))) {
-        const rel = (linkEl.getAttribute('rel') || '').toLowerCase();
+      // Preserve document order: a later <style> can override an earlier <link>.
+      for (const el of Array.from(chapterDoc.querySelectorAll('head style, head link'))) {
+        if (el.tagName.toLowerCase() === 'style') {
+          const css = el.textContent || '';
+          if (css.trim()) sources.push({ css, baseDir: chapterDir });
+          continue;
+        }
+        const rel = (el.getAttribute('rel') || '').toLowerCase();
         if (!/(?:^|\s)stylesheet(?:\s|$)/.test(rel)) continue;
-        const rawHref = linkEl.getAttribute('href') || '';
-        const href = safeDecodeURI(rawHref);
+        const rawHref = (el.getAttribute('href') || '').trim();
+        const href = safeDecodeURI(rawHref).trim();
         // 远程/内嵌样式表忽略：EPUB 完全离线渲染。
-        if (!href || /^(?:data:|blob:|(?:https?:)?\/\/|file:|javascript:)/i.test(href)) continue;
-        const cssPath = resolvePath(chapterDir, rawHref);
+        if (!href || /^(?:[a-z][\w+.-]*:|\/\/|\\)/i.test(href)) continue;
+        const cssPath = resolvePath(chapterDir, rawHref.split(/[?#]/)[0]);
+        if (!/\.css$/i.test(cssPath)) continue;
         const cssFile = getZipFile(zip, cssPath);
         if (!cssFile) {
           console.warn(`Skipping unresolved EPUB stylesheet "${cssPath}" in "${chapterPath}"`);
@@ -1109,9 +1056,7 @@ export async function parseEpub(
 
               // C-71：达到深度上限后停止下钻，当前条目仍按普通条目输出。
               const nestedOl =
-                level < MAX_TOC_NESTING_DEPTH
-                  ? li.querySelector(':scope > ol, :scope > ul')
-                  : null;
+                level < MAX_TOC_NESTING_DEPTH ? li.querySelector(':scope > ol, :scope > ul') : null;
               const children = nestedOl ? parseNavList(nestedOl, level + 1) : undefined;
 
               items.push({
@@ -1253,24 +1198,25 @@ export async function parseEpub(
       const cssUrlRefs = cleanedStyleSources.flatMap(source =>
         collectCssUrlRefs(source.css, source.baseDir),
       );
-      const resolvedResourceUrls = await decodeResourceRefs([
-        ...resourcePlan.refs,
-        ...cssUrlRefs,
-      ]);
+      const resolvedResourceUrls = await decodeResourceRefs([...resourcePlan.refs, ...cssUrlRefs]);
       applyChapterResourcePlan(resourcePlan, resolvedResourceUrls);
 
       // B-17：把样式选择器作用域限定到本章容器，避免跨章/跨应用样式泄漏。
       const chapterScopeToken = `epub-chapter-${order}`;
-      const chapterScopeSelector = `[${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}"]`;
+      const chapterScopeSelector = `.epub-content .${chapterScopeToken}`;
       const scopedCssText = cleanedStyleSources
         .map(source =>
-          scopeEpubCss(
+          sanitizeAndScopeEpubCss(
             rewriteCssUrls(source.css, source.baseDir, resolvedResourceUrls),
             chapterScopeSelector,
           ),
         )
         .filter(css => css.trim().length > 0)
         .join('\n');
+
+      // DOMPurify can retain body/SVG <style> tags by default. Only the head
+      // sources above may supply CSS, through the B-02 stylesheet sanitizer.
+      for (const el of Array.from(chapterDoc.querySelectorAll('style, link'))) el.remove();
 
       // Clean inline stylesheets or keep scoped body with robust fallback
       let bodyContent = '';
@@ -1295,10 +1241,14 @@ export async function parseEpub(
       // Sanitize chapter body HTML using URI whitelist with blob: protocol support
       const sanitizedHtml = sanitizeEpubHtml(bodyContent);
 
-      // B-17：作用域化 <style> 必须在 sanitize 之后拼入（EPUB_DOMPURIFY_CONFIG
-      // 不含 style 标签白名单），并用 CSS 转义防止样式内容提前闭合 style 元素。
+      // Styles live outside the match corpus and survive highlight re-sanitizing.
+      // Preserve XHTML root classes for rules such as body.frontmatter > p.
+      const rootClasses = [chapterDoc.documentElement, chapterDoc.body]
+        .flatMap(el => (el?.getAttribute('class') || '').split(/\s+/))
+        .filter(className => /^[a-z_][\w-]*$/i.test(className));
+      const chapterClasses = [chapterScopeToken, ...rootClasses].join(' ');
       const htmlContent = scopedCssText
-        ? `<style>${scopedCssText.replace(/</g, '\\3c ')}</style><div ${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}">${sanitizedHtml}</div>`
+        ? `<div ${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}" class="${chapterClasses}">${sanitizedHtml}</div>`
         : sanitizedHtml;
 
       // EPUB 允许同一 manifest item 在 spine 中出现多次（重排扉页、重复版权页）。
@@ -1311,6 +1261,7 @@ export async function parseEpub(
         title: chapterTitle,
         href: fullChapterPath,
         htmlContent,
+        scopedCss: scopedCssText || undefined,
         order: order++,
       });
     }

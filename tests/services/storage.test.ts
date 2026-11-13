@@ -82,6 +82,67 @@ test('93. StorageService 真实 IndexedDB 保存/进度/级联删除集成测试
   assert.equal((await StorageService.getBookmarks(book.id)).length, 0);
 });
 
+test('saveHighlight 合并 Highlight 时原子保存和删除，其他书籍的条目保持独立', async () => {
+  await resetDatabase();
+  const book: BookData = {
+    id: 'merge-book',
+    title: 'Merge',
+    format: 'markdown',
+    fileSize: 10,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  await StorageService.saveBook(book);
+  await StorageService.saveBook({ ...book, id: 'other-book' });
+  const old: Highlight = {
+    id: 'old',
+    bookId: book.id,
+    text: 'Hello',
+    color: 'yellow',
+    createdAt: 1,
+  };
+  const other: Highlight = { ...old, id: 'other', bookId: 'other-book' };
+  await StorageService.saveHighlight(old);
+  await StorageService.saveHighlight(other);
+  const merged: Highlight = { ...old, id: 'merged', text: 'Hello World', color: 'blue' };
+  assert.equal(await StorageService.saveHighlight(merged, ['old', 'other', 'merged']), true);
+  assert.deepEqual(await StorageService.getHighlights(book.id), [merged]);
+  assert.deepEqual(await StorageService.getHighlights('other-book'), [other]);
+
+  // Abort the actual IndexedDB transaction after put and delete have been
+  // requested: neither the replacement nor covered-entry deletion may commit.
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('lumiread_database');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const storePrototype = Object.getPrototypeOf(
+    db.transaction('highlights').objectStore('highlights'),
+  );
+  const originalDelete = storePrototype.delete;
+  const abortDelete = mock.method(
+    storePrototype,
+    'delete',
+    function (this: IDBObjectStore, key: IDBValidKey) {
+      const request = originalDelete.call(this, key) as IDBRequest<undefined>;
+      this.transaction.abort();
+      return request;
+    },
+  );
+  try {
+    await assert.rejects(StorageService.saveHighlight({ ...merged, id: 'failed' }, ['merged']));
+  } finally {
+    abortDelete.mock.restore();
+    db.close();
+  }
+  assert.deepEqual(
+    await StorageService.getHighlights(book.id),
+    [merged],
+    '事务失败后完整保留原 Highlight',
+  );
+});
+
 test('saveHighlight 拒绝写入 bookMeta 不存在的孤儿高亮', async () => {
   // 场景：删书级联事务已提交，之后才姗姗来迟的高亮写入。
   // bookId 由内容指纹决定，孤儿高亮会在重开同一文件时“复活”。

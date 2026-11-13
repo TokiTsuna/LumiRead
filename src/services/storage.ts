@@ -1,3 +1,4 @@
+import { unrefTimer } from '@/utils/timers';
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import { parseBookmark, parseBookMetadata, parseHighlight, parseSettings } from '../schemas/reader';
@@ -43,6 +44,8 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   textAlign: 'left',
   readingMode: 'scroll',
   enableMermaid: true,
+  txtHeuristicUnwrap: true,
+  cjkCornerQuotes: false,
   ttsRate: 1,
   ttsPitch: 1,
 };
@@ -130,6 +133,7 @@ async function runTransactionWithTimeout<T>(
       }
       reject(new WriteAbortedError(timeoutMs));
     }, timeoutMs);
+    unrefTimer(timer);
   });
   const clear = () => {
     if (timer !== null) {
@@ -234,6 +238,7 @@ function openDatabaseWithTimeout(): Promise<IDBPDatabase<LumiReadDB>> {
       // 超时后才成功的底层 open 不能泄漏连接：成功即关闭（升级事务已跑完）。
       void openPromise.then(db => db.close()).catch(() => {});
     }, OPEN_DB_TIMEOUT_MS);
+    unrefTimer(timer);
 
     openPromise.then(
       db => {
@@ -447,22 +452,41 @@ export const StorageService = {
   // “先验证书籍存在 → 后写入高亮”之间可能插入删书级联事务，重新引入孤儿数据。
   // 返回值语义：true=已落库；false=书籍已删被孤儿防御拦截（未落库），
   // 调用侧据此提示“未保存”，而非误报成功。
-  async saveHighlight(highlight: Highlight): Promise<boolean> {
+  async saveHighlight(highlight: Highlight, replacedIds: readonly string[] = []): Promise<boolean> {
     const db = await getDB();
     const tx = db.transaction(['highlights', 'bookMeta'], 'readwrite');
-    const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
-    if (!meta) {
-      // 目标书籍已被删除（如用户删书后仍在途的划词保存）：拒绝落库，
-      // 否则孤儿高亮会在重开同一文件时“复活”。
-      console.warn(
-        `saveHighlight skipped: book "${highlight.bookId}" no longer exists (orphan defense)`,
-      );
-      await tx.done;
-      return false;
+    const save = async (): Promise<boolean> => {
+      const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
+      if (!meta) {
+        console.warn(
+          `saveHighlight skipped: book "${highlight.bookId}" no longer exists (orphan defense)`,
+        );
+        return false;
+      }
+      const store = tx.objectStore('highlights');
+      await store.put(highlight);
+      // Save and merge in one transaction. Never delete another book's entries.
+      for (const id of replacedIds) {
+        if (id === highlight.id) continue;
+        const previous = await store.get(id);
+        if (previous?.bookId === highlight.bookId) await store.delete(id);
+      }
+      return true;
+    };
+    try {
+      // Observe request and transaction failures together, including aborts
+      // during deletion; neither rejection may escape as an unhandled promise.
+      const [saved] = await Promise.all([save(), tx.done]);
+      return saved;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // An already completed/aborted transaction cannot be aborted again.
+      }
+      await tx.done.catch(() => {});
+      throw error;
     }
-    await tx.objectStore('highlights').put(highlight);
-    await tx.done;
-    return true;
   },
 
   async getHighlights(bookId: string): Promise<Highlight[]> {
