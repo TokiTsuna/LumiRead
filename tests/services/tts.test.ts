@@ -8,6 +8,7 @@ import {
   type TtsSynthesisEngine,
 } from '../../src/services/tts';
 import { exportHighlightsToMarkdown, flushPendingObjectUrls } from '../../src/utils/exporter';
+import { buildRemainingBookText, buildRemainingBookTextChunked } from '../../src/services/ttsText';
 
 interface FakeEngine extends TtsSynthesisEngine {
   speakCalls: SpeechSynthesisUtterance[];
@@ -156,12 +157,14 @@ test('[S6] 看门狗：引擎静默死亡超阈值后恢复一次，连续恢复
     service.startReading('第一句话。第二句话。');
     assert.equal(engine.speakCalls.length, 1);
 
-    // +10s：距上次 utterance 活动 10s，未超过 15s 阈值 → 不恢复
-    t.mock.timers.tick(10_000);
+    // 静默恰好 15s：未超过阈值，不恢复，也不得盲发 pause()+resume()。
+    t.mock.timers.tick(15_000);
     assert.equal(engine.speakCalls.length, 1, '阈值内的句间空隙不得误触发恢复');
+    assert.equal(engine.pauseCount, 0);
+    assert.equal(engine.resumeCount, 0);
 
-    // +20s：静默 20s > 15s → 恢复 #1
-    t.mock.timers.tick(10_000);
+    // 静默超过 15s 后，下一次看门狗检查恢复。
+    t.mock.timers.tick(1_000);
     assert.equal(engine.speakCalls.length, 2, '静默死亡超过阈值后必须恢复播放');
 
     // 连续恢复 #2、#3
@@ -179,7 +182,7 @@ test('[S6] 看门狗：引擎静默死亡超阈值后恢复一次，连续恢复
   }
 });
 
-test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍能恢复 (C-11)', t => {
+test('[S6] TTS 单句实际连续播放超过 12 秒才保活，关闭心跳后看门狗仍能恢复', t => {
   const restoreUtterance = installUtteranceStub();
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 2_000_000 });
 
@@ -194,12 +197,22 @@ test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍�
   try {
     withHeartbeat.startReading('长句子。');
     withoutHeartbeat.startReading('长句子。');
+    heartbeatEngine.speakCalls.at(-1)!.onstart?.({} as SpeechSynthesisEvent);
+    silentEngine.speakCalls.at(-1)!.onstart?.({} as SpeechSynthesisEvent);
     t.mock.timers.tick(10_000);
 
-    // 心跳开启：长单句播放时每个 10s 周期都 pause()+resume() 一次
-    assert.ok(heartbeatEngine.pauseCount >= 1, '心跳开启时必须触发 pause()');
-    assert.ok(heartbeatEngine.resumeCount >= 1, '心跳开启时必须触发 resume()');
-    // 心跳关闭：不得再调用 pause()/resume()
+    assert.equal(heartbeatEngine.pauseCount, 0, '单句播放 10 秒时不得打断');
+    assert.equal(heartbeatEngine.resumeCount, 0);
+    t.mock.timers.tick(2_000);
+    assert.equal(heartbeatEngine.pauseCount, 0, '单句恰好 12 秒时不得打断');
+    t.mock.timers.tick(1_000);
+    assert.equal(heartbeatEngine.pauseCount, 1, '单句超过 12 秒时保活一次');
+    assert.equal(heartbeatEngine.resumeCount, 1);
+
+    t.mock.timers.tick(12_000);
+    assert.equal(heartbeatEngine.pauseCount, 1, '保活后重新计算连续播放时长');
+    t.mock.timers.tick(1_000);
+    assert.equal(heartbeatEngine.pauseCount, 2, '长句继续播放超过 12 秒时再次保活');
     assert.equal(silentEngine.pauseCount, 0, '关闭心跳后不得调用 pause()');
     assert.equal(silentEngine.resumeCount, 0, '关闭心跳后不得调用 resume()');
 
@@ -207,7 +220,7 @@ test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍�
     silentEngine.speaking = false;
     silentEngine.pending = false;
     const speaksBefore = silentEngine.speakCalls.length;
-    t.mock.timers.tick(10_000); // 距上次活动 20s > 15s
+    t.mock.timers.tick(10_000);
     assert.ok(
       silentEngine.speakCalls.length > speaksBefore,
       '关闭心跳后看门狗仍须在静默超阈值后 recoverPlayback',
@@ -217,6 +230,78 @@ test('[S6] 心跳开关：开启时每 10s pause+resume，关闭后看门狗仍�
     withHeartbeat.stop();
     withoutHeartbeat.stop();
     restoreUtterance();
+  }
+});
+
+test('TTS 连续朗读多个 2～8 秒短句时全程不发送保活脉冲', t => {
+  const restore = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 0 });
+  const engine = createFakeEngine({ speaking: true });
+  const service = new TtsService({ engine });
+  try {
+    service.startReading('甲。乙。丙。丁。');
+    for (const duration of [2_000, 8_000, 5_000, 8_000]) {
+      const utterance = engine.speakCalls.at(-1)!;
+      utterance.onstart?.({} as SpeechSynthesisEvent);
+      t.mock.timers.tick(duration);
+      utterance.onend?.({} as SpeechSynthesisEvent);
+    }
+    assert.equal(engine.speakCalls.length, 4);
+    assert.equal(engine.pauseCount, 0);
+    assert.equal(engine.resumeCount, 0);
+    assert.equal(service.getState().isPlaying, false);
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
+test('TTS 等待 onstart 和用户暂停不计入单句连续播放时长，恢复后重新计时', t => {
+  const restore = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 3_000_000 });
+  const engine = createFakeEngine({ pending: true });
+  const service = new TtsService({ engine });
+  try {
+    service.startReading('等待出声的长句。');
+    t.mock.timers.tick(30_000);
+    assert.equal(engine.pauseCount, 0, '排队等待不算实际播放');
+    engine.pending = false;
+    engine.speaking = true;
+    engine.speakCalls.at(-1)!.onstart?.({} as SpeechSynthesisEvent);
+    t.mock.timers.tick(8_000);
+    service.pause();
+    t.mock.timers.tick(60_000);
+    assert.equal(engine.pauseCount, 1, '暂停期间只有用户主动调用的一次 pause');
+    assert.equal(engine.resumeCount, 0);
+    service.resume();
+    t.mock.timers.tick(12_000);
+    assert.equal(engine.pauseCount, 1, '恢复后不足连续 12 秒不得保活');
+    t.mock.timers.tick(1_000);
+    assert.equal(engine.pauseCount, 2);
+    assert.equal(engine.resumeCount, 2, '用户恢复和保活各调用一次 resume');
+    assert.equal(engine.speakCalls.length, 1, '暂停恢复不得重播仍在队列中的句子');
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
+test('TTS 参数变更后自然切句直接使用新参数，不在下一句重复重启', t => {
+  const restore = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 4_000_000 });
+  const engine = createFakeEngine({ speaking: true });
+  const service = new TtsService({ engine });
+  try {
+    service.startReading('首句。后句。');
+    service.setRate(1.5);
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    assert.equal(engine.speakCalls.at(-1)!.text, '后句。');
+    assert.equal(engine.speakCalls.at(-1)!.rate, 1.5);
+    t.mock.timers.tick(200);
+    assert.equal(engine.speakCalls.length, 2, '自然切句后不应再重播已使用新参数的句子');
+  } finally {
+    service.stop();
+    restore();
   }
 });
 
@@ -543,6 +628,84 @@ test('TTS 自然切句与章节预分句保持索引映射，完成后清空句�
     unsubscribe();
     service.stop();
     restore();
+  }
+});
+
+test('TTS EPUB 构建时同步产出跨章句子范围，分片、空章和长句不改变绝对章节索引', async () => {
+  const chapters = [
+    { id: 'range-skip', htmlContent: '<p>跳过的章节。</p>' },
+    { id: 'range-first', htmlContent: '<p>首句。末句。</p>' },
+    { id: 'range-empty', htmlContent: '<p> </p>' },
+    { id: 'range-unpunctuated', htmlContent: '<p>无标点一章</p>' },
+    { id: 'range-long', htmlContent: `<p>${'长'.repeat(201)}</p>` },
+    { id: 'range-last', htmlContent: '<p>结束。</p>' },
+  ];
+  const expectedSentences = ['首句。', '末句。', '无标点一章', '长'.repeat(200), '长', '结束。'];
+  const expectedRanges = [
+    { chapterIndex: 1, startSentenceIndex: 0, endSentenceIndex: 2 },
+    { chapterIndex: 3, startSentenceIndex: 2, endSentenceIndex: 3 },
+    { chapterIndex: 4, startSentenceIndex: 3, endSentenceIndex: 5 },
+    { chapterIndex: 5, startSentenceIndex: 5, endSentenceIndex: 6 },
+  ];
+  const sync = buildRemainingBookText(chapters, 1);
+  assert.deepEqual(sync.sentences, expectedSentences);
+  assert.deepEqual(sync.chapterRanges, expectedRanges);
+  const chunked = await buildRemainingBookTextChunked(chapters, 1, {
+    chaptersPerSlice: 2,
+    yieldBetweenSlices: async () => {},
+  });
+  assert.deepEqual(chunked.sentences, expectedSentences);
+  assert.deepEqual(chunked.chapterRanges, expectedRanges);
+  assert.equal(chunked.nextChapterIndex, 6);
+  assert.equal(chunked.truncated, false);
+
+  const restore = installUtteranceStub();
+  const engine = createFakeEngine();
+  const service = new TtsService({ engine });
+  try {
+    service.startReading(chunked.text, 1, chunked.sentences);
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    assert.equal(service.getState().currentSentenceIndex, 2);
+    assert.equal(service.getState().currentSentence, '无标点一章');
+    assert.equal(service.getState().isPlaying, true, '跨章时保持原句子队列继续播放');
+    assert.equal(service.getState().totalSentences, 6);
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
+test('TTS EPUB 预算截断时范围只覆盖纳入的章节，空结果不残留映射', async () => {
+  const chapters = [
+    { id: 'budget-skip', htmlContent: '<p>跳过。</p>' },
+    { id: 'budget-first', htmlContent: '<p>首句。末句。</p>' },
+    { id: 'budget-empty', htmlContent: '' },
+    { id: 'budget-next', htmlContent: '<p>下一章。</p>' },
+  ];
+  const results = [
+    buildRemainingBookText(chapters, 1, 8),
+    await buildRemainingBookTextChunked(chapters, 1, {
+      budgetChars: 8,
+      chaptersPerSlice: 2,
+      yieldBetweenSlices: async () => {},
+    }),
+  ];
+  for (const result of results) {
+    assert.equal(result.text, '首句。末句。');
+    assert.deepEqual(result.sentences, ['首句。', '末句。']);
+    assert.deepEqual(result.chapterRanges, [
+      { chapterIndex: 1, startSentenceIndex: 0, endSentenceIndex: 2 },
+    ]);
+    assert.equal(result.nextChapterIndex, 3);
+    assert.equal(result.truncated, true);
+  }
+  for (const result of [
+    buildRemainingBookText(chapters, chapters.length),
+    await buildRemainingBookTextChunked(chapters, 0, { budgetChars: 0 }),
+  ]) {
+    assert.equal(result.text, '');
+    assert.deepEqual(result.sentences, []);
+    assert.deepEqual(result.chapterRanges, []);
   }
 });
 

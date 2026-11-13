@@ -20,13 +20,16 @@ class FakeUtterance {
 async function setup(t: TestContext, format: 'markdown' | 'epub' = 'markdown') {
   const env = await createDomHarness({ overrides: { SpeechSynthesisUtterance: FakeUtterance } });
   const calls: SpeechSynthesisUtterance[] = [];
+  let cancelCount = 0;
   const engine: TtsSynthesisEngine = {
     speaking: true,
     pending: false,
     speak: utterance => {
       calls.push(utterance);
     },
-    cancel() {},
+    cancel() {
+      cancelCount++;
+    },
     pause() {},
     resume() {},
     getVoices: () => [],
@@ -95,6 +98,9 @@ async function setup(t: TestContext, format: 'markdown' | 'epub' = 'markdown') {
     env,
     service,
     calls,
+    get cancelCount() {
+      return cancelCount;
+    },
     render,
     waitForPlayback,
     get context() {
@@ -166,17 +172,83 @@ test('TTS EPUB 按章节内进度起读、跳过空章并连续换章，手动�
     await harness.waitForPlayback();
     assert.equal(harness.context.ttsState.currentSentence, '末句。');
     assert.equal(harness.context.readingPosition?.chapterIndex, 0);
+    const cancelsBeforeCrossing = harness.cancelCount;
     await harness.env.run(() => harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent));
     assert.equal(harness.chapter, 2);
     assert.equal(harness.context.ttsState.isPlaying, true);
     assert.equal(harness.context.readingPosition?.chapterIndex, 2);
     assert.equal(harness.context.readingPosition?.sentenceIndex, 0);
     assert.equal(harness.context.ttsState.currentSentence, '后句。');
+    assert.equal(harness.context.ttsState.totalSentences, 4);
+    assert.equal(harness.cancelCount, cancelsBeforeCrossing + 1, '自动翻章只有正常切句的 cancel');
     await harness.env.run(() => harness.context.prevSentence());
     assert.equal(harness.chapter, 0, '上一句也应自动返回上一章');
     assert.equal(harness.context.ttsState.isPlaying, true);
     await harness.env.run(() => harness.navigate(2));
     assert.equal(harness.context.ttsState.isPlaying, false, '用户手动换章停止朗读');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS EPUB 从中间章节开始自动跳过空章，读到书尾才自然结束', async t => {
+  const harness = await setup(t, 'epub');
+  try {
+    harness.setProgress(0);
+    await harness.render();
+    await harness.env.run(() => harness.navigate(1));
+    await harness.env.run(() => harness.context.toggleTts());
+    await harness.waitForPlayback();
+    assert.equal(harness.chapter, 2, '空章起读后画面自动跟随第一个有文本的章节');
+    assert.equal(harness.context.ttsState.currentSentence, '后句。');
+    assert.equal(harness.context.ttsState.totalSentences, 2);
+    await harness.env.run(() => harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent));
+    assert.equal(harness.context.ttsState.currentSentence, '终句。');
+    assert.equal(harness.context.ttsState.isPlaying, true);
+    await harness.env.run(() => harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent));
+    assert.equal(harness.chapter, 2);
+    assert.equal(harness.context.ttsState.isPlaying, false);
+    assert.equal(harness.context.ttsState.progress, 100);
+    assert.equal(harness.context.readingPosition, null);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS EPUB 自动翻章后切换书籍，即使章节索引相同也必须停止', async t => {
+  const harness = await setup(t, 'epub');
+  try {
+    harness.setProgress(25);
+    await harness.render();
+    await harness.env.run(() => harness.context.toggleTts());
+    await harness.waitForPlayback();
+    await harness.env.run(() => harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent));
+    assert.equal(harness.chapter, 2);
+    assert.equal(harness.context.ttsState.isPlaying, true);
+    harness.setBookId('another-epub');
+    await harness.render();
+    assert.equal(harness.chapter, 2);
+    assert.equal(harness.context.ttsState.isPlaying, false);
+    assert.equal(harness.context.readingPosition, null);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS EPUB 切句时用户同时手动跳章，不得被自动跟随拉回', async t => {
+  const harness = await setup(t, 'epub');
+  try {
+    harness.setProgress(25);
+    await harness.render();
+    await harness.env.run(() => harness.context.toggleTts());
+    await harness.waitForPlayback();
+    await harness.env.run(() => {
+      harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+      harness.navigate(1);
+    });
+    assert.equal(harness.chapter, 1);
+    assert.equal(harness.context.ttsState.isPlaying, false);
+    assert.equal(harness.context.readingPosition, null);
   } finally {
     await harness.close();
   }

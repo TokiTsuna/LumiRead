@@ -10,12 +10,11 @@ import React, {
 } from 'react';
 import { ttsService, splitTextIntoSentences, TtsState } from '@/services/tts';
 import { ProgressStateContext } from '@/contexts/ProgressContext';
-import { getEpubPlainTextCached } from '@/utils/htmlUtils';
 import {
   buildRemainingBookTextChunked,
   TTS_TEXT_BUDGET_CHARS,
   yieldToMainThread,
-} from '../services/ttsText';
+} from '@/services/ttsText';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
 import { clearEpubPlainTextCache } from '../utils/htmlUtils';
@@ -30,6 +29,7 @@ export interface TtsReadingPosition {
 interface ReadingSection {
   chapterIndex: number | null;
   startIndex: number;
+  endIndex: number;
   sentences: string[];
 }
 
@@ -125,15 +125,17 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     const previous = previousLocationRef.current;
     previousLocationRef.current = { bookId: currentBook?.id, chapter: activeEpubChapter };
-    if (previous.bookId === currentBook?.id && automaticChapterRef.current === activeEpubChapter) {
-      automaticChapterRef.current = null;
-      return;
-    }
+    const isAutoAdvancingChapter =
+      previous.bookId === currentBook?.id &&
+      previous.chapter !== activeEpubChapter &&
+      automaticChapterRef.current === activeEpubChapter;
+    // 豁免只消费一次，且只适用于同一本书中 TTS 指定的目标章。
+    automaticChapterRef.current = null;
+    if (isAutoAdvancingChapter) return;
     cancelTextPreparation();
     ttsService.stop();
     setSession(null);
     rememberedPositionRef.current = null;
-    automaticChapterRef.current = null;
   }, [currentBook?.id, activeEpubChapter, cancelTextPreparation]);
 
   useEffect(
@@ -146,7 +148,10 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const readingPosition = useMemo<TtsReadingPosition | null>(() => {
     if (!session || session.text !== ttsState.currentText || !ttsState.isPlaying) return null;
-    const section = session.sections.findLast(s => s.startIndex <= ttsState.currentSentenceIndex);
+    const section = session.sections.find(
+      s =>
+        s.startIndex <= ttsState.currentSentenceIndex && ttsState.currentSentenceIndex < s.endIndex,
+    );
     return section
       ? {
           chapterIndex: section.chapterIndex,
@@ -209,7 +214,10 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (!fullText.trim()) return;
       cancelTextPreparation();
       const sentences = splitTextIntoSentences(fullText);
-      setSession({ text: fullText, sections: [{ chapterIndex: null, startIndex: 0, sentences }] });
+      setSession({
+        text: fullText,
+        sections: [{ chapterIndex: null, startIndex: 0, endIndex: sentences.length, sentences }],
+      });
       const index = startIndex ?? Math.floor((progressRef.current / 100) * sentences.length);
       ttsService.startReading(fullText, index, sentences);
     },
@@ -269,24 +277,12 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (built.truncated) {
               showToast('书籍较长，本次朗读仅包含前 200 万字符');
             }
-            const sections: ReadingSection[] = [];
-            const sentences: string[] = [];
-            for (let index = startIndex; index < built.nextChapterIndex; index++) {
-              const chapter = chapters[index];
-              const chapterSentences = splitTextIntoSentences(
-                getEpubPlainTextCached(`${bookId ?? ''}\u0000${chapter.id}`, chapter.htmlContent),
-              );
-              if (chapterSentences.length) {
-                sections.push({
-                  chapterIndex: index,
-                  startIndex: sentences.length,
-                  sentences: chapterSentences,
-                });
-                for (const sentence of chapterSentences) sentences.push(sentence);
-              }
-              await yieldToMainThread();
-              if (requestId !== preparationRequestRef.current) return;
-            }
+            const sections: ReadingSection[] = built.chapterRanges.map(range => ({
+              chapterIndex: range.chapterIndex,
+              startIndex: range.startSentenceIndex,
+              endIndex: range.endSentenceIndex,
+              sentences: built.sentences.slice(range.startSentenceIndex, range.endSentenceIndex),
+            }));
             // EPUB reading progress is weighted by chapter HTML length, like useEpubScrollProgress.
             const lengths = chapters.map(chapter => Math.max(1, chapter.htmlContent.length));
             const total = lengths.reduce((sum, length) => sum + length, 0);
@@ -304,7 +300,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   )
                 : 0;
             setSession({ text: built.text, sections });
-            ttsService.startReading(built.text, offset, sentences);
+            ttsService.startReading(built.text, offset, built.sentences);
           } catch (err) {
             console.error('Failed to prepare TTS text:', err);
             if (requestId === preparationRequestRef.current) {
@@ -341,7 +337,9 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const sentences = splitTextIntoSentences(textToRead);
             setSession({
               text: textToRead,
-              sections: [{ chapterIndex: null, startIndex: 0, sentences }],
+              sections: [
+                { chapterIndex: null, startIndex: 0, endIndex: sentences.length, sentences },
+              ],
             });
             ttsService.startReading(
               textToRead,

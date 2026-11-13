@@ -14,15 +14,26 @@
  * 超过预算时也停止（首章本身超预算时仍保留，保证一定有可朗读内容）。
  * 不承诺跨章续接——超预算部分由调用方提示用户。
  */
-import { getEpubPlainTextCached } from '../utils/htmlUtils';
+import { getEpubPlainTextCached } from '@/utils/htmlUtils';
+import { splitTextIntoSentences } from '@/services/tts';
 
 export interface TtsChapterSource {
   id: string;
   htmlContent: string;
 }
 
+export interface TtsChapterRange {
+  chapterIndex: number;
+  startSentenceIndex: number;
+  /** 不包含此索引，即 [startSentenceIndex, endSentenceIndex)。 */
+  endSentenceIndex: number;
+}
+
 export interface RemainingBookText {
   text: string;
+  /** 按章分句，保证没有句子跨越章节边界。 */
+  sentences: string[];
+  chapterRanges: TtsChapterRange[];
   /** 传入章节数组中第一个未纳入的索引（绝对下标）。 */
   nextChapterIndex: number;
   /** 实际追加进 text 的非空章节数。 */
@@ -67,10 +78,19 @@ export function buildRemainingBookText(
 ): RemainingBookText {
   const start = Math.max(0, Math.min(Math.floor(fromIndex), chapters.length));
   if (start >= chapters.length || budgetChars <= 0) {
-    return { text: '', nextChapterIndex: start, chaptersIncluded: 0, truncated: false };
+    return {
+      text: '',
+      sentences: [],
+      chapterRanges: [],
+      nextChapterIndex: start,
+      chaptersIncluded: 0,
+      truncated: false,
+    };
   }
 
   const parts: string[] = [];
+  const sentences: string[] = [];
+  const chapterRanges: TtsChapterRange[] = [];
   let used = 0;
   let included = 0;
   let cursor = start;
@@ -90,6 +110,13 @@ export function buildRemainingBookText(
         break;
       }
       parts.push(text);
+      const startSentenceIndex = sentences.length;
+      for (const sentence of splitTextIntoSentences(text)) sentences.push(sentence);
+      chapterRanges.push({
+        chapterIndex: cursor,
+        startSentenceIndex,
+        endSentenceIndex: sentences.length,
+      });
       used += text.length;
       included += 1;
       if (used >= budgetChars) {
@@ -104,6 +131,8 @@ export function buildRemainingBookText(
 
   return {
     text: parts.join('\n\n'),
+    sentences,
+    chapterRanges,
     nextChapterIndex: cursor,
     chaptersIncluded: included,
     truncated,
@@ -143,11 +172,20 @@ export async function buildRemainingBookTextChunked(
 
   const start = Math.max(0, Math.min(Math.floor(fromIndex), chapters.length));
   if (start >= chapters.length || budgetChars <= 0) {
-    return { text: '', nextChapterIndex: start, chaptersIncluded: 0, truncated: false };
+    return {
+      text: '',
+      sentences: [],
+      chapterRanges: [],
+      nextChapterIndex: start,
+      chaptersIncluded: 0,
+      truncated: false,
+    };
   }
 
   const sliceSize = Math.max(1, Math.floor(chaptersPerSlice));
   const parts: string[] = [];
+  const sentences: string[] = [];
+  const chapterRanges: TtsChapterRange[] = [];
   let used = 0;
   let included = 0;
   let cursor = start;
@@ -157,9 +195,26 @@ export async function buildRemainingBookTextChunked(
     const sliceEnd = Math.min(cursor + sliceSize, chapters.length);
     const slice = chapters.slice(cursor, sliceEnd);
     const result = buildRemainingBookText(slice, 0, budgetChars - used, { bookId });
+    // 预算只计章节正文；片内新增的章间分隔符不占正文预算。
+    const resultChars = result.text.length - Math.max(0, result.chaptersIncluded - 1) * 2;
+    if (used > 0 && used + resultChars > budgetChars) {
+      // 单步构建允许首个非空章超预算，但后续片的首章不能重复享受此豁免。
+      cursor += result.chapterRanges[0].chapterIndex;
+      truncated = true;
+      break;
+    }
     if (result.text) {
       parts.push(result.text);
-      used += result.text.length;
+      const sentenceOffset = sentences.length;
+      for (const sentence of result.sentences) sentences.push(sentence);
+      for (const range of result.chapterRanges) {
+        chapterRanges.push({
+          chapterIndex: cursor + range.chapterIndex,
+          startSentenceIndex: sentenceOffset + range.startSentenceIndex,
+          endSentenceIndex: sentenceOffset + range.endSentenceIndex,
+        });
+      }
+      used += resultChars;
       included += result.chaptersIncluded;
     }
     cursor += result.nextChapterIndex;
@@ -176,6 +231,8 @@ export async function buildRemainingBookTextChunked(
   const reachedEnd = cursor >= chapters.length;
   return {
     text: parts.join('\n\n'),
+    sentences,
+    chapterRanges,
     nextChapterIndex: cursor,
     chaptersIncluded: included,
     truncated: truncated || (!reachedEnd && cursor < chapters.length),

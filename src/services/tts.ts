@@ -34,7 +34,7 @@ export interface TtsServiceOptions {
   /** B-43：注入语音引擎（默认取 window.speechSynthesis；无该对象时为 null）。 */
   engine?: TtsSynthesisEngine;
   /**
-   * C-11：是否保留每 10s 的 pause()+resume() 心跳。
+   * C-11：是否为连续播放超过 12s 的单句发送 pause()+resume() 保活脉冲。
    * 默认开启；关闭前需在目标平台实测 3 分钟连续朗读。
    */
   enableLegacyKeepAlive?: boolean;
@@ -125,6 +125,9 @@ export class TtsService {
   private pitch: number = 1;
   private voice: SpeechSynthesisVoice | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
+  /** 从 onstart / resume / 上次保活开始计时；等待出声和用户暂停不计入。 */
+  private continuousPlaybackStartedAt: number | null = null;
+  private static readonly KEEP_ALIVE_AFTER_MS = 12000;
 
   // S6：外部取消恢复与看门狗状态。
   // - consecutiveRecoveries：连续恢复次数（onstart 成功后清零），超过上限视为
@@ -185,11 +188,18 @@ export class TtsService {
   // C-11：心跳 pause()+resume() 是历史 workaround（enableLegacyKeepAlive，默认开启）；
   // 看门狗与开关无关，必须始终执行。
   private startKeepAlive() {
-    this.stopKeepAlive();
+    if (this.keepAliveTimer !== null) return;
     this.keepAliveTimer = setInterval(() => {
       if (!this.synth || !this.state.isPlaying || this.state.isPaused) return;
-      if (this.enableLegacyKeepAlive) {
-        // 关闭前需在目标平台实测 3 分钟连续朗读（Chromium 约 15s 截断）。
+      const now = Date.now();
+      if (
+        this.enableLegacyKeepAlive &&
+        this.activeUtterance &&
+        this.synth.speaking &&
+        this.continuousPlaybackStartedAt !== null &&
+        now - this.continuousPlaybackStartedAt > TtsService.KEEP_ALIVE_AFTER_MS
+      ) {
+        this.continuousPlaybackStartedAt = now;
         this.synth.pause();
         this.synth.resume();
       }
@@ -197,11 +207,11 @@ export class TtsService {
       if (
         !this.synth.speaking &&
         !this.synth.pending &&
-        Date.now() - this.lastUtteranceActivityAt > TtsService.WATCHDOG_IDLE_MS
+        now - this.lastUtteranceActivityAt > TtsService.WATCHDOG_IDLE_MS
       ) {
         this.recoverPlayback('watchdog: silent queue');
       }
-    }, 10000);
+    }, 1000);
     unrefTimer(this.keepAliveTimer);
   }
 
@@ -336,6 +346,7 @@ export class TtsService {
 
     const utterance = new SpeechSynthesisUtterance(sampleText);
     this.activeUtterance = utterance;
+    this.continuousPlaybackStartedAt = null;
     this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
@@ -344,6 +355,8 @@ export class TtsService {
 
     utterance.onstart = () => {
       if (this.currentRequestId !== reqId) return;
+      this.continuousPlaybackStartedAt = Date.now();
+      this.lastUtteranceActivityAt = Date.now();
       this.consecutiveRecoveries = 0;
     };
 
@@ -351,6 +364,7 @@ export class TtsService {
       if (this.currentRequestId !== reqId) return;
       this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
+      this.continuousPlaybackStartedAt = null;
       this.isSampleMode = false;
       this.stopKeepAlive();
       this.stop();
@@ -361,6 +375,7 @@ export class TtsService {
       if (this.currentRequestId !== reqId) return;
       this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
+      this.continuousPlaybackStartedAt = null;
       // S6：外部取消的样例不再静默卡在 isPlaying——干净收尾。
       if (e.error === 'canceled' || e.error === 'interrupted') {
         if (this.isSampleMode) {
@@ -445,7 +460,6 @@ export class TtsService {
       progress: Math.round((this.currentSentenceIndex / this.sentences.length) * 100),
     });
 
-    this.startKeepAlive();
     this.speakSentence(this.currentSentenceIndex);
   }
 
@@ -455,6 +469,11 @@ export class TtsService {
       return;
     }
 
+    // 新 utterance 已采用最新参数，切句时丢弃旧句安排的参数重播任务。
+    if (this.rateDebounceTimer) {
+      clearTimeout(this.rateDebounceTimer);
+      this.rateDebounceTimer = null;
+    }
     const requestId = ++this.currentRequestId;
     this.synth.cancel();
     this.currentSentenceIndex = index;
@@ -473,6 +492,7 @@ export class TtsService {
 
     const utterance = new SpeechSynthesisUtterance(text);
     this.activeUtterance = utterance;
+    this.continuousPlaybackStartedAt = null;
     this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
@@ -481,6 +501,7 @@ export class TtsService {
 
     utterance.onstart = () => {
       if (this.currentRequestId !== requestId) return;
+      this.continuousPlaybackStartedAt = Date.now();
       this.lastUtteranceActivityAt = Date.now();
       this.consecutiveRecoveries = 0;
     };
@@ -489,6 +510,7 @@ export class TtsService {
       if (this.currentRequestId !== requestId) return;
       this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
+      this.continuousPlaybackStartedAt = null;
       if (this.state.isPaused) {
         // Paused right around utterance completion: do not advance or drop, resume() will handle it
         return;
@@ -507,6 +529,7 @@ export class TtsService {
       if (this.currentRequestId !== requestId) return;
       this.lastUtteranceActivityAt = Date.now();
       this.activeUtterance = null;
+      this.continuousPlaybackStartedAt = null;
       // S6：requestId 仍匹配说明这不是本服务主动发起的取消（stop() 会先摘除
       // 回调并递增 requestId；speakSentence 切句时旧 utterance 的 requestId
       // 已过期）。外部取消（系统抢占语音通道、引擎异常中断）旧实现直接
@@ -526,6 +549,7 @@ export class TtsService {
   public pause() {
     if (this.synth && this.state.isPlaying) {
       this.stopKeepAlive();
+      this.continuousPlaybackStartedAt = null;
       this.synth.pause();
       this.updateState({ isPaused: true });
     }
@@ -536,10 +560,11 @@ export class TtsService {
       // If synth speaking & pending are both empty (e.g. paused on sentence boundary edge), replay sentence
       if (!this.synth.speaking && !this.synth.pending) {
         this.updateState({ isPaused: false });
-        this.startKeepAlive();
         this.speakSentence(this.currentSentenceIndex);
         return;
       }
+      this.continuousPlaybackStartedAt =
+        this.activeUtterance && this.synth.speaking ? Date.now() : null;
       this.synth.resume();
       this.startKeepAlive();
       this.updateState({ isPaused: false });
@@ -578,6 +603,7 @@ export class TtsService {
     this.sentences = [];
     this.isSampleMode = false;
     this.consecutiveRecoveries = 0;
+    this.continuousPlaybackStartedAt = null;
     if (this.activeUtterance) {
       this.activeUtterance.onend = null;
       this.activeUtterance.onerror = null;
