@@ -1,5 +1,6 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import type { UseMarkdownFoldingResult } from '../../src/hooks/useMarkdownFolding';
 
 /** Heading DOM exactly as emitted by the markdownParser heading renderer. */
 const HEADING_HTML = `
@@ -20,11 +21,147 @@ const HEADING_HTML = `
   <p class="chapter-body">第二章的正文内容。</p>
 `;
 
-interface FoldingApi {
-  applyFoldToHeading(headingEl: HTMLElement, isFolded: boolean): void;
-  restoreFoldAndTaskState(): void;
-  toggleFold(headingEl: HTMLElement): void;
-}
+type FoldingApi = UseMarkdownFoldingResult;
+
+test('revealFoldScope 一次展开十二层折叠与 details，重渲染及重新打开 BookId 后不再隐藏', async () => {
+  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+  const html = Array.from({ length: 12 }, (_, index) => index).reduceRight(
+    (body, index) =>
+      `<h2 class="reader-heading" id="heading-${index}"><button class="heading-fold-btn" aria-expanded="true"></button>节</h2><details><summary>提示</summary>${body}</details>`,
+    '<p id="target">目标段落</p>',
+  );
+  const first = await renderFoldingHarness({ bookId: 'deep-unfold', html });
+  const storage = first.dom.window.localStorage;
+  try {
+    Object.defineProperty(first.dom.window.Element.prototype, 'getClientRects', {
+      configurable: true,
+      value: function (this: HTMLElement): DOMRect[] {
+        if (this.style.display === 'none' || this.closest('details:not([open])')) return [];
+        let current = this.parentElement;
+        while (current) {
+          if (current.style.display === 'none' || current.matches('details:not([open])')) return [];
+          current = current.parentElement;
+        }
+        return [new first.dom.window.DOMRect(0, 0, 10, 10)];
+      },
+    });
+    const headings = Array.from(first.container.querySelectorAll<HTMLElement>('.reader-heading'));
+    headings.forEach(heading => first.api.toggleFold(heading));
+    const target = first.container.querySelector<HTMLElement>('#target')!;
+    assert.equal(target.getClientRects().length, 0);
+    let clicks = 0;
+    first.container.addEventListener('click', () => clicks++);
+    assert.equal(revealFoldScope(target), true);
+    assert.equal(clicks, 0, '批量展开不得模拟折叠按钮点击');
+    assert.ok(headings.every(heading => heading.dataset.sectionFolded === 'false'));
+    assert.ok(
+      Array.from(first.container.querySelectorAll('details')).every(details => details.open),
+    );
+    const stored: unknown = JSON.parse(storage.getItem('lumiread:folds:deep-unfold')!);
+    assert.deepEqual(
+      stored,
+      headings.map(heading => [heading.id, false]),
+    );
+    await first.reRenderContent();
+    first.api.restoreFoldAndTaskState();
+    target.style.display = 'none';
+    headings[headings.length - 1].dataset.sectionFolded = 'true';
+    assert.equal(revealFoldScope(target), false, '旧根节点的协调器必须随重渲染注销');
+    assert.ok(
+      Array.from(first.container.querySelectorAll<HTMLElement>('details')).every(
+        details => details.style.display === '',
+      ),
+    );
+    const freshTarget = first.container.querySelector<HTMLElement>('#target')!;
+    assert.equal(revealFoldScope(freshTarget), true, '新根节点上仍能展开 details');
+    const freshHeading = first.container.querySelector<HTMLElement>('.reader-heading')!;
+    first.api.toggleFold(freshHeading);
+    assert.equal(revealFoldScope(freshTarget), true, '协调器跟随新根节点继续批量展开');
+    await first.switchBook('another-book');
+    first.api.toggleFold(first.container.querySelector<HTMLElement>('.reader-heading')!);
+    assert.equal(
+      revealFoldScope(first.container.querySelector<HTMLElement>('#target')!),
+      true,
+      '切书后协调器必须使用当前 BookId 的状态',
+    );
+    assert.deepEqual(JSON.parse(storage.getItem('lumiread:folds:another-book')!), [
+      ['heading-0', false],
+    ]);
+  } finally {
+    await first.cleanup();
+  }
+  const reopened = await renderFoldingHarness({
+    bookId: 'deep-unfold',
+    html,
+    storage,
+    restoreInLayout: true,
+  });
+  try {
+    assert.ok(
+      Array.from(reopened.container.querySelectorAll<HTMLElement>('details')).every(
+        details => details.style.display === '',
+      ),
+    );
+    assert.equal(reopened.container.querySelector<HTMLElement>('#target')!.style.display, '');
+  } finally {
+    await reopened.cleanup();
+  }
+});
+
+test('unfoldHeadings 一次展开 H1 到 H4 并持久化，重建内容仍可见且保留其他小节折叠', async () => {
+  const html = `<h1 class="reader-heading" id="parent">章</h1>
+    <h2 class="reader-heading" id="section">节</h2>
+    <h3 class="reader-heading" id="old-child">旧小节</h3><p id="old-body">旧正文</p>
+    <h3 class="reader-heading" id="child">当前小节</h3>
+    <h4 class="reader-heading" id="leaf"><button class="heading-fold-btn" aria-expanded="true">
+      <svg class="fold-icon"></svg></button>段</h4><p id="target">目标段落</p>
+    <h4 class="reader-heading" id="other-leaf">其他段</h4><p id="other-body">其他正文</p>`;
+  const harness = await renderFoldingHarness({ bookId: 'batch-unfold', html });
+  try {
+    const headingIds = ['parent', 'section', 'old-child', 'child', 'leaf', 'other-leaf'];
+    for (const id of headingIds) {
+      harness.api.toggleFold(harness.container.querySelector<HTMLElement>(`#${id}`)!);
+    }
+    const target = () => harness.container.querySelector<HTMLElement>('#target')!;
+    assert.equal(target().style.display, 'none');
+    const storage = harness.dom.window.localStorage;
+    const writes = mock.method(harness.dom.window.Storage.prototype, 'setItem');
+    try {
+      harness.api.unfoldHeadings(['leaf', 'child', 'section', 'parent', 'leaf', 'missing']);
+      assert.equal(writes.mock.callCount(), 1, '一次批量展开只持久化一次');
+    } finally {
+      writes.mock.restore();
+    }
+    assert.deepEqual(JSON.parse(storage.getItem('lumiread:folds:batch-unfold')!), [
+      ['parent', false],
+      ['section', false],
+      ['old-child', true],
+      ['child', false],
+      ['leaf', false],
+      ['other-leaf', true],
+    ]);
+    assert.equal(target().style.display, '');
+    assert.equal(
+      harness.container.querySelector('#leaf .heading-fold-btn')?.getAttribute('aria-expanded'),
+      'true',
+    );
+    assert.equal(
+      harness.container.querySelector('#leaf .fold-icon')?.classList.contains('-rotate-90'),
+      false,
+    );
+
+    await harness.reRenderContent();
+    harness.api.restoreFoldAndTaskState();
+    assert.equal(target().style.display, '', 'restore 不能将已展开的目标折回隐藏');
+    assert.equal(harness.container.querySelector<HTMLElement>('#old-body')!.style.display, 'none');
+    assert.equal(
+      harness.container.querySelector<HTMLElement>('#other-body')!.style.display,
+      'none',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('useMarkdownFolding 按 BookId 恢复布局中的折叠状态，同样的 Markdown DOM 也不串书', async () => {
   const harness = await renderFoldingHarness({ bookId: 'fold-a', restoreInLayout: true });
@@ -158,6 +295,7 @@ async function renderFoldingHarness(
     }, [restoreFoldAndTaskState]);
     return React.createElement('div', {
       key: renderKey,
+      className: 'reader-content',
       ref: contentRef,
       dangerouslySetInnerHTML: { __html: options.html ?? HEADING_HTML },
     });

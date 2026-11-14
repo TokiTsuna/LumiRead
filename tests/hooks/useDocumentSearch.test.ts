@@ -1,6 +1,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BookMetadata, EpubChapter, SearchMatch } from '../../src/types/reader';
+import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
 
 interface DocumentSearchApi {
   searchQuery: string;
@@ -456,22 +457,16 @@ test('useDocumentSearch 旧导航被新导航取代后不得滚动过期目标',
   });
   const scroll = installScrollSpy(harness.win);
   try {
-    const chapterTwoTarget = appendSearchMark(
-      harness.win,
-      8,
-      appendReaderContent(harness.win),
-    );
-    const currentChapterTarget = appendSearchMark(
-      harness.win,
-      2,
-      appendReaderContent(harness.win),
-    );
+    const chapterTwoTarget = appendSearchMark(harness.win, 8, appendReaderContent(harness.win));
+    const currentChapterTarget = appendSearchMark(harness.win, 2, appendReaderContent(harness.win));
 
     // 跨章导航 A：第 2 章，等待章节重渲染
     await harness.run(() => {
-      harness.api().handleSelectSearchResult(
-        makeMatch({ matchIndex: 8, chapterIndex: 2, chapterTitle: '第三章' }),
-      );
+      harness
+        .api()
+        .handleSelectSearchResult(
+          makeMatch({ matchIndex: 8, chapterIndex: 2, chapterTitle: '第三章' }),
+        );
     });
     assert.deepEqual(harness.chapterChangeCalls, [2], 'sanity：A 已请求切到第 2 章');
     assert.equal(scroll.calls.length, 0, '跨章导航在切章前不得滚动');
@@ -488,10 +483,7 @@ test('useDocumentSearch 旧导航被新导航取代后不得滚动过期目标',
     // 用户随后才到达 A 的目标章节：旧导航已被取代，不得补滚动
     await harness.switchChapter(2);
     assert.equal(scroll.calls.length, 1, '被取代的跨章导航不得在章节切换后滚动');
-    assert.ok(
-      !scroll.calls.includes(chapterTwoTarget),
-      '过期的第 2 章目标不得被滚动',
-    );
+    assert.ok(!scroll.calls.includes(chapterTwoTarget), '过期的第 2 章目标不得被滚动');
   } finally {
     scroll.restore();
     await harness.cleanup();
@@ -528,7 +520,7 @@ test('useDocumentSearch 手动切换章节清除待执行跨章导航', async ()
   }
 });
 
-test('useDocumentSearch 折叠区搜索目标选择前自动展开并滚动（B-04）', async () => {
+test('useDocumentSearch 折叠区 SearchMatch 选择后批量展开并滚动', async t => {
   const harness = await renderSearchHarness(makeBook('select-folded', 'markdown'), {
     mdPlainText: 'needle 在折叠章节内',
   });
@@ -538,6 +530,7 @@ test('useDocumentSearch 折叠区搜索目标选择前自动展开并滚动（B-
     const scope = appendReaderContent(harness.win);
 
     const heading = harness.win.document.createElement('h2');
+    heading.id = 'search-heading';
     heading.className = 'reader-heading';
     heading.setAttribute('data-section-folded', 'true');
     const foldButton = harness.win.document.createElement('button');
@@ -546,18 +539,14 @@ test('useDocumentSearch 折叠区搜索目标选择前自动展开并滚动（B-
     heading.appendChild(foldButton);
     scope.appendChild(heading);
 
-    // 折叠状态下 mark 本身被 useMarkdownFolding 以 inline display:none 隐藏
+    // 标题折叠后，搜索命中自身也会被隐藏。
     const mark = appendSearchMark(harness.win, 0, scope);
     mark.style.display = 'none';
 
-    // 模拟 useMarkdownFolding 的委托点击：展开标题同级后续兄弟，直到同级/更高级标题
-    let foldClicks = 0;
-    scope.addEventListener('click', (event: Event) => {
-      const clicked = event.target as Element | null;
-      const button = clicked?.closest('.heading-fold-btn');
-      const headingEl = button?.closest('.reader-heading');
-      if (!button || !headingEl) return;
-      foldClicks++;
+    const batches: string[][] = [];
+    const unregister = registerHeadingUnfolder(scope, ids => {
+      batches.push(ids);
+      const headingEl = heading;
       const level = getHeadingLevel(headingEl);
       let sibling = headingEl.nextElementSibling as HTMLElement | null;
       while (sibling) {
@@ -568,19 +557,24 @@ test('useDocumentSearch 折叠区搜索目标选择前自动展开并滚动（B-
       }
       headingEl.setAttribute('data-section-folded', 'false');
     });
+    t.after(unregister);
 
     assert.equal(mark.getClientRects().length, 0, 'sanity：折叠中的 mark 无可见矩形');
-    assert.equal(foldClicks, 0, 'sanity：选择前未点击折叠按钮');
+    assert.deepEqual(batches, [], '选择前不能请求展开');
 
     await harness.run(() => {
       harness.api().handleSelectSearchResult(makeMatch({ matchIndex: 0 }));
     });
     await harness.flush();
 
-    assert.equal(foldClicks, 1, '折叠按钮必须被点击恰好一次');
+    assert.deepEqual(batches, [[heading.id]], '搜索跳转必须一次请求批量展开');
     assert.equal(mark.style.display, '', '展开后 mark 的 inline display 必须被清空');
     assert.ok(mark.getClientRects().length > 0, '展开后 mark 必须获得可见矩形');
-    assert.equal(heading.getAttribute('data-section-folded'), 'false', '标题折叠状态必须翻转为展开');
+    assert.equal(
+      heading.getAttribute('data-section-folded'),
+      'false',
+      '标题折叠状态必须翻转为展开',
+    );
     assert.equal(scroll.calls.length, 1, '展开后必须滚动目标一次');
     assert.equal(scroll.calls[0], mark, '滚动的必须是展开后的 mark');
   } finally {
@@ -627,8 +621,7 @@ test('useDocumentSearch 搜索目标轮询耗尽时触发 toast 且不滚动（B
 });
 
 test('useDocumentSearch EPUB 搜索截断状态与真实总数透传（B-05）', async () => {
-  const repeatNeedle = (count: number) =>
-    Array.from({ length: count }, () => 'needle').join(' ');
+  const repeatNeedle = (count: number) => Array.from({ length: count }, () => 'needle').join(' ');
 
   // 章节级上限：2 章 × 40 处真实命中 → 每章只渲染 20 条，共 40 条
   const chapterCapBook = makeBook('search-truncate-chapter-cap', 'epub');
@@ -682,7 +675,11 @@ test('useDocumentSearch EPUB 搜索截断状态与真实总数透传（B-05）',
       single = chapterCapHarness.api().handleSearch('lumen');
     });
     assert.equal(single.length, 1, 'lumen 只在第一章出现一次');
-    assert.equal(chapterCapHarness.api().searchTruncated, false, '未触达上限时 truncated 必须为 false');
+    assert.equal(
+      chapterCapHarness.api().searchTruncated,
+      false,
+      '未触达上限时 truncated 必须为 false',
+    );
     assert.equal(
       chapterCapHarness.api().searchTotal,
       chapterCapHarness.api().searchResults.length,

@@ -137,35 +137,52 @@ export function pollAndScrollToElement(
   };
 }
 
-function findFoldedHeading(scope: Element, target: Element): HTMLElement | undefined {
-  const headings = Array.from(scope.querySelectorAll<HTMLElement>('.reader-heading'));
-  let boundaryLevel = 7;
-  for (let index = headings.length - 1; index >= 0; index--) {
-    const heading = headings[index];
-    if (
-      heading !== target &&
-      (heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) === 0
-    ) {
-      continue;
+function headingLevel(element: Element): number {
+  const match = /^H([1-6])$/i.exec(element.tagName);
+  return match ? Number(match[1]) : 7;
+}
+
+/** Finds folded sections containing the target, from outermost to innermost, without mutations. */
+export function collectFoldedHeadings(scope: Element, target: Element): Element[] {
+  if (!scope.contains(target)) return [];
+  const folded: Element[] = [];
+  let current: Element | null = target;
+  while (current && current !== scope) {
+    // Folding affects following siblings. Each ancestor container therefore has
+    // its own heading boundaries, independent of headings nested inside it.
+    let boundaryLevel = headingLevel(current);
+    let sibling = current.previousElementSibling;
+    while (sibling) {
+      const level = headingLevel(sibling);
+      if (level < boundaryLevel) {
+        boundaryLevel = level;
+        if (sibling.matches('.reader-heading[data-section-folded="true"]')) folded.push(sibling);
+      }
+      sibling = sibling.previousElementSibling;
     }
-    // Tag fallback supports headings without parser metadata (e.g. imported HTML).
-    const level = Number(heading.dataset.headingLevel ?? heading.tagName.slice(1));
-    if (!Number.isInteger(level) || level < 1 || level > 6 || level >= boundaryLevel) continue;
-    // A same/higher heading between this heading and the target ends its scope.
-    boundaryLevel = level;
-    if (!heading.contains(target) && heading.dataset.sectionFolded === 'true') return heading;
+    current = current.parentElement;
   }
-  return undefined;
+  return folded.reverse();
+}
+
+const headingUnfolders = new WeakMap<Element, (headingIds: string[]) => void>();
+
+/** Connects navigation to the folding owner of this reader content only. */
+export function registerHeadingUnfolder(
+  scope: Element,
+  unfoldHeadings: (headingIds: string[]) => void,
+): () => void {
+  headingUnfolders.set(scope, unfoldHeadings);
+  return () => {
+    if (headingUnfolders.get(scope) === unfoldHeadings) headingUnfolders.delete(scope);
+  };
 }
 
 /**
  * Idempotently reveals a target hidden inside a folded Markdown section.
  *
- * Markdown folding hides siblings via inline `display: none`, so a highlight or
- * search target inside a folded section has no client rects and `scrollIntoView`
- * is a silent no-op. Re-clicking the heading's delegated `.heading-fold-btn` is
- * the only way to unfold through the real `useMarkdownFolding` state (toggling
- * `style.display` directly is reverted by the next restore pass).
+ * The scope's folding owner updates both its book state and DOM synchronously,
+ * so later content restoration preserves navigation-driven unfolding.
  *
  * Returns true when the target is (or became) visible.
  */
@@ -186,16 +203,8 @@ export function revealFoldScope(target: Element): boolean {
     if (target.getClientRects().length > 0) return true;
     details = target.closest<HTMLDetailsElement>('details:not([open])');
   }
-  if (typeof Node === 'undefined') return false;
-
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const nearest = findFoldedHeading(scope, target);
-    const foldButton = nearest?.querySelector<HTMLElement>('.heading-fold-btn');
-    if (!foldButton) break;
-
-    foldButton.click();
-    if (target.getClientRects().length > 0) return true;
-  }
+  const headings = collectFoldedHeadings(scope, target);
+  if (headings.length > 0) headingUnfolders.get(scope)?.(headings.map(heading => heading.id));
 
   return target.getClientRects().length > 0;
 }

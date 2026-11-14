@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
+import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
 import type {
   BookMetadata,
   EpubChapter,
@@ -74,35 +75,28 @@ function queryDom<T extends Element = HTMLElement>(selector: string): T {
   return element as T;
 }
 
-/**
- * Emulate the delegated `.heading-fold-btn` click handling owned by
- * `useMarkdownContentEvents` + `useMarkdownFolding` on real reader content:
- * unfolding reveals following siblings until the next heading of equal or
- * higher level and flips `data-section-folded` to "false".
- */
-function attachFoldEmulation(scope: Element): { clicks: () => number } {
-  let clicks = 0;
-  scope.addEventListener('click', (event: Event) => {
-    const target = event.target as Element | null;
-    const foldButton = target?.closest('.heading-fold-btn');
-    if (!foldButton) return;
-    const heading = foldButton.closest('.reader-heading') as HTMLElement | null;
-    if (!heading) return;
-    clicks++;
-    if (heading.getAttribute('data-section-folded') !== 'true') return;
-
-    const levelMatch = heading.tagName.match(/^H([1-6])$/i);
-    const level = levelMatch ? Number(levelMatch[1]) : 1;
-    let sibling = heading.nextElementSibling as HTMLElement | null;
-    while (sibling) {
-      const siblingLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
-      if (siblingLevelMatch && Number(siblingLevelMatch[1]) <= level) break;
-      sibling.style.display = '';
-      sibling = sibling.nextElementSibling as HTMLElement | null;
+/** Supply a synchronous folding owner so Highlight navigation can reveal its target. */
+function attachFoldController(scope: Element): {
+  batches: () => string[][];
+  unregister: () => void;
+} {
+  const batches: string[][] = [];
+  const unregister = registerHeadingUnfolder(scope, ids => {
+    batches.push(ids);
+    for (const heading of scope.querySelectorAll<HTMLElement>('.reader-heading')) {
+      if (!ids.includes(heading.id)) continue;
+      const level = Number(heading.tagName.slice(1));
+      let sibling = heading.nextElementSibling as HTMLElement | null;
+      while (sibling) {
+        const siblingLevelMatch = sibling.tagName.match(/^H([1-6])$/i);
+        if (siblingLevelMatch && Number(siblingLevelMatch[1]) <= level) break;
+        sibling.style.display = '';
+        sibling = sibling.nextElementSibling as HTMLElement | null;
+      }
+      heading.setAttribute('data-section-folded', 'false');
     }
-    heading.setAttribute('data-section-folded', 'false');
   });
-  return { clicks: () => clicks };
+  return { batches: () => batches, unregister };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -691,7 +685,7 @@ test('B-45 同章 EPUB chapterHref 且 targetId 在 DOM 中：直接滚动且不
   }
 });
 
-test('B-04 折叠章节内的 mark：点击折叠按钮展开后只滚动一次', async () => {
+test('折叠章节内的 Highlight：协调器批量展开后只滚动一次', async t => {
   await resetDatabase();
   const book = makeBook('hl-folded-scope-book');
   const harness = await renderHighlightsHarness(book);
@@ -710,14 +704,15 @@ test('B-04 折叠章节内的 mark：点击折叠按钮展开后只滚动一次'
       </div>
     `);
     const scope = queryDom<HTMLElement>('.reader-content');
-    const foldEmulation = attachFoldEmulation(scope);
+    const foldController = attachFoldController(scope);
+    t.after(foldController.unregister);
     const mark = queryDom<HTMLElement>('mark[data-highlight-id="hl-folded-1"]');
     assert.equal(mark.style.display, 'none', 'sanity：标注初始应处于折叠隐藏状态');
 
     harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-folded-1' }));
     await Promise.resolve();
 
-    assert.equal(foldEmulation.clicks(), 1, '必须先点击折叠按钮展开一次');
+    assert.deepEqual(foldController.batches(), [['folded-heading']], '一次请求展开所属标题');
     assert.equal(mark.style.display, '', '展开后标注必须恢复可见');
     assert.equal(harness.scrollCalls.length, 1, '展开后必须且只能滚动一次');
     assert.equal(harness.scrollCalls[0].element, mark, '必须滚动到折叠区内的 mark');
@@ -742,17 +737,18 @@ test('Markdown Highlight 重新注入后由轮询展开所属标题并滚动', a
     assert.deepEqual(toasts, [], '目标尚未挂载时应继续轮询');
 
     harness.setBodyHtml(`<div class="reader-content">
-      <h2 class="reader-heading" data-section-folded="true">
+      <h2 id="delayed-heading" class="reader-heading" data-section-folded="true">
         <button class="heading-fold-btn">fold</button>当前章节
       </h2>
       <mark data-highlight-id="hl-delayed-mark" style="display:none">Highlight</mark>
     </div>`);
-    const foldEmulation = attachFoldEmulation(queryDom('.reader-content'));
+    const foldController = attachFoldController(queryDom('.reader-content'));
+    t.after(foldController.unregister);
     const mark = queryDom('mark');
     t.mock.timers.tick(150);
     await Promise.resolve();
 
-    assert.equal(foldEmulation.clicks(), 1, '目标挂载后只展开一次所属标题');
+    assert.deepEqual(foldController.batches(), [['delayed-heading']], '目标挂载后一次请求展开');
     assert.equal(mark.getClientRects().length, 1, '滚动前目标已恢复可见');
     assert.deepEqual(
       harness.scrollCalls.map(call => call.element),

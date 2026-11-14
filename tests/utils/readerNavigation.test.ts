@@ -386,11 +386,11 @@ test('findActiveHeadingId 用缓存坐标定位当前标题（无 getBoundingCli
   assert.equal(findActiveHeadingId([], 100, 120), null);
 });
 
-test('B-04 pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhausted（返回取消函数）', async () => {
+test('pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhausted（返回取消函数）', async t => {
   const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
   const debugMock = mock.method(console, 'debug', () => {});
   const warnMock = mock.method(console, 'warn', () => {});
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   try {
     // 命中：scrollIntoView 一次，onExhausted 不触发
     const scrollOptionsSeen: ScrollIntoViewOptions[] = [];
@@ -404,7 +404,7 @@ test('B-04 pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhaust
       onExhausted: () => exhaustedOnHit++,
     });
     assert.equal(typeof cancelHit, 'function', '必须继续返回取消函数（返回类型不变）');
-    await sleep(20);
+    await Promise.resolve();
     assert.equal(scrollOptionsSeen.length, 1, '命中必须只滚动一次');
     assert.equal(scrollOptionsSeen[0].behavior, 'smooth');
     assert.equal(exhaustedOnHit, 0, '命中时不得调用 onExhausted');
@@ -416,9 +416,12 @@ test('B-04 pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhaust
       intervalMs: 2,
       onExhausted: () => exhaustedOnMiss++,
     });
-    await sleep(40);
+    t.mock.timers.tick(2);
+    t.mock.timers.tick(2);
+    await Promise.resolve();
     assert.equal(exhaustedOnMiss, 1, '轮询耗尽必须恰好回调一次 onExhausted');
   } finally {
+    t.mock.timers.reset();
     debugMock.mock.restore();
     warnMock.mock.restore();
   }
@@ -454,9 +457,10 @@ test('pollAndScrollToElement 取消已命中但尚未处理的 Highlight 定位�
 test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 details 与所属标题再滚动', async t => {
   const { pollAndScrollToElement, queryHighlightElement } =
     await import('../../src/utils/readerNavigation.ts');
+  const { registerHeadingUnfolder } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     `<div class="reader-content">
-      <h2 class="reader-heading" data-section-folded="true">
+      <h2 id="delayed-heading" class="reader-heading" data-section-folded="true">
         <button class="heading-fold-btn">fold</button>当前章节
       </h2>
       <details style="display:none"><summary>提示</summary></details>
@@ -465,12 +469,15 @@ test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 
       stubRectsByDisplay(window);
       const details = document.querySelector('details') as HTMLDetailsElement;
       const heading = document.querySelector('.reader-heading') as HTMLElement;
-      let foldClicks = 0;
-      heading.querySelector('button')!.addEventListener('click', () => {
-        foldClicks++;
-        heading.dataset.sectionFolded = 'false';
-        details.style.display = '';
-      });
+      const batches: string[][] = [];
+      const unregister = registerHeadingUnfolder(
+        document.querySelector('.reader-content')!,
+        ids => {
+          batches.push(ids);
+          heading.dataset.sectionFolded = 'false';
+          details.style.display = '';
+        },
+      );
       t.mock.timers.enable({ apis: ['setTimeout'] });
       let attempts = 0;
       const cancel = pollAndScrollToElement(
@@ -501,12 +508,13 @@ test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 
         assert.equal(attempts, 3, '第三次轮询命中延迟挂载的 Highlight');
         assert.equal(details.open, true, '滚动前必须展开 details');
         assert.equal(heading.dataset.sectionFolded, 'false', '滚动前必须展开所属标题');
-        assert.equal(foldClicks, 1, '所属折叠标题只展开一次');
+        assert.deepEqual(batches, [['delayed-heading']], '一次请求展开所属标题');
         assert.deepEqual(visibleAtScroll, [true], '滚动时目标必须已可见');
         assert.deepEqual(scrolled, [{ behavior: 'smooth', block: 'center' }]);
         t.mock.timers.tick(1500);
         assert.equal(attempts, 3, '命中后停止轮询');
       } finally {
+        unregister();
         cancel();
         t.mock.timers.reset();
       }
@@ -514,7 +522,66 @@ test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 
   );
 });
 
-test('B-04 revealFoldScope 目标已可见时直接返回 true 且不触发折叠点击', async () => {
+test('collectFoldedHeadings 纯查找按外到内收集 H1 到 H4，跳过结束的小节与目标自己的折叠', async () => {
+  const { collectFoldedHeadings } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+    <h1 class="reader-heading" id="parent" data-section-folded="true">章</h1>
+    <h2 class="reader-heading" id="section" data-section-folded="true">节</h2>
+    <h3 class="reader-heading" id="old" data-section-folded="true">旧小节</h3>
+    <h3 class="reader-heading" id="child" data-section-folded="true">当前小节</h3>
+    <h4 class="reader-heading" id="leaf" data-section-folded="true">段</h4><p id="target">正文</p>
+    <h3 class="reader-heading" id="next" data-section-folded="true">下一小节</h3>
+    </div>`,
+    ({ document }) => {
+      const scope = document.querySelector('.reader-content')!;
+      const before = scope.innerHTML;
+      assert.deepEqual(
+        collectFoldedHeadings(scope, document.getElementById('target')!).map(heading => heading.id),
+        ['parent', 'section', 'child', 'leaf'],
+      );
+      assert.deepEqual(
+        collectFoldedHeadings(scope, document.getElementById('child')!).map(heading => heading.id),
+        ['parent', 'section'],
+      );
+      assert.deepEqual(collectFoldedHeadings(scope, document.body), []);
+      assert.equal(scope.innerHTML, before, '收集过程不得改变折叠状态或 DOM');
+    },
+  );
+});
+
+test('collectFoldedHeadings 收集超过十层容器内的折叠标题，不将不同容器的同级标题误作边界', async () => {
+  const { collectFoldedHeadings } = await import('../../src/utils/readerNavigation.ts');
+  const nested = Array.from({ length: 12 }, (_, index) => index).reduceRight(
+    (body, index) =>
+      `<h2 class="reader-heading" id="heading-${index}" data-section-folded="true">节</h2><section>${body}</section>`,
+    '<p id="target">正文</p>',
+  );
+  await withJsdomDom(`<div class="reader-content">${nested}</div>`, ({ document }) => {
+    assert.deepEqual(
+      collectFoldedHeadings(
+        document.querySelector('.reader-content')!,
+        document.getElementById('target')!,
+      ).map(heading => heading.id),
+      [
+        'heading-0',
+        'heading-1',
+        'heading-2',
+        'heading-3',
+        'heading-4',
+        'heading-5',
+        'heading-6',
+        'heading-7',
+        'heading-8',
+        'heading-9',
+        'heading-10',
+        'heading-11',
+      ],
+    );
+  });
+});
+
+test('revealFoldScope 目标已可见时直接返回 true 且不触发折叠点击', async () => {
   const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     '<div class="reader-content"><p>visible</p><mark data-highlight-id="m1">x</mark></div>',
@@ -587,8 +654,9 @@ for (const boundaryLevel of [2, 1]) {
   });
 }
 
-test('revealFoldScope 先展开 details，再只点击包含 Highlight 的父子标题，跳过结束的小节', async () => {
-  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+test('revealFoldScope 先展开 details，再批量展开包含 Highlight 的父子标题，跳过结束的小节', async () => {
+  const { revealFoldScope, registerHeadingUnfolder } =
+    await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     `<div class="reader-content">
       <h2 id="parent" class="reader-heading" data-heading-level="2" data-section-folded="true">
@@ -604,28 +672,36 @@ test('revealFoldScope 先展开 details，再只点击包含 Highlight 的父子
     </div>`,
     ({ window, document }) => {
       stubRectsByDisplay(window);
-      const clicked: string[] = [];
+      const batches: string[][] = [];
       const mark = document.querySelector('mark') as HTMLElement;
       const parent = document.getElementById('parent') as HTMLElement;
       const child = document.getElementById('child') as HTMLElement;
-      document.querySelector('.reader-content')!.addEventListener('click', (event: Event) => {
-        const heading = (event.target as Element).closest<HTMLElement>('.reader-heading')!;
+      const content = document.querySelector('.reader-content')!;
+      let clicks = 0;
+      content.addEventListener('click', () => clicks++);
+      const unregister = registerHeadingUnfolder(content, ids => {
         assert.equal(document.querySelector('details')!.open, true, 'details 必须优先展开');
-        clicked.push(heading.id);
-        heading.dataset.sectionFolded = 'false';
+        batches.push(ids);
+        for (const id of ids) document.getElementById(id)!.dataset.sectionFolded = 'false';
         if (parent.dataset.sectionFolded === 'false' && child.dataset.sectionFolded === 'false') {
           mark.style.display = '';
         }
       });
-      assert.equal(revealFoldScope(mark), true);
-      assert.deepEqual(clicked, ['child', 'parent']);
-      assert.equal(document.getElementById('old-child')!.dataset.sectionFolded, 'true');
+      try {
+        assert.equal(revealFoldScope(mark), true);
+        assert.deepEqual(batches, [['parent', 'child']]);
+        assert.equal(clicks, 0, '导航不能伪造鼠标点击');
+        assert.equal(document.getElementById('old-child')!.dataset.sectionFolded, 'true');
+      } finally {
+        unregister();
+      }
     },
   );
 });
 
-test('B-04 revealFoldScope 折叠区内目标：点击最近的折叠按钮（委托点击）后再滚动', async () => {
-  const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
+test('revealFoldScope 同步调用所属协调器一次，并在注销后停止通知', async () => {
+  const { revealFoldScope, registerHeadingUnfolder } =
+    await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     `<div class="reader-content">
       <h2 class="reader-heading" id="h1" data-section-folded="true">
@@ -637,13 +713,10 @@ test('B-04 revealFoldScope 折叠区内目标：点击最近的折叠按钮（�
     ({ window, document }) => {
       stubRectsByDisplay(window);
       const content = document.querySelector('.reader-content') as HTMLElement;
-      const clickedButtons: Element[] = [];
-      // 模拟 useMarkdownContentEvents 的委托点击 → useMarkdownFolding.toggleFold
-      content.addEventListener('click', (event: Event) => {
-        const button = (event.target as HTMLElement).closest('.heading-fold-btn') as HTMLElement;
-        if (!button) return;
-        clickedButtons.push(button);
-        const heading = button.closest('.reader-heading') as HTMLElement;
+      const batches: string[][] = [];
+      const unregister = registerHeadingUnfolder(content, ids => {
+        batches.push(ids);
+        const heading = content.querySelector<HTMLElement>('.reader-heading')!;
         let sibling = heading.nextElementSibling as HTMLElement | null;
         while (sibling) {
           if (/^H[1-6]$/i.test(sibling.tagName)) break;
@@ -655,13 +728,18 @@ test('B-04 revealFoldScope 折叠区内目标：点击最近的折叠按钮（�
 
       const mark = document.querySelector('mark') as HTMLElement;
       assert.equal(revealFoldScope(mark), true, '展开后目标必须变为可见');
-      assert.equal(clickedButtons.length, 1, '必须通过折叠按钮的委托点击展开一次');
+      assert.deepEqual(batches, [['h1']]);
       assert.equal(mark.style.display, '', '目标必须被真实展开流程揭示');
+      unregister();
+      mark.style.display = 'none';
+      content.querySelector<HTMLElement>('.reader-heading')!.dataset.sectionFolded = 'true';
+      assert.equal(revealFoldScope(mark), false, '注销后不能操作已释放的折叠实例');
+      assert.deepEqual(batches, [['h1']]);
     },
   );
 });
 
-test('B-04 revealFoldScope 折叠未生效（无委托处理器）时最多尝试 10 次并返回 false', async () => {
+test('revealFoldScope 未注册协调器时不模拟点击且返回 false', async () => {
   const { revealFoldScope } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     `<div class="reader-content">
@@ -677,7 +755,7 @@ test('B-04 revealFoldScope 折叠未生效（无委托处理器）时最多尝�
       button.addEventListener('click', () => clicks++);
       const mark = document.querySelector('mark') as Element;
       assert.equal(revealFoldScope(mark), false, '目标仍不可见时必须返回 false');
-      assert.equal(clicks, 10, '循环上限为 10 次按钮尝试');
+      assert.equal(clicks, 0, '缺少折叠状态所有者时不能用点击作为后备手段');
     },
   );
 });

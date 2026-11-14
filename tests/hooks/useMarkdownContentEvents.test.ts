@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import React from 'react';
 import { useMarkdownContentEvents } from '../../src/hooks/useMarkdownContentEvents.ts';
+import { useMarkdownFolding } from '../../src/hooks/useMarkdownFolding';
 import type { BookMetadata } from '../../src/types/reader.ts';
 import { parseMarkdown } from '../../src/services/markdownParser';
 
@@ -22,7 +23,6 @@ interface WikiLinkHarnessOptions {
   contentHtml: string;
   books: BookMetadata[];
   currentBook: BookMetadata | null;
-  toggleFold?(headingEl: HTMLElement): void;
   onScroll?(element: HTMLElement): void;
 }
 
@@ -84,6 +84,7 @@ async function renderWikiLinkHarness(
 
   const Harness = () => {
     const contentRef = React.useRef<HTMLElement | null>(null);
+    const { toggleFold } = useMarkdownFolding({ contentRef });
     useMarkdownContentEvents({
       contentRef,
       books: options.books,
@@ -100,7 +101,7 @@ async function renderWikiLinkHarness(
       showToast: message => {
         toasts.push(message);
       },
-      toggleFold: options.toggleFold ?? (() => {}),
+      toggleFold,
       handleTaskChange: () => {},
     });
     return React.createElement('div', {
@@ -408,24 +409,23 @@ test('Markdown 页内 #锚点先展开标题折叠作用域和闭合 details 再
   const currentBook = makeBook('folded-anchor', 'Anchors');
   const events: string[] = [];
   const harness = await renderWikiLinkHarness({
-    contentHtml: `<h1 class="reader-heading" data-section-folded="true"><button class="heading-fold-btn">展开</button>父章节</h1><details style="display:none"><summary>提示</summary><h2 class="reader-heading" id="heading-1" data-heading-slug="中文">中文</h2></details><a href="#${encodeURIComponent('中文')}">跳转</a>`,
+    contentHtml: `<h1 id="parent" class="reader-heading" data-section-folded="true"><button class="heading-fold-btn">展开</button>父章节</h1><details style="display:none"><summary>提示</summary><h2 class="reader-heading" id="heading-1" data-heading-slug="中文">中文</h2></details><a href="#${encodeURIComponent('中文')}">跳转</a>`,
     books: [currentBook],
     currentBook,
-    toggleFold: heading => {
-      assert.equal(heading.nextElementSibling?.hasAttribute('open'), true);
-      heading.dataset.sectionFolded = 'false';
-      (heading.nextElementSibling as HTMLElement).style.display = '';
-      events.push('unfold');
-    },
     onScroll: target => {
+      assert.equal(target.closest('details')?.open, true);
       assert.equal(target.closest('details')?.style.display, '');
+      assert.equal(
+        target.closest('.reader-content')?.querySelector('h1')?.dataset.sectionFolded,
+        'false',
+      );
       events.push('scroll');
     },
   });
   try {
     await harness.clickWikiLink('a');
     assert.deepEqual(harness.scrolledIds, ['heading-1']);
-    assert.deepEqual(events, ['unfold', 'scroll']);
+    assert.deepEqual(events, ['scroll']);
   } finally {
     await harness.cleanup();
   }

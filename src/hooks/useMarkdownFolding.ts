@@ -1,6 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import { useMarkdownBookState } from '@/hooks/useMarkdownBookState';
+import { registerHeadingUnfolder } from '@/utils/readerNavigation';
 
 function isHeadingId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -15,6 +16,7 @@ export interface UseMarkdownFoldingResult {
   applyFoldToHeading(headingEl: HTMLElement, isFolded: boolean): void;
   restoreFoldAndTaskState(): void;
   toggleFold(headingEl: HTMLElement): void;
+  unfoldHeadings(headingIds: string[]): void;
 }
 
 /**
@@ -93,14 +95,10 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
       }
 
       headingEl.setAttribute('data-section-folded', isFolded ? 'true' : 'false');
-      // Expose the fold state to assistive technology (F-D04-N02): the button
-      // lives inside the heading and starts as aria-expanded="true" in the
-      // markdownParser heading renderer; folded sections report "false".
+      // Assistive technology must receive the same state as the visible content.
       const foldButton = headingEl.querySelector('.heading-fold-btn');
       foldButton?.setAttribute('aria-expanded', isFolded ? 'false' : 'true');
-      // The fold indicator is the .fold-icon svg rendered inside .heading-fold-btn
-      // by the markdownParser heading renderer (M7: the previous
-      // .heading-fold-indicator selector never matched any real element).
+      // Keep the parser's fold indicator in sync with navigation-driven changes too.
       const foldIcon = headingEl.querySelector('.fold-icon');
       if (isFolded) {
         foldIcon?.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
@@ -142,9 +140,37 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     [applyFoldToHeading, getFoldedSections, persistState],
   );
 
+  const unfoldHeadings = useCallback(
+    (headingIds: string[]): void => {
+      const content = contentRef.current;
+      if (!content) return;
+      const ids = new Set(headingIds);
+      const headings = Array.from(content.querySelectorAll<HTMLElement>('.reader-heading')).filter(
+        heading => ids.has(heading.id),
+      );
+      if (headings.length === 0) return;
+
+      const foldedSections = getFoldedSections();
+      headings.forEach(heading => foldedSections.set(heading.id, false));
+      persistState();
+      // Inner headings clear their DOM fold flags before parents reveal siblings;
+      // otherwise the parent would preserve an already-unfolded child's stale flag.
+      headings.reverse().forEach(heading => applyFoldToHeading(heading, false));
+    },
+    [applyFoldToHeading, contentRef, getFoldedSections, persistState],
+  );
+
+  // Bind after every commit because the content root itself can be replaced.
+  // Cleanup releases the old root and book callback before rebinding the owner.
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (content) return registerHeadingUnfolder(content, unfoldHeadings);
+  });
+
   return {
     applyFoldToHeading,
     restoreFoldAndTaskState,
     toggleFold,
+    unfoldHeadings,
   };
 }

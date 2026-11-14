@@ -5,6 +5,7 @@ import { resolveEpubTocJump, useTocNavigation } from '../../src/hooks/useTocNavi
 import type { EpubParseResult } from '../../src/services/epubParser';
 import type { TocItem, EpubChapter } from '../../src/types/reader';
 import { createDomHarness } from '../helpers/jsdomHarness';
+import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
 
 const chapters: EpubChapter[] = [
   { id: 'ch1', title: 'Chapter 1', href: 'OEBPS/ch1.xhtml', htmlContent: '<p>1</p>', order: 0 },
@@ -60,12 +61,12 @@ for (const [format, targetId] of [
   ['txt', 'heading-1'],
   ['markdown', 'heading-1'],
 ] as const) {
-  test(`${format} TOC 点击 ${targetId} 先展开所属折叠章节再滚动，并由 ScrollSpy 更新 activeTocId`, async () => {
+  test(`${format} TOC 点击 ${targetId} 先展开所属折叠章节再滚动，并由 ScrollSpy 更新 activeTocId`, async t => {
     const harness = await createDomHarness();
     try {
       const content = harness.document.createElement('div');
       content.className = 'reader-content';
-      content.innerHTML = `<h1 class="reader-heading" data-section-folded="true"><button class="heading-fold-btn">展开</button>父章节</h1><h2 class="reader-heading" id="${targetId}" style="display:none">目标章节</h2>`;
+      content.innerHTML = `<h1 id="parent" class="reader-heading" data-section-folded="true"><button class="heading-fold-btn">展开</button>父章节</h1><h2 class="reader-heading" id="${targetId}" style="display:none">目标章节</h2>`;
       harness.document.body.appendChild(content);
       const heading = content.querySelector('h2')!;
       const events: string[] = [];
@@ -77,11 +78,13 @@ for (const [format, targetId] of [
         assert.deepEqual(options, { behavior: 'smooth', block: 'start' });
         events.push('scroll');
       };
-      content.querySelector('button')!.addEventListener('click', () => {
+      const unregister = registerHeadingUnfolder(content, ids => {
+        assert.deepEqual(ids, ['parent']);
         content.querySelector('h1')!.dataset.sectionFolded = 'false';
         heading.style.display = '';
         events.push('unfold');
       });
+      t.after(unregister);
       const activeTocIds: (string | null)[] = [];
       function Harness() {
         const { selectTocItem } = useTocNavigation({
