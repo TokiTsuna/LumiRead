@@ -403,3 +403,60 @@ test('TTS 准备期间停止或换书不会迟到出声', async t => {
     await harness.close();
   }
 });
+
+test('TTS EPUB 按纯文本权重将阅读进度映射到章节起读位置，忽略 50KB 内联 SVG', async t => {
+  const { clearEpubPlainTextCache } = await import('../../src/utils/htmlUtils');
+  clearEpubPlainTextCache();
+  const harness = await setup(t, 'epub');
+  try {
+    const bigSvg = `<svg>${'<path d="M0 0"/>'.repeat(4000)}</svg>`;
+    const firstChapter = `${bigSvg}<p>十个正文字符内容测试</p>`;
+    const secondSentence = '第二章目标定位句子内容测试。';
+    const secondChapter = `<p>${'甲'.repeat(489)}。${secondSentence}${'乙'.repeat(495)}。</p>`;
+    const customChapters = [
+      { id: 'svg-1', href: 'svg-1.xhtml', title: '一', htmlContent: firstChapter },
+      { id: 'svg-2', href: 'svg-2.xhtml', title: '二', htmlContent: secondChapter },
+    ];
+    let customCtx!: TTSContextType;
+    function CustomConsumer() {
+      customCtx = React.useContext(TTSContext)!;
+      return null;
+    }
+    const customReader = {
+      currentBook: { id: 'tts-svg-book', format: 'epub', readingProgress: 0 },
+      mdParseResult: null,
+      epubParseResult: { chapters: customChapters },
+      currentChapterIndex: 1,
+      setCurrentChapterIndex() {},
+    } as unknown as ReaderContextType;
+    await harness.env.render(
+      React.createElement(
+        UIContext.Provider,
+        { value: { settings: DEFAULT_SETTINGS, updateSettings() {} } as unknown as UIContextType },
+        React.createElement(
+          ReaderContext.Provider,
+          { value: customReader },
+          React.createElement(
+            ProgressStateContext.Provider,
+            { value: 50 },
+            React.createElement(TTSProvider, null, React.createElement(CustomConsumer)),
+          ),
+        ),
+      ),
+    );
+    await harness.env.run(() => customCtx.toggleTts());
+    await harness.env.run(async () => {
+      for (let attempt = 0; attempt < 100 && !harness.service.getState().isPlaying; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    });
+    assert.equal(harness.service.getState().isPlaying, true);
+    assert.equal(
+      customCtx.ttsState.currentSentence,
+      secondSentence,
+      '总进度 50% 应按纯文本权重落在第 2 章中段，而非被首章 50KB SVG 压成章首',
+    );
+  } finally {
+    await harness.close();
+  }
+});

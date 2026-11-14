@@ -33,6 +33,7 @@ import { EpubChapterPagination } from './epub/EpubChapterPagination';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
 interface EpubViewerProps {
+  bookId?: string;
   chapters?: EpubChapter[];
   currentChapterIndex?: number;
   onChapterChange?: (index: number) => void;
@@ -52,6 +53,7 @@ const EMPTY_HIGHLIGHTS: Highlight[] = [];
 
 const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const {
+    currentBook,
     epubParseResult,
     currentChapterIndex: readerChapterIndex,
     setCurrentChapterIndex,
@@ -71,6 +73,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const chapters = props.chapters || epubParseResult?.chapters || [];
   // Parser output has sanitized body HTML and separately sanitized scopedCss.
   const skipReSanitize = chapters === epubParseResult?.chapters;
+  const bookId = resolveOverride(props.bookId, skipReSanitize ? currentBook?.id : undefined);
   const currentChapterIndex = resolveOverride(props.currentChapterIndex, readerChapterIndex);
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || DEFAULT_SETTINGS;
@@ -123,6 +126,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     pendingAnchor,
     // B-14：分页模式滚动容器是横向翻列视口，进度/恢复按 scrollLeft 计算。
     scrollAxis: isPaginated ? 'horizontal' : 'vertical',
+    bookId,
   });
   useEpubNavigation({
     containerRef,

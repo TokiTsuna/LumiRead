@@ -6,6 +6,7 @@ import { UIContext, type UIContextType } from '../../src/contexts/UIContext';
 import { ProgressStateContext } from '../../src/contexts/ProgressContext';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 import type { BookMetadata, EpubChapter, TocItem } from '../../src/types/reader';
+import { clearEpubPlainTextCache, getEpubPlainTextCacheStats } from '../../src/utils/htmlUtils';
 import { createDomHarness } from '../helpers/jsdomHarness';
 
 const book: BookMetadata = {
@@ -107,6 +108,108 @@ test('BottomBar EPUB 按正文权重标记刻度，使用当前章节索引并�
     assert.ok(harness.container.textContent?.includes('章节 2 / 2'));
     assert.ok(harness.container.textContent?.includes('剩余约 15 分钟'));
     assert.equal(harness.container.querySelector('svg rect[x]')?.getAttribute('x'), '25%');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('BottomBar EPUB 忽略 50KB 内联 SVG 对权重与阅读时长的膨胀并复用纯文本缓存', async () => {
+  clearEpubPlainTextCache();
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const bigSvg = `<svg>${'<path d="M0 0 L10 10"/>'.repeat(2500)}</svg>`;
+    assert.ok(bigSvg.length > 50 * 1024);
+
+    // 两章：第 1 章 50KB SVG + 10 字，第 2 章 1000 字 -> 第 1 章仅占 ~1%，不会在 >95% 生成刻度。
+    const twoChapters: EpubChapter[] = [
+      {
+        id: 'ch-1',
+        title: '第一章',
+        href: 'ch-1.xhtml',
+        htmlContent: `${bigSvg}<p>${'字'.repeat(10)}</p>`,
+        order: 0,
+      },
+      {
+        id: 'ch-2',
+        title: '第二章',
+        href: 'ch-2.xhtml',
+        htmlContent: `<p>${'字'.repeat(1000)}</p>`,
+        order: 1,
+      },
+    ];
+    const twoChapterReader = {
+      currentBook: { ...book, id: 'svg-two-chapters-book', format: 'epub' },
+      toc: [],
+      activeTocId: 'ch-1.xhtml',
+      currentChapterIndex: 0,
+      mdParseResult: null,
+      epubParseResult: { chapters: twoChapters },
+    } as unknown as ReaderContextType;
+    await harness.render(
+      React.createElement(
+        UIContext.Provider,
+        { value: { settings: DEFAULT_SETTINGS } as UIContextType },
+        React.createElement(
+          ReaderContext.Provider,
+          { value: twoChapterReader },
+          React.createElement(
+            ProgressStateContext.Provider,
+            { value: 0 },
+            React.createElement(BottomBar),
+          ),
+        ),
+      ),
+    );
+    assert.equal(harness.container.querySelectorAll('svg rect[x]').length, 0);
+    // 总字数 1010 -> ceil(1010 / 300) = 4 分钟（若含 50KB SVG 会被算成 170+ 分钟）。
+    assert.ok(harness.container.textContent?.includes('剩余约 4 分钟'));
+    assert.equal(getEpubPlainTextCacheStats().entries, 2);
+
+    // 三章：第 1 章 50KB SVG + 10 字，第 2 章 490 字，第 3 章 500 字 -> 第 3 章刻度落在 50%。
+    const threeChapters: EpubChapter[] = [
+      twoChapters[0],
+      {
+        id: 'ch-2',
+        title: '第二章',
+        href: 'ch-2.xhtml',
+        htmlContent: `<p>${'字'.repeat(490)}</p>`,
+        order: 1,
+      },
+      {
+        id: 'ch-3',
+        title: '第三章',
+        href: 'ch-3.xhtml',
+        htmlContent: `<p>${'字'.repeat(500)}</p>`,
+        order: 2,
+      },
+    ];
+    const threeChapterReader = {
+      currentBook: { ...book, id: 'svg-three-chapters-book', format: 'epub' },
+      toc: [],
+      activeTocId: 'ch-1.xhtml',
+      currentChapterIndex: 0,
+      mdParseResult: null,
+      epubParseResult: { chapters: threeChapters },
+    } as unknown as ReaderContextType;
+    await harness.render(
+      React.createElement(
+        UIContext.Provider,
+        { value: { settings: DEFAULT_SETTINGS } as UIContextType },
+        React.createElement(
+          ReaderContext.Provider,
+          { value: threeChapterReader },
+          React.createElement(
+            ProgressStateContext.Provider,
+            { value: 0 },
+            React.createElement(BottomBar),
+          ),
+        ),
+      ),
+    );
+    const tick = harness.container.querySelector('svg rect[x]');
+    assert.equal(tick?.getAttribute('x'), '50%');
+    assert.equal(harness.container.querySelector('svg title')?.textContent, '第三章');
   } finally {
     await harness.close();
   }

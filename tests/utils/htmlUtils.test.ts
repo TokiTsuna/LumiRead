@@ -14,6 +14,12 @@ import {
   decodeHtmlEntities,
   buildEntityMap,
   getEpubPlainText,
+  buildEpubChapterCacheKey,
+  getEpubChapterPlainText,
+  getEpubChapterWeight,
+  getEpubPlainTextCacheStats,
+  clearEpubPlainTextCache,
+  pruneEpubPlainTextCache,
   escapeHtml,
   sanitizeFilename,
 } from '../../src/utils/htmlUtils.ts';
@@ -200,4 +206,38 @@ test('86. sanitizeFilename 保留真实 .md 扩展名且不切断 emoji 代理�
       '输出不得包含孤立代理项',
     );
   }
+});
+
+test('EPUB 章节纯文本缓存键隔离同 ID 不同书，权重剥离内联 SVG 且支持按书修剪', () => {
+  clearEpubPlainTextCache();
+  const svgChapter = {
+    id: 'chapter-1',
+    href: 'chapter-1.xhtml',
+    htmlContent: `<svg viewBox="0 0 100 100">${'<path d="M0 0"/>'.repeat(3500)}</svg><p>十个正文字符内容测试</p>`,
+  };
+  assert.ok(svgChapter.htmlContent.length > 50 * 1024, '夹具应包含超过 50KB 的内联 SVG');
+  assert.equal(getEpubChapterWeight(svgChapter, 'book-a'), 10);
+  assert.equal(getEpubChapterPlainText(svgChapter, 'book-a'), '十个正文字符内容测试');
+
+  // 无 bookId 时即使同 id、同 href、同 HTML 长度也不发生缓存碰撞
+  const anonA = { id: 'chapter-1', href: 'chapter-1.xhtml', htmlContent: '<p>abcdefghij</p>' };
+  const anonB = { id: 'chapter-1', href: 'chapter-1.xhtml', htmlContent: '<svg>12</svg><p/>' };
+  assert.equal(anonA.htmlContent.length, anonB.htmlContent.length);
+  assert.notEqual(buildEpubChapterCacheKey(anonA), buildEpubChapterCacheKey(anonB));
+  assert.equal(getEpubChapterWeight(anonA), 10);
+  assert.equal(getEpubChapterWeight(anonB), 1);
+
+  // 同 bookId + chapterId 命中缓存，且 pruneEpubPlainTextCache 保留活跃书籍并清理旧书
+  assert.equal(getEpubChapterWeight({ ...svgChapter, htmlContent: '<p>已变更</p>' }, 'book-a'), 10);
+  assert.equal(
+    getEpubChapterWeight({ ...svgChapter, htmlContent: '<p>另一本书</p>' }, 'book-b'),
+    4,
+  );
+  pruneEpubPlainTextCache('book-a');
+  assert.equal(getEpubPlainTextCacheStats().entries, 1);
+  assert.equal(getEpubChapterWeight({ ...svgChapter, htmlContent: '<p>已变更</p>' }, 'book-a'), 10);
+
+  clearEpubPlainTextCache();
+  assert.deepEqual(getEpubPlainTextCacheStats(), { entries: 0, chars: 0 });
+  assert.equal(getEpubChapterWeight({ ...svgChapter, htmlContent: '<p>已变更</p>' }, 'book-a'), 3);
 });

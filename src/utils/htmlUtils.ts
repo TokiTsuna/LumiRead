@@ -283,6 +283,70 @@ export interface EpubPlainTextCacheStats {
   chars: number;
 }
 
+export interface EpubChapterPlainTextSource {
+  id: string;
+  href?: string;
+  htmlContent: string;
+}
+
+/**
+ * Lightweight 32-bit FNV-1a hash used only when `bookId` is absent, preventing
+ * cross-book collisions among anonymous chapters with identical ids and lengths.
+ */
+function hashHtmlContent(html: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < html.length; i++) {
+    hash ^= html.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Build a collision-free cache key for `getEpubPlainTextCached`.
+ * When `bookId` is provided, key strictly by `(bookId, chapter.id)` so all
+ * same-book consumers share cache entries without hashing large HTML strings;
+ * when `bookId` is omitted, include chapter href, HTML length, and hash so
+ * anonymous chapters from different books never collide on common ids.
+ */
+export function buildEpubChapterCacheKey(
+  chapter: EpubChapterPlainTextSource,
+  bookId?: string,
+): string {
+  if (bookId) {
+    return JSON.stringify(['book', bookId, chapter.id]);
+  }
+  const html = chapter.htmlContent || '';
+  return JSON.stringify([
+    'anon',
+    chapter.id,
+    chapter.href ?? '',
+    html.length,
+    hashHtmlContent(html),
+  ]);
+}
+
+/**
+ * Retrieve cached plain text for an EPUB chapter using the unified cache key.
+ */
+export function getEpubChapterPlainText(
+  chapter: EpubChapterPlainTextSource,
+  bookId?: string,
+): string {
+  return getEpubPlainTextCached(
+    buildEpubChapterCacheKey(chapter, bookId),
+    chapter.htmlContent || '',
+  );
+}
+
+/**
+ * Compute normalized chapter weight (minimum 1) from cached EPUB plain text,
+ * keeping empty or SVG-only chapters positive without letting markup inflate weight.
+ */
+export function getEpubChapterWeight(chapter: EpubChapterPlainTextSource, bookId?: string): number {
+  return Math.max(1, getEpubChapterPlainText(chapter, bookId).length);
+}
+
 /** 取得（并缓存）一段 EPUB 章节 HTML 的纯文本；同一键的旧条目先逐出再写入。 */
 export function getEpubPlainTextCached(cacheKey: string, html: string): string {
   const cached = epubPlainTextCache.get(cacheKey);
@@ -317,6 +381,25 @@ export function getEpubPlainTextCached(cacheKey: string, html: string): string {
 export function clearEpubPlainTextCache(): void {
   epubPlainTextCache.clear();
   epubPlainTextCachedChars = 0;
+}
+
+/**
+ * Drop cached entries that do not belong to `activeBookId` (or clear all when
+ * no book is active) so book-switch cleanup never evicts entries just populated
+ * during the new book's render pass.
+ */
+export function pruneEpubPlainTextCache(activeBookId?: string): void {
+  if (!activeBookId) {
+    clearEpubPlainTextCache();
+    return;
+  }
+  const activePrefix = `${JSON.stringify(['book', activeBookId]).slice(0, -1)},`;
+  for (const [key, value] of epubPlainTextCache.entries()) {
+    if (!key.startsWith(activePrefix)) {
+      epubPlainTextCachedChars = Math.max(0, epubPlainTextCachedChars - value.length);
+      epubPlainTextCache.delete(key);
+    }
+  }
 }
 
 /** 供测试与诊断读取缓存规模；不暴露缓存内容。 */

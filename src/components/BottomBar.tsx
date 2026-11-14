@@ -5,14 +5,14 @@ import { useProgress } from '@/hooks/useProgress';
 import { useUI } from '@/hooks/useUI';
 import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
-import { getEpubPlainText } from '@/utils/htmlUtils';
+import { getEpubChapterPlainText, getEpubChapterWeight } from '@/utils/htmlUtils';
 import type { EpubChapter, TocItem } from '@/types/reader';
 
 const EMPTY_TOC: TocItem[] = [];
 
-function estimateEpubReadingMinutes(chapters: EpubChapter[]): number {
+function estimateEpubReadingMinutes(bookId: string | undefined, chapters: EpubChapter[]): number {
   const wordCount = chapters.reduce((sum, chapter) => {
-    const text = getEpubPlainText(chapter.htmlContent);
+    const text = getEpubChapterPlainText(chapter, bookId);
     // 与 Markdown/TXT 的估时口径一致：汉字 + 英文词，每分钟约 300 字/词。
     const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
     const englishCount = (text.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) ?? [])
@@ -37,17 +37,21 @@ export const BottomBar: React.FC = () => {
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
   const { chapterTicks, epubReadingTimeMinutes } = useMemo(() => {
     if (currentBook?.format === 'epub' && epubParseResult) {
-      const totalLength = epubParseResult.chapters.reduce(
-        (sum, chapter) => sum + Math.max(1, chapter.htmlContent.length),
-        0,
+      const bookId = currentBook.id;
+      const chapterWeights = epubParseResult.chapters.map(chapter =>
+        getEpubChapterWeight(chapter, bookId),
       );
+      const totalLength = chapterWeights.reduce((sum, weight) => sum + weight, 0);
       return {
-        chapterTicks: computeChapterTicks(epubParseResult.chapters, totalLength),
-        epubReadingTimeMinutes: estimateEpubReadingMinutes(epubParseResult.chapters),
+        chapterTicks: computeChapterTicks(epubParseResult.chapters, totalLength, {
+          bookId,
+          getChapterWeight: (_chapter, index) => chapterWeights[index] ?? 1,
+        }),
+        epubReadingTimeMinutes: estimateEpubReadingMinutes(bookId, epubParseResult.chapters),
       };
     }
     return { chapterTicks: computeChapterTicks(toc, 0), epubReadingTimeMinutes: undefined };
-  }, [currentBook?.format, epubParseResult, toc]);
+  }, [currentBook?.format, currentBook?.id, epubParseResult, toc]);
 
   const tocChapterIndex = useMemo(() => {
     const activeMap = buildTocActiveMap(toc, activeTocId ?? null);

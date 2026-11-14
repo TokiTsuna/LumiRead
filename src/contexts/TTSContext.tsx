@@ -18,7 +18,11 @@ import {
 } from '@/services/ttsText';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
-import { clearEpubPlainTextCache, getEpubPlainTextCached } from '@/utils/htmlUtils';
+import {
+  getEpubChapterPlainText,
+  getEpubChapterWeight,
+  pruneEpubPlainTextCache,
+} from '@/utils/htmlUtils';
 import { showToast } from '../utils/toastBus';
 import { findTtsAnchorOffset, getTtsScreenPosition } from '@/utils/ttsPosition';
 
@@ -175,9 +179,9 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCurrentChapterIndex(chapter);
   }, [readingPosition, currentChapterIndex, setCurrentChapterIndex]);
 
-  // B-22：章节纯文本缓存按书隔离；换书即丢弃，避免旧书字符串常驻。
+  // 章节纯文本缓存按书隔离：切回书架时清空，换书时清理旧书条目并保留当前书在本次渲染已写入的缓存。
   useEffect(() => {
-    clearEpubPlainTextCache();
+    pruneEpubPlainTextCache(currentBook?.id);
   }, [currentBook?.id]);
 
   // Sync rate with TTS engine
@@ -304,8 +308,8 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               endIndex: range.endSentenceIndex,
               sentences: built.sentences.slice(range.startSentenceIndex, range.endSentenceIndex),
             }));
-            // EPUB reading progress is weighted by chapter HTML length, like useEpubScrollProgress.
-            const lengths = chapters.map(chapter => Math.max(1, chapter.htmlContent.length));
+            // EPUB reading progress is weighted by cached plain-text length, matching useEpubScrollProgress.
+            const lengths = chapters.map(chapter => getEpubChapterWeight(chapter, bookId));
             const total = lengths.reduce((sum, length) => sum + length, 0);
             const before = lengths.slice(0, startIndex).reduce((sum, length) => sum + length, 0);
             const fraction =
@@ -316,10 +320,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               );
             const firstSection = sections[0];
             const chapterText = chapters[startIndex]
-              ? getEpubPlainTextCached(
-                  `${bookId ?? ''}\u0000${chapters[startIndex].id}`,
-                  chapters[startIndex].htmlContent,
-                )
+              ? getEpubChapterPlainText(chapters[startIndex], bookId)
               : '';
             const anchor = findTtsAnchorOffset(chapterText, screen);
             const offset =

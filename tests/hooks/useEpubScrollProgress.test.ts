@@ -185,7 +185,7 @@ function makeEpubChapters(lengths: number[]) {
     id: `chapter-${index}`,
     title: `Chapter ${index}`,
     href: `chapter-${index}.xhtml`,
-    // 权重取 htmlContent.length，因此直接按目标长度造字符串，避免包装标签改变权重。
+    // 权重取纯文本长度，直接构造无标签字符即可与目标权重严格相等。
     htmlContent: 'x'.repeat(length),
     order: index,
   }));
@@ -536,5 +536,179 @@ test('[B-14/B-31] 分页横向轴按 scrollLeft 恢复，且等待 document.font
         (globalThis as any)[key] = value;
       }
     }
+    dom.window.close();
+  }
+});
+
+test('EPUB 滚动进度按纯文本权重计算：50KB 内联 SVG + 10 字章节权重约 1% 且跨书不串缓存', async () => {
+  const domHandle = await installDomGlobals();
+  const dom = domHandle.dom;
+
+  interface RafEntry {
+    id: number;
+    callback: (time: number) => void;
+  }
+  const rafQueue: RafEntry[] = [];
+  let nextRafId = 0;
+  (globalThis as any).requestAnimationFrame = (callback: (time: number) => void) => {
+    const id = ++nextRafId;
+    rafQueue.push({ id, callback });
+    return id;
+  };
+  (globalThis as any).cancelAnimationFrame = (id: number) => {
+    const index = rafQueue.findIndex(entry => entry.id === id);
+    if (index >= 0) rafQueue.splice(index, 1);
+  };
+  const flushRaf = () => {
+    while (rafQueue.length > 0) {
+      const batch = rafQueue.splice(0);
+      for (const entry of batch) entry.callback(0);
+    }
+  };
+
+  let cleanupRoot: (() => Promise<void>) | null = null;
+  try {
+    const React = (await import('react')).default;
+    const { createRoot } = await import('react-dom/client');
+    const { act } = React;
+    const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
+    const { clearEpubPlainTextCache } = await import('../../src/utils/htmlUtils.ts');
+
+    clearEpubPlainTextCache();
+    const bigSvg = `<svg>${'<path d="M0 0 L10 10"/>'.repeat(2500)}</svg>`;
+    assert.ok(bigSvg.length > 50 * 1024);
+
+    const chapters = [
+      {
+        id: 'chapter-1',
+        title: 'Chapter 1',
+        href: 'chapter-1.xhtml',
+        htmlContent: `${bigSvg}<p>${'字'.repeat(10)}</p>`,
+        order: 0,
+      },
+      {
+        id: 'chapter-2',
+        title: 'Chapter 2',
+        href: 'chapter-2.xhtml',
+        htmlContent: `<p>${'字'.repeat(1000)}</p>`,
+        order: 1,
+      },
+    ];
+
+    const progressCalls: number[] = [];
+    let latestWeights: { chapterLengths: number[]; totalBookLength: number } = {
+      chapterLengths: [],
+      totalBookLength: 0,
+    };
+
+    const Harness = ({
+      chapterIndex,
+      activeChapters,
+      bookId,
+    }: {
+      chapterIndex: number;
+      activeChapters: typeof chapters;
+      bookId?: string;
+    }) => {
+      const containerRef = React.useRef<HTMLElement | null>(null);
+      const result = useEpubScrollProgress({
+        containerRef,
+        chapters: activeChapters,
+        currentChapterIndex: chapterIndex,
+        onScrollProgress: progress => progressCalls.push(progress),
+        persistProgress: () => {},
+        bookId,
+      });
+      latestWeights = {
+        chapterLengths: result.chapterLengths,
+        totalBookLength: result.totalBookLength,
+      };
+      return React.createElement('div', { ref: containerRef });
+    };
+
+    const container = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanupRoot = async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    };
+
+    await act(async () => {
+      root.render(
+        React.createElement(Harness, {
+          chapterIndex: 0,
+          activeChapters: chapters,
+          bookId: 'svg-progress-book',
+        }),
+      );
+    });
+
+    assert.deepEqual(latestWeights.chapterLengths, [10, 1000]);
+    assert.equal(latestWeights.totalBookLength, 1010);
+    const chapter1WeightRatio = latestWeights.chapterLengths[0] / latestWeights.totalBookLength;
+    assert.ok(
+      chapter1WeightRatio > 0.005 && chapter1WeightRatio < 0.02,
+      `第 1 章权重应约 1%，实际 ${(chapter1WeightRatio * 100).toFixed(2)}%`,
+    );
+
+    const el = container.firstElementChild as HTMLElement;
+    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
+    Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
+    el.scrollTop = 1000;
+    el.dispatchEvent(new dom.window.Event('scroll'));
+    flushRaf();
+
+    const endOfChapter1 = progressCalls.at(-1)!;
+    assert.ok(
+      Math.abs(endOfChapter1 - (10 / 1010) * 100) < 0.01,
+      `第 1 章读完时总进度应约 0.99%，实际 ${endOfChapter1}`,
+    );
+
+    await act(async () => {
+      root.render(
+        React.createElement(Harness, {
+          chapterIndex: 1,
+          activeChapters: chapters,
+          bookId: 'svg-progress-book',
+        }),
+      );
+    });
+    const startOfChapter2 = progressCalls.at(-1)!;
+    assert.ok(
+      Math.abs(startOfChapter2 - (10 / 1010) * 100) < 0.01,
+      `切入第 2 章时总进度应约 0.99% 而非 >95%，实际 ${startOfChapter2}`,
+    );
+
+    // 不传 bookId 且复用相同 chapter-1 id/href 的另一本书，不得串用上一本书的权重。
+    const otherBookChapters = [
+      {
+        id: 'chapter-1',
+        title: 'Other 1',
+        href: 'chapter-1.xhtml',
+        htmlContent: `<p>${'字'.repeat(1000)}</p>`,
+        order: 0,
+      },
+      {
+        id: 'chapter-2',
+        title: 'Other 2',
+        href: 'chapter-2.xhtml',
+        htmlContent: `<p>${'字'.repeat(1000)}</p>`,
+        order: 1,
+      },
+    ];
+    await act(async () => {
+      root.render(
+        React.createElement(Harness, {
+          chapterIndex: 0,
+          activeChapters: otherBookChapters,
+        }),
+      );
+    });
+    assert.deepEqual(latestWeights.chapterLengths, [1000, 1000]);
+  } finally {
+    if (cleanupRoot) await cleanupRoot();
+    domHandle.restore();
   }
 });

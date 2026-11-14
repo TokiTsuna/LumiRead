@@ -14,11 +14,12 @@
  * 超过预算时也停止（首章本身超预算时仍保留，保证一定有可朗读内容）。
  * 不承诺跨章续接——超预算部分由调用方提示用户。
  */
-import { getEpubPlainTextCached } from '@/utils/htmlUtils';
+import { getEpubChapterPlainText } from '@/utils/htmlUtils';
 import { splitTextIntoSentences } from '@/services/tts';
 
 export interface TtsChapterSource {
   id: string;
+  href?: string;
   htmlContent: string;
 }
 
@@ -134,10 +135,6 @@ export function buildTtsTextWindow(
   };
 }
 
-function cacheKeyFor(bookId: string | undefined, chapterId: string): string {
-  return `${bookId ?? ''}\u0000${chapterId}`;
-}
-
 /**
  * 从 `chapters[fromIndex]` 开始按顺序抽取纯文本，累计字符数达到/超过预算即停止。
  *
@@ -172,10 +169,7 @@ export function buildRemainingBookText(
 
   while (cursor < chapters.length) {
     const chapter = chapters[cursor];
-    const text = getEpubPlainTextCached(
-      cacheKeyFor(options.bookId, chapter.id),
-      chapter.htmlContent,
-    );
+    const text = getEpubChapterPlainText(chapter, options.bookId);
 
     if (text.length > 0) {
       // 首章即便超预算也保留，避免超大单章得到空文本；后续章节在越界前停止。

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { RefObject } from 'react';
 import type { EpubChapter } from '../types/reader';
 import { waitForFontsReady } from '../utils/fonts';
+import { getEpubChapterWeight } from '../utils/htmlUtils';
 
 /**
  * B-14：EPUB 分页模式把滚动容器从纵向滚动改成横向翻列（scrollLeft），
@@ -22,7 +23,9 @@ function writeScrollOffset(el: HTMLElement, axis: EpubScrollAxis, offset: number
 }
 
 function readScrollExtent(el: HTMLElement, axis: EpubScrollAxis): number {
-  return axis === 'horizontal' ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+  return axis === 'horizontal'
+    ? el.scrollWidth - el.clientWidth
+    : el.scrollHeight - el.clientHeight;
 }
 
 export interface UseEpubScrollProgressOptions {
@@ -39,6 +42,8 @@ export interface UseEpubScrollProgressOptions {
   pendingAnchor?: string | null;
   /** 滚动轴：连续滚动为 vertical（默认），双栏分页为 horizontal（B-14）。 */
   scrollAxis?: EpubScrollAxis;
+  /** 当前书籍 ID，用于复用 EPUB 章节纯文本缓存并隔离跨书键。 */
+  bookId?: string;
 }
 
 /**
@@ -62,6 +67,7 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
     initialLocation,
     pendingAnchor,
     scrollAxis = 'vertical',
+    bookId,
   } = options;
 
   const isInitialScrollApplied = useRef(false);
@@ -76,10 +82,10 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
   // 把视图拽回用户早已滚过的位置。书切换时（chapters 引用变化）更新 ref。
   const initialLocationRef = useRef(initialLocation);
 
-  // Calculate cumulative character lengths for weighted EPUB reading progress
+  // Calculate cumulative plain-text lengths for weighted EPUB reading progress
   const chapterLengths = useMemo(() => {
-    return chapters.map(c => Math.max(1, (c.htmlContent || '').length));
-  }, [chapters]);
+    return chapters.map(c => getEpubChapterWeight(c, bookId));
+  }, [chapters, bookId]);
 
   const totalBookLength = useMemo(() => {
     return chapterLengths.reduce((sum, len) => sum + len, 0);
@@ -228,7 +234,14 @@ export function useEpubScrollProgress(options: UseEpubScrollProgressOptions): {
       }
       restoreInitialScroll();
     }
-  }, [chapters, currentChapterIndex, restoreInitialScroll, containerRef, initialLocation, scrollAxis]);
+  }, [
+    chapters,
+    currentChapterIndex,
+    restoreInitialScroll,
+    containerRef,
+    initialLocation,
+    scrollAxis,
+  ]);
 
   useEffect(() => {
     restoreInitialScroll();

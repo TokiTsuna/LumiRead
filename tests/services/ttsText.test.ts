@@ -60,6 +60,12 @@ test('B-22 预算内命中章节纯文本缓存：同章 HTML 变化不会重复
   // 不同书的前缀必须隔离同名章节 id。
   const otherBook = buildRemainingBookText(chapters, 0, 100, { bookId: 'book-other' });
   assert.equal(otherBook.text, '已被篡改的文本\n\n后续', '不同书不得串用章节缓存');
+
+  // 无 bookId 时，同名同长度的匿名章节也不得串用缓存。
+  const anonFirst = buildRemainingBookText([{ id: 'chapter-1', htmlContent: '<p>甲甲</p>' }], 0);
+  const anonSecond = buildRemainingBookText([{ id: 'chapter-1', htmlContent: '<p>乙乙</p>' }], 0);
+  assert.equal(anonFirst.text, '甲甲');
+  assert.equal(anonSecond.text, '乙乙');
 });
 
 test('B-22 空章节被跳过且不产生多余分隔符，预算停止点可预期', () => {

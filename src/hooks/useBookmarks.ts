@@ -11,6 +11,7 @@ import {
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
+import { getEpubChapterWeight } from '../utils/htmlUtils';
 
 export interface UseBookmarksOptions {
   currentBook: BookMetadata | null;
@@ -115,7 +116,7 @@ export function useBookmarks({
       typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
     const chaptersCount = epubParseResult?.chapters.length || 0;
     const chapterLengths =
-      epubParseResult?.chapters.map(c => Math.max(1, (c.htmlContent || '').length)) || undefined;
+      epubParseResult?.chapters.map(c => getEpubChapterWeight(c, bookId)) || undefined;
     const format = currentBookFormat === 'epub' ? 'epub' : 'markdown';
     const { currentProgress, chapterLocalPercent } = computeProgress(
       format,
@@ -223,7 +224,7 @@ export function useBookmarks({
         let localRatio = 0;
         const chaptersCount = epubParseResult.chapters.length;
         const chapterLengths = epubParseResult.chapters.map(c =>
-          Math.max(1, (c.htmlContent || '').length),
+          getEpubChapterWeight(c, currentBookId),
         );
 
         // Priority 1: Exact chapterIndex + chapterLocalPercent
@@ -289,6 +290,7 @@ export function useBookmarks({
       }
     },
     [
+      currentBookId,
       currentBookFormat,
       epubParseResult,
       currentChapterIndex,

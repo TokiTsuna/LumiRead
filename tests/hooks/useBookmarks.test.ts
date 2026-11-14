@@ -740,3 +740,50 @@ test('C-20 删除书签成功后给出可见反馈', async () => {
     await harness.cleanup();
   }
 });
+
+test('EPUB 书签进度按纯文本权重计算，忽略 50KB 内联 SVG 并与滚动进度同口径', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const { clearEpubPlainTextCache } = await import('../../src/utils/htmlUtils.ts');
+  clearEpubPlainTextCache();
+
+  const book = makeEpubBook('bm-epub-svg-weight');
+  await StorageService.saveBook(book);
+  const bigSvg = `<svg>${'<rect width="10" height="10"/>'.repeat(2000)}</svg>`;
+  const chapters: EpubChapter[] = [
+    {
+      id: 'ch-1',
+      title: '第一章',
+      href: 'ch-1.xhtml',
+      htmlContent: `${bigSvg}<p>${'字'.repeat(10)}</p>`,
+      order: 0,
+    },
+    {
+      id: 'ch-2',
+      title: '第二章',
+      href: 'ch-2.xhtml',
+      htmlContent: `<p>${'字'.repeat(1000)}</p>`,
+      order: 1,
+    },
+  ];
+
+  const harness = await renderBookmarksHarness(book, {
+    epubParseResult: makeParseResult(book, chapters),
+    currentChapterIndex: 1,
+  });
+  try {
+    const container = attachScrollContainer(1000, 500);
+    container.scrollTop = 0;
+    await harness.run(async () => {
+      await harness.api().handleAddBookmark();
+    });
+    assert.equal(harness.api().bookmarks.length, 1);
+    const savedProgress = Number(harness.api().bookmarks[0].location);
+    assert.ok(
+      Math.abs(savedProgress - (10 / 1010) * 100) < 0.01,
+      `第 2 章起点书签进度应约 0.99%（非 >95%），实际 ${savedProgress}`,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});

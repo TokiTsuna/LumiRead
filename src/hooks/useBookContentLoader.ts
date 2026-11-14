@@ -10,6 +10,7 @@ import {
 } from '../services/epubParser';
 import { clearChapterSearchCache } from '../services/search';
 import { clearMermaidCache } from '../services/mermaidService';
+import { clearEpubPlainTextCache } from '../utils/htmlUtils';
 import { showToast } from '../utils/toastBus';
 
 /** B-18：解析期间由滚动/点击产生的最新进度（bookMeta 已落库的更新值）。 */
@@ -175,6 +176,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         // book and can pin tens of MB — drop them together with the search cache.
         clearChapterSearchCache();
         clearMermaidCache();
+        clearEpubPlainTextCache();
 
         // B-18：解析期间用户可能已经滚动/点击产生了更新的进度（已写入 bookMeta）；
         // 提交 currentBook 前用它覆盖点击时快照，避免重挂载 Viewer 时回到旧位置。
@@ -295,6 +297,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         // search cache (both are keyed to content that is no longer displayed).
         clearChapterSearchCache();
         clearMermaidCache();
+        clearEpubPlainTextCache();
         loadedPlainTextRef.current = null;
         setEpubParseResult(result);
         setMdParseResult(null);
