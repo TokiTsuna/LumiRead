@@ -2,8 +2,9 @@
  * fileFingerprint.ts - Stable content fingerprints for bookshelf deduplication.
  *
  * Opening the same file should update the existing bookshelf entry instead of
- * creating a duplicate. Since Electron file payloads intentionally do not carry
- * absolute paths, we use a SHA-256 content fingerprint as the stable identity.
+ * creating a duplicate. Electron payloads may also carry an absolute path, but
+ * a path alone cannot identify a book after the file is replaced. Both Electron
+ * and Web imports use the content fingerprint as the book's identity.
  */
 
 function bytesToHex(bytes: Uint8Array): string {

@@ -30,6 +30,7 @@ export const bookMetadataSchema = z
     author: z.string().optional(),
     description: z.string().optional(),
     sourcePath: z.string().optional(),
+    contentFingerprint: z.string().optional(),
     format: z.enum(['markdown', 'epub', 'txt']),
     fileSize: z.number(),
     coverUrl: z.string().optional(),

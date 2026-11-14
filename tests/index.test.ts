@@ -43,6 +43,7 @@ const registeredTestFiles = [
   'hooks/useBookFileActions.test.ts',
   'hooks/useBookContentLoader.test.ts',
   'components/components.test.ts',
+  'components/Header.test.ts',
   'components/ErrorBoundary.test.ts',
   'utils/sanitizeConfig.test.ts',
   'hooks/useMarkdownFolding.test.ts',

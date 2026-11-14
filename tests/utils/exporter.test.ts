@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { marked } from 'marked';
+import type { Highlight } from '../../src/types/reader';
 import { exportHighlightsToMarkdown, flushPendingObjectUrls } from '../../src/utils/exporter.ts';
 
 interface ExportDomHarness {
@@ -96,6 +98,128 @@ const baseBook = () => ({
   addedAt: Date.now(),
   lastReadAt: Date.now(),
   readingProgress: 0,
+});
+
+test('Highlight 正文与批注按纯文本引用，原始 HTML 和 Markdown 不得改变导出结构', async () => {
+  const harness = setupExportDom();
+  try {
+    const text =
+      '<script>alert(1)</script>\r\n# 假标题\r\n\r\n---\r\n![image](https://example.com)';
+    const note = '<img src=x onerror=alert(1)>\r# 批注标题\n**bold**';
+    assert.equal(
+      exportHighlightsToMarkdown(baseBook(), [
+        { id: 'unsafe', bookId: 'test-exp-1', text, note, color: 'yellow', createdAt: 0 },
+      ]),
+      true,
+    );
+    const markdown = await harness.capturedBlobs[0].text();
+    const html = marked.parse(markdown, { async: false });
+    assert.doesNotMatch(html, /<(?:script|img|code|h2)\b/i);
+    assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+    assert.equal(
+      (html.match(/<h3\b/g) ?? []).length,
+      1,
+      'only the exporter creates excerpt headings',
+    );
+    assert.equal((html.match(/<hr\b/g) ?? []).length, 2, 'quoted separators remain plain text');
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(markdown.includes('> \\# 假标题'));
+    assert.ok(markdown.includes('> ✍️ \\# 批注标题'));
+  } finally {
+    flushPendingObjectUrls();
+    harness.restore();
+  }
+});
+
+test('Highlight 按 EPUB 章序、章内偏移和 createdAt 排序并输出章节名，不改变输入数组', async () => {
+  const harness = setupExportDom();
+  try {
+    const makeHighlight = (
+      id: string,
+      chapterHref: string,
+      startOffset: number,
+      createdAt: number,
+    ): Highlight => ({
+      id,
+      bookId: 'test-exp-1',
+      text: id,
+      chapterHref,
+      range: { startOffset },
+      createdAt,
+      color: 'blue',
+    });
+    const highlights = [
+      makeHighlight('second-chapter', 'ch02.xhtml', 0, 0),
+      makeHighlight('late-offset', 'OEBPS/ch10.xhtml#paragraph', 90, 1),
+      makeHighlight('same-offset-later', 'ch10.xhtml', 5, 30),
+      makeHighlight('same-offset-earlier', 'ch10.xhtml', 5, 20),
+    ];
+    const originalIds = highlights.map(h => h.id);
+    assert.equal(
+      exportHighlightsToMarkdown(baseBook(), highlights, [
+        { href: 'OEBPS/ch10.xhtml', title: '第一章\n# 章名', order: 0 },
+        { href: 'OEBPS/ch02.xhtml', title: '第二章', order: 1 },
+      ]),
+      true,
+    );
+    const markdown = await harness.capturedBlobs[0].text();
+    assert.deepEqual(
+      markdown.split('\n').filter(line => line.startsWith('> ')),
+      [
+        '> same\\-offset\\-earlier',
+        '> same\\-offset\\-later',
+        '> late\\-offset',
+        '> second\\-chapter',
+      ],
+    );
+    assert.ok(markdown.includes('**章节**：第一章 \\# 章名'));
+    assert.ok(markdown.includes('**章节**：第二章'));
+    assert.deepEqual(
+      highlights.map(h => h.id),
+      originalIds,
+    );
+  } finally {
+    flushPendingObjectUrls();
+    harness.restore();
+  }
+});
+
+test('无章节信息时 Highlight 按 range.startOffset 排序，缺少位置时按 createdAt 兜底', async () => {
+  const harness = setupExportDom();
+  try {
+    const highlights: Highlight[] = [
+      { id: 'missing2', bookId: 'b', text: 'Missing later', color: 'yellow', createdAt: 20 },
+      {
+        id: 'late',
+        bookId: 'b',
+        text: 'Offset nine',
+        color: 'yellow',
+        range: { startOffset: 9 },
+        createdAt: 0,
+      },
+      {
+        id: 'early',
+        bookId: 'b',
+        text: 'Offset one',
+        color: 'yellow',
+        range: { startOffset: 1 },
+        createdAt: 99,
+      },
+      { id: 'missing1', bookId: 'b', text: 'Missing earlier', color: 'yellow', createdAt: 10 },
+    ];
+    assert.equal(
+      exportHighlightsToMarkdown({ ...baseBook(), format: 'markdown' }, highlights),
+      true,
+    );
+    const markdown = await harness.capturedBlobs[0].text();
+    assert.deepEqual(
+      markdown.split('\n').filter(line => line.startsWith('> ')),
+      ['> Offset one', '> Offset nine', '> Missing earlier', '> Missing later'],
+    );
+  } finally {
+    flushPendingObjectUrls();
+    harness.restore();
+  }
 });
 
 test('24. 笔记导出 DOM 挂载、Blob 内容与 120s revoke 定时器清理', async t => {
@@ -209,7 +333,7 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     const book = {
       ...baseBook(),
       title: 'Escaped Title',
-      author: 'Evil\n# Fake Heading\n**bold**',
+      author: 'Evil\r\n\n# Fake Heading\r**bold**',
     };
     const dirtyHighlights = [
       {
@@ -229,12 +353,13 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     assert.equal(
       markdown.split('\n').some(line => line.trim() === '# Fake Heading'),
       false,
-      'author newline must be escaped, not emitted as a real line break',
+      'author must remain on a single line',
     );
     assert.ok(
-      markdown.includes('Evil\\n\\# Fake Heading'),
-      'author newline/# must be escaped as literal sequences',
+      markdown.includes('Evil \\# Fake Heading \\*\\*bold\\*\\*'),
+      'consecutive author newlines must collapse to spaces',
     );
+    assert.ok(!markdown.includes('\\n'), 'metadata must not emit literal backslash-n sequences');
     assert.ok(
       markdown.includes('### 摘录 1 [YELLOW]'),
       'unknown highlight color must fall back to YELLOW',
@@ -253,8 +378,8 @@ test('C-13 导出书名/作者转义、颜色白名单与非法标记时间兜�
     const titleHeadingLines = markdown2.split('\n').filter(line => line.startsWith('# '));
     assert.equal(titleHeadingLines.length, 1, 'title must not break the export heading structure');
     assert.ok(
-      titleHeadingLines[0].includes('Book\\n\\# Injected\\nTitle'),
-      'title CRLF must normalize to escaped newlines',
+      titleHeadingLines[0].includes('Book \\# Injected Title'),
+      'title CRLF must normalize to spaces',
     );
 
     // 3. Markdown-significant characters are escaped as literal text.

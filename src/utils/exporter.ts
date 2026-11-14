@@ -1,6 +1,7 @@
 import { unrefTimer } from '@/utils/timers';
-import { BookMetadata, Highlight } from '../types/reader';
-import { sanitizeFilename } from './htmlUtils';
+import type { BookMetadata, EpubChapter, Highlight } from '@/types/reader';
+import { matchEpubHref } from '@/services/epubParser';
+import { sanitizeFilename } from '@/utils/htmlUtils';
 
 const REVOKE_URL_DELAY_MS = 120000;
 
@@ -35,19 +36,28 @@ if (typeof window !== 'undefined') {
 
 /**
  * Escape free-form metadata (book title/author) so it cannot inject Markdown
- * structure into the exported note. Newlines are normalized first and then
- * escaped, so a multi-line EPUB `<dc:creator>` cannot forge a heading.
+ * structure into the exported note. Multi-line EPUB metadata stays on one line.
  */
 export function escapeMarkdownText(text: string): string {
   if (!text) return '';
   return text
-    .replace(/\r\n?/g, '\n')
-    .replace(/\\/g, '\\\\')
-    .replace(/[#*_[\]<>|]/g, '\\$&')
-    .replace(/\n/g, '\\n');
+    .replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/[\\\x60*_[\]{}()<>#+\-.!|~=]/g, '\\$&');
 }
 
-export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highlight[]): boolean {
+function quoteMarkdownText(text: string, prefix = ''): string {
+  return text
+    .split(/\r\n?|\n|\u2028|\u2029/)
+    .map(line => `> ${prefix}${escapeMarkdownText(line)}`)
+    .join('\n');
+}
+
+export function exportHighlightsToMarkdown(
+  book: BookMetadata,
+  highlights: Highlight[],
+  chapters: readonly Pick<EpubChapter, 'href' | 'title' | 'order'>[] = [],
+): boolean {
   if (!book || highlights.length === 0) return false;
 
   let mdText = `# 《${escapeMarkdownText(book.title)}》 读书笔记与划词摘录\n\n`;
@@ -56,19 +66,34 @@ export function exportHighlightsToMarkdown(book: BookMetadata, highlights: Highl
   mdText += `- **导出时间**：${new Date().toLocaleString()}\n`;
   mdText += `- **高亮总数**：${highlights.length} 条\n\n---\n\n`;
 
-  highlights.forEach((h, idx) => {
+  const orderedChapters = [...chapters].sort((a, b) => a.order - b.order);
+  const orderedHighlights = highlights
+    .map(highlight => {
+      const offset = highlight.range?.startOffset;
+      const chapterIndex = orderedChapters.findIndex(chapter =>
+        matchEpubHref(chapter.href, highlight.chapterHref),
+      );
+      return {
+        highlight,
+        chapter: orderedChapters[chapterIndex],
+        chapterIndex: chapterIndex < 0 ? Infinity : chapterIndex,
+        offset: offset !== undefined && Number.isFinite(offset) ? offset : Infinity,
+        createdAt: Number.isFinite(highlight.createdAt) ? highlight.createdAt : Infinity,
+      };
+    })
+    .sort(
+      (a, b) => a.chapterIndex - b.chapterIndex || a.offset - b.offset || a.createdAt - b.createdAt,
+    );
+
+  orderedHighlights.forEach(({ highlight: h, chapter }, idx) => {
     const color = HIGHLIGHT_COLORS.has(h.color) ? h.color.toUpperCase() : 'YELLOW';
     mdText += `### 摘录 ${idx + 1} [${color}]\n\n`;
-    const quotedText = (h.text || '')
-      .split(/\r?\n/)
-      .map(line => `> ${line}`)
-      .join('\n');
+    const chapterTitle = chapter?.title || h.chapterHref;
+    if (chapterTitle) mdText += `**章节**：${escapeMarkdownText(chapterTitle)}\n\n`;
+    const quotedText = quoteMarkdownText(h.text || '');
     mdText += `${quotedText}\n\n`;
     if (h.note) {
-      const formattedNote = h.note
-        .split(/\r?\n/)
-        .map(line => `> ✍️ ${line}`)
-        .join('\n');
+      const formattedNote = quoteMarkdownText(h.note, '✍️ ');
       mdText += `**批注**：\n${formattedNote}\n\n`;
     }
     const markedAt = new Date(h.createdAt);

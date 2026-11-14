@@ -334,13 +334,13 @@ export function useHighlights({
       showToast('暂无可导出的划线与批注');
       return false;
     }
-    const success = exportHighlightsToMarkdown(currentBook, highlights);
+    const success = exportHighlightsToMarkdown(currentBook, highlights, epubParseResult?.chapters);
     if (!success) {
       showToast('暂无可导出的划线与批注');
       return false;
     }
     return true;
-  }, [currentBook, highlights]);
+  }, [currentBook, highlights, epubParseResult]);
 
   return {
     highlights,

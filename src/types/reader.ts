@@ -75,8 +75,10 @@ export interface BookMetadata {
   title: string;
   author?: string;
   description?: string;
-  /** Optional absolute file path from the OS, used as a stable shelf identity (Electron only). */
+  /** Optional OS path for lookup; contentFingerprint must agree before reusing its book id. */
   sourcePath?: string;
+  /** Content identity shared by Electron and Web imports; absent on legacy records. */
+  contentFingerprint?: string;
   format: BookFormat;
   fileSize: number;
   coverUrl?: string;

@@ -100,6 +100,18 @@ function beginOpenSeq(
   return seq;
 }
 
+type ResolvedBookContent =
+  { kind: 'text'; text: string } | { kind: 'epub'; bytes: ArrayBuffer | Uint8Array };
+
+interface BookFileInput {
+  name: string;
+  sourcePath?: string;
+  isBinary?: boolean;
+  /** Web File exposes its byte size before reading, enabling early size checks. */
+  fileSize?: number;
+  readContent(isEpub: boolean): Promise<ResolvedBookContent | null>;
+}
+
 interface OpenMetadataInput {
   bookId: string;
   fileName: string;
@@ -265,222 +277,104 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     [deletedBookIdsRef],
   );
 
-  const openFilePayload = useCallback(
-    async (payload: ElectronFilePayload) => {
+  const ingestResolvedBook = useCallback(
+    async (input: BookFileInput): Promise<void> => {
       await flushPendingProgress();
-      const ext = payload.name.split('.').pop()?.toLowerCase() || '';
-      // isBinary 是主判据：主进程按扩展名读取后打包，二进制 payload 必然是
-      // EPUB；文本 payload 再按扩展名细分 md/markdown/txt。旧写法
-      // `(payload.isBinary && ext === '')` 是不可达死分支。
-      const isEpub = payload.isBinary || ext === 'epub';
-      const isMd = !payload.isBinary && (ext === 'md' || ext === 'markdown' || ext === 'txt');
-
-      if (!isEpub && !isMd) {
+      const ext = input.name.split('.').pop()?.toLowerCase() || '';
+      // Electron's binary flag is authoritative even when the name has no extension.
+      const format =
+        input.isBinary || ext === 'epub'
+          ? 'epub'
+          : ext === 'txt'
+            ? 'txt'
+            : ext === 'md' || ext === 'markdown'
+              ? 'markdown'
+              : null;
+      if (!format) {
         showToast('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
         return;
       }
 
+      const isEpub = format === 'epub';
+      const maxSize = isEpub ? maxWebEpubSizeBytes : maxWebTextSizeBytes;
+      if (input.fileSize !== undefined && input.fileSize > maxSize) {
+        showToast(
+          isEpub ? 'EPUB 文件过大（超过 500MB），无法打开' : '文本文件过大（超过 50MB），无法打开',
+        );
+        return;
+      }
       const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor });
 
-      // Stable content fingerprint → stable book id, so reopening the same file
-      // updates the existing shelf entry instead of adding a duplicate.
-      let fingerprint = '';
-      let blob: Blob | null = null;
+      let content: ResolvedBookContent;
+      let fingerprint: string;
       try {
-        if (isEpub) {
-          if (payload.data) {
-            fingerprint = await computeBufferFingerprint(payload.data);
-            blob = new Blob([new Uint8Array(payload.data)], { type: 'application/epub+zip' });
-          } else if (payload.dataBase64) {
-            const binaryString = atob(payload.dataBase64);
-            const bytes = Uint8Array.from(binaryString, c => c.charCodeAt(0));
-            fingerprint = await computeBufferFingerprint(bytes);
-            blob = new Blob([bytes], { type: 'application/epub+zip' });
-          } else {
-            showToast('无法读取 EPUB 文件内容');
-            return;
-          }
-        } else {
-          if (payload.content === undefined) {
-            showToast('无法读取文本文件内容');
-            return;
-          }
-          fingerprint = await computeTextFingerprintForFile(
-            payload.content,
-            payload.name,
-            payload.content.length,
-          );
-        }
+        const resolved = await input.readContent(isEpub);
+        if (!resolved || seq !== loadSeqRef.current) return;
+        content = resolved;
+        fingerprint =
+          content.kind === 'epub'
+            ? await computeBufferFingerprint(content.bytes)
+            : await computeTextFingerprintForFile(content.text, input.name, content.text.length);
       } catch (e) {
-        console.error('Failed to compute file fingerprint:', e);
+        console.error('Failed to read or fingerprint file:', e);
         showToast('文件内容读取失败，无法打开');
         return;
       }
-
       if (seq !== loadSeqRef.current) return;
 
-      let bookId = `book-${fingerprint}`;
+      let bookId = 'book-' + fingerprint;
       let existing = await StorageService.getBookMeta(bookId);
-      if (payload.path) {
-        // v3 by-sourcePath 索引直查：同一路径复用书架条目 id，
-        // 文件内容变化后不再产生重复条目（此前为 getAllBooks 全表扫描）。
-        const byPath = await StorageService.getBookMetaByPath(payload.path);
-        if (byPath) {
-          // A by-path hit whose id differs from the content-fingerprint id is
-          // ambiguous: it may be the same file whose content changed (reusing the
-          // shelf entry is intended) or a different file now occupying the old
-          // path (reusing would misattribute progress/annotations). The
-          // `sourcePath ?? existing.sourcePath` refresh in buildBookMetadata only
-          // keeps the index current; it does not resolve this ambiguity, so
-          // by-path reuse stays a best-effort heuristic here.
+      if (seq !== loadSeqRef.current) return;
+      if (input.sourcePath) {
+        const byPath = await StorageService.getBookMetaByPath(input.sourcePath);
+        if (seq !== loadSeqRef.current) return;
+        // Replaced files must not inherit another book's progress or annotations.
+        // Legacy content-derived ids remain valid evidence when the field is absent.
+        if (
+          byPath &&
+          (byPath.contentFingerprint === fingerprint ||
+            (byPath.contentFingerprint === undefined && byPath.id === bookId))
+        ) {
           bookId = byPath.id;
           existing = byPath;
         }
       }
-      if (seq !== loadSeqRef.current) return;
 
-      const fileSize = isEpub
-        ? payload.data
-          ? payload.data.byteLength
-          : payload.dataBase64
-            ? Math.round(payload.dataBase64.length * 0.75)
-            : 0
-        : payload.content
-          ? payload.content.length
-          : 0;
+      const metadata: BookMetadata = {
+        ...buildOpenMetadata({
+          bookId,
+          fileName: input.name,
+          format,
+          fileSize:
+            input.fileSize ??
+            (content.kind === 'epub' ? content.bytes.byteLength : content.text.length),
+          existing,
+          sourcePath: input.sourcePath,
+        }),
+        contentFingerprint: fingerprint,
+      };
 
-      const metadata: BookMetadata = buildOpenMetadata({
-        bookId,
-        fileName: payload.name,
-        format: isEpub ? 'epub' : ext === 'txt' ? 'txt' : 'markdown',
-        fileSize,
-        existing,
-        sourcePath: payload.path,
-      });
-
-      if (isEpub) {
-        if (!blob) return;
+      let bookData: BookData;
+      if (content.kind === 'epub') {
+        const blob = new Blob([new Uint8Array(content.bytes)], { type: 'application/epub+zip' });
         const loadedMeta = await loadEpubBlob(blob, metadata, seq);
         if (!loadedMeta || seq !== loadSeqRef.current) return;
-        await persistLoadedBook(
-          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
-          { ...loadedMeta, epubBlob: blob },
-          bookId,
-          'Failed to save EPUB to storage',
-        );
-      } else if (payload.content !== undefined) {
-        // B-20：KaTeX 是动态 chunk；解析管线同步，先确保公式渲染器就绪再 parse。
-        if (metadata.format === 'markdown') await preloadKatex();
+        bookData = { ...loadedMeta, epubBlob: blob };
+      } else {
+        // The synchronous Markdown parser requires the KaTeX chunk to be ready.
+        if (format === 'markdown') await preloadKatex();
         if (seq !== loadSeqRef.current) return;
-        const mdLoaded = loadMarkdownContent(payload.content, metadata, seq);
-        if (!mdLoaded || seq !== loadSeqRef.current) return;
-        await persistLoadedBook(
-          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
-          { ...metadata, rawContent: payload.content },
-          bookId,
-          'Failed to save Markdown to storage',
-        );
+        if (!loadMarkdownContent(content.text, metadata, seq)) return;
+        if (seq !== loadSeqRef.current) return;
+        bookData = { ...metadata, rawContent: content.text };
       }
 
-      if (seq !== loadSeqRef.current) return;
-      await refreshBooks(seq);
-    },
-    [
-      flushPendingProgress,
-      enqueueBookSave,
-      loadEpubBlob,
-      loadMarkdownContent,
-      loadSeqRef,
-      setPendingAnchor,
-      refreshBooks,
-      clearTombstone,
-      currentBookRef,
-      pendingProgressRef,
-    ],
-  );
-
-  const handleFileLoaded = useCallback(
-    async (file: File) => {
-      await flushPendingProgress();
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      const isEpub = ext === 'epub';
-      const isMd = ext === 'md' || ext === 'markdown' || ext === 'txt';
-
-      if (!isEpub && !isMd) {
-        showToast('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
-        return;
-      }
-
-      if (isEpub && file.size > maxWebEpubSizeBytes) {
-        showToast('EPUB 文件过大（超过 500MB），无法打开');
-        return;
-      }
-      if (isMd && file.size > maxWebTextSizeBytes) {
-        showToast('文本文件过大（超过 50MB），无法打开');
-        return;
-      }
-
-      const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor });
-
-      // Stable content fingerprint → stable book id (same dedup as Electron path).
-      let fingerprint = '';
-      let rawText = '';
-      let blob: Blob | null = null;
-      try {
-        if (isMd) {
-          const arrayBuf = await file.arrayBuffer();
-          if (seq !== loadSeqRef.current) return;
-          rawText = decodeTextBuffer(arrayBuf).text;
-          fingerprint = await computeTextFingerprintForFile(rawText, file.name, file.size);
-        } else {
-          const arrayBuf = await file.arrayBuffer();
-          if (seq !== loadSeqRef.current) return;
-          fingerprint = await computeBufferFingerprint(arrayBuf);
-          blob = new Blob([arrayBuf], { type: 'application/epub+zip' });
-        }
-      } catch (e) {
-        console.error('Failed to compute file fingerprint:', e);
-        showToast('文件内容读取失败，无法打开');
-        return;
-      }
-
-      if (seq !== loadSeqRef.current) return;
-
-      const bookId = `book-${fingerprint}`;
-      const existing = await StorageService.getBookMeta(bookId);
-      if (seq !== loadSeqRef.current) return;
-
-      const metadata: BookMetadata = buildOpenMetadata({
+      await persistLoadedBook(
+        { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
+        bookData,
         bookId,
-        fileName: file.name,
-        format: isEpub ? 'epub' : ext === 'txt' ? 'txt' : 'markdown',
-        fileSize: file.size,
-        existing,
-      });
-
-      if (isMd) {
-        // B-20：README 附带公式的 Markdown 必须先加载 KaTeX 动态 chunk。
-        if (metadata.format === 'markdown') await preloadKatex();
-        if (seq !== loadSeqRef.current) return;
-        const mdLoaded = loadMarkdownContent(rawText, metadata, seq);
-        if (!mdLoaded || seq !== loadSeqRef.current) return;
-        await persistLoadedBook(
-          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
-          { ...metadata, rawContent: rawText },
-          bookId,
-          'Failed to save Markdown to storage',
-        );
-      } else if (blob) {
-        const loadedMeta = await loadEpubBlob(blob, metadata, seq);
-        if (!loadedMeta || seq !== loadSeqRef.current) return;
-        await persistLoadedBook(
-          { enqueueBookSave, clearTombstone, currentBookRef, pendingProgressRef },
-          { ...loadedMeta, epubBlob: blob },
-          bookId,
-          'Failed to save EPUB to storage',
-        );
-      }
-
+        'Failed to save book to storage',
+      );
       if (seq !== loadSeqRef.current) return;
       await refreshBooks(seq);
     },
@@ -498,6 +392,45 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       maxWebEpubSizeBytes,
       maxWebTextSizeBytes,
     ],
+  );
+
+  const openFilePayload = useCallback(
+    (payload: ElectronFilePayload): Promise<void> =>
+      ingestResolvedBook({
+        name: payload.name,
+        sourcePath: payload.path,
+        isBinary: payload.isBinary,
+        async readContent(isEpub) {
+          if (!isEpub) {
+            if (payload.content !== undefined) return { kind: 'text', text: payload.content };
+            showToast('无法读取文本文件内容');
+          } else {
+            if (payload.data) return { kind: 'epub', bytes: payload.data };
+            if (payload.dataBase64) {
+              const bytes = Uint8Array.from(atob(payload.dataBase64), c => c.charCodeAt(0));
+              return { kind: 'epub', bytes };
+            }
+            showToast('无法读取 EPUB 文件内容');
+          }
+          return null;
+        },
+      }),
+    [ingestResolvedBook],
+  );
+
+  const handleFileLoaded = useCallback(
+    (file: File): Promise<void> =>
+      ingestResolvedBook({
+        name: file.name,
+        fileSize: file.size,
+        async readContent(isEpub) {
+          const bytes = await file.arrayBuffer();
+          return isEpub
+            ? { kind: 'epub', bytes }
+            : { kind: 'text', text: decodeTextBuffer(bytes).text };
+        },
+      }),
+    [ingestResolvedBook],
   );
 
   const handleOpenFilePicker = useCallback(async () => {

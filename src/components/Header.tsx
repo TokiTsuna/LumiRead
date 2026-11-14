@@ -7,6 +7,12 @@ import {
   FolderOpen,
   BookmarkPlus,
   SlidersHorizontal,
+  X,
+  Minus,
+  Square,
+  Copy,
+  Maximize,
+  Minimize,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
@@ -23,6 +29,7 @@ const HeaderComponent: React.FC = () => {
     setIsSidebarOpen,
     setIsSettingsOpen,
     toggleFullscreen,
+    isFullscreen,
   } = useUI();
 
   const { currentBook, handleOpenFilePicker } = useReader();
@@ -44,6 +51,30 @@ const HeaderComponent: React.FC = () => {
   }, [isElectron]);
 
   const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
+  const isMac = isElectron && window.electronAPI?.platform === 'darwin';
+  const windowControls = {
+    close: {
+      label: '关闭窗口',
+      action: () => window.electronAPI?.closeWindow(),
+      icon: X,
+      color: 'bg-[#ff5f56] hover:bg-[#e0443e] text-[#4c0002]',
+    },
+    minimize: {
+      label: '最小化窗口',
+      action: () => window.electronAPI?.minimizeWindow(),
+      icon: Minus,
+      color: 'bg-[#ffbd2e] hover:bg-[#dea123] text-[#5c3c00]',
+    },
+    maximize: {
+      label: isMaximized ? '还原窗口' : '最大化窗口',
+      action: () => window.electronAPI?.maximizeWindow(),
+      icon: isMaximized ? Copy : Square,
+      color: 'bg-[#27c93f] hover:bg-[#1aab29] text-[#004d0d]',
+    },
+  };
+  const controlOrder: (keyof typeof windowControls)[] = isMac
+    ? ['close', 'minimize', 'maximize']
+    : ['minimize', 'maximize', 'close'];
 
   return (
     <header
@@ -164,86 +195,55 @@ const HeaderComponent: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {/* MacOS Style Window Controls (Close, Minimize, Maximize) */}
-        <div
-          className="flex items-center gap-2 pl-3 ml-1.5 border-l border-current/20 group/traffic"
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          {/* 1. Close Button (Red) */}
+        {isElectron && (
+          <div className="flex items-center gap-2 pl-3 ml-1.5 border-l border-current/20 [-webkit-app-region:no-drag]">
+            {controlOrder.map(action => {
+              const control = windowControls[action];
+              const Icon = control.icon;
+              return (
+                <button
+                  key={action}
+                  type="button"
+                  onClick={control.action}
+                  title={control.label}
+                  aria-label={control.label}
+                  className={
+                    isMac
+                      ? 'group w-3 h-3 rounded-full flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ' +
+                        control.color
+                      : 'h-8 w-10 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current ' +
+                        (action === 'close'
+                          ? 'hover:bg-red-600 hover:text-white'
+                          : 'hover:bg-current/10')
+                  }
+                >
+                  <Icon
+                    className={
+                      isMac
+                        ? 'w-2 h-2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                        : 'w-3.5 h-3.5'
+                    }
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!isElectron && (
           <button
             type="button"
-            onClick={() => {
-              if (window.electronAPI?.closeWindow) {
-                window.electronAPI.closeWindow();
-              } else {
-                window.close();
-              }
-            }}
-            title="关闭 (Close)"
-            className="w-3 h-3 rounded-full bg-[#ff5f56] hover:bg-[#e0443e] active:bg-[#bf3b36] border border-[#e0443e]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
-            aria-label="Close Window"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? '退出全屏' : '进入全屏'}
+            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+            className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
           >
-            <svg
-              className="w-1.5 h-1.5 text-[#4c0002] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
+            {isFullscreen ? (
+              <Minimize className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize className="w-3.5 h-3.5" />
+            )}
           </button>
-
-          {/* 2. Minimize Button (Yellow) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (window.electronAPI?.minimizeWindow) {
-                window.electronAPI.minimizeWindow();
-              }
-            }}
-            title="最小化 (Minimize)"
-            className="w-3 h-3 rounded-full bg-[#ffbd2e] hover:bg-[#dea123] active:bg-[#bf8618] border border-[#dea123]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
-            aria-label="Minimize Window"
-          >
-            <svg
-              className="w-1.5 h-1.5 text-[#5c3c00] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="4"
-              strokeLinecap="round"
-            >
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-          </button>
-
-          {/* 3. Maximize / Fullscreen Button (Green) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (window.electronAPI?.maximizeWindow) {
-                window.electronAPI.maximizeWindow();
-              } else {
-                toggleFullscreen();
-              }
-            }}
-            title={isMaximized ? '还原窗口' : '最大化 (Maximize)'}
-            className="w-3 h-3 rounded-full bg-[#27c93f] hover:bg-[#1aab29] active:bg-[#138a1f] border border-[#1aab29]/50 flex items-center justify-center cursor-pointer transition-transform duration-100 hover:scale-110 shadow-xs focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
-            aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
-          >
-            <svg
-              className="w-1.5 h-1.5 text-[#004d0d] opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-150"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <polygon points="12,4 20,4 20,12" />
-              <polygon points="12,20 4,20 4,12" />
-            </svg>
-          </button>
-        </div>
+        )}
       </div>
     </header>
   );

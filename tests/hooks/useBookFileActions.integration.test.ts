@@ -741,7 +741,7 @@ test(
 );
 
 test(
-  '[稳定] sourcePath 复用 id：同一路径内容变化后仍只有一条书架记录',
+  'sourcePath 内容指纹变化时建立独立 BookData，保留旧书进度与 Highlight',
   { timeout: 10000 },
   async () => {
     await runHarness(async ({ harness, toasts }) => {
@@ -752,6 +752,14 @@ test(
         ),
       );
       const firstId = harness.state().currentBook!.id;
+      await modules.StorageService.updateProgress(firstId, 73, '73', 2);
+      await modules.StorageService.saveHighlight({
+        id: 'original-highlight',
+        bookId: firstId,
+        text: 'first content',
+        color: 'yellow',
+        createdAt: 1,
+      });
 
       await sleep(5);
       await actRun(() =>
@@ -761,15 +769,70 @@ test(
       );
 
       const state = harness.state();
-      assert.equal(state.books.length, 1, '同一 sourcePath 不得产生第二条书架记录');
-      assert.equal(state.currentBook!.id, firstId, '同一 sourcePath 必须复用第一次的 id');
+      const secondId = state.currentBook!.id;
+      assert.equal(state.books.length, 2, '内容不同的书籍必须独立入库');
+      assert.notEqual(secondId, firstId, '同一路径不得冒用旧书 id');
+      assert.equal(state.currentBook!.readingProgress, 0);
+      assert.equal(state.currentBook!.currentLocation, undefined);
+      assert.equal(state.currentBook!.currentChapterIndex, undefined);
       const storedBook = await modules.StorageService.getBook(firstId);
-      assert.equal(storedBook?.rawContent, '# Version Two\n\nchanged content');
-      assert.equal((await modules.StorageService.getAllBooks()).length, 1);
+      assert.equal(storedBook?.rawContent, '# Version One\n\nfirst content');
+      assert.equal((await modules.StorageService.getBookMeta(firstId))?.readingProgress, 73);
+      assert.equal(
+        (await modules.StorageService.getBook(secondId))?.rawContent,
+        '# Version Two\n\nchanged content',
+      );
+      assert.equal((await modules.StorageService.getHighlights(firstId)).length, 1);
+      assert.deepEqual(await modules.StorageService.getHighlights(secondId), []);
+      await modules.StorageService.updateProgress(secondId, 21, '21');
+      await actRun(() =>
+        harness.actions.openFilePayload(
+          mdPayload('a.md', '# Version Two\n\nchanged content', { path: sourcePath }),
+        ),
+      );
+      assert.equal(harness.state().currentBook!.id, secondId, '重复打开覆盖后的文件仍须按指纹去重');
+      assert.equal(harness.state().currentBook!.readingProgress, 21);
+      assert.equal((await modules.StorageService.getAllBooks()).length, 2);
       assert.deepEqual(toasts, []);
     });
   },
 );
+
+for (const format of ['md', 'txt', 'empty', 'epub']) {
+  test('Electron 与 Web 共用内容身份和进度：' + format, { timeout: 10000 }, async () => {
+    const name = format === 'empty' ? 'empty.txt' : 'shared.' + format;
+    const text = format === 'empty' ? '\u3000 \n' : '# Shared\n\n同一本书的内容。';
+    const bytes =
+      format === 'epub' ? await makeMinimalEpubBytes() : new TextEncoder().encode(text).buffer;
+    await runHarness(async ({ harness, toasts }) => {
+      const payload: ElectronFilePayload =
+        format === 'epub' ? { name, data: bytes, isBinary: true } : mdPayload(name, text);
+      await actRun(() => harness.actions.openFilePayload(payload));
+      const bookId = harness.state().currentBook!.id;
+      const meta = await StorageService.getBookMeta(bookId);
+      assert.equal('book-' + meta?.contentFingerprint, bookId, '持久化内容指纹');
+      await StorageService.updateProgress(bookId, 52, '52');
+      await actRun(() =>
+        harness.actions.handleFileLoaded(fakeFile(name, bytes.byteLength, async () => bytes)),
+      );
+      assert.equal(harness.state().currentBook!.id, bookId);
+      assert.equal(harness.state().currentBook!.readingProgress, 52);
+      assert.equal(harness.state().books.length, 1);
+      if (format === 'epub') {
+        await actRun(() =>
+          harness.actions.openFilePayload({
+            name: 'binary-without-extension',
+            isBinary: true,
+            dataBase64: Buffer.from(bytes).toString('base64'),
+          }),
+        );
+        assert.equal(harness.state().currentBook!.id, bookId);
+        assert.equal((await StorageService.getBook(bookId))?.epubBlob?.size, bytes.byteLength);
+      }
+      assert.deepEqual(toasts, []);
+    });
+  });
+}
 
 test(
   '[稳定] 保存失败 toast 且重新打开成功后墓碑被清除',
