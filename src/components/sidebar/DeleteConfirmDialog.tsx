@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 
 export interface DeleteConfirmDialogProps {
   open: boolean;
@@ -11,10 +12,10 @@ export interface DeleteConfirmDialogProps {
 }
 
 /**
- * C-20：删除类破坏性操作的应用内确认对话框（替代窗口原生 confirm）。
+ * 删除类破坏性操作的应用内确认对话框（替代窗口原生 confirm）。
  *
  * - role="dialog" + aria-modal + aria-labelledby/aria-describedby；
- * - 打开时焦点落在「取消」上，Escape / 点击遮罩都取消；
+ * - 打开时注册模态并把初始焦点落在「取消」上（安全默认），Escape / 点击遮罩取消，Tab 焦点限制在对话框内；
  * - 确认按钮带 data-confirm-action，供删除流程测试定位。
  */
 export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
@@ -28,11 +29,18 @@ export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
 }) => {
   const titleId = useId();
   const messageId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+
+  const { handleDialogKeyDown } = useModalFocusTrap({
+    isOpen: open,
+    modalId: 'delete-confirm',
+    panelRef,
+    initialFocusRef: cancelRef,
+  });
 
   useEffect(() => {
     if (!open) return undefined;
-    cancelRef.current?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -54,12 +62,15 @@ export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={messageId}
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
         data-confirm-dialog=""
-        className="w-full max-w-sm border border-current/30 bg-theme-paper-bg text-theme-paper-text p-4 shadow-2xl"
+        className="w-full max-w-sm border border-current/30 bg-theme-paper-bg text-theme-paper-text p-4 shadow-2xl outline-none"
       >
         <h2 id={titleId} className="font-mono text-xs font-bold tracking-wide">
           {title}

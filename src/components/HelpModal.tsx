@@ -1,55 +1,30 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { useUI } from '../hooks/useUI';
+import React, { useContext, useId, useRef } from 'react';
+import { UIContext } from '../contexts/UIContext';
 import { usePresence } from '../hooks/usePresence';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 
-export const HelpModal: React.FC = () => {
-  const { isHelpOpen, setIsHelpOpen, registerModal } = useUI();
+export interface HelpModalProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+}
+
+export const HelpModal: React.FC<HelpModalProps> = ({
+  isOpen: isOpenProp,
+  onClose: onCloseProp,
+}) => {
+  const ui = useContext(UIContext);
+  const isHelpOpen = isOpenProp ?? ui?.isHelpOpen ?? false;
+  const closeHelp = onCloseProp ?? (() => ui?.setIsHelpOpen(false));
   const { shouldRender, isExiting } = usePresence(isHelpOpen);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  // B-33: hotkeys consult UIContext's modal registry instead of querying the DOM.
-  useEffect(() => {
-    if (!shouldRender) return;
-    return registerModal('help');
-  }, [shouldRender, registerModal]);
-
-  // 与退出动画保持一致：面板卸载后才把焦点归还给打开帮助的控件。
-  useEffect(() => {
-    if (!shouldRender) return;
-    const previous = document.activeElement;
-    panelRef.current?.focus();
-    return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    };
-  }, [shouldRender]);
-
-  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab') return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    const focusable = Array.from(
-      panel.querySelectorAll<HTMLElement>('button:not([disabled])'),
-    ).filter(element => element.getAttribute('aria-hidden') !== 'true');
-    if (focusable.length === 0) {
-      event.preventDefault();
-      panel.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    const isInside = active instanceof Node && panel.contains(active);
-    if (event.shiftKey) {
-      if (!isInside || active === first || active === panel) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (!isInside || active === last || active === panel) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
+  // 以 shouldRender 为准，保证模态注册、焦点陷阱与退出动画结束后的焦点归还时序一致。
+  const { handleDialogKeyDown } = useModalFocusTrap({
+    isOpen: shouldRender,
+    modalId: 'help',
+    panelRef,
+  });
 
   if (!shouldRender) return null;
 
@@ -57,7 +32,7 @@ export const HelpModal: React.FC = () => {
     <div
       data-modal="help"
       data-exiting={isExiting || undefined}
-      onClick={() => setIsHelpOpen(false)}
+      onClick={closeHelp}
       className="theme-overlay fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs select-none"
     >
       <div
@@ -76,7 +51,7 @@ export const HelpModal: React.FC = () => {
           </h2>
           <button
             aria-label="关闭帮助"
-            onClick={() => setIsHelpOpen(false)}
+            onClick={closeHelp}
             className="theme-invert-hover p-1 cursor-pointer"
           >
             ✕
@@ -117,7 +92,7 @@ export const HelpModal: React.FC = () => {
           </div>
         </div>
         <button
-          onClick={() => setIsHelpOpen(false)}
+          onClick={closeHelp}
           className="theme-invert w-full py-1.5 font-bold text-xs cursor-pointer"
         >
           关闭

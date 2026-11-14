@@ -1,9 +1,11 @@
+import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomHarness } from '../helpers/jsdomHarness';
 import { HelpModal } from '@/components/HelpModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { MermaidModal } from '@/components/MermaidModal';
+import { DeleteConfirmDialog } from '@/components/sidebar/DeleteConfirmDialog';
 
 interface JsdomHarness {
   dom: import('jsdom').JSDOM;
@@ -434,5 +436,470 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     });
   } finally {
     restore();
+  }
+});
+
+/** 为需要 useHotkeys（依赖全局 Element）的集成测试补充 Element 全局并自动清理。 */
+async function createProviderDomHarness() {
+  const harness = await createDomHarness();
+  const previousElement = Object.getOwnPropertyDescriptor(globalThis, 'Element');
+  Object.defineProperty(globalThis, 'Element', {
+    value: harness.window.Element,
+    configurable: true,
+    writable: true,
+  });
+
+  return {
+    ...harness,
+    async close() {
+      try {
+        await harness.close();
+      } finally {
+        if (previousElement) {
+          Object.defineProperty(globalThis, 'Element', previousElement);
+        } else {
+          Reflect.deleteProperty(globalThis, 'Element');
+        }
+      }
+    },
+  };
+}
+
+function makeMinimalTtsContext(): import('@/contexts/TTSContext').TTSContextType {
+  return {
+    ttsState: {
+      isPlaying: false,
+      isPaused: false,
+      currentText: '',
+      progress: 0,
+      currentSentence: '',
+      currentSentenceIndex: 0,
+      totalSentences: 0,
+    },
+    isPreparingText: false,
+    voices: [],
+    startReading: () => {},
+    startFromCurrentPosition: () => {},
+    readingPosition: null,
+    speakSample: () => {},
+    toggleTts: () => {},
+    togglePlayPause: () => {},
+    pause: () => {},
+    resume: () => {},
+    stop: () => {},
+    nextSentence: () => {},
+    prevSentence: () => {},
+    setRate: () => {},
+    setPitch: () => {},
+    setVoiceByName: () => {},
+  };
+}
+
+function dispatchWindowKey(
+  dom: import('jsdom').JSDOM,
+  key: string,
+  target?: EventTarget,
+): KeyboardEvent {
+  const event = new dom.window.KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  (target ?? dom.window.document).dispatchEvent(event);
+  return event;
+}
+
+test('DeleteConfirmDialog 打开时注册模态隔离全局热键（t/m），关闭与卸载后恢复并支持 Escape 与焦点归还', async () => {
+  const harness = await createProviderDomHarness();
+  try {
+    const React = await import('react');
+    const { UIProvider } = await import('@/contexts/UIContext');
+    const { TTSContext } = await import('@/contexts/TTSContext');
+    const { useUI } = await import('@/hooks/useUI');
+    const { useHotkeys } = await import('@/hooks/useHotkeys');
+
+    const trigger = harness.document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = '删除条目';
+    harness.document.body.append(trigger);
+    trigger.focus();
+
+    let uiApi!: import('@/contexts/UIContext').UIContextType;
+    let cancelCalls = 0;
+
+    function HotkeyProbe({
+      open,
+      mounted,
+      onCancel,
+    }: {
+      open: boolean;
+      mounted: boolean;
+      onCancel: () => void;
+    }) {
+      useHotkeys();
+      uiApi = useUI();
+      if (!mounted) return null;
+      return React.createElement(DeleteConfirmDialog, {
+        open,
+        title: '删除书籍',
+        message: '确定要删除《测试之书》吗？',
+        onConfirm: () => {},
+        onCancel,
+      });
+    }
+
+    const renderState = async (open: boolean, mounted = true) => {
+      await harness.render(
+        React.createElement(
+          UIProvider,
+          null,
+          React.createElement(
+            TTSContext.Provider,
+            { value: makeMinimalTtsContext() },
+            React.createElement(HotkeyProbe, {
+              open,
+              mounted,
+              onCancel: () => {
+                cancelCalls += 1;
+              },
+            }),
+          ),
+        ),
+      );
+    };
+
+    await renderState(false);
+    // 等待 UIProvider 初始从 fake-indexeddb 读取设置完成，避免后续状态更新落出 act。
+    await harness.run(() => new Promise(resolve => setTimeout(resolve, 40)));
+
+    assert.equal(uiApi.isAnyModalOpen, false, '未打开确认框时 isAnyModalOpen 应为 false');
+    const themeBeforeOpen = uiApi.settings.theme;
+    const sidebarBeforeOpen = uiApi.isSidebarOpen;
+    await harness.run(() => dispatchWindowKey(harness.dom, 't'));
+    await harness.run(() => dispatchWindowKey(harness.dom, 'm'));
+    assert.notEqual(uiApi.settings.theme, themeBeforeOpen, '关闭态按 t 应切换主题');
+    assert.equal(uiApi.isSidebarOpen, !sidebarBeforeOpen, '关闭态按 m 应切换侧栏');
+
+    const themeWhileOpen = uiApi.settings.theme;
+    const sidebarWhileOpen = uiApi.isSidebarOpen;
+
+    await renderState(true);
+    assert.equal(
+      uiApi.isAnyModalOpen,
+      true,
+      '打开 DeleteConfirmDialog 必须置 isAnyModalOpen 为 true',
+    );
+    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(panel, 'DeleteConfirmDialog 必须渲染 dialog');
+    assert.equal(panel.tabIndex, -1, 'dialog 容器必须设置 tabIndex=-1');
+
+    const cancelButton = Array.from(panel.querySelectorAll('button')).find(
+      button => (button.textContent ?? '').trim() === '取消',
+    );
+    assert.ok(cancelButton);
+    assertSameElement(
+      harness.document.activeElement,
+      cancelButton,
+      '打开时初始焦点必须落在取消按钮',
+    );
+
+    await harness.run(() => dispatchWindowKey(harness.dom, 't', cancelButton));
+    await harness.run(() => dispatchWindowKey(harness.dom, 'm', cancelButton));
+    assert.equal(uiApi.settings.theme, themeWhileOpen, '确认框打开时按 t 不得穿透切换主题');
+    assert.equal(uiApi.isSidebarOpen, sidebarWhileOpen, '确认框打开时按 m 不得穿透开关侧栏');
+
+    const escapeEvent = await harness.run(() => dispatchWindowKey(harness.dom, 'Escape', panel));
+    assert.equal(escapeEvent.defaultPrevented, true);
+    assert.equal(cancelCalls, 1, 'Escape 仍须触发 onCancel');
+
+    await renderState(false);
+    assert.equal(uiApi.isAnyModalOpen, false, '关闭后必须注销模态注册');
+    assertSameElement(harness.document.activeElement, trigger, '关闭后必须归还来源焦点');
+
+    await harness.run(() => dispatchWindowKey(harness.dom, 't'));
+    await harness.run(() => dispatchWindowKey(harness.dom, 'm'));
+    assert.notEqual(uiApi.settings.theme, themeWhileOpen, '关闭确认框后 t 必须恢复生效');
+    assert.equal(uiApi.isSidebarOpen, !sidebarWhileOpen, '关闭确认框后 m 必须恢复生效');
+
+    // 打开期间组件直接卸载时，也必须自动注销模态并归还焦点。
+    await renderState(true, true);
+    assert.equal(uiApi.isAnyModalOpen, true);
+    await renderState(true, false);
+    assert.equal(uiApi.isAnyModalOpen, false, '打开期间卸载确认框也必须注销模态');
+    assertSameElement(harness.document.activeElement, trigger, '卸载后必须归还来源焦点');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('DeleteConfirmDialog 内连续按 Tab / Shift+Tab 焦点仅在「取消」和「删除」按钮之间循环', async () => {
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const outsideBefore = harness.document.createElement('button');
+    outsideBefore.textContent = '外部前置按钮';
+    const trigger = harness.document.createElement('button');
+    trigger.textContent = '删除触发器';
+    const outsideAfter = harness.document.createElement('button');
+    outsideAfter.textContent = '外部后置按钮';
+    harness.document.body.append(outsideBefore, trigger, outsideAfter);
+    trigger.focus();
+
+    await harness.render(
+      React.createElement(DeleteConfirmDialog, {
+        open: true,
+        title: '删除批注',
+        message: '确认删除该批注？',
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+    );
+
+    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.ok(panel);
+    const buttons = focusables(panel);
+    assert.equal(buttons.length, 2, 'DeleteConfirmDialog 内只有「取消」与「删除」两个可聚焦按钮');
+    const [cancelButton, confirmButton] = buttons;
+    assert.equal((cancelButton.textContent ?? '').trim(), '取消');
+    assert.equal((confirmButton.textContent ?? '').trim(), '删除');
+    assertSameElement(harness.document.activeElement, cancelButton, '初始焦点落在取消按钮');
+
+    // jsdom 不模拟非拦截态 Tab 的浏览器默认移动；封装步进辅助验证：
+    // 边界处由焦点陷阱 preventDefault 并首尾环绕，中间步进放行浏览器默认切焦且不逃逸出面板。
+    const stepTab = async (shiftKey: boolean) => {
+      const active = harness.document.activeElement as HTMLElement;
+      let event!: KeyboardEvent;
+      await harness.run(() => {
+        event = new harness.window.KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        });
+        active.dispatchEvent(event);
+      });
+      if (!event.defaultPrevented) {
+        const index = buttons.indexOf(active);
+        const nextIndex = shiftKey
+          ? (index - 1 + buttons.length) % buttons.length
+          : (index + 1) % buttons.length;
+        buttons[nextIndex].focus();
+      }
+    };
+
+    const forwardVisited: HTMLElement[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      await stepTab(false);
+      const current = harness.document.activeElement as HTMLElement;
+      assert.equal(panel.contains(current), true, '连续 Tab 焦点不得逃逸到外部元素');
+      forwardVisited.push(current);
+    }
+    assert.deepEqual(
+      forwardVisited.map(el => (el.textContent ?? '').trim()),
+      ['删除', '取消', '删除', '取消', '删除', '取消'],
+      '连续 Tab 必须在「取消」与「删除」之间严格循环',
+    );
+
+    const backwardVisited: HTMLElement[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      await stepTab(true);
+      const current = harness.document.activeElement as HTMLElement;
+      assert.equal(panel.contains(current), true, '连续 Shift+Tab 焦点不得逃逸到外部元素');
+      backwardVisited.push(current);
+    }
+    assert.deepEqual(
+      backwardVisited.map(el => (el.textContent ?? '').trim()),
+      ['删除', '取消', '删除', '取消', '删除', '取消'],
+      '连续 Shift+Tab 必须在「取消」与「删除」之间逆向循环',
+    );
+
+    // 焦点直接停在 dialog 容器本身时，Tab / Shift+Tab 同样收拢在两个按钮内。
+    panel.focus();
+    await harness.run(() => dispatchTab(harness.dom, panel, false));
+    assertSameElement(harness.document.activeElement, cancelButton, '面板上按 Tab 进入取消按钮');
+    panel.focus();
+    await harness.run(() => dispatchTab(harness.dom, panel, true));
+    assertSameElement(
+      harness.document.activeElement,
+      confirmButton,
+      '面板上按 Shift+Tab 进入删除按钮',
+    );
+
+    await harness.render(
+      React.createElement(DeleteConfirmDialog, {
+        open: false,
+        title: '删除批注',
+        message: '确认删除该批注？',
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+    );
+    assertSameElement(harness.document.activeElement, trigger, '关闭后归还焦点到删除触发器');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、模态注册与退出时序', async t => {
+  type ModalKind = 'help' | 'mermaid' | 'settings' | 'delete-confirm';
+  const modalKinds: ModalKind[] = ['help', 'mermaid', 'settings', 'delete-confirm'];
+
+  for (const withProvider of [true, false]) {
+    for (const kind of modalKinds) {
+      const harness = await createProviderDomHarness();
+      try {
+        const React = await import('react');
+        const { UIContext, UIProvider } = await import('@/contexts/UIContext');
+
+        const trigger = harness.document.createElement('button');
+        trigger.type = 'button';
+        trigger.textContent = `触发-${kind}`;
+        harness.document.body.append(trigger);
+        trigger.focus();
+
+        let uiApi: import('@/contexts/UIContext').UIContextType | null = null;
+        const closeCalls: string[] = [];
+
+        function ModalHost({ isOpen }: { isOpen: boolean }) {
+          uiApi = React.useContext(UIContext) ?? null;
+          const onClose = () => closeCalls.push(kind);
+
+          switch (kind) {
+            case 'help':
+              return React.createElement(HelpModal, withProvider ? undefined : { isOpen, onClose });
+            case 'mermaid':
+              return React.createElement(MermaidModal, {
+                isOpen,
+                onClose,
+                svgHtml: '<svg xmlns="http://www.w3.org/2000/svg"><text>M</text></svg>',
+                code: 'graph TD; A-->B;',
+              });
+            case 'settings':
+              return React.createElement(
+                SettingsModal,
+                withProvider ? undefined : { isOpen, onClose },
+              );
+            case 'delete-confirm':
+              return React.createElement(DeleteConfirmDialog, {
+                open: isOpen,
+                title: '确认删除',
+                message: '此操作不可恢复',
+                onConfirm: () => {},
+                onCancel: onClose,
+              });
+          }
+        }
+
+        const renderHost = async (isOpen: boolean) => {
+          const content = React.createElement(ModalHost, { isOpen });
+          await harness.render(
+            withProvider ? React.createElement(UIProvider, null, content) : content,
+          );
+        };
+
+        await renderHost(false);
+        if (withProvider) {
+          await harness.run(() => new Promise(resolve => setTimeout(resolve, 40)));
+          assert.equal(uiApi!.isAnyModalOpen, false, `${kind} 打开前 isAnyModalOpen 应为 false`);
+        }
+
+        // 打开模态
+        if (withProvider && (kind === 'help' || kind === 'settings')) {
+          await harness.run(() => {
+            if (kind === 'help') uiApi!.setIsHelpOpen(true);
+            else uiApi!.setIsSettingsOpen(true);
+          });
+        } else {
+          await renderHost(true);
+        }
+
+        if (withProvider) {
+          assert.equal(uiApi!.isAnyModalOpen, true, `${kind} 在 UIProvider 下必须注册模态`);
+        }
+
+        const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+        assert.ok(panel, `${kind}(provider=${withProvider}) 必须渲染 dialog`);
+        const elements = focusables(panel);
+        assert.ok(elements.length >= 2, `${kind} 应包含至少两个可聚焦按钮`);
+        const first = elements[0];
+        const last = elements[elements.length - 1];
+
+        const expectedInitialFocus = kind === 'delete-confirm' ? first : panel;
+        assertSameElement(
+          harness.document.activeElement,
+          expectedInitialFocus,
+          `${kind}(provider=${withProvider}) 打开后初始焦点正确`,
+        );
+
+        last.focus();
+        await harness.run(() => dispatchTab(harness.dom, last, false));
+        assertSameElement(
+          harness.document.activeElement,
+          first,
+          `${kind}(provider=${withProvider}) 末项按 Tab 环绕回首项`,
+        );
+
+        first.focus();
+        await harness.run(() => dispatchTab(harness.dom, first, true));
+        assertSameElement(
+          harness.document.activeElement,
+          last,
+          `${kind}(provider=${withProvider}) 首项按 Shift+Tab 环绕回末项`,
+        );
+
+        // 关闭模态并验证退出动画时序 / 注销 / 焦点归还
+        const hasPresenceExit = kind !== 'delete-confirm';
+        if (hasPresenceExit) {
+          t.mock.timers.enable({ apis: ['setTimeout'] });
+        }
+        try {
+          if (withProvider && (kind === 'help' || kind === 'settings')) {
+            await harness.run(() => {
+              if (kind === 'help') uiApi!.setIsHelpOpen(false);
+              else uiApi!.setIsSettingsOpen(false);
+            });
+          } else {
+            await renderHost(false);
+          }
+
+          if (hasPresenceExit) {
+            const wrapper = harness.container.querySelector<HTMLElement>(`[data-modal="${kind}"]`);
+            assert.equal(
+              wrapper?.getAttribute('data-exiting'),
+              'true',
+              `${kind}(provider=${withProvider}) 退出动画期间应保留挂载`,
+            );
+            if (withProvider) {
+              assert.equal(
+                uiApi!.isAnyModalOpen,
+                true,
+                `${kind} 退出动画期间尚未卸载，应维持模态注册`,
+              );
+            }
+            await harness.run(() => t.mock.timers.tick(1000));
+          }
+        } finally {
+          if (hasPresenceExit) {
+            t.mock.timers.reset();
+          }
+        }
+
+        assert.equal(
+          harness.container.querySelector('[role="dialog"]'),
+          null,
+          `${kind}(provider=${withProvider}) 关闭后 dialog 必须卸载`,
+        );
+        if (withProvider) {
+          assert.equal(uiApi!.isAnyModalOpen, false, `${kind} 卸载后必须注销模态`);
+        }
+        assertSameElement(
+          harness.document.activeElement,
+          trigger,
+          `${kind}(provider=${withProvider}) 关闭后必须归还焦点`,
+        );
+      } finally {
+        await harness.close();
+      }
+    }
   }
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useContext, useId, useRef, useState } from 'react';
 import {
   X,
   Sliders,
@@ -13,9 +13,10 @@ import {
 import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { ttsService } from '../services/tts';
-
-import { useUI } from '../hooks/useUI';
+import { DEFAULT_SETTINGS } from '../services/storage';
+import { UIContext } from '../contexts/UIContext';
 import { usePresence } from '../hooks/usePresence';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { useSettingsTts } from '../hooks/useSettingsTts';
 import { useSettingsReset } from '../hooks/useSettingsReset';
 import { fontFamilies } from './settings/SettingsTypographyTab';
@@ -40,7 +41,7 @@ interface TabConfig {
   Icon: React.ComponentType<{ className?: string }>;
 }
 
-/** B-38：4 个 Tab 由数据驱动，避免 4 份重复 JSX；语义选择原生 button + aria-pressed。 */
+/** 4 个 Tab 由数据驱动，避免重复 JSX；语义选择原生 button + aria-pressed。 */
 const SETTINGS_TABS: TabConfig[] = [
   { id: 'typography', label: '排版与版式', Icon: Type },
   { id: 'appearance', label: '外观与主题', Icon: Palette },
@@ -48,37 +49,16 @@ const SETTINGS_TABS: TabConfig[] = [
   { id: 'shortcuts', label: '快捷键指南', Icon: Keyboard },
 ];
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'textarea:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
-
-/** B-36：对话框内可聚焦元素（Tab/Shift+Tab 首尾循环用）。 */
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    el => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
-  );
-}
+const NOOP_UPDATE_SETTINGS = (): void => {};
 
 export const SettingsModal: React.FC<SettingsModalProps> = props => {
-  const ui = useUI();
-  const isOpen = props.isOpen !== undefined ? props.isOpen : ui.isSettingsOpen;
-  const onClose = props.onClose || (() => ui.setIsSettingsOpen(false));
-  const settings = props.settings || ui.settings;
-  const onUpdateSettings = props.onUpdateSettings || ui.updateSettings;
-  const onResetSettings = props.onResetSettings || ui.resetSettings;
+  const ui = useContext(UIContext);
+  const isOpen = props.isOpen !== undefined ? props.isOpen : (ui?.isSettingsOpen ?? false);
+  const onClose = props.onClose ?? (() => ui?.setIsSettingsOpen(false));
+  const settings = props.settings ?? ui?.settings ?? DEFAULT_SETTINGS;
+  const onUpdateSettings = props.onUpdateSettings ?? ui?.updateSettings ?? NOOP_UPDATE_SETTINGS;
+  const onResetSettings = props.onResetSettings ?? ui?.resetSettings;
   const { shouldRender, isExiting } = usePresence(isOpen);
-  const { registerModal } = ui;
-
-  // B-33: hotkeys consult UIContext's modal registry instead of querying the DOM.
-  useEffect(() => {
-    if (!shouldRender) return;
-    return registerModal('settings');
-  }, [shouldRender, registerModal]);
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
   const { voices: systemVoices, ttsState } = useSettingsTts({ settings, isOpen });
@@ -86,49 +66,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
 
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
-  // B-36：打开时记录来源焦点并把焦点移入对话框；关闭/卸载时归还。
-  useEffect(() => {
-    if (!shouldRender) return;
-    const previous = document.activeElement;
-    previouslyFocusedRef.current =
-      previous instanceof HTMLElement && typeof previous.focus === 'function' ? previous : null;
-    panelRef.current?.focus();
-    return () => {
-      const previousEl = previouslyFocusedRef.current;
-      previouslyFocusedRef.current = null;
-      if (previousEl && previousEl.isConnected) {
-        previousEl.focus();
-      }
-    };
-  }, [shouldRender]);
-
-  // B-36：Tab / Shift+Tab 在面板内首尾循环，避免焦点逃到背景阅读区。
-  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Tab') return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    const focusable = getFocusableElements(panel);
-    if (focusable.length === 0) {
-      e.preventDefault();
-      panel.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    const isInside = active instanceof Node && panel.contains(active);
-    if (e.shiftKey) {
-      if (!isInside || active === first || active === panel) {
-        e.preventDefault();
-        last.focus();
-      }
-    } else if (!isInside || active === last || active === panel) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  // 以 shouldRender 为准，保证模态注册、焦点陷阱与退出动画结束后的焦点归还时序一致。
+  const { handleDialogKeyDown } = useModalFocusTrap({
+    isOpen: shouldRender,
+    modalId: 'settings',
+    panelRef,
+  });
 
   const handleTestTts = () => {
     if (ttsState.isPlaying) {

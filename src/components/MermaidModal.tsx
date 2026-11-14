@@ -1,26 +1,10 @@
-import React, { useState, useRef, useEffect, useId, useMemo, useContext } from 'react';
+import React, { useState, useRef, useEffect, useId, useMemo } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
 import { sanitizeSvg } from '../services/mermaidService';
 import { usePresence } from '../hooks/usePresence';
-import { UIContext } from '../contexts/UIContext';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { showToast } from '../utils/toastBus';
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'textarea:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
-
-/** B-36：对话框内可聚焦元素（Tab/Shift+Tab 首尾循环用）。 */
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    el => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
-  );
-}
 
 interface MermaidModalProps {
   isOpen: boolean;
@@ -31,15 +15,6 @@ interface MermaidModalProps {
 
 export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svgHtml, code }) => {
   const { shouldRender, isExiting } = usePresence(isOpen);
-  // B-33: register with UIContext's modal registry while open so useHotkeys can
-  // isolate reader shortcuts without a document-wide [data-modal] query. The modal
-  // open state stays owned by useMermaidModal; this component only observes isOpen.
-  // Optional context keeps standalone renders (tests) working without a provider.
-  const registerModal = useContext(UIContext)?.registerModal;
-  useEffect(() => {
-    if (!isOpen || !registerModal) return;
-    return registerModal('mermaid');
-  }, [isOpen, registerModal]);
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -47,50 +22,14 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
   const [isCopied, setIsCopied] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
 
-  // B-36：打开时记录来源焦点并把焦点移入对话框；关闭/卸载时归还。
-  useEffect(() => {
-    if (!shouldRender) return;
-    const previous = document.activeElement;
-    previouslyFocusedRef.current =
-      previous instanceof HTMLElement && typeof previous.focus === 'function' ? previous : null;
-    panelRef.current?.focus();
-    return () => {
-      const previousEl = previouslyFocusedRef.current;
-      previouslyFocusedRef.current = null;
-      if (previousEl && previousEl.isConnected) {
-        previousEl.focus();
-      }
-    };
-  }, [shouldRender]);
-
-  // B-36：Tab / Shift+Tab 在面板内首尾循环。
-  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Tab') return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    const focusable = getFocusableElements(panel);
-    if (focusable.length === 0) {
-      e.preventDefault();
-      panel.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    const isInside = active instanceof Node && panel.contains(active);
-    if (e.shiftKey) {
-      if (!isInside || active === first || active === panel) {
-        e.preventDefault();
-        last.focus();
-      }
-    } else if (!isInside || active === last || active === panel) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  // 以 shouldRender 为准，保证模态注册、焦点陷阱与退出动画结束后的焦点归还时序一致。
+  const { handleDialogKeyDown } = useModalFocusTrap({
+    isOpen: shouldRender,
+    modalId: 'mermaid',
+    panelRef,
+  });
 
   // Defense in depth: this component is an innerHTML sink, so sanitize again
   // here instead of trusting every caller to pass pre-sanitized SVG.

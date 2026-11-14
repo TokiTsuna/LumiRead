@@ -60,6 +60,7 @@ const registeredTestFiles = [
   'hooks/useMermaidHydration.test.ts',
   'components/MarkdownMermaidHydration.test.ts',
   'hooks/usePresence.test.ts',
+  'hooks/useModalFocusTrap.test.ts',
   'hooks/useHotkeys.test.ts',
   'components/Sidebar.test.ts',
   'components/ToastHost.test.ts',
