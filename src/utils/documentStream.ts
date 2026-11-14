@@ -6,7 +6,7 @@ import {
   replaceProtectedBlocks,
   SEARCH_BLOCK_SEPARATOR,
 } from './protectTokens';
-import { EPUB_DOMPURIFY_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
+import { EPUB_SANITIZE_CONFIG, MARKDOWN_DOMPURIFY_CONFIG } from './sanitizeConfig';
 import { generateRandomPrefix } from '@/services/markdown/randomPrefix';
 import type { EntityOffsetMap } from './htmlUtils';
 import { forEachCorpusMatch, forEachTextMatch, MAX_MATCH_PATTERN_LENGTH } from './textMatches';
@@ -109,6 +109,9 @@ function containsBlockTag(tags: string[]): boolean {
   return false;
 }
 
+const NON_CONTENT_BLOCK_PATTERN =
+  /<(style|script)\b(?:"[^"]*"|'[^']*'|[^'">])*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+
 /**
  * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
  * while keeping inline tags contiguous, and stripping protected verbatim blocks.
@@ -116,7 +119,13 @@ function containsBlockTag(tags: string[]): boolean {
 export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'markdown'): string {
   if (!html) return '';
 
-  let protectedHtml = replaceProtectedBlocks(html, format, () => SEARCH_BLOCK_SEPARATOR);
+  // Styles/scripts are absent from reading text, rather than searchable block
+  // boundaries. Remove them before the protected-block separator pass.
+  let protectedHtml = replaceProtectedBlocks(
+    html.replace(NON_CONTENT_BLOCK_PATTERN, ''),
+    format,
+    () => SEARCH_BLOCK_SEPARATOR,
+  );
 
   // L7: rendered decorations never enter the corpus (markdown only — the
   // decorations are emitted by the markdown renderer).
@@ -210,6 +219,7 @@ export function buildCorpusFromRange(
   if (!rootElement) {
     return { corpus: '', prefixLength: 0 };
   }
+  if (rootElement.closest('style, script')) return { corpus: '', prefixLength: 0 };
 
   let corpus = '';
   let hasText = false;
@@ -280,7 +290,10 @@ export function buildCorpusFromRange(
       } else if (child.nodeType === ELEMENT_NODE) {
         const element = child as Element;
         if (!intersectsRange(element)) continue;
-        if (isProtectedElement(element, format)) {
+        const tag = element.tagName.toLowerCase();
+        if (tag === 'style' || tag === 'script') {
+          if (boundaryInside(element)) recordBoundary();
+        } else if (isProtectedElement(element, format)) {
           if (boundaryInside(element)) recordBoundary();
           if (hasText && pendingBlock) corpus += '\n';
           corpus += SEARCH_BLOCK_SEPARATOR;
@@ -351,20 +364,6 @@ export function countMatchesInCorpus(corpus: string, targetText: string): number
 // here; historical drift between the two copies caused real regressions.
 const MARKDOWN_SANITIZE_CONFIG = MARKDOWN_DOMPURIFY_CONFIG;
 
-// EPUB 高亮注入后的二次净化配置（M33）：从 EPUB_DOMPURIFY_CONFIG 派生时
-// 必须保留 BLOCK_REMOTE_RESOURCES——旧派生丢失了该开关，二次净化会放行
-// 远程资源（违背"完全离线"承诺与 CSP img-src 限制）。当前首次净化已剥离
-// 远程资源所以暂无实际影响，但这是防御深度，必须有测试锁定。
-const EPUB_SANITIZE_CONFIG = {
-  ...EPUB_DOMPURIFY_CONFIG,
-  ADD_TAGS: Array.from(new Set([...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'mark'])),
-  ADD_ATTR: Array.from(
-    new Set([...EPUB_DOMPURIFY_CONFIG.ADD_ATTR, 'data-highlight-id', 'data-search-index', 'title']),
-  ),
-  ALLOWED_URI_REGEXP: EPUB_DOMPURIFY_CONFIG.ALLOWED_URI_REGEXP,
-  BLOCK_REMOTE_RESOURCES: true,
-};
-
 export interface HighlightInjectionOptions {
   /** Only for HTML already sanitized by the format's parser/config. */
   skipReSanitize?: boolean;
@@ -404,8 +403,16 @@ export function injectHighlightsSafely(
 
   // 1. Protect special verbatim blocks
   const tokenPrefix = generateRandomPrefix();
+  const nonContentBlocks: string[] = [];
+  // Raw-text elements may contain tag-looking strings. Lift them before the
+  // generic protected-block scanner, without adding searchable separators.
+  const contentHtml = html.replace(NON_CONTENT_BLOCK_PATTERN, block => {
+    const token = `<!--__LUMI_${tokenPrefix}_NONCONTENT_${nonContentBlocks.length}__-->`;
+    nonContentBlocks.push(block);
+    return token;
+  });
   const protectedBlocks: string[] = [];
-  const protectedHtml = replaceProtectedBlocks(html, format, match => {
+  const protectedHtml = replaceProtectedBlocks(contentHtml, format, match => {
     const token = `<!--__LUMI_${tokenPrefix}_PROT_${protectedBlocks.length}__-->`;
     protectedBlocks.push(match);
     return `${SEARCH_BLOCK_SEPARATOR}${token}`;
@@ -688,6 +695,11 @@ export function injectHighlightsSafely(
     new RegExp(`<!--__LUMI_${tokenPrefix}_(PROT|DECOR)_(\\d+)__-->`, 'g'),
     (token, kind: string, index: string) =>
       (kind === 'PROT' ? protectedBlocks : decorationBlocks)[Number(index)] ?? token,
+  );
+  // Raw-text tokens may be inside a restored protected block (e.g. SVG).
+  resultHtml = resultHtml.replace(
+    new RegExp(`<!--__LUMI_${tokenPrefix}_NONCONTENT_(\\d+)__-->`, 'g'),
+    (token, index: string) => nonContentBlocks[Number(index)] ?? token,
   );
 
   // The separator only exists to keep search matches from crossing protected

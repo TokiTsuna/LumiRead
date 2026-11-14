@@ -331,14 +331,117 @@ function isSimpleEpubSelector(selector: string): boolean {
   );
 }
 
+/** Commas in functional pseudo classes and quoted attributes are not list separators. */
+function splitCssSelectorsOutsideParens(selectorList: string): string[] {
+  const selectors: string[] = [];
+  const brackets: string[] = [];
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < selectorList.length; i++) {
+    const char = selectorList[i];
+    if (char === '\\') {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '(' || char === '[') brackets.push(char);
+    else if (char === ')' || char === ']') {
+      if (brackets.pop() !== (char === ')' ? '(' : '[')) return [];
+    } else if (char === ',' && brackets.length === 0) {
+      selectors.push(selectorList.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  if (quote || brackets.length) return [];
+  selectors.push(selectorList.slice(start).trim());
+  return selectors;
+}
+
+const SAFE_EPUB_PSEUDO_CLASSES = new Set([
+  'first-child',
+  'last-child',
+  'only-child',
+  'first-of-type',
+  'last-of-type',
+  'only-of-type',
+  'empty',
+]);
+
+function findCssClosingParen(selector: string, open: number): number {
+  let depth = 1;
+  for (let i = open + 1; i < selector.length; i++) {
+    if (selector[i] === '(') depth++;
+    else if (selector[i] === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function isSafeEpubSelector(selector: string, allowRootTags = true, depth = 0): boolean {
+  // Keep the tag/class allowlist; add only bounded, recursively checked pseudo
+  // classes. Attributes, escapes, sibling selectors and :has() remain forbidden.
+  if (depth > 8 || /[\[\]\\'"]/.test(selector)) return false;
+  let simple = '';
+  let cursor = 0;
+  while (cursor < selector.length) {
+    const colon = selector.indexOf(':', cursor);
+    if (colon < 0) {
+      simple += selector.slice(cursor);
+      break;
+    }
+    simple += selector.slice(cursor, colon);
+    const pseudo = /^:([a-z-]+)(\()?/i.exec(selector.slice(colon));
+    if (!pseudo) return false;
+    cursor = colon + pseudo[0].length;
+    if (pseudo[2]) {
+      if (!/^(?:not|is|where)$/i.test(pseudo[1])) return false;
+      const end = findCssClosingParen(selector, cursor - 1);
+      if (end < 0) return false;
+      const argumentsList = splitCssSelectorsOutsideParens(selector.slice(cursor, end));
+      if (
+        !argumentsList.length ||
+        !argumentsList.every(part => isSafeEpubSelector(part, false, depth + 1))
+      ) {
+        return false;
+      }
+      cursor = end + 1;
+    } else if (!SAFE_EPUB_PSEUDO_CLASSES.has(pseudo[1].toLowerCase())) return false;
+    // Validation only: the original pseudo class is kept in the emitted CSS.
+    simple += '.epub-pseudo';
+  }
+  return (
+    isSimpleEpubSelector(simple) &&
+    (allowRootTags || !/(?:^|[\s>])(?:html|body)(?=[.\s>]|$)/i.test(simple))
+  );
+}
+
+function splitEpubSelectorCompounds(selector: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const char = selector[i];
+    if (char === '(') depth++;
+    else if (char === ')') depth--;
+    else if (depth === 0 && (char === '>' || /\s/.test(char))) {
+      if (i > start) parts.push(selector.slice(start, i));
+      if (char === '>') parts.push(char);
+      start = i + 1;
+    }
+  }
+  if (start < selector.length) parts.push(selector.slice(start));
+  return parts;
+}
+
 function scopeEpubSelector(selector: string, scopeSelector: string): string {
-  const parts = selector.replace(/\s*>\s*/g, ' > ').split(/\s+/);
+  const parts = splitEpubSelectorCompounds(selector);
   let rootClasses = '';
   // XHTML html/body disappear from the chapter fragment; their layout belongs
   // on the chapter wrapper, whose classes are preserved by epubParser.
-  while (/^(?:html|body)(?=\.|$)/i.test(parts[0] ?? '')) {
+  while (/^(?:html|body)(?=[.:]|$)/i.test(parts[0] ?? '')) {
     rootClasses += (parts.shift() ?? '').replace(/^(?:html|body)/i, '');
-    if (parts[0] === '>' && /^(?:html|body)(?=\.|$)/i.test(parts[1] ?? '')) parts.shift();
+    if (parts[0] === '>' && /^(?:html|body)(?=[.:]|$)/i.test(parts[1] ?? '')) parts.shift();
   }
   return `${scopeSelector}${rootClasses}${parts.length ? ` ${parts.join(' ')}` : ''}`;
 }
@@ -375,7 +478,7 @@ function sanitizeEpubCssDeclarations(declarations: string): string {
 
 /**
  * B-02: pure, fail-closed stylesheet sanitizer for EPUB chapter layout.
- * Only ordinary tag/class rules survive; every declaration uses the shared
+ * Only tag/class rules with allowlisted pseudo classes survive; every declaration uses the shared
  * allowlist. At-rules (including imports/fonts/media/keyframes) never survive.
  */
 export function sanitizeAndScopeEpubCss(rawCss: string, scopeSelector = '.epub-content'): string {
@@ -383,10 +486,8 @@ export function sanitizeAndScopeEpubCss(rawCss: string, scopeSelector = '.epub-c
   if (!scope.startsWith('.') || !isSimpleEpubSelector(scope) || scope.includes('>')) return '';
   const rules: string[] = [];
   for (const { selector, declarations } of epubCssRules(rawCss)) {
-    const selectors = selector
-      .split(',')
-      .map(part => part.trim())
-      .filter(isSimpleEpubSelector)
+    const selectors = splitCssSelectorsOutsideParens(selector)
+      .filter(part => isSafeEpubSelector(part))
       .map(part => scopeEpubSelector(part, scope));
     const safeDeclarations = sanitizeEpubCssDeclarations(declarations);
     if (selectors.length && safeDeclarations) {
@@ -503,4 +604,20 @@ export const EPUB_DOMPURIFY_CONFIG = {
   // (color/font/text-indent/border-left/background-color/padding/margin/...)
   // while stripping fixed/absolute positioning and inset/z-index overlay attempts.
   SANITIZE_STYLE_ATTRS: true,
+};
+
+/** Re-sanitize chapter markup whose styles have already passed the CSS allowlist. */
+export const EPUB_SANITIZE_CONFIG = {
+  ...EPUB_DOMPURIFY_CONFIG,
+  ADD_TAGS: [...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'style', 'mark'],
+  ADD_ATTR: [
+    ...EPUB_DOMPURIFY_CONFIG.ADD_ATTR,
+    'data-epub-chapter',
+    'data-highlight-id',
+    'data-search-index',
+    'title',
+  ],
+  // Keep a leading scoped <style> in the fragment instead of parsing it into
+  // an implicit <head> and discarding it. Raw EPUB styles are removed by parseEpub.
+  FORCE_BODY: true,
 };

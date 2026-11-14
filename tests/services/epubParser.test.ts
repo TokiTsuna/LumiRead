@@ -130,6 +130,7 @@ interface EpubBrowserStubs {
   createdUrls: string[];
   /** blob URL -> Blob 大小，用于断言解出来的是哪个 zip 资源。 */
   createdBlobSizes: Map<string, number>;
+  createdBlobTypes: Map<string, string>;
   revokedUrls: string[];
 }
 
@@ -143,6 +144,7 @@ async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
 
   const createdUrls: string[] = [];
   const createdBlobSizes = new Map<string, number>();
+  const createdBlobTypes = new Map<string, string>();
   const revokedUrls: string[] = [];
   (globalThis as any).URL = {
     ...(globalThis as any).URL,
@@ -150,6 +152,7 @@ async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
       const url = `blob:http://localhost/${Math.random()}`;
       createdUrls.push(url);
       createdBlobSizes.set(url, blob.size);
+      createdBlobTypes.set(url, blob.type);
       return url;
     },
     revokeObjectURL: (url: string) => {
@@ -165,6 +168,7 @@ async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
     },
     createdUrls,
     createdBlobSizes,
+    createdBlobTypes,
     revokedUrls,
   };
 }
@@ -228,6 +232,70 @@ function corruptLoadedZipEntry(loadedZip: any, filePath: string): void {
   }
   data.uncompressedSize += 1;
 }
+
+test('EPUB CSS 只在括号外分割选择器并保留 XHTML 根类名、伪类和子代组合器', () => {
+  const scope = '.epub-content .chapter';
+  assert.equal(
+    sanitizeAndScopeEpubCss(
+      `p:not(.a, .b), :is(h1, h2) { text-align:center; }
+       body.dark > p, html body:not(.light, .paper) > p { margin:1em; }
+       body:first-child > p { text-indent:2em; }
+       .quote:not(:is(.a, .b), .c) { font-weight:700; }
+       [data-tags="a, .sneak, b"], .safe { padding:1em; }`,
+      scope,
+    ),
+    `${scope} p:not(.a, .b), ${scope} :is(h1, h2) {text-align:center}\n` +
+      `${scope}.dark > p, ${scope}:not(.light, .paper) > p {margin:1em}\n` +
+      `${scope}:first-child > p {text-indent:2em}\n` +
+      `${scope} .quote:not(:is(.a, .b), .c) {font-weight:700}\n` +
+      `${scope} .safe {padding:1em}`,
+  );
+  assert.equal(sanitizeAndScopeEpubCss('p:not(.a, .b { margin:1em; }', scope), '');
+  assert.equal(sanitizeAndScopeEpubCss('p:not(.a, body) { margin:1em; }', scope), '');
+  assert.equal(sanitizeAndScopeEpubCss('body.dark + .toolbar { margin:1em; }', scope), '');
+});
+
+test('EPUB SVG 封面和章节图片 Blob 保留 manifest MIME，未声明资源保持空类型', async () => {
+  const stubs = await installEpubBrowserStubs();
+  try {
+    const bytes = await buildEpub({
+      manifestItems: [
+        { id: 'chapter', href: 'text/chapter.xhtml', mediaType: 'application/xhtml+xml' },
+        {
+          id: 'cover',
+          href: 'images/art%20work.bin',
+          mediaType: 'image/svg+xml',
+          properties: 'cover-image',
+        },
+        { id: 'png', href: 'images/picture.png', mediaType: 'image/png' },
+      ],
+      spineIdrefs: ['chapter'],
+      files: {
+        'OEBPS/text/chapter.xhtml':
+          '<body><img alt="svg" src="../images/art%20work.bin"><img alt="png" src="../images/picture.png"><img alt="unknown" src="../images/unknown.bin"></body>',
+        'OEBPS/images/art work.bin':
+          '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>',
+        'OEBPS/images/picture.png': VALID_PNG_BYTES,
+        'OEBPS/images/unknown.bin': new Uint8Array([1, 2, 3]),
+      },
+    });
+    const result = await parseEpub(bytes);
+    const fragment = JSDOM.fragment(result.chapters[0].htmlContent);
+    for (const [alt, expected] of [
+      ['svg', 'image/svg+xml'],
+      ['png', 'image/png'],
+      ['unknown', ''],
+    ]) {
+      const url = fragment.querySelector(`img[alt="${alt}"]`)?.getAttribute('src');
+      assert.ok(url?.startsWith('blob:'), `${alt} must resolve to a Blob URL`);
+      assert.equal(stubs.createdBlobTypes.get(url!), expected, `${alt} MIME`);
+    }
+    assert.equal(stubs.createdBlobTypes.get(result.coverBlobUrl!), 'image/svg+xml');
+    assert.equal(stubs.createdUrls.length, 3, '封面与章节引用共享同一个 Blob');
+  } finally {
+    stubs.restore();
+  }
+});
 
 test('1. EPUB 路径匹配与规范化 (matchEpubHref & resolvePath)', () => {
   // Exact matches

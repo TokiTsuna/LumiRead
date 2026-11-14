@@ -851,6 +851,10 @@ export async function parseEpub(
       }
     }
 
+    const mediaTypeByPath = new Map(
+      Array.from(manifestItems.values(), item => [resolvePath(opfDir, item.href), item.mediaType]),
+    );
+
     // 4. Image assets are decoded on demand (per reference found in chapters
     // below) instead of eagerly preloading every manifest image: illustration-
     // heavy EPUBs (up to the 500MB cap) would otherwise balloon memory with
@@ -901,7 +905,10 @@ export async function parseEpub(
           // S4：图片条目同样按实际解压字节计入预算；预算错误必须中止整书，
           // 不能像损坏图片一样静默降级为“无图”。
           const bytes = await budget.readEntry(imgZipFile, resolvedPath);
-          const url = URL.createObjectURL(new Blob([asBlobPart(bytes)]));
+          const mediaType =
+            mediaTypeByPath.get(resolvedPath) || mediaTypeByPath.get(imgZipFile.name);
+          const blob = new Blob([asBlobPart(bytes)], mediaType ? { type: mediaType } : undefined);
+          const url = URL.createObjectURL(blob);
           blobUrls.push(url);
           return url;
         } catch (err) {

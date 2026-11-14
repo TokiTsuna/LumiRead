@@ -2,6 +2,109 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Highlight } from '../../src/types/reader';
 
+test('EPUB 样式和脚本不占语料偏移，DOM Range、搜索与 Highlight 保持一致', async () => {
+  const { buildMatchCorpus, buildCorpusFromRange, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const content = dom.window.document.createElement('div');
+  dom.window.document.body.appendChild(content);
+  const plain = '<p>alpha</p><pre>protected</pre><p>beta <em>alpha</em></p>';
+  const styled =
+    '<style>.chapter p { text-indent:2em }</style>' +
+    '<p>alpha</p><script>const hidden = "alpha";</script><pre>protected</pre>' +
+    '<p>beta <style>.chapter em { font-weight:700 }</style><em>alpha</em></p>';
+  for (const format of ['markdown', 'epub'] as const) {
+    const expected = 'alpha\n\uE000\nbeta alpha';
+    assert.equal(buildMatchCorpus(plain, format), expected);
+    assert.equal(buildMatchCorpus(styled, format), expected, '样式和脚本不能引入额外分隔符');
+    content.innerHTML = styled;
+    const range = dom.window.document.createRange();
+    range.selectNodeContents(content);
+    const selected = content.querySelector('em')!.firstChild!;
+    assert.deepEqual(buildCorpusFromRange(range, format, { node: selected, offset: 0 }), {
+      corpus: expected,
+      prefixLength: 'alpha\n\uE000\nbeta '.length,
+    });
+    const result = injectHighlightsSafely(
+      styled,
+      [
+        {
+          id: 'second',
+          bookId: 'book',
+          text: 'alpha',
+          occurrenceIndex: 1,
+          color: 'yellow',
+          createdAt: 0,
+        },
+      ],
+      undefined,
+      format,
+    );
+    assert.match(result, /<em><mark[^>]*data-highlight-id="second"[^>]*>alpha<\/mark><\/em>/);
+    const searched = injectHighlightsSafely(styled, [], 'beta alpha', format, 1);
+    const marks = JSDOM.fragment(searched).querySelectorAll('mark.search-highlight');
+    assert.equal(Array.from(marks, mark => mark.textContent).join(''), 'beta alpha');
+    assert.equal(marks.length, 2);
+    assert.ok(!searched.includes('\uE000'));
+  }
+  dom.window.close();
+});
+
+test('EPUB 章节经 Highlight 二次净化后保留已净化 style 和 data-epub-chapter', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
+  const { JSDOM } = await import('jsdom');
+  const css = sanitizeAndScopeEpubCss('p { text-indent:2em; position:fixed; }', '.chapter');
+  const html = `<style>${css}</style><div data-epub-chapter="one" class="chapter"><p>alpha beta</p></div>`;
+  const injected = injectHighlightsSafely(
+    html,
+    [{ id: 'alpha', bookId: 'book', text: 'alpha', color: 'yellow', createdAt: 0 }],
+    'beta',
+    'epub',
+    1,
+  );
+  const fragment = JSDOM.fragment(injected);
+  assert.equal(fragment.querySelector('style')?.textContent, css);
+  assert.equal(fragment.querySelector('.chapter')?.getAttribute('data-epub-chapter'), 'one');
+  assert.equal(fragment.querySelector('mark[data-highlight-id]')?.textContent, 'alpha');
+  assert.equal(fragment.querySelector('mark[data-search-index]')?.textContent, 'beta');
+  assert.ok(!injected.includes('position:fixed'));
+});
+
+test('STYLE/SCRIPT 原始文本中的标签字面量和未闭合块不改变语料边界', async () => {
+  const { buildMatchCorpus, buildCorpusFromRange, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('');
+  const content = dom.window.document.createElement('div');
+  for (const format of ['markdown', 'epub'] as const) {
+    for (const block of [
+      '<script>const tag = "<script>";</script>',
+      '<STYLE title="a > b">p { content:"<style>" }</STYLE>',
+    ]) {
+      const html = `<span>before</span>${block}<span>after</span>`;
+      content.innerHTML = html;
+      const range = dom.window.document.createRange();
+      range.selectNodeContents(content);
+      assert.equal(buildMatchCorpus(html, format), 'beforeafter');
+      assert.equal(buildCorpusFromRange(range, format).corpus, 'beforeafter');
+      const result = injectHighlightsSafely(html, [], 'beforeafter', format, 1);
+      const marks = JSDOM.fragment(result).querySelectorAll('mark.search-highlight');
+      assert.equal(Array.from(marks, mark => mark.textContent).join(''), 'beforeafter');
+    }
+    for (const tag of ['style', 'script']) {
+      const html = `<span>before</span><${tag}>hidden`;
+      content.innerHTML = html;
+      const range = dom.window.document.createRange();
+      range.selectNodeContents(content);
+      assert.equal(buildMatchCorpus(html, format), 'before');
+      assert.equal(buildCorpusFromRange(range, format).corpus, 'before');
+    }
+  }
+  dom.window.close();
+});
+
 test('已净化的 Markdown/EPUB 跳过二次净化时仍转义 Highlight 属性并保留搜索和保护块', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
