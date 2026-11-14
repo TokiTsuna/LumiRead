@@ -7,6 +7,8 @@ export interface TocTreeProps {
   items: TocItem[];
   /** B-34：活跃态 Map 通过 props 传入，树内部不消费任何 Context。 */
   activeFlags: Map<string, TocActiveState>;
+  spoilerFreeToc: boolean;
+  unreadTocIds: ReadonlySet<string>;
   collapsedItems: Record<string, boolean>;
   filtering: boolean;
   onToggleCollapse: (id: string) => void;
@@ -25,6 +27,8 @@ interface TocListRowsProps extends TocTreeProps {
 const TocListRows: React.FC<TocListRowsProps> = ({
   items,
   activeFlags,
+  spoilerFreeToc,
+  unreadTocIds,
   collapsedItems,
   filtering,
   onToggleCollapse,
@@ -49,6 +53,7 @@ const TocListRows: React.FC<TocListRowsProps> = ({
         const isCollapsed = !filtering && !!collapsedItems[item.id];
         const hasChildren = item.children && item.children.length > 0;
         const currentPrefix = formatTocNumber(level, idx, parentPrefix);
+        const isUnread = spoilerFreeToc && unreadTocIds.has(item.id);
 
         return (
           <li key={item.id} className="relative">
@@ -95,7 +100,7 @@ const TocListRows: React.FC<TocListRowsProps> = ({
               <button
                 type="button"
                 onClick={() => onSelect(item)}
-                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                className="group/toc-title flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
               >
                 {!filtering && (
                   <span
@@ -114,8 +119,8 @@ const TocListRows: React.FC<TocListRowsProps> = ({
                 <span
                   className={`truncate tracking-tight ${
                     level === 1 ? 'leading-tight' : 'leading-snug'
-                  }`}
-                  title={item.title}
+                  } ${isUnread ? 'blur-[3.5px] hover:blur-none focus:blur-none group-hover/toc-title:blur-none group-focus-visible/toc-title:blur-none transition-all select-none' : ''}`}
+                  title={isUnread ? undefined : item.title}
                 >
                   {item.title}
                 </span>
@@ -132,6 +137,8 @@ const TocListRows: React.FC<TocListRowsProps> = ({
               <TocListRows
                 items={item.children!}
                 activeFlags={activeFlags}
+                spoilerFreeToc={spoilerFreeToc}
+                unreadTocIds={unreadTocIds}
                 collapsedItems={collapsedItems}
                 filtering={filtering}
                 onToggleCollapse={onToggleCollapse}

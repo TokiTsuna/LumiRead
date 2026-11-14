@@ -120,3 +120,39 @@ test('B-34 Sidebar.tsx 保持原有公共导出（纯函数 + 组件）', () => 
   assert.equal(SidebarModule.formatTocNumber, formatTocNumber);
   assert.equal(SidebarModule.isTocItemDirectActive, isTocItemDirectActive);
 });
+
+test('computeUnreadTocIds 按前序遍历只模糊当前节点之后的子节与后续章节', async () => {
+  const { computeUnreadTocIds } = await import('../../../src/components/sidebar/tocUtils.ts');
+  assert.deepEqual([...computeUnreadTocIds(tocFixture, 'ch-1')], ['ch-1-a', 'ch-1-b', 'ch-2']);
+  assert.deepEqual([...computeUnreadTocIds(tocFixture, 'ch-1-a')], ['ch-1-b', 'ch-2']);
+  assert.deepEqual([...computeUnreadTocIds(tocFixture, 'ch-1-b')], ['ch-2']);
+  assert.deepEqual([...computeUnreadTocIds(tocFixture, 'ch-2')], []);
+});
+
+test('computeUnreadTocIds 空目录、单章、空活跃 ID 和未知 ID 均不模糊', async () => {
+  const { computeUnreadTocIds } = await import('../../../src/components/sidebar/tocUtils.ts');
+  assert.equal(computeUnreadTocIds([], 'ch-1').size, 0);
+  assert.equal(computeUnreadTocIds([tocFixture[1]], 'ch-2').size, 0);
+  assert.equal(computeUnreadTocIds(tocFixture, '').size, 0);
+  assert.equal(computeUnreadTocIds(tocFixture, 'missing').size, 0);
+});
+
+test('computeUnreadTocIds EPUB href 规范化、锚点边界与 targetId 精确匹配', async () => {
+  const { computeUnreadTocIds } = await import('../../../src/components/sidebar/tocUtils.ts');
+  assert.deepEqual(
+    [...computeUnreadTocIds(tocFixture, '/text/ch1.xhtml')],
+    ['ch-1-a', 'ch-1-b', 'ch-2'],
+  );
+  assert.deepEqual([...computeUnreadTocIds(tocFixture, 'ch1.xhtml#sec2')], ['ch-2']);
+  assert.equal(computeUnreadTocIds(tocFixture, 'ch11.xhtml').size, 0);
+  const markdown: TocItem[] = [
+    {
+      id: 'a',
+      title: '一',
+      level: 1,
+      children: [{ id: 'a1', targetId: 'heading-a1', title: '子节', level: 2 }],
+    },
+    { id: 'b', title: '二', level: 1 },
+  ];
+  assert.deepEqual([...computeUnreadTocIds(markdown, 'heading-a1')], ['b']);
+});

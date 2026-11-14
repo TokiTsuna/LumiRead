@@ -5,7 +5,7 @@
  * re-export 其中原有的公共函数，保持对外 API 不变。
  */
 import { TocItem } from '../../types/reader';
-import { matchEpubHref } from '../../services/epubParser';
+import { matchEpubHref, safeDecodeURI } from '@/services/epubParser';
 
 export interface TocActiveState {
   /** 该项自身是否命中 activeTocId（id / targetId / 章节级 href 路径）。 */
@@ -24,6 +24,38 @@ export function isTocItemDirectActive(item: TocItem, activeTocId: string | null)
   if (item.targetId && item.targetId === activeTocId) return true;
   if (!item.hash && item.href && matchEpubHref(activeTocId, item.href)) return true;
   return false;
+}
+
+/** 完整 TOC 的前序边界；精确 id/targetId 优先，避免 EPUB 祖先 href 抢先命中。 */
+export function computeUnreadTocIds(toc: TocItem[], activeTocId: string): ReadonlySet<string> {
+  if (!activeTocId) return new Set();
+  const flattened: TocItem[] = [];
+  const visit = (items: TocItem[]): void => {
+    for (const item of items) {
+      flattened.push(item);
+      visit(item.children ?? []);
+    }
+  };
+  visit(toc);
+
+  let activeIndex = flattened.findIndex(
+    item => item.id === activeTocId || item.targetId === activeTocId,
+  );
+  const fragment = activeTocId.split('#')[1];
+  if (activeIndex < 0 && fragment) {
+    activeIndex = flattened.findIndex(item => {
+      const itemFragment = item.hash || item.href?.split('#')[1];
+      return (
+        !!itemFragment &&
+        safeDecodeURI(itemFragment) === safeDecodeURI(fragment) &&
+        matchEpubHref(item.href, activeTocId)
+      );
+    });
+  }
+  if (activeIndex < 0) {
+    activeIndex = flattened.findIndex(item => isTocItemDirectActive(item, activeTocId));
+  }
+  return new Set(activeIndex < 0 ? [] : flattened.slice(activeIndex + 1).map(item => item.id));
 }
 
 /**

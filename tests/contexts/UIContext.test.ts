@@ -178,6 +178,19 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
   }
 });
 
+test('isEqualSettings 防剧透目录切换必须触发设置持久化', async () => {
+  const { isEqualSettings } = await import('../../src/contexts/UIContext.tsx');
+  const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+  assert.equal(
+    isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, spoilerFreeToc: true }),
+    false,
+  );
+  assert.equal(
+    isEqualSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, spoilerFreeToc: undefined }),
+    true,
+  );
+});
+
 test('isEqualSettings 逐字段判等：等值、键顺序无关、单字段变化', async () => {
   const { isEqualSettings } = await import('../../src/contexts/UIContext.tsx');
   const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');

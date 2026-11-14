@@ -1,6 +1,22 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+test('ReaderSettings 防剧透目录选项兼容旧设置并按布尔字段校验', async () => {
+  const { parseSettings, settingsSchema } = await import('../../src/schemas/reader.ts');
+  const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+  assert.equal(settingsSchema.safeParse({ theme: 'paper' }).success, true);
+  assert.equal(DEFAULT_SETTINGS.spoilerFreeToc, false);
+  assert.deepEqual(parseSettings({ spoilerFreeToc: true }), { spoilerFreeToc: true });
+  assert.deepEqual(parseSettings({ spoilerFreeToc: false }), { spoilerFreeToc: false });
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    assert.deepEqual(parseSettings({ spoilerFreeToc: 'true', fontSize: 20 }), { fontSize: 20 });
+    assert.equal(warnMock.mock.callCount(), 1);
+  } finally {
+    warnMock.mock.restore();
+  }
+});
+
 test('81. Zod 校验设置与持久化模型', async () => {
   const { parseSettings, parseBookMetadata, parseHighlight, parseBookmark } =
     await import('../../src/schemas/reader.ts');

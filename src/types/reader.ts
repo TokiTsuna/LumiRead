@@ -159,6 +159,7 @@ export interface ReaderSettings {
   enableMermaid: boolean;
   txtHeuristicUnwrap?: boolean;
   cjkCornerQuotes?: boolean;
+  spoilerFreeToc?: boolean;
   ttsRate: number;
   ttsPitch: number;
   ttsVoice?: string;

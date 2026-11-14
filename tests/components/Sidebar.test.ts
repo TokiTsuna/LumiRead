@@ -68,6 +68,7 @@ const searchMatchFixture: SearchMatch = {
 };
 
 interface SidebarOptions {
+  spoilerFreeToc: boolean;
   sidebarTab: SidebarTab;
   isSidebarOpen: boolean;
   searchFocusRequest: number;
@@ -84,6 +85,7 @@ interface SidebarOptions {
 }
 
 interface SidebarCalls {
+  updateSettings: Partial<ReaderSettings>[];
   selectTocItem: TocItem[];
   selectBook: string[];
   deleteBook: string[];
@@ -107,6 +109,7 @@ interface SidebarHarness {
 
 function defaultOptions(patch: Partial<SidebarOptions> = {}): SidebarOptions {
   return {
+    spoilerFreeToc: false,
     sidebarTab: 'toc',
     isSidebarOpen: true,
     searchFocusRequest: 0,
@@ -151,6 +154,7 @@ async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<Sideba
   const { AnnotationsContext } = await import('../../src/contexts/AnnotationsContext');
 
   const calls: SidebarCalls = {
+    updateSettings: [],
     selectTocItem: [],
     selectBook: [],
     deleteBook: [],
@@ -168,7 +172,10 @@ async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<Sideba
 
   const render = async () => {
     const ui = {
-      settings: {} as ReaderSettings,
+      settings: { spoilerFreeToc: options.spoilerFreeToc } as ReaderSettings,
+      updateSettings: (partial: Partial<ReaderSettings>) => {
+        calls.updateSettings.push(partial);
+      },
       sidebarTab: options.sidebarTab,
       setSidebarTab: (tab: SidebarTab) => {
         calls.setSidebarTab.push(tab);
@@ -273,6 +280,38 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
     (button.textContent ?? '').includes(text),
   );
 }
+
+test('Sidebar 防剧透目录开关写入 ReaderSettings，筛选后仍使用完整 TOC 的未读边界', async () => {
+  const harness = await mountSidebar({ activeTocId: 'ch-1-a' });
+  try {
+    const toggle = harness.container.querySelector<HTMLButtonElement>('[aria-label="防剧透模式"]')!;
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    await harness.React.act(async () => toggle.click());
+    assert.deepEqual(harness.calls.updateSettings, [{ spoilerFreeToc: true }]);
+    await harness.setOptions({ spoilerFreeToc: true });
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+
+    const title = (text: string) =>
+      Array.from(harness.container.querySelectorAll('span')).find(
+        span => span.textContent === text,
+      )!;
+    assert.equal(title('子节一').classList.contains('blur-[3.5px]'), false);
+    assert.equal(title('子节二').classList.contains('blur-[3.5px]'), true);
+    assert.equal(title('第二章').classList.contains('blur-[3.5px]'), true);
+    assert.equal(title('第二章').hasAttribute('title'), false, '未读标题不能从原生 tooltip 泄露');
+    const input = harness.container.querySelector<HTMLInputElement>('[aria-label="筛选目录章节"]')!;
+    await setInputValue(harness.React, input, '第二章');
+    assert.equal(title('第二章').classList.contains('blur-[3.5px]'), true);
+    await harness.setOptions({ activeTocId: 'ch-2' });
+    assert.equal(title('第二章').classList.contains('blur-[3.5px]'), false);
+    await harness.React.act(async () => toggle.click());
+    assert.deepEqual(harness.calls.updateSettings.at(-1), { spoilerFreeToc: false });
+    await harness.setOptions({ spoilerFreeToc: false, activeTocId: 'ch-1' });
+    assert.equal(title('第二章').classList.contains('blur-[3.5px]'), false);
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 function numberedPrefixSpans(container: HTMLElement): Element[] {
   return Array.from(container.querySelectorAll('span')).filter(span =>
@@ -405,7 +444,11 @@ test('Sidebar 列表行主体是 button 且无 button 嵌套，Tab 可达并可�
     assert.ok(action, '书架行主体必须是可找到的按钮');
     assert.equal(action.tagName, 'BUTTON');
     assert.equal(action.getAttribute('type'), 'button');
-    assert.equal(harness.container.querySelectorAll('button button').length, 0, 'DOM 不得出现嵌套 button');
+    assert.equal(
+      harness.container.querySelectorAll('button button').length,
+      0,
+      'DOM 不得出现嵌套 button',
+    );
 
     const focusables = Array.from(
       harness.container.querySelectorAll<HTMLElement>('button, input, select'),
@@ -427,11 +470,7 @@ test('Sidebar 列表行主体是 button 且无 button 嵌套，Tab 可达并可�
       );
       action.click();
     });
-    assert.deepEqual(
-      harness.calls.selectBook,
-      ['book-1'],
-      'Enter 必须触发行选择动作',
-    );
+    assert.deepEqual(harness.calls.selectBook, ['book-1'], 'Enter 必须触发行选择动作');
 
     await harness.React.act(async () => {
       action.dispatchEvent(
@@ -474,9 +513,8 @@ test('Sidebar 五组列表均为按钮主体，删除/折叠按钮是兄弟节�
     assert.deepEqual(harness.calls.deleteHighlight, [], '删除高亮前必须先弹确认框');
     const highlightConfirm = harness.container.querySelector<HTMLElement>('[data-confirm-dialog]');
     assert.ok(highlightConfirm, '删除高亮必须弹出确认对话框');
-    const highlightConfirmAction = highlightConfirm.querySelector<HTMLButtonElement>(
-      '[data-confirm-action]',
-    );
+    const highlightConfirmAction =
+      highlightConfirm.querySelector<HTMLButtonElement>('[data-confirm-action]');
     assert.ok(highlightConfirmAction, '确认对话框必须提供确认按钮');
     await harness.React.act(async () => {
       highlightConfirmAction.click();
@@ -570,7 +608,10 @@ test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称�
       'select[aria-label="按高亮颜色筛选笔记"]',
     );
     assert.ok(select);
-    assert.ok(select.className.includes('[color-scheme:light_dark]'), 'select 交由 color-scheme 渲染');
+    assert.ok(
+      select.className.includes('[color-scheme:light_dark]'),
+      'select 交由 color-scheme 渲染',
+    );
     for (const option of Array.from(select.querySelectorAll('option'))) {
       assert.equal(
         option.getAttribute('class'),

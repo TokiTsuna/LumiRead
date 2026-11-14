@@ -15,6 +15,7 @@ import { SidebarTabNav } from './sidebar/SidebarTabNav';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
 import {
   buildTocActiveMap,
+  computeUnreadTocIds,
   filterTocTree,
   formatTocNumber,
   isTocItemDirectActive,
@@ -31,8 +32,15 @@ type PendingDelete =
   | { kind: 'bookmark'; id: string };
 
 const SidebarComponent: React.FC = () => {
-  const { isSidebarOpen, setIsSidebarOpen, sidebarTab, setSidebarTab, searchFocusRequest } =
-    useUI();
+  const {
+    isSidebarOpen,
+    setIsSidebarOpen,
+    sidebarTab,
+    setSidebarTab,
+    searchFocusRequest,
+    settings,
+    updateSettings,
+  } = useUI();
   const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
   const {
@@ -118,6 +126,10 @@ const SidebarComponent: React.FC = () => {
     setCollapsedItems(prev => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
+  const toggleSpoilerFreeToc = useCallback(() => {
+    updateSettings({ spoilerFreeToc: !settings.spoilerFreeToc });
+  }, [settings.spoilerFreeToc, updateSettings]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const query = searchInputVal.trim();
@@ -132,6 +144,12 @@ const SidebarComponent: React.FC = () => {
     // B-29: one post-order pass over the visible tree; render only does O(1) lookups.
     return { filteredToc: filtered, tocActiveMap: buildTocActiveMap(filtered, activeTocId) };
   }, [toc, tocFilter, activeTocId]);
+
+  // 未读边界由完整目录决定，不能被搜索过滤掉的当前章节改变。
+  const unreadTocIds = useMemo(
+    () => computeUnreadTocIds(toc, activeTocId ?? ''),
+    [toc, activeTocId],
+  );
 
   const filteredHighlights = useMemo(() => {
     if (highlightColorFilter === 'all') return highlights;
@@ -231,6 +249,9 @@ const SidebarComponent: React.FC = () => {
             toc={toc}
             filteredToc={filteredToc}
             activeFlags={tocActiveMap}
+            spoilerFreeToc={settings.spoilerFreeToc ?? false}
+            unreadTocIds={unreadTocIds}
+            onToggleSpoilerFreeToc={toggleSpoilerFreeToc}
             collapsedItems={collapsedItems}
             filterQuery={tocFilter}
             onFilterChange={setTocFilter}

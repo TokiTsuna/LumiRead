@@ -16,6 +16,7 @@ const settingsFieldSchemas = {
   enableMermaid: z.boolean().optional(),
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
+  spoilerFreeToc: z.boolean().optional(),
   ttsRate: z.number().min(0.5).max(2.5).optional(),
   ttsPitch: z.number().min(0.5).max(1.5).optional(),
   ttsVoice: z.string().optional(),

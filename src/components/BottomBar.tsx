@@ -1,19 +1,79 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ArrowUp } from 'lucide-react';
-import { useReader } from '../hooks/useReader';
-import { useProgress } from '../hooks/useProgress';
+import { useReader } from '@/hooks/useReader';
+import { useProgress } from '@/hooks/useProgress';
 import { useUI } from '@/hooks/useUI';
+import { computeChapterTicks } from '@/utils/chapterTicks';
+import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
+import { getEpubPlainText } from '@/utils/htmlUtils';
+import type { EpubChapter, TocItem } from '@/types/reader';
+
+const EMPTY_TOC: TocItem[] = [];
+
+function estimateEpubReadingMinutes(chapters: EpubChapter[]): number {
+  const wordCount = chapters.reduce((sum, chapter) => {
+    const text = getEpubPlainText(chapter.htmlContent);
+    // 与 Markdown/TXT 的估时口径一致：汉字 + 英文词，每分钟约 300 字/词。
+    const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+    const englishCount = (text.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) ?? [])
+      .length;
+    return sum + cjkCount + englishCount;
+  }, 0);
+  return Math.ceil(wordCount / 300);
+}
 
 export const BottomBar: React.FC = () => {
-  const { currentBook, mdParseResult } = useReader();
+  const {
+    currentBook,
+    mdParseResult,
+    epubParseResult,
+    toc = EMPTY_TOC,
+    activeTocId,
+    currentChapterIndex = 0,
+  } = useReader();
   const { readingProgress } = useProgress();
   const { settings } = useUI();
+
+  // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
+  const { chapterTicks, epubReadingTimeMinutes } = useMemo(() => {
+    if (currentBook?.format === 'epub' && epubParseResult) {
+      const totalLength = epubParseResult.chapters.reduce(
+        (sum, chapter) => sum + Math.max(1, chapter.htmlContent.length),
+        0,
+      );
+      return {
+        chapterTicks: computeChapterTicks(epubParseResult.chapters, totalLength),
+        epubReadingTimeMinutes: estimateEpubReadingMinutes(epubParseResult.chapters),
+      };
+    }
+    return { chapterTicks: computeChapterTicks(toc, 0), epubReadingTimeMinutes: undefined };
+  }, [currentBook?.format, epubParseResult, toc]);
+
+  const tocChapterIndex = useMemo(() => {
+    const activeMap = buildTocActiveMap(toc, activeTocId ?? null);
+    return toc.findIndex(item => {
+      const state = activeMap.get(item.id);
+      return state?.direct || state?.descendant;
+    });
+  }, [toc, activeTocId]);
 
   if (!currentBook) return null;
 
   const roundedProgress = Math.min(100, Math.max(0, Math.round(readingProgress)));
-  const wordCount = mdParseResult?.wordCount || currentBook.wordCount;
-  const readingTimeMinutes = mdParseResult?.readingTimeMinutes;
+  const wordCount = mdParseResult?.wordCount ?? currentBook.wordCount;
+  const readingTimeMinutes =
+    mdParseResult?.readingTimeMinutes ??
+    (wordCount ? Math.ceil(wordCount / 300) : epubReadingTimeMinutes);
+  const remainingMinutes =
+    readingTimeMinutes === undefined
+      ? undefined
+      : Math.ceil(((100 - roundedProgress) / 100) * readingTimeMinutes);
+  const chapterCount =
+    currentBook.format === 'epub' ? (epubParseResult?.chapters.length ?? 0) : toc.length;
+  const chapterNumber = Math.min(
+    chapterCount,
+    Math.max(1, currentBook.format === 'epub' ? currentChapterIndex + 1 : tocChapterIndex + 1),
+  );
 
   const handleScrollToTop = () => {
     const container = document.getElementById('reader-scroll-container');
@@ -31,21 +91,41 @@ export const BottomBar: React.FC = () => {
     <footer className="h-7 border-t border-current/15 px-4 flex items-center justify-between text-[11px] select-none bg-inherit z-20 relative shrink-0 font-mono">
       {/* Left: Progress bar & percentage */}
       <div className="flex items-center gap-2.5">
-        <div className="w-16 sm:w-24 h-1 border border-current/30 overflow-hidden shrink-0">
-          <div
-            className="h-full bg-current transition-all duration-150"
-            style={{ width: `${roundedProgress}%` }}
-          />
+        <div
+          role="progressbar"
+          aria-label="阅读进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={roundedProgress}
+          className="w-28 sm:w-44 h-2 relative border border-current/30 shrink-0 shadow-[0_2px_0_-1px_currentColor]"
+        >
+          <svg className="block w-full h-full overflow-hidden" aria-hidden="true">
+            <rect width={`${roundedProgress}%`} height="100%" className="fill-current opacity-60" />
+            {chapterTicks.map(tick => (
+              <rect
+                key={tick.positionPercent}
+                x={`${tick.positionPercent}%`}
+                width="1"
+                height="100%"
+                className="fill-current opacity-40"
+              >
+                <title>{tick.title}</title>
+              </rect>
+            ))}
+          </svg>
         </div>
         <span className="font-bold">{roundedProgress}%</span>
       </div>
 
-      {/* Center: Word count & reading time estimate */}
-      <div className="hidden sm:flex items-center gap-4 opacity-60">
+      {/* Center: Chapter, word count & remaining reading time */}
+      <div className="hidden sm:flex items-center gap-3 lg:gap-4 opacity-60 whitespace-nowrap">
+        {chapterCount > 0 ? (
+          <span>
+            章节 {chapterNumber} / {chapterCount}
+          </span>
+        ) : null}
         {wordCount !== undefined && wordCount > 0 && <span>{wordCount.toLocaleString()} 字</span>}
-        {readingTimeMinutes !== undefined && readingTimeMinutes > 0 && (
-          <span>约 {readingTimeMinutes} 分钟</span>
-        )}
+        {remainingMinutes !== undefined ? <span>剩余约 {remainingMinutes} 分钟</span> : null}
       </div>
 
       {/* Right: Scroll to top */}

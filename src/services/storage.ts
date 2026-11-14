@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   enableMermaid: true,
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
+  spoilerFreeToc: false,
   ttsRate: 1,
   ttsPitch: 1,
 };
