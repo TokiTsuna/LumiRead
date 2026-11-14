@@ -4,6 +4,8 @@ import { Highlight, TextSelectionData } from '../types/reader';
 import { useUI } from '../hooks/useUI';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { useTTS } from '../hooks/useTTS';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { showToast } from '../utils/toastBus';
 
 interface TextSelectionMenuProps {
   selection?: TextSelectionData | null;
@@ -213,19 +215,19 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   };
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setIsCopied(true);
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = setTimeout(() => {
-        setIsCopied(false);
-        onClose();
-      }, 1000);
-    } catch {
-      // ignore
+    const copied = await copyTextToClipboard(text);
+    if (!copied) {
+      showToast('复制失败，请重试');
+      return;
     }
+    setIsCopied(true);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setIsCopied(false);
+      onClose();
+    }, 1000);
   };
 
   // B-15：Escape 先收起批注弹层（保留已输入文字），再按一次才关闭工具栏。

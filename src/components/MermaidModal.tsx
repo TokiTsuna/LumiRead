@@ -3,6 +3,8 @@ import { X, ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
 import { sanitizeSvg } from '../services/mermaidService';
 import { usePresence } from '../hooks/usePresence';
 import { UIContext } from '../contexts/UIContext';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { showToast } from '../utils/toastBus';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -189,16 +191,16 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
   }, []);
 
   const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setIsCopied(true);
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = setTimeout(() => setIsCopied(false), 2000);
-    } catch {
-      // Ignore
+    const copied = await copyTextToClipboard(code);
+    if (!copied) {
+      showToast('复制失败，请重试');
+      return;
     }
+    setIsCopied(true);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => setIsCopied(false), 2000);
   };
 
   if (!shouldRender) return null;

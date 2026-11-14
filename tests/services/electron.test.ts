@@ -10,6 +10,7 @@ import {
   isAllowedExtension,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
+  isAllowedPermission,
 } from '../../electron/policy.ts';
 import type {
   IpcHandlerDependencies,
@@ -203,23 +204,44 @@ test('[L13] openFileDispatcher 挂载前积压事件在首个订阅时依序派�
   assert.deepEqual(lateReceived, ['fourth.md'], '有订阅者时新事件直接分发，不再入积压队列');
 });
 
-test('[L10] 主进程设置 fail-closed 权限请求处理器（权限请求默认拒绝）', () => {
-  const mainSrc = readRepoFile('../../electron/main.ts');
-
-  const handlerIdx = mainSrc.indexOf('setPermissionRequestHandler');
-  assert.ok(handlerIdx > -1, 'main.ts 必须注册 session 权限请求处理器');
-
-  const handlerSlice = mainSrc.slice(handlerIdx, handlerIdx + 200);
-  assert.ok(
-    handlerSlice.includes('callback(false)'),
-    '权限请求处理器必须 fail-closed：一律 callback(false) 拒绝',
+test('[L10] isAllowedPermission：最小权限白名单仅对主窗口放行 clipboard-sanitized-write，其余全部 fail-closed', () => {
+  assert.equal(
+    isAllowedPermission('clipboard-sanitized-write', true),
+    true,
+    '受信任主窗口请求 clipboard-sanitized-write 必须放行',
   );
 
-  // 处理器必须在 app.whenReady() 之后注册（session 在 ready 前不可用）
-  assert.ok(
-    mainSrc.indexOf('app.whenReady') < handlerIdx,
-    'setPermissionRequestHandler 应在 app.whenReady() 回调内注册',
-  );
+  for (const deniedPermission of [
+    'clipboard-read',
+    'geolocation',
+    'notifications',
+    'media',
+    'fullscreen',
+    'display-capture',
+    'openExternal',
+    '',
+    'unknown',
+  ]) {
+    assert.equal(
+      isAllowedPermission(deniedPermission, true),
+      false,
+      `受信任主窗口也不得获得 ${deniedPermission || '(空权限)'} 权限`,
+    );
+  }
+
+  for (const permission of [
+    'clipboard-sanitized-write',
+    'clipboard-read',
+    'geolocation',
+    'notifications',
+    'media',
+  ]) {
+    assert.equal(
+      isAllowedPermission(permission, false),
+      false,
+      `非受信任来源请求 ${permission} 必须 fail-closed 拒绝`,
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------

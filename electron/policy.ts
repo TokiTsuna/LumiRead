@@ -22,6 +22,18 @@ export const MAX_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 const ALLOWED_EXTERNAL_PROTOCOLS: readonly string[] = ['http:', 'https:', 'mailto:', 'tel:'];
 
+const ALLOWED_PERMISSIONS: readonly string[] = ['clipboard-sanitized-write'];
+
+/**
+ * Least-privilege permission allowlist: only the trusted main window may
+ * perform user-gesture sanitized clipboard writes (`clipboard-sanitized-write`).
+ * Everything else (including `clipboard-read`, geolocation, media,
+ * notifications, fullscreen) or any non-main/destroyed webContents fails closed.
+ */
+export function isAllowedPermission(permission: string, isTrustedWebContents: boolean): boolean {
+  return isTrustedWebContents === true && ALLOWED_PERMISSIONS.includes(permission);
+}
+
 export function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

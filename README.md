@@ -10,7 +10,7 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF)
-![Tests](https://img.shields.io/badge/tests-79%2F79-brightgreen)
+[![CI](https://github.com/TokiTsuna/LumiRead/actions/workflows/ci.yml/badge.svg)](https://github.com/TokiTsuna/LumiRead/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-9cf)
 
 > 为深度阅读与技术文档打造的纯前端离线阅读器，支持智能大纲、LaTeX、代码高亮、Mermaid、划词批注与 TTS。
@@ -117,28 +117,52 @@ npm run electron:build:portable
 LumiRead/
 ├── docs/
 │   ├── adr/                       # 架构决策记录
-│   └── audit-findings.md          # 代码审计与修复记录
+│   ├── audit-findings.md          # 代码审计与修复记录
+│   ├── code-logic-2026-11-10.md   # 模块职责与数据流逻辑总览
+│   └── performance-2026-11-10.md  # 性能基准与优化路线
 ├── electron/
-│   ├── main.ts                    # Electron 主进程
-│   ├── preload.ts                 # 安全预加载桥
-│   └── filePayload.ts             # 文件读取 payload
+│   ├── main.ts                    # Electron 主进程（窗口、单实例、IPC 接线）
+│   ├── preload.ts                 # 安全预加载桥（暴露 electronAPI）
+│   ├── policy.ts                  # 主进程安全策略与校验（白名单、大小上限、导航策略）
+│   ├── filePayload.ts             # 文件读取 payload（ArrayBuffer / 文本）
+│   ├── fileArguments.ts           # 启动参数与 second-instance 文件路径解析
+│   └── openFileDispatcher.ts      # preload 打开文件事件分发与队列
+├── shared/
+│   └── textEncoding.ts            # 主进程与渲染进程共用的文本编码检测与解码管线
 ├── src/
 │   ├── assets/                    # 示例 Markdown / EPUB
-│   ├── components/                # UI 组件
-│   ├── contexts/                  # 领域 Context（Reader/UI/TTS/Annotations…）
+│   ├── components/                # UI 组件（含 markdown/、epub/、sidebar/、settings/）
+│   ├── contexts/                  # 分域 Context（UI / Reader / Progress / Annotations / TTS）
 │   ├── hooks/                     # 自定义 hooks
+│   ├── schemas/                   # Zod 设置与持久化校验模型
 │   ├── services/                  # 解析、搜索、TTS、存储、Mermaid
-│   ├── utils/                     # 纯函数工具（高亮注入、净化、指纹…）
 │   ├── types/                     # TypeScript 类型
+│   ├── utils/                     # 纯函数工具（高亮注入、净化、指纹、写队列…）
 │   ├── App.tsx
 │   └── main.tsx
 ├── tests/
-│   └── unit.test.ts               # 单元与回归测试
-├── .github/workflows/ci.yml       # CI 质量门禁（lint / type-check / test / build）
-├── .husky/pre-commit              # 提交前自动运行 lint-staged
+│   ├── index.test.ts              # 测试入口与磁盘/注册表一致性守卫
+│   ├── components/                # UI 组件、错误边界与无障碍测试
+│   ├── contexts/                  # 分域 Context 与 StrictMode 测试
+│   ├── electron/                  # Electron payload 测试
+│   ├── helpers/                   # JSDOM 等测试辅助装置
+│   ├── hooks/                     # 自定义 hooks 测试
+│   ├── services/                  # 解析器、搜索、存储、TTS、Electron 策略测试
+│   ├── shared/                    # 共享编码检测与解码测试
+│   └── utils/                     # 纯函数工具与 Zod schema 测试
+├── scripts/
+│   ├── assert-first-screen-budget.mjs  # 首屏 JS 体积预算门禁脚本
+│   └── generate-icons.mjs         # 应用图标生成脚本
+├── .github/workflows/ci.yml       # CI 质量门禁与打包冒烟
+├── .husky/
+│   ├── pre-commit                 # 提交前自动运行 lint-staged
+│   └── pre-push                   # 推送前自动运行 type-check
 ├── .prettierrc.json               # Prettier 配置
 ├── .prettierignore
+├── tsconfig.json                  # 渲染进程 / shared 类型检查
+├── tsconfig.node.json             # 构建脚本 / Vite 配置类型检查
 ├── tsconfig.electron.json         # Electron 主进程 / preload 类型检查
+├── tsconfig.test.json             # 测试树类型检查
 ├── package.json
 └── vite.config.ts
 ```
@@ -212,7 +236,7 @@ LumiRead 采用 **分域 Context + 双 Viewer + 共享纯函数管线** 架构�
 npm run lint
 npm run lint:fix
 
-# TypeScript 类型检查（src / vite.config / electron）
+# TypeScript 类型检查（src / shared / vite.config / electron / tests）
 npm run type-check
 
 # Prettier 格式化（当前代码库采用分阶段落地，建议通过 pre-commit 只格式化改动的文件）
@@ -222,20 +246,24 @@ npm run format
 # 单元与回归测试
 npm test
 
-# 生产构建
+# 生产构建与首屏 JS 体积预算检查
 npm run build
+npm run check:first-screen
 ```
 
 ### CI 质量门禁
 
-`.github/workflows/ci.yml` 会在 push 到 `dev`/`main` 以及 PR 时依次执行：
+`.github/workflows/ci.yml` 会在 push 到 `dev`/`main`/`v*` tag 以及 PR 时依次执行 `quality` 门禁：
 
-1. `npm run lint`
-2. `npm run type-check`
-3. `npm test`
-4. `npm run build`
+1. 图标资产只读校验
+2. `npm run lint`
+3. `npm audit --audit-level=high`
+4. `npm run type-check`
+5. `npm test`
+6. `npm run build`
+7. `npm run check:first-screen` 与 `dist-electron/preload.cjs` CJS 产物断言
 
-任一步骤失败都会阻断流水线。
+同时通过 `package-smoke` / `windows-dir` / `windows-installer` 校验解包目录、`app.asar` 内容与 Windows 安装包构建。任一步骤失败都会阻断流水线。
 
 ### 提交前检查
 
@@ -244,22 +272,23 @@ npm run build
 - `eslint --fix`
 - `prettier --write`
 
-对 JSON / CSS / Markdown / HTML / YAML 文件自动运行 `prettier --write`，从而在不强制全仓一次性格式化的前提下，逐步让新增/改动代码符合 Prettier 规范。
+对 JSON / CSS / Markdown / HTML / YAML 文件自动运行 `prettier --write`，从而在不强制全仓一次性格式化的前提下，逐步让新增/改动代码符合 Prettier 规范；推送前（`.husky/pre-push`）自动运行 `npm run type-check`。
 
 ### 现状
 
-- 当前单元与回归测试：**79/79 通过**
-- 覆盖范围：Markdown / EPUB 解析、搜索、高亮注入、XSS、TTS、书签、进度、竞态守卫、存储等。
-- 审计与修复记录见 [`docs/audit-findings.md`](docs/audit-findings.md)。
+- 测试由 [`tests/index.test.ts`](tests/index.test.ts) 统一入口调度并执行注册守卫（双向核对磁盘测试文件与注册表，防止新增测试被静默跳过），各测试按源码结构拆分在 `tests/` 下的 `shared/`、`electron/`、`services/`、`utils/`、`contexts/`、`hooks/`、`components/` 等子目录中。
+- 覆盖范围：Electron 安全策略与文件传输、跨进程文本编码检测、Markdown / EPUB / TXT 解析、全文搜索、高亮注入、DOMPurify 净化、Zod schema 校验、TTS 语音朗读与窗口定位、IndexedDB 持久化与串行写队列、分域 Context（含 StrictMode）、自定义 Hooks 及 UI 组件/无障碍回归等。
+- 审计、逻辑总览与性能记录见 [`docs/audit-findings.md`](docs/audit-findings.md)、[`docs/code-logic-2026-11-10.md`](docs/code-logic-2026-11-10.md) 与 [`docs/performance-2026-11-10.md`](docs/performance-2026-11-10.md)。
 
 ---
 
 ## 🗺️ 后续方向
 
-- 完整 YAML Frontmatter 解析
-- TTS 状态机化，进一步收敛边界竞态
+- 大文档异步分片解析、EPUB 资源按需加载与搜索分片优化（见 [`docs/performance-2026-11-10.md`](docs/performance-2026-11-10.md)）
+- 首屏 JS 体积进一步瘦身（按需拆分 `highlight.js` 语言包、YAML 解析与 EPUB 入口，降低冷启动静态加载）
+- 状态与测试可维护性收敛（如进一步拆分 `ReaderContext` 减少重渲染、统一测试 JSDOM 装置及补齐弹窗退出动画与无障碍/集成覆盖）
+- TTS 状态机化，进一步收敛跨平台语音合成边界竞态
 - 全仓一次性 Prettier 规范化（当前通过 pre-commit 对改动文件逐步落地）
-- 按模块拆分测试文件
 - 根据实际需要评估统一文档抽象（当前 ADR-0002 明确不强制统一）
 
 ---

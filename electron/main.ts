@@ -12,6 +12,7 @@ import {
   isAllowedExtension,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
+  isAllowedPermission,
   type IpcSenderEvent,
 } from './policy';
 
@@ -228,12 +229,23 @@ ipcHandlers.register({
 
 // App Lifecycle
 app.whenReady().then(() => {
-  // Security: fail-closed permission policy. The reader never needs geolocation,
-  // camera, notifications or similar web permissions, so deny every request by
-  // default instead of letting Electron grant them.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(false);
+  // Security: fail-closed least-privilege permission policy. Only allow
+  // user-gesture sanitized clipboard writes from the trusted main window;
+  // deny clipboard-read, geolocation, camera, notifications, fullscreen, etc.
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    callback(
+      isAllowedPermission(
+        permission,
+        Boolean(webContents) && isMainWindowSender({ sender: webContents }),
+      ),
+    );
   });
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) =>
+    isAllowedPermission(
+      permission,
+      Boolean(webContents) && isMainWindowSender({ sender: webContents }),
+    ),
+  );
 
   // Windows / Linux cold start: double-clicking an associated file passes the
   // path via process.argv. Queue it so did-finish-load sends it to the renderer

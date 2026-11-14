@@ -87,6 +87,7 @@ const registeredTestFiles = [
   'components/MarkdownPagination.test.ts',
   'components/ViewerPageNavigation.test.ts',
   'components/MarkdownWikiLinks.test.ts',
+  'utils/clipboard.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

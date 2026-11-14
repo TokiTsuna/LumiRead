@@ -9,6 +9,7 @@ import {
   safeDecodeURIComponent,
 } from '../utils/linkUtils';
 import { useSafeTimeout } from './useSafeTimeout';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { revealFoldScope } from '@/utils/readerNavigation';
 import {
   findBestWikiTargetBook,
@@ -29,6 +30,33 @@ export interface UseMarkdownContentEventsOptions {
   showToast(msg: string): void;
   toggleFold(headingEl: HTMLElement): void;
   handleTaskChange(e: Event): void;
+}
+
+const COPIED_BUTTON_HTML =
+  '<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>';
+
+async function copyCodeButtonWithFeedback(
+  button: HTMLElement,
+  safeSetTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>,
+  showToast: (msg: string) => void,
+): Promise<void> {
+  const code = safeDecodeURIComponent(button.getAttribute('data-code') || '');
+  if (!code) return;
+
+  const copied = await copyTextToClipboard(code);
+  if (!copied) {
+    showToast('复制失败，请重试');
+    return;
+  }
+
+  if (!button.dataset.originalHtml) {
+    button.dataset.originalHtml = button.innerHTML;
+  }
+  const originalHtml = button.dataset.originalHtml;
+  button.innerHTML = COPIED_BUTTON_HTML;
+  safeSetTimeout(() => {
+    button.innerHTML = originalHtml;
+  }, 1800);
 }
 
 /**
@@ -104,47 +132,10 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       const target = e.target as HTMLElement;
       const latest = delegatedRef.current;
 
-      // 1. Copy Code button in standard code blocks
-      const copyCodeBtn = target.closest('.copy-code-btn') as HTMLButtonElement | null;
-      if (copyCodeBtn) {
-        const code = safeDecodeURIComponent(copyCodeBtn.getAttribute('data-code') || '');
-        if (code) {
-          try {
-            await navigator.clipboard.writeText(code);
-            if (!copyCodeBtn.dataset.originalHtml) {
-              copyCodeBtn.dataset.originalHtml = copyCodeBtn.innerHTML;
-            }
-            const originalHtml = copyCodeBtn.dataset.originalHtml;
-            copyCodeBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            safeSetTimeout(() => {
-              copyCodeBtn.innerHTML = originalHtml;
-            }, 1800);
-          } catch {
-            // Ignore
-          }
-        }
-        return;
-      }
-
-      // 2. Copy Code button in Mermaid header
-      const mermaidCopyBtn = target.closest('.lumi-mermaid-copy-btn') as HTMLButtonElement | null;
-      if (mermaidCopyBtn) {
-        const code = safeDecodeURIComponent(mermaidCopyBtn.getAttribute('data-code') || '');
-        if (code) {
-          try {
-            await navigator.clipboard.writeText(code);
-            if (!mermaidCopyBtn.dataset.originalHtml) {
-              mermaidCopyBtn.dataset.originalHtml = mermaidCopyBtn.innerHTML;
-            }
-            const originalHtml = mermaidCopyBtn.dataset.originalHtml;
-            mermaidCopyBtn.innerHTML = `<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>`;
-            safeSetTimeout(() => {
-              mermaidCopyBtn.innerHTML = originalHtml;
-            }, 1800);
-          } catch {
-            // Ignore
-          }
-        }
+      // 1 & 2. Copy Code button in standard code blocks and Mermaid header
+      const copyBtn = target.closest('.copy-code-btn, .lumi-mermaid-copy-btn');
+      if (copyBtn instanceof HTMLElement) {
+        await copyCodeButtonWithFeedback(copyBtn, safeSetTimeout, latest.showToast);
         return;
       }
 
