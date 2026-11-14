@@ -92,6 +92,7 @@ const registeredTestFiles = [
   'components/MarkdownWikiLinks.test.ts',
   'utils/clipboard.test.ts',
   'helpers/infrastructure.test.ts',
+  'electron/windowsArtifacts.test.js',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));

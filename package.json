@@ -88,6 +88,7 @@
     ]
   },
   "build": {
+    "afterAllArtifactBuild": "./scripts/windows-artifacts.mjs",
     "appId": "com.lumiread.app",
     "productName": "LumiRead",
     "copyright": "Copyright © 2026 LumiRead Team",
