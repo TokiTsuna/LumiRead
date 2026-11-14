@@ -90,7 +90,7 @@ export function processFootnotes(markdown: string): string {
     })
     .join('');
 
-  cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
+  cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 data-lumi-decoration="true" class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
 
   // Restore protected code blocks (single global regex pass, F-D06-04)
   return restore(cleaned);

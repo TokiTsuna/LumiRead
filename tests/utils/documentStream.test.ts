@@ -2,6 +2,116 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BookMetadata, EpubChapter, Highlight } from '../../src/types/reader';
 
+test('Markdown 用户同名脚注标题可搜索和划词高亮，系统脚注标题不进入语料', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { searchDocument } = await import('../../src/services/search.ts');
+  const { buildMatchCorpus, buildCorpusFromRange, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const title = '脚注 / Footnotes';
+  const book: BookMetadata = {
+    id: 'markdown-footnote-title',
+    title: 'Footnote headings',
+    format: 'markdown',
+    fileSize: 0,
+    addedAt: 0,
+    lastReadAt: 0,
+    readingProgress: 0,
+  };
+
+  for (const heading of [`#### ${title}`, `<h4>${title}</h4>`]) {
+    const parsed = parseMarkdown(`${heading}\n\n正文[^note]\n\n[^note]: 脚注内容`);
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    try {
+      const doc = dom.window.document;
+      doc.body.innerHTML = parsed.html;
+      const headings = doc.querySelectorAll('h4');
+      assert.equal(headings.length, 2, '用户标题和系统脚注标题都应保留在正文中');
+      assert.equal(headings[0].getAttribute('data-lumi-decoration'), null);
+      assert.equal(headings[1].getAttribute('data-lumi-decoration'), 'true');
+      assert.equal(parsed.plainText.split(title).length - 1, 1);
+      assert.equal(parsed.searchText.split(title).length - 1, 1);
+
+      const results = searchDocument(book, parsed.plainText, undefined, title, parsed.searchText);
+      assert.equal(results.length, 1, '只有用户标题可以被搜索');
+      assert.equal(results[0].rawText, title);
+      const searched = JSDOM.fragment(
+        injectHighlightsSafely(parsed.html, [], title, 'markdown', results.length),
+      );
+      assert.equal(searched.querySelectorAll('mark.search-highlight').length, 1);
+      assert.equal(searched.querySelector('[data-lumi-decoration="true"] mark'), null);
+
+      const range = doc.createRange();
+      range.selectNodeContents(doc.body);
+      assert.equal(buildCorpusFromRange(range).corpus, parsed.searchText);
+      assert.equal(buildMatchCorpus(parsed.html), parsed.searchText);
+      range.selectNodeContents(headings[1]);
+      assert.equal(buildCorpusFromRange(range).corpus, '', '只选中系统标题时语料也应为空');
+
+      const titleElement = headings[0].querySelector('.heading-text') ?? headings[0];
+      const titleText = titleElement.firstChild;
+      assert.ok(titleText);
+      range.selectNodeContents(doc.body);
+      range.setEnd(titleText, title.length);
+      const { corpus, prefixLength } = buildCorpusFromRange(range, 'markdown', {
+        node: titleText,
+        offset: 0,
+      });
+      assert.equal(corpus.slice(prefixLength), title, '划词选区的正文标题语料应完整保留');
+      const highlighted = JSDOM.fragment(
+        injectHighlightsSafely(parsed.html, [
+          {
+            id: 'footnote-title-highlight',
+            bookId: book.id,
+            text: corpus.slice(prefixLength),
+            occurrenceIndex: 0,
+            color: 'yellow',
+            createdAt: 0,
+          },
+        ]),
+      );
+      const mark = highlighted.querySelector('[data-highlight-id="footnote-title-highlight"]');
+      assert.ok(mark);
+      assert.equal(mark.textContent, title);
+      assert.equal(mark.closest('h4')?.getAttribute('data-lumi-decoration'), null);
+      assert.equal(highlighted.querySelectorAll('[data-highlight-id]').length, 1);
+      assert.equal(highlighted.querySelector('[data-lumi-decoration="true"] mark'), null);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test('脚注装饰按精确结构标记跳过，标题文案和行内格式不影响语料对齐', async () => {
+  const { buildMatchCorpus, buildCorpusFromRange } =
+    await import('../../src/utils/documentStream.ts');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  try {
+    const doc = dom.window.document;
+    const fixtures: Array<[string, string]> = [
+      ['<h4 data-lumi-decoration="true" title="a > b"><em>References</em></h4>', ''],
+      ['<h4 data-lumi-decoration="false">脚注 / Footnotes</h4>', '脚注 / Footnotes'],
+      ['<h4 data-lumi-decoration="TRUE">Title</h4>', 'Title'],
+      ['<h4 user-data-lumi-decoration="true">Title</h4>', 'Title'],
+      ['<h4 title=\'data-lumi-decoration="true" >\'>Title</h4>', 'Title'],
+    ];
+    for (const [heading, text] of fixtures) {
+      const html = sanitizeSafe(`<p>before</p>${heading}<p>after</p>`, MARKDOWN_DOMPURIFY_CONFIG);
+      doc.body.innerHTML = html;
+      const range = doc.createRange();
+      range.selectNodeContents(doc.body);
+      const expected = text ? `before\n${text}\nafter` : 'before\nafter';
+      assert.equal(buildMatchCorpus(html), expected, heading);
+      assert.equal(buildCorpusFromRange(range).corpus, expected, heading);
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('EPUB 前三章耗尽侧边栏 60 条摘要后，第四章正文高亮不受摘要计数裁剪', async () => {
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const { searchDocumentOutcome, countChapterSearchMatches } =

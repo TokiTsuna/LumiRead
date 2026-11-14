@@ -545,6 +545,7 @@ export const MARKDOWN_DOMPURIFY_CONFIG = {
     'data-heading-slug',
     'data-footnote-ref',
     'data-footnote-backref',
+    'data-lumi-decoration',
     ...SANITIZE_EXTRAS.ADD_ATTR,
   ],
   FORBID_TAGS: SHARED_FORBID_TAGS,

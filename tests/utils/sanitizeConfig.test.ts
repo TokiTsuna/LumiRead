@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('Markdown 装饰标记显式放行，伪造标记不能绕过 HTML 净化', async () => {
+  const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { JSDOM } = await import('jsdom');
+  const html =
+    '<h4 data-lumi-decoration="true" onclick="evil()">' +
+    '<a href="javascript:evil()">References</a>' +
+    '<img src="https://evil.example/tracker" onerror="evil()">' +
+    '<script>evil()</script></h4><p>needle</p>';
+  const sanitized = sanitizeSafe(html, { ...MARKDOWN_DOMPURIFY_CONFIG, ALLOW_DATA_ATTR: false });
+  const injected = injectHighlightsSafely(html, [], 'needle', 'markdown', 1);
+  for (const output of [sanitized, injected]) {
+    const content = JSDOM.fragment(output);
+    const heading = content.querySelector('h4');
+    assert.ok(heading);
+    assert.equal(heading.getAttribute('data-lumi-decoration'), 'true');
+    assert.equal(heading.textContent, 'References');
+    assert.equal(content.querySelector('[onclick], [onerror], script'), null);
+    assert.equal(content.querySelector('a')?.getAttribute('href'), null);
+    assert.equal(content.querySelector('img')?.getAttribute('src'), null);
+  }
+  assert.equal(
+    JSDOM.fragment(injected).querySelector('mark.search-highlight')?.textContent,
+    'needle',
+  );
+});
+
 test('sanitizeAndScopeEpubCss 保留章节安全排版并逐个作用域化选择器', async () => {
   const { sanitizeAndScopeEpubCss } = await import('../../src/utils/sanitizeConfig.ts');
   assert.equal(

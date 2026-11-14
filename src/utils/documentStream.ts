@@ -24,14 +24,16 @@ export const MAX_HIGHLIGHT_TEXT_LENGTH = MAX_MATCH_PATTERN_LENGTH;
 /**
  * Rendered-only decorations emitted by the markdown renderer (heading anchor
  * '#', the footnote section heading, back-reference '↩' arrows). They must
- * never enter the search/match corpus (L7), on either side: markdownParser
+ * never enter the search/match corpus, on either side: markdownParser
  * plainText/searchText extraction and the corpus built here. The rendered
- * HTML itself always keeps them.
+ * HTML itself always keeps them. Decoration attributes only control corpus
+ * exclusion; user-authored markers never bypass HTML sanitization.
  */
 export const RENDER_DECORATION_PATTERNS: RegExp[] = [
   /<span\b[^>]*class="[^"]*(?<![\w-])heading-anchor(?![\w-])[^"]*"[^>]*>[^<]*<\/span>/gi,
   /<a\b[^>]*class="[^"]*(?<![\w-])footnote-backref(?![\w-])[^"]*"[^>]*>[^<]*<\/a>/gi,
-  /<h4\b[^>]*>\s*脚注 \/ Footnotes\s*<\/h4>/gi,
+  // Sanitized headings use lowercase tags and double quotes; the marker value is case-sensitive.
+  /<h4\b(?:"[^"]*"|'[^']*'|[^'">])*\sdata-lumi-decoration="true"(?:"[^"]*"|'[^']*'|[^'">])*>[\s\S]*?<\/h4>/g,
 ];
 
 interface MarkRange {
@@ -127,7 +129,7 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
     () => SEARCH_BLOCK_SEPARATOR,
   );
 
-  // L7: rendered decorations never enter the corpus (markdown only — the
+  // Rendered decorations never enter the corpus (markdown only — the
   // decorations are emitted by the markdown renderer).
   if (format === 'markdown') {
     for (const pattern of RENDER_DECORATION_PATTERNS) {
@@ -164,7 +166,7 @@ const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
 
 /**
- * B-25: DOM counterpart of RENDER_DECORATION_PATTERNS — rendered-only markdown
+ * DOM counterpart of RENDER_DECORATION_PATTERNS — rendered-only markdown
  * decorations must be skipped symmetrically when the corpus is built from the
  * live DOM (not from an HTML string).
  */
@@ -172,10 +174,7 @@ function isRenderDecorationElement(element: Element): boolean {
   const tag = element.tagName.toLowerCase();
   if (tag === 'span' && element.classList.contains('heading-anchor')) return true;
   if (tag === 'a' && element.classList.contains('footnote-backref')) return true;
-  if (tag === 'h4' && element.childElementCount === 0) {
-    return /^\s*脚注 \/ Footnotes\s*$/i.test(element.textContent ?? '');
-  }
-  return false;
+  return tag === 'h4' && element.getAttribute('data-lumi-decoration') === 'true';
 }
 
 export interface RangeCorpusResult {
@@ -220,6 +219,9 @@ export function buildCorpusFromRange(
     return { corpus: '', prefixLength: 0 };
   }
   if (rootElement.closest('style, script')) return { corpus: '', prefixLength: 0 };
+  if (format === 'markdown' && isRenderDecorationElement(rootElement)) {
+    return { corpus: '', prefixLength: 0 };
+  }
 
   let corpus = '';
   let hasText = false;
