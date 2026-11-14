@@ -22,6 +22,8 @@ interface WikiLinkHarnessOptions {
   contentHtml: string;
   books: BookMetadata[];
   currentBook: BookMetadata | null;
+  toggleFold?(headingEl: HTMLElement): void;
+  onScroll?(element: HTMLElement): void;
 }
 
 interface WikiLinkHarnessResult {
@@ -72,6 +74,7 @@ async function renderWikiLinkHarness(
   const scrolledIds: string[] = [];
   const originalScrollIntoView = dom.window.HTMLElement.prototype.scrollIntoView;
   dom.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    options.onScroll?.(this);
     scrolledIds.push(this.id || (this.textContent || '').trim());
   };
 
@@ -97,11 +100,12 @@ async function renderWikiLinkHarness(
       showToast: message => {
         toasts.push(message);
       },
-      toggleFold: () => {},
+      toggleFold: options.toggleFold ?? (() => {}),
       handleTaskChange: () => {},
     });
     return React.createElement('div', {
       ref: contentRef,
+      className: 'reader-content',
       dangerouslySetInnerHTML: { __html: options.contentHtml },
     });
   };
@@ -332,6 +336,96 @@ test('C-07 同文档页内链接目标标题不存在时提示本篇未找到且
       harness.toasts.some(toast => toast.includes('本篇未找到对应章节')),
       '目标标题缺失必须给出本篇提示',
     );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+for (const { name, headings, fragment, expectedId } of [
+  {
+    name: '解码后优先精确 ID',
+    headings: '<h2 id="中文">精确目标</h2><h2 id="heading-中文">前缀目标</h2>',
+    fragment: encodeURIComponent('中文'),
+    expectedId: '中文',
+  },
+  {
+    name: '兼容 heading-N 且优先于 slug',
+    headings: '<h2 id="heading-1">目标</h2><h2 id="other" data-heading-slug="1">其他</h2>',
+    fragment: '1',
+    expectedId: 'heading-1',
+  },
+  {
+    name: '解码中文 heading 前缀 ID',
+    headings: '<h2 id="heading-中文">目标</h2>',
+    fragment: ` ${encodeURIComponent('中文')} `,
+    expectedId: 'heading-中文',
+  },
+  {
+    name: '中文标题 slug 命中解析器的 heading-N',
+    headings: parseMarkdown('# 前言\n\n## 第三章 总结').html,
+    fragment: encodeURIComponent('第三章 总结'),
+    expectedId: 'heading-1',
+  },
+  {
+    name: '规范化 slug 优先于标题文本',
+    headings:
+      '<h2 class="reader-heading" id="text">Chapter X</h2><h2 class="reader-heading" id="slug" data-heading-slug="chapter-x">其他</h2>',
+    fragment: encodeURIComponent('CHAPTER X'),
+    expectedId: 'slug',
+  },
+  {
+    name: 'slug 中的选择器特殊字符精确转义',
+    headings:
+      '<h2 class="reader-heading" id="special" data-heading-slug="附录[&quot;a&quot;]">其他</h2>',
+    fragment: encodeURIComponent('附录["a"]'),
+    expectedId: 'special',
+  },
+  {
+    name: '缺少 slug 时回退大小写不敏感的标题文本',
+    headings: '<h2 class="reader-heading" id="heading-3"> Chapter Y </h2>',
+    fragment: encodeURIComponent('CHAPTER Y'),
+    expectedId: 'heading-3',
+  },
+]) {
+  test(`Markdown 页内 #锚点：${name}`, async () => {
+    const currentBook = makeBook('anchor', 'Anchors');
+    const harness = await renderWikiLinkHarness({
+      contentHtml: `${headings}<a href="#${fragment}">跳转</a>`,
+      books: [currentBook],
+      currentBook,
+    });
+    try {
+      await harness.clickWikiLink('a');
+      assert.deepEqual(harness.scrolledIds, [expectedId]);
+      assert.deepEqual(harness.onSelectBookCalls, []);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
+test('Markdown 页内 #锚点先展开标题折叠作用域和闭合 details 再滚动', async () => {
+  const currentBook = makeBook('folded-anchor', 'Anchors');
+  const events: string[] = [];
+  const harness = await renderWikiLinkHarness({
+    contentHtml: `<h1 class="reader-heading" data-section-folded="true"><button class="heading-fold-btn">展开</button>父章节</h1><details style="display:none"><summary>提示</summary><h2 class="reader-heading" id="heading-1" data-heading-slug="中文">中文</h2></details><a href="#${encodeURIComponent('中文')}">跳转</a>`,
+    books: [currentBook],
+    currentBook,
+    toggleFold: heading => {
+      assert.equal(heading.nextElementSibling?.hasAttribute('open'), true);
+      heading.dataset.sectionFolded = 'false';
+      (heading.nextElementSibling as HTMLElement).style.display = '';
+      events.push('unfold');
+    },
+    onScroll: target => {
+      assert.equal(target.closest('details')?.style.display, '');
+      events.push('scroll');
+    },
+  });
+  try {
+    await harness.clickWikiLink('a');
+    assert.deepEqual(harness.scrolledIds, ['heading-1']);
+    assert.deepEqual(events, ['unfold', 'scroll']);
   } finally {
     await harness.cleanup();
   }

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createDomHarness } from '../helpers/jsdomHarness';
+import { HelpModal } from '@/components/HelpModal';
+import { SettingsModal } from '@/components/SettingsModal';
+import { MermaidModal } from '@/components/MermaidModal';
 
 interface JsdomHarness {
   dom: import('jsdom').JSDOM;
@@ -119,6 +123,88 @@ function assertSameElement(
   );
 }
 
+test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出后焦点归还', async t => {
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const { UIContext } = await import('@/contexts/UIContext');
+    const { DEFAULT_SETTINGS } = await import('@/services/storage');
+    const trigger = harness.document.createElement('button');
+    trigger.textContent = '打开帮助';
+    harness.document.body.append(trigger);
+    trigger.focus();
+    let closeCalls = 0;
+    const renderModal = (isHelpOpen: boolean) =>
+      harness.render(
+        React.createElement(
+          UIContext.Provider,
+          {
+            value: {
+              ...makeMockUi(DEFAULT_SETTINGS),
+              isHelpOpen,
+              setIsHelpOpen: (open: boolean) => {
+                assert.equal(open, false);
+                closeCalls += 1;
+              },
+            },
+          },
+          React.createElement(HelpModal),
+        ),
+      );
+
+    await renderModal(true);
+    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(panel, '帮助面板必须声明 dialog 语义');
+    assert.equal(panel.getAttribute('aria-modal'), 'true');
+    assert.equal(panel.tabIndex, -1);
+    const titleId = panel.getAttribute('aria-labelledby');
+    assert.ok(titleId);
+    const title = harness.document.getElementById(titleId);
+    assert.equal(title?.textContent, '快捷键指南');
+    assertSameElement(harness.document.activeElement, panel, '打开时聚焦帮助面板');
+    const elements = focusables(panel);
+    assert.equal(elements.length, 2);
+    assert.equal(elements[0].getAttribute('aria-label'), '关闭帮助');
+    const first = elements[0];
+    const last = elements[elements.length - 1];
+    await harness.run(() => dispatchTab(harness.dom, panel));
+    assertSameElement(harness.document.activeElement, first, '面板上的 Tab 移入首个控件');
+    await harness.run(() => dispatchTab(harness.dom, first, true));
+    assertSameElement(harness.document.activeElement, last, 'Shift+Tab 环绕到末个控件');
+    await harness.run(() => dispatchTab(harness.dom, last));
+    assertSameElement(harness.document.activeElement, first, 'Tab 环绕到首个控件');
+    panel.focus();
+    await harness.run(() => dispatchTab(harness.dom, panel, true));
+    assertSameElement(harness.document.activeElement, last, '面板上的 Shift+Tab 移入末个控件');
+
+    await harness.run(() => title!.click());
+    assert.equal(closeCalls, 0, '点击帮助内容不关闭');
+    await harness.run(() => first.click());
+    await harness.run(() => last.click());
+    assert.equal(closeCalls, 2, '两个关闭按钮均可关闭');
+    const backdrop = harness.container.querySelector<HTMLElement>('[data-modal="help"]')!;
+    await harness.run(() => backdrop.click());
+    assert.equal(closeCalls, 3, '点击遮罩暗区关闭帮助');
+
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      await renderModal(false);
+      assert.equal(backdrop.getAttribute('data-exiting'), 'true');
+      assertSameElement(harness.document.activeElement, last, '退出动画期间焦点留在帮助面板');
+      await harness.run(() => t.mock.timers.tick(1000));
+    } finally {
+      t.mock.timers.reset();
+    }
+    assert.equal(harness.container.querySelector('[role="dialog"]'), null);
+    assertSameElement(harness.document.activeElement, trigger, '关闭后归还来源焦点');
+    await renderModal(true);
+    await harness.unmount();
+    assertSameElement(harness.document.activeElement, trigger, '打开期间卸载也归还来源焦点');
+  } finally {
+    await harness.close();
+  }
+});
+
 test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循环与关闭焦点归还', async () => {
   const { dom, restore } = await setupJsdom();
 
@@ -127,7 +213,6 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
     const { UIContext } = await import('../../src/contexts/UIContext.tsx');
-    const { SettingsModal } = await import('../../src/components/SettingsModal.tsx');
     const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
 
     const trigger = dom.window.document.createElement('button');
@@ -163,11 +248,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     assert.match(title.textContent ?? '', /阅读器参数设置/);
 
     // 初始焦点移入对话框（面板本身），而不是留在打开按钮上
-    assertSameElement(
-      dom.window.document.activeElement,
-      panel,
-      '打开后初始焦点必须移入对话框面板',
-    );
+    assertSameElement(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
 
     // B-38 Tab 语义：原生 button + aria-pressed，选中态与当前 tab 对应
     const tabButtons = Array.from(panel.querySelectorAll('button[aria-pressed]')).filter(b =>
@@ -226,7 +307,6 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
-    const { MermaidModal } = await import('../../src/components/MermaidModal.tsx');
 
     const trigger = dom.window.document.createElement('button');
     trigger.type = 'button';
@@ -286,6 +366,17 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     });
     assertSameElement(dom.window.document.activeElement, last, 'Shift+Tab 必须环绕到最后一个元素');
 
+    await act(async () => {
+      title.click();
+      panel.querySelector<HTMLElement>('[data-lumi-diagram]')!.click();
+      container.querySelector<HTMLButtonElement>('button[title="放大 (+)"]')!.click();
+    });
+    assert.equal(closeCalls, 0, '点击面板内容、图表及工具按钮不得关闭');
+    await act(async () => {
+      container.querySelector<HTMLElement>('[data-modal="mermaid"]')!.click();
+    });
+    assert.equal(closeCalls, 1, '点击遮罩暗区必须关闭 MermaidModal');
+
     // 保留既有 Escape 关闭（window keydown）
     await act(async () => {
       panel.dispatchEvent(
@@ -296,7 +387,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
         }),
       );
     });
-    assert.equal(closeCalls, 1, 'Escape 必须调用既有 onClose');
+    assert.equal(closeCalls, 2, 'Escape 必须调用既有 onClose');
 
     // 保留 dialog 打开前的既有标记：data-modal 供 useHotkeys 隔离阅读器快捷键。
     const wrapper = container.firstElementChild;

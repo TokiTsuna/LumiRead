@@ -207,6 +207,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
     <div
       data-modal="mermaid"
       data-exiting={isExiting || undefined}
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none font-sans animate-fade-in"
     >
       <div

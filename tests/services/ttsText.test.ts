@@ -5,6 +5,8 @@ import {
   buildRemainingBookText,
   buildRemainingBookTextChunked,
   TTS_TEXT_BUDGET_CHARS,
+  buildTtsTextWindow,
+  findSentenceIndexAtOffset,
 } from '../../src/services/ttsText.ts';
 import {
   clearEpubPlainTextCache,
@@ -117,4 +119,46 @@ test('B-22 分片构建在章节片之间主动让出主线程，并保持整书
 
 test('B-22 默认预算常量为 200 万字符', () => {
   assert.equal(TTS_TEXT_BUDGET_CHARS, 2_000_000);
+});
+
+test('TTS 字符偏移映射尊重长短句、CRLF 与句间空白，句子数量比例不能代替文本位置', () => {
+  const text = '  首句。\r\n' + '长'.repeat(100) + '。\r\n末句。  ';
+  const built = buildTtsTextWindow(text, { progress: 50 });
+  assert.equal(built.startSentenceIndex, 1);
+  assert.equal(built.sentences[1], '长'.repeat(100) + '。');
+  assert.equal(findSentenceIndexAtOffset(text, built.sentences, 7), 1);
+  assert.equal(findSentenceIndexAtOffset(text, built.sentences, text.length), 2);
+  assert.equal(findSentenceIndexAtOffset(text, built.sentences, NaN), 0);
+  assert.equal(findSentenceIndexAtOffset('', [], 100), 0);
+});
+
+test('TTS 窗口优先使用屏幕字符锚点，预算外正文可从后部重新起读且窗口不超过预算', () => {
+  const text = '前'.repeat(3_499_999) + '。当前位置。' + '后'.repeat(1_499_995);
+  const screen = buildTtsTextWindow(text, { progress: 0, anchorCharOffset: 3_500_000 });
+  assert.equal(screen.sentences[screen.startSentenceIndex], '当前位置。');
+  assert.equal(screen.windowStart, 3_000_000);
+  assert.equal(screen.windowEnd, 5_000_000);
+  assert.equal(screen.text.length, 2_000_000);
+  assert.equal(screen.truncated, false);
+
+  const early = buildTtsTextWindow(text, { progress: 10 });
+  assert.ok(early.windowStart <= 500_000);
+  assert.ok(early.windowEnd > 500_000);
+  assert.equal(early.text.length, 2_000_000);
+  assert.equal(early.truncated, true);
+});
+
+test('TTS 窗口在书首、100% 书尾及无效进度均保持有效，空文本不产生句子', () => {
+  for (const [progress, expected] of [
+    [0, '首句。'],
+    [100, '末句。'],
+    [NaN, '首句。'],
+    [-10, '首句。'],
+    [110, '末句。'],
+  ] as const) {
+    const result = buildTtsTextWindow('首句。末句。', { progress });
+    assert.equal(result.sentences[result.startSentenceIndex], expected);
+  }
+  assert.deepEqual(buildTtsTextWindow(' \r\n ').sentences, []);
+  assert.deepEqual(buildTtsTextWindow('').sentences, []);
 });

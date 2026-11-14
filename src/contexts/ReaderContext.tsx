@@ -334,7 +334,7 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const bookId = activeBook.id;
       const numericProgress = Number(progress);
       const roundedProgress = Number.isFinite(numericProgress)
-        ? Math.max(0, Math.min(100, Math.round(numericProgress)))
+        ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
         : 0;
       const now = Date.now();
 

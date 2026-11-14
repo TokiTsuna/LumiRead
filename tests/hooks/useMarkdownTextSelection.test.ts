@@ -84,19 +84,18 @@ async function renderMarkdownSelectionHarness(html: string): Promise<MarkdownSel
       const range = window.document.createRange();
       range.setStart(startNode, startOffset);
       range.setEnd(endNode, endOffset);
-      (range as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
-        () =>
-          ({
-            x: 0,
-            y: 0,
-            top: 0,
-            left: 0,
-            right: 10,
-            bottom: 10,
-            width: 10,
-            height: 10,
-            toJSON: () => ({}),
-          }) as DOMRect;
+      (range as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+        ({
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 10,
+          bottom: 10,
+          width: 10,
+          height: 10,
+          toJSON: () => ({}),
+        }) as DOMRect;
       const fakeSelection = {
         isCollapsed: false,
         anchorNode: range.startContainer,
@@ -180,7 +179,11 @@ test('[B-07/B-11] Markdown 跨 <pre> 保护块的选区不触发回调', async (
     const beforeText = harness.content.querySelector('#before')!.firstChild!;
     const afterText = harness.content.querySelector('#after')!.firstChild!;
     await harness.select(beforeText, 0, afterText, 5, 'beforesecretafter');
-    assert.equal(harness.selections.length, 0, 'selection crossing a protected block must be ignored');
+    assert.equal(
+      harness.selections.length,
+      0,
+      'selection crossing a protected block must be ignored',
+    );
   } finally {
     await harness.cleanup();
   }
@@ -280,6 +283,75 @@ test('[B-28] Markdown 超长选区（>10000 字符）被拒绝并提示', async 
     await harness.select(text, 0, text, oversized.length, oversized);
     assert.equal(harness.selections.length, 0, 'oversized selection must not call onTextSelected');
     assert.ok(harness.toasts.some(message => message.includes('过长')));
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+for (const { name, html, selector, expectedId } of [
+  {
+    name: '段落属于前置兄弟 h2',
+    html: '<h2 class="reader-heading" id="heading-0">第一章</h2><p>选中文字</p>',
+    selector: 'p',
+    expectedId: 'heading-0',
+  },
+  {
+    name: '嵌套段落属于最近的前置标题且不误用后续标题',
+    html: '<h2 class="reader-heading" id="heading-0">第一章</h2><p>旧正文</p><h2 class="reader-heading" id="heading-1">第二章</h2><blockquote><p><em>选中文字</em></p></blockquote><h2 class="reader-heading" id="heading-2">第三章</h2>',
+    selector: 'em',
+    expectedId: 'heading-1',
+  },
+  {
+    name: '正文元素 ID 不能覆盖所属章节 targetId',
+    html: '<h2 class="reader-heading" id="heading-0">第一章</h2><p id="paragraph"><em id="inline">选中文字</em></p>',
+    selector: 'em',
+    expectedId: 'heading-0',
+  },
+  {
+    name: '标题内划词保留当前标题 targetId',
+    html: '<h2 class="reader-heading" id="heading-0"><span>选中文字</span></h2><p>正文</p>',
+    selector: 'span',
+    expectedId: 'heading-0',
+  },
+  {
+    name: '首个标题前的正文没有章节 targetId',
+    html: '<p>选中文字</p><h2 class="reader-heading" id="heading-0">第一章</h2>',
+    selector: 'p',
+    expectedId: undefined,
+  },
+]) {
+  test(`Markdown Highlight 章节归属：${name}`, async () => {
+    await preloadMarkdownSelectionModules();
+    const harness = await renderMarkdownSelectionHarness(html);
+    try {
+      const text = harness.content.querySelector(selector)!.firstChild!;
+      await harness.select(text, 0, text, '选中文字'.length, '选中文字');
+      assert.equal(harness.selections.length, 1);
+      assert.equal(harness.selections[0].targetId, expectedId);
+      assert.equal(harness.selections[0].range?.containerId, expectedId);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
+test('Markdown Highlight 跨章节选区归属起始章节', async () => {
+  await preloadMarkdownSelectionModules();
+  const harness = await renderMarkdownSelectionHarness(
+    '<h2 class="reader-heading" id="heading-0">第一章</h2><p>开始</p><h2 class="reader-heading" id="heading-1">第二章</h2><p>结束</p>',
+  );
+  try {
+    const paragraphs = harness.content.querySelectorAll('p');
+    await harness.select(
+      paragraphs[0].firstChild!,
+      0,
+      paragraphs[1].firstChild!,
+      2,
+      '开始\n第二章\n结束',
+    );
+    assert.equal(harness.selections.length, 1);
+    assert.equal(harness.selections[0].targetId, 'heading-0');
+    assert.equal(harness.selections[0].range?.containerId, 'heading-0');
   } finally {
     await harness.cleanup();
   }

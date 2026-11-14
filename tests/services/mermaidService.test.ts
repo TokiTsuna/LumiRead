@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import * as React from 'react';
+import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
 // Static top-level import: vite-node direct runs hang when the src module is first
 // loaded through a dynamic import inside a test callback. The tests below still
 // use dynamic imports; they resolve from this module cache.
@@ -7,9 +12,147 @@ import {
   renderMermaidSvgSafe,
   getCachedMermaidSvg,
   clearMermaidCache,
+  type MermaidRenderResult,
+  MERMAID_DEFAULT_CALLER_TIMEOUT_MS,
+  sanitizeSvg,
 } from '../../src/services/mermaidService.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
+import { createDomHarness } from '../helpers/jsdomHarness.ts';
+
+test('[Fix 15/22] Mermaid 流程图节点和边文本保留在原生 SVG text 中', async () => {
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    fileURLToPath(new URL('../../node_modules/vite-node/vite-node.mjs', import.meta.url)),
+    fileURLToPath(new URL('../helpers/renderMermaidFlowchart.ts', import.meta.url)),
+  ]);
+  const results: MermaidRenderResult[] = JSON.parse(stdout);
+  const env = await installDomGlobals();
+  try {
+    assert.equal(results.length, 2, '浅色和深色主题均需真实渲染');
+    for (const result of results) {
+      assert.equal(result.success, true, result.error);
+      const host = env.document.createElement('div');
+      host.innerHTML = result.svg ?? '';
+      assert.equal(host.querySelector('foreignObject'), null, '流程图应使用原生 SVG 标签');
+      const labels = Array.from(host.querySelectorAll('svg text'), el => el.textContent).join(' ');
+      for (const label of ['开始阅读', '下一步', '完成阅读']) {
+        assert.ok(labels.includes(label), `SVG text 必须保留 ${label}`);
+      }
+      assert.ok(host.querySelector('text tspan'), '节点文本应包含原生 tspan');
+    }
+  } finally {
+    env.restore();
+  }
+});
+
+test('[Fix 15/22] Mermaid 超时降级后晚到 SVG 成功替换 DOM 错误卡片', async t => {
+  // 单文件运行时先让服务净化器绑定独立 DOM，随后可正常关闭 React 测试窗口。
+  sanitizeSvg('<svg/>');
+  const dom = await createDomHarness();
+  const mermaid = (await import('mermaid')).default;
+  let resolveRender!: (result: { svg: string }) => void;
+  const pendingRender = new Promise<{ svg: string }>(resolve => {
+    resolveRender = resolve;
+  });
+  t.mock.method(mermaid, 'render', () => pendingRender);
+  // 手动触发真实服务的超时回调，避免等 15s 或依赖墙钟速度。
+  const timeouts: Array<() => void> = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(
+    globalThis,
+    'setTimeout',
+    (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms === MERMAID_DEFAULT_CALLER_TIMEOUT_MS) timeouts.push(() => callback(...args));
+      return realSetTimeout(callback, ms, ...args);
+    },
+  );
+  const code = 'graph TD; Timeout-->Recovered';
+  const html = `<div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(code)}"><div class="lumi-mermaid-body"></div></div>`;
+  function Harness() {
+    const ref = React.useRef<HTMLDivElement>(null);
+    useMermaidHydration({
+      contentRef: ref,
+      settings: { enableMermaid: true, theme: 'light' },
+    });
+    return React.createElement('div', { ref, dangerouslySetInnerHTML: { __html: html } });
+  }
+  clearMermaidCache();
+  try {
+    await dom.render(React.createElement(Harness));
+    const container = dom.container.querySelector('.lumi-mermaid-container');
+    assert.ok(container);
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'loading');
+    assert.equal(timeouts.length, 2, '服务应注册调用方与硬上限两个超时');
+    await dom.run(() => timeouts[0]());
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'error');
+    assert.match(container.textContent ?? '', /render timed out/);
+    assert.ok(container.querySelector('.lumi-mermaid-retry-btn'));
+
+    await dom.run(() => {
+      resolveRender({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>已恢复</text></svg>' });
+    });
+    assert.ok(getCachedMermaidSvg(code, 'light'), '晚到 SVG 应先写入缓存');
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'rendered');
+    assert.equal(container.querySelector('[data-lumi-diagram] svg text')?.textContent, '已恢复');
+    assert.equal(container.querySelector('.lumi-mermaid-retry-btn'), null);
+    assert.doesNotMatch(container.textContent ?? '', /render timed out/);
+  } finally {
+    resolveRender({ svg: '<svg/>' });
+    await dom.run(() => Promise.resolve());
+    t.mock.restoreAll();
+    clearMermaidCache();
+    await dom.close();
+  }
+});
 
 const C30_FILLER_1_9MB = 'x'.repeat(1_900_000);
+
+test('[Fix 15/22] SVG 净化保留原生文本及样式属性，foreignObject 仅保留安全文本', async () => {
+  const env = await installDomGlobals();
+  try {
+    const raw = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+      <style>.node text { fill: red; }</style>
+      <defs><marker id="arrow" markerWidth="10" markerHeight="10"><path d="M0,0 L10,5 L0,10z"/></marker></defs>
+      <g class="node" transform="translate(10,20)">
+        <text x="8" y="16" text-anchor="middle" dominant-baseline="middle" fill="#333" font-size="16" font-family="Inter" style="font-weight: bold; fill: red;">
+          <tspan x="8" dy="1em">原生节点</tspan>
+        </text>
+        <path d="M0,0 L10,10" stroke="#333" stroke-width="2" marker-end="url(#arrow)"/>
+      </g>
+      <foreignObject width="100" height="50"><div xmlns="http://www.w3.org/1999/xhtml"><p><span>旧版标签</span></p><img src="x" onerror="alert(1)"><script>alert(1)</script></div></foreignObject>
+    </svg>`;
+    const host = env.document.createElement('div');
+    host.innerHTML = sanitizeSvg(raw);
+    const svg = host.querySelector('svg');
+    assert.equal(svg?.getAttribute('viewBox'), '0 0 200 100');
+    assert.match(
+      svg?.querySelector('style')?.textContent ?? '',
+      /\[data-lumi-diagram\] .node text/,
+    );
+    assert.equal(svg?.querySelector('g')?.getAttribute('transform'), 'translate(10,20)');
+    const text = svg?.querySelector('text');
+    for (const [attr, value] of Object.entries({
+      x: '8',
+      y: '16',
+      'text-anchor': 'middle',
+      'dominant-baseline': 'middle',
+      fill: '#333',
+      'font-size': '16',
+      'font-family': 'Inter',
+      style: 'font-weight: bold; fill: red;',
+    })) {
+      assert.equal(text?.getAttribute(attr), value, `${attr} 属性必须保留`);
+    }
+    assert.equal(text?.querySelector('tspan')?.textContent, '原生节点');
+    assert.equal(text?.querySelector('tspan')?.getAttribute('dy'), '1em');
+    assert.equal(svg?.querySelector('g path')?.getAttribute('marker-end'), 'url(#arrow)');
+    assert.ok(svg?.querySelector('defs marker path'));
+    assert.equal(svg?.querySelector('foreignObject')?.textContent, '旧版标签');
+    assert.equal(svg?.querySelector('div, p, span, img, script'), null);
+    assert.doesNotMatch(host.innerHTML, /onerror|alert\(1\)/);
+  } finally {
+    env.restore();
+  }
+});
 
 /** Render one cacheable SVG of a controlled byte size (filler text survives sanitize). */
 async function renderLargeSvg(code: string, theme = 'light', filler = C30_FILLER_1_9MB) {

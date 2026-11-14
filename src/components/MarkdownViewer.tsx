@@ -122,36 +122,6 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     isPaginated,
     goToPage: pageNavigation.goToPage,
   });
-  useEffect(() => {
-    if (!isPaginated) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        document.querySelector('[role="dialog"], [aria-modal="true"]')
-      )
-        return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.closest('input, textarea, select, [contenteditable="true"]'))
-      )
-        return;
-      if (['ArrowLeft', 'k', 'K'].includes(event.key)) {
-        event.preventDefault();
-        goPrevPage();
-      } else if (['ArrowRight', 'j', 'J'].includes(event.key)) {
-        event.preventDefault();
-        goNextPage();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isPaginated, goPrevPage, goNextPage]);
-
   // Scroll progress, ScrollSpy, and initial scroll restoration are owned by the extracted hook.
   useMarkdownScrollProgress({
     containerRef,

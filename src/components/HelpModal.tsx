@@ -1,10 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { useUI } from '../hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
 
 export const HelpModal: React.FC = () => {
   const { isHelpOpen, setIsHelpOpen, registerModal } = useUI();
   const { shouldRender, isExiting } = usePresence(isHelpOpen);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   // B-33: hotkeys consult UIContext's modal registry instead of querying the DOM.
   useEffect(() => {
@@ -12,18 +14,68 @@ export const HelpModal: React.FC = () => {
     return registerModal('help');
   }, [shouldRender, registerModal]);
 
+  // 与退出动画保持一致：面板卸载后才把焦点归还给打开帮助的控件。
+  useEffect(() => {
+    if (!shouldRender) return;
+    const previous = document.activeElement;
+    panelRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [shouldRender]);
+
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const focusable = Array.from(
+      panel.querySelectorAll<HTMLElement>('button:not([disabled])'),
+    ).filter(element => element.getAttribute('aria-hidden') !== 'true');
+    if (focusable.length === 0) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const isInside = active instanceof Node && panel.contains(active);
+    if (event.shiftKey) {
+      if (!isInside || active === first || active === panel) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (!isInside || active === last || active === panel) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   if (!shouldRender) return null;
 
   return (
     <div
       data-modal="help"
       data-exiting={isExiting || undefined}
+      onClick={() => setIsHelpOpen(false)}
       className="theme-overlay fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs select-none"
     >
-      <div className="theme-surface w-full max-w-sm border-2 border-current shadow-2xl p-5 space-y-4 font-sans text-current">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
+        onClick={event => event.stopPropagation()}
+        className="theme-surface w-full max-w-sm border-2 border-current shadow-2xl p-5 space-y-4 font-sans text-current outline-none"
+      >
         <div className="flex items-center justify-between border-b border-current/20 pb-3">
-          <h3 className="font-bold text-xs">快捷键指南</h3>
+          <h2 id={titleId} className="font-bold text-xs">
+            快捷键指南
+          </h2>
           <button
+            aria-label="关闭帮助"
             onClick={() => setIsHelpOpen(false)}
             className="theme-invert-hover p-1 cursor-pointer"
           >

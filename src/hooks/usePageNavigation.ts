@@ -86,6 +86,16 @@ function metricsEqual(a: PageMetrics, b: PageMetrics): boolean {
   );
 }
 
+function isInputControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      Boolean(
+        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'),
+      ))
+  );
+}
+
 export function usePageNavigation({
   containerRef,
   contentRef,
@@ -191,6 +201,31 @@ export function usePageNavigation({
     const { currentPage, pageCount } = computeMetrics(container, contentRef?.current ?? null);
     if (currentPage < pageCount - 1) goToPage(currentPage + 1);
   }, [containerRef, contentRef, goToPage]);
+
+  // 两个 Viewer 共用分页快捷键；对话框和输入控件优先处理自己的按键。
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        document.querySelector('[role="dialog"], [aria-modal="true"]')
+      )
+        return;
+      if (isInputControl(event.target) || isInputControl(document.activeElement)) return;
+      if (['ArrowLeft', 'k', 'K'].includes(event.key)) {
+        event.preventDefault();
+        goPrevPage();
+      } else if (['ArrowRight', 'j', 'J'].includes(event.key)) {
+        event.preventDefault();
+        goNextPage();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [enabled, goPrevPage, goNextPage]);
 
   if (!enabled) {
     return {

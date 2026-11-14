@@ -88,11 +88,21 @@ export function useMarkdownTextSelection(options: UseMarkdownTextSelectionOption
       let targetId: string | undefined;
       let node: Node | null = range.startContainer;
       while (node && node !== contentRef.current) {
-        if (node instanceof HTMLElement && node.id) {
+        if (node instanceof HTMLElement && node.matches('.reader-heading[id]')) {
           targetId = node.id;
           break;
         }
         node = node.parentNode;
+      }
+      // Paragraphs and headings are siblings. If the selection is not inside a
+      // heading, use the last heading before its start (including nested blocks).
+      if (!targetId) {
+        for (const heading of contentRef.current.querySelectorAll<HTMLElement>(
+          '.reader-heading[id]',
+        )) {
+          if (range.comparePoint(heading, 0) !== -1) break;
+          targetId = heading.id;
+        }
       }
 
       // Compute the exact occurrence index and character range offsets in one

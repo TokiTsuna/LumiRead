@@ -212,17 +212,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
         const validLang = baseLang && hljs.getLanguage(baseLang) ? baseLang : '';
         const highlighted = validLang
           ? hljs.highlight(text, { language: validLang }).value
-          : hljs.highlightAuto(text, [
-              'javascript',
-              'typescript',
-              'python',
-              'bash',
-              'json',
-              'html',
-              'css',
-              'java',
-              'cpp',
-            ]).value;
+          : escapeHtml(text);
 
         const encodedCode = encodeURIComponent(text);
 

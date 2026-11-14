@@ -11,6 +11,50 @@ import { MarkdownViewer } from '../../src/components/MarkdownViewer';
 import { EpubViewer } from '../../src/components/EpubViewer';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 
+test('TTS 长文本窗口的伴读从全文偏移定位重复句，不把视图拉回书首', async () => {
+  const env = await createDomHarness();
+  const contentRef = React.createRef<HTMLDivElement>();
+  const containerRef = React.createRef<HTMLDivElement>();
+  const value = {
+    ttsState: {
+      isPlaying: true,
+      isPaused: false,
+      currentText: '重复句。尾句。',
+      currentSentence: '重复句。',
+      currentSentenceIndex: 0,
+      totalSentences: 2,
+      progress: 0,
+    },
+    readingPosition: {
+      chapterIndex: null,
+      sentenceIndex: 0,
+      sentences: ['重复句。', '尾句。'],
+      textStartOffset: 4,
+    },
+  } as unknown as TTSContextType;
+  function Content() {
+    useTtsSentenceHighlighter({ contentRef, containerRef });
+    return React.createElement(
+      'div',
+      { ref: containerRef },
+      React.createElement('article', {
+        ref: contentRef,
+        dangerouslySetInnerHTML: { __html: '<p>重复句。</p><p>重复句。</p><p>尾句。</p>' },
+      }),
+    );
+  }
+  try {
+    await env.render(
+      React.createElement(TTSContext.Provider, { value }, React.createElement(Content)),
+    );
+    const paragraphs = env.container.querySelectorAll('p');
+    assert.equal(paragraphs[0].hasAttribute('data-tts-active'), false);
+    assert.equal(paragraphs[1].dataset.ttsActive, 'true');
+  } finally {
+    await env.close();
+  }
+});
+
 test('TTS 按句子索引定位重复正文，保留 Highlight 节点与选区，停止和卸载清理属性', async () => {
   const env = await createDomHarness();
   let state: TtsState = {

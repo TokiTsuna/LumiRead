@@ -26,7 +26,7 @@ import { useProgressSetter } from '../hooks/useProgress';
 import { useEpubScrollProgress } from '../hooks/useEpubScrollProgress';
 import { useEpubNavigation } from '../hooks/useEpubNavigation';
 import { useEpubTextSelection } from '../hooks/useEpubTextSelection';
-import { useEpubPageNavigation } from '../hooks/useEpubPageNavigation';
+import { usePageNavigation } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import { EpubChapterHeader } from './epub/EpubChapterHeader';
 import { EpubChapterPagination } from './epub/EpubChapterPagination';
@@ -143,7 +143,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   });
 
   // B-14：分页模式的页数/当前页与横向翻页。
-  const pageNavigation = useEpubPageNavigation({
+  const pageNavigation = usePageNavigation({
     containerRef,
     contentRef,
     enabled: isPaginated,

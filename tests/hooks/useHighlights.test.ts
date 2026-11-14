@@ -595,6 +595,7 @@ test('B-45 选中高亮优先按 mark[data-highlight-id] 定位：只滚动一�
     const mark = queryDom<HTMLElement>('mark[data-highlight-id="hl-mark-1"]');
 
     harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-mark-1' }));
+    await Promise.resolve();
 
     assert.equal(harness.scrollCalls.length, 1, 'mark 命中时必须且只能滚动一次');
     assert.equal(harness.scrollCalls[0].element, mark, '必须滚动到 mark[data-highlight-id] 元素');
@@ -614,7 +615,10 @@ test('B-45 无 mark 时回退 targetId 定位：滚动一次且不切章', async
     );
     const target = queryDom<HTMLElement>('#target-node-1');
 
-    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-target-1', targetId: 'target-node-1' }));
+    harness
+      .api()
+      .handleSelectHighlight(makeHighlight({ id: 'hl-target-1', targetId: 'target-node-1' }));
+    await Promise.resolve();
 
     assert.equal(harness.scrollCalls.length, 1, 'targetId 命中时必须且只能滚动一次');
     assert.equal(harness.scrollCalls[0].element, target, '必须滚动到 targetId 对应元素');
@@ -633,15 +637,11 @@ test('B-45 跨章回退：chapterHref 命中其他章时只请求切章一次，
     currentChapterIndex: 0,
   });
   try {
-    harness.api().handleSelectHighlight(
-      makeHighlight({ id: 'hl-cross-1', chapterHref: 'OEBPS/ch2.xhtml' }),
-    );
+    harness
+      .api()
+      .handleSelectHighlight(makeHighlight({ id: 'hl-cross-1', chapterHref: 'OEBPS/ch2.xhtml' }));
 
-    assert.deepEqual(
-      harness.chapterChangeCalls,
-      [1],
-      '跨章标注必须且只能请求切换到目标章索引一次',
-    );
+    assert.deepEqual(harness.chapterChangeCalls, [1], '跨章标注必须且只能请求切换到目标章索引一次');
     assert.equal(harness.scrollCalls.length, 0, '目标章渲染前不得提前滚动');
 
     // 模拟切章完成后目标章内容（含 mark）已挂载。
@@ -681,6 +681,7 @@ test('B-45 同章 EPUB chapterHref 且 targetId 在 DOM 中：直接滚动且不
         targetId: 'same-chapter-target',
       }),
     );
+    await Promise.resolve();
 
     assert.equal(harness.scrollCalls.length, 1, '同章目标必须且只能滚动一次');
     assert.equal(harness.scrollCalls[0].element, target);
@@ -714,6 +715,7 @@ test('B-04 折叠章节内的 mark：点击折叠按钮展开后只滚动一次'
     assert.equal(mark.style.display, 'none', 'sanity：标注初始应处于折叠隐藏状态');
 
     harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-folded-1' }));
+    await Promise.resolve();
 
     assert.equal(foldEmulation.clicks(), 1, '必须先点击折叠按钮展开一次');
     assert.equal(mark.style.display, '', '展开后标注必须恢复可见');
@@ -726,20 +728,65 @@ test('B-04 折叠章节内的 mark：点击折叠按钮展开后只滚动一次'
   }
 });
 
-test('B-04 markdown 标注无 mark/targetId/chapterHref 时提示章节不存在且不滚动', async () => {
+test('Markdown Highlight 重新注入后由轮询展开所属标题并滚动', async t => {
+  await resetDatabase();
+  const harness = await renderHighlightsHarness(makeBook('hl-delayed-mark-book'));
+  const toasts: string[] = [];
+  const { subscribeToast } = await import('../../src/utils/toastBus.ts');
+  const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-delayed-mark' }));
+    t.mock.timers.tick(150);
+    assert.equal(harness.scrollCalls.length, 0, '重新注入前不得滚动');
+    assert.deepEqual(toasts, [], '目标尚未挂载时应继续轮询');
+
+    harness.setBodyHtml(`<div class="reader-content">
+      <h2 class="reader-heading" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>当前章节
+      </h2>
+      <mark data-highlight-id="hl-delayed-mark" style="display:none">Highlight</mark>
+    </div>`);
+    const foldEmulation = attachFoldEmulation(queryDom('.reader-content'));
+    const mark = queryDom('mark');
+    t.mock.timers.tick(150);
+    await Promise.resolve();
+
+    assert.equal(foldEmulation.clicks(), 1, '目标挂载后只展开一次所属标题');
+    assert.equal(mark.getClientRects().length, 1, '滚动前目标已恢复可见');
+    assert.deepEqual(
+      harness.scrollCalls.map(call => call.element),
+      [mark],
+    );
+    assert.deepEqual(toasts, [], '延迟挂载成功不得提示失败');
+  } finally {
+    t.mock.timers.reset();
+    unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('Markdown Highlight 目标持续缺失时轮询耗尽后提示且不滚动', async t => {
   await resetDatabase();
   const book = makeBook('hl-missing-target-md-book');
   const harness = await renderHighlightsHarness(book);
   const toasts: string[] = [];
   const { subscribeToast } = await import('../../src/utils/toastBus.ts');
   const unsubscribeToast = subscribeToast(message => toasts.push(message));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'debug', () => {});
+  t.mock.method(console, 'warn', () => {});
   try {
     harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-missing-md' }));
+    assert.deepEqual(toasts, [], '轮询耗尽前不得误报章节不存在');
+    for (let attempt = 0; attempt < 4; attempt++) t.mock.timers.tick(150);
+    await Promise.resolve();
 
-    assert.deepEqual(toasts, ['该标注所属章节已不存在'], '无法定位时必须提示章节不存在');
+    assert.deepEqual(toasts, ['未找到目标位置，原文可能已变更'], '轮询耗尽后必须提示目标缺失');
     assert.equal(harness.scrollCalls.length, 0, '无目标时不得滚动');
     assert.deepEqual(harness.chapterChangeCalls, [], '无章节信息时不得请求切章');
   } finally {
+    t.mock.timers.reset();
     unsubscribeToast();
     await harness.cleanup();
   }
@@ -754,9 +801,11 @@ test('B-04 EPUB chapterHref 无法匹配任何章节时提示章节不存在且�
   const { subscribeToast } = await import('../../src/utils/toastBus.ts');
   const unsubscribeToast = subscribeToast(message => toasts.push(message));
   try {
-    harness.api().handleSelectHighlight(
-      makeHighlight({ id: 'hl-missing-epub', chapterHref: 'OEBPS/missing.xhtml' }),
-    );
+    harness
+      .api()
+      .handleSelectHighlight(
+        makeHighlight({ id: 'hl-missing-epub', chapterHref: 'OEBPS/missing.xhtml' }),
+      );
 
     assert.deepEqual(toasts, ['该标注所属章节已不存在'], '章节查找失败必须提示章节不存在');
     assert.equal(harness.scrollCalls.length, 0, '查找失败不得滚动');
@@ -787,18 +836,16 @@ test('B-04 同章 chapterHref 轮询耗尽后提示原文可能已变更', async
   console.warn = () => {};
   try {
     // 当前章命中，但 DOM 中既没有 mark 也没有 targetId：poll 5 × 150ms 后耗尽。
-    harness.api().handleSelectHighlight(
-      makeHighlight({ id: 'hl-poll-missing', chapterHref: 'OEBPS/ch1.xhtml' }),
-    );
+    harness
+      .api()
+      .handleSelectHighlight(
+        makeHighlight({ id: 'hl-poll-missing', chapterHref: 'OEBPS/ch1.xhtml' }),
+      );
     assert.equal(harness.scrollCalls.length, 0, 'sanity：轮询尚未找到目标');
 
     await sleep(900);
 
-    assert.deepEqual(
-      toasts,
-      ['未找到目标位置，原文可能已变更'],
-      '轮询耗尽必须提示原文可能已变更',
-    );
+    assert.deepEqual(toasts, ['未找到目标位置，原文可能已变更'], '轮询耗尽必须提示原文可能已变更');
     assert.ok(
       debugMessages.some(message => message.includes('target not found')),
       '轮询耗尽必须记录调试信息',

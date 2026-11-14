@@ -331,6 +331,7 @@ test('67. Markdown 大纲选择应延迟 activeToc 更新，避免滚动前定�
     true,
     'Markdown must defer active TOC update',
   );
+  assert.equal(shouldDeferTocActiveForFormat('txt'), true, 'TXT must defer active TOC update');
   // EPUB 没有 heading 级 ScrollSpy，保留立即高亮，避免回归
   assert.equal(
     shouldDeferTocActiveForFormat('epub'),
@@ -421,6 +422,96 @@ test('B-04 pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhaust
     debugMock.mock.restore();
     warnMock.mock.restore();
   }
+});
+
+test('pollAndScrollToElement 首次轮询命中时也先展开闭合 details 再滚动', async () => {
+  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    '<div class="reader-content"><details><summary>提示</summary><mark>Highlight</mark></details></div>',
+    async ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const details = document.querySelector('details') as HTMLDetailsElement;
+      const mark = document.querySelector('mark') as HTMLElement;
+      const visibleAtScroll: boolean[] = [];
+      mark.scrollIntoView = () => visibleAtScroll.push(mark.getClientRects().length > 0);
+      pollAndScrollToElement(() => mark);
+      await Promise.resolve();
+      assert.equal(details.open, true);
+      assert.deepEqual(visibleAtScroll, [true], '初始命中也必须先展开且只滚动一次');
+    },
+  );
+});
+
+test('pollAndScrollToElement 取消已命中但尚未处理的 Highlight 定位时不再滚动', async () => {
+  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
+  const scroll = mock.fn();
+  const cancel = pollAndScrollToElement(() => ({ scrollIntoView: scroll }) as unknown as Element);
+  cancel();
+  await Promise.resolve();
+  assert.equal(scroll.mock.callCount(), 0, '取消操作必须阻止排队中的定位');
+});
+
+test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 details 与所属标题再滚动', async t => {
+  const { pollAndScrollToElement, queryHighlightElement } =
+    await import('../../src/utils/readerNavigation.ts');
+  await withJsdomDom(
+    `<div class="reader-content">
+      <h2 class="reader-heading" data-section-folded="true">
+        <button class="heading-fold-btn">fold</button>当前章节
+      </h2>
+      <details style="display:none"><summary>提示</summary></details>
+    </div>`,
+    async ({ window, document }) => {
+      stubRectsByDisplay(window);
+      const details = document.querySelector('details') as HTMLDetailsElement;
+      const heading = document.querySelector('.reader-heading') as HTMLElement;
+      let foldClicks = 0;
+      heading.querySelector('button')!.addEventListener('click', () => {
+        foldClicks++;
+        heading.dataset.sectionFolded = 'false';
+        details.style.display = '';
+      });
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let attempts = 0;
+      const cancel = pollAndScrollToElement(
+        () => {
+          attempts++;
+          return queryHighlightElement('delayed');
+        },
+        { maxRetries: 5, intervalMs: 150 },
+      );
+      try {
+        assert.equal(attempts, 1, '初始 DOM 中没有目标');
+        t.mock.timers.tick(150);
+        assert.equal(attempts, 2, '前两次轮询均未命中');
+
+        const mark = document.createElement('mark') as HTMLElement;
+        mark.dataset.highlightId = 'delayed';
+        details.appendChild(mark);
+        assert.equal(mark.getClientRects().length, 0, '目标挂载在闭合且被标题隐藏的 details 内');
+        const scrolled: Array<ScrollIntoViewOptions | boolean | undefined> = [];
+        const visibleAtScroll: boolean[] = [];
+        mark.scrollIntoView = options => {
+          visibleAtScroll.push(mark.getClientRects().length > 0);
+          scrolled.push(options);
+        };
+
+        t.mock.timers.tick(150);
+        await Promise.resolve();
+        assert.equal(attempts, 3, '第三次轮询命中延迟挂载的 Highlight');
+        assert.equal(details.open, true, '滚动前必须展开 details');
+        assert.equal(heading.dataset.sectionFolded, 'false', '滚动前必须展开所属标题');
+        assert.equal(foldClicks, 1, '所属折叠标题只展开一次');
+        assert.deepEqual(visibleAtScroll, [true], '滚动时目标必须已可见');
+        assert.deepEqual(scrolled, [{ behavior: 'smooth', block: 'center' }]);
+        t.mock.timers.tick(1500);
+        assert.equal(attempts, 3, '命中后停止轮询');
+      } finally {
+        cancel();
+        t.mock.timers.reset();
+      }
+    },
+  );
 });
 
 test('B-04 revealFoldScope 目标已可见时直接返回 true 且不触发折叠点击', async () => {

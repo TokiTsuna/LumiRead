@@ -1,7 +1,11 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
-import { clearMermaidCache, getCachedMermaidSvg } from '../../src/services/mermaidService.ts';
+import {
+  clearMermaidCache,
+  getCachedMermaidSvg,
+  MERMAID_DEFAULT_CALLER_TIMEOUT_MS,
+} from '../../src/services/mermaidService.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
 interface RicOptions {
@@ -234,6 +238,20 @@ async function waitForRenderCall(
   const call = calls.find(candidate => candidate.theme === theme);
   assert.ok(call, `a mermaid render call for the ${theme} theme must exist`);
   return call;
+}
+
+function captureMermaidTimeouts(t: TestContext): Array<() => void> {
+  const timeouts: Array<() => void> = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(
+    globalThis,
+    'setTimeout',
+    (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms === MERMAID_DEFAULT_CALLER_TIMEOUT_MS) timeouts.push(() => callback(...args));
+      return realSetTimeout(callback, ms, ...args);
+    },
+  );
+  return timeouts;
 }
 
 test('[复审-3] useMermaidHydration 的 requestIdleCallback 必须携带 timeout 兜底', async () => {
@@ -536,24 +554,12 @@ test('[C-42] 已 rendered 后切换主题会重新渲染为新主题', async () 
   }
 });
 
-test('[C-42] onLateSettled 迟到成功不得覆盖已 error 的容器', async () => {
+test('[Fix 15/22] onLateSettled 迟到成功恢复当前超时错误卡片', async t => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
 
-  // 定时器缩短（不使用 mock timers）：本用例必须命中 mermaidService 真实的
-  // 「调用方超时」分支（默认 15000ms）→ hook 收到 { success: false, error:
-  // 'render timed out' } 并落错误占位，之后底层渲染才迟到成功走 onLateSettled。
-  // t.mock.timers 与 React act / jsdom 调度会互相干扰，因此只把长延时
-  // （>=1000ms）压到 15ms；waitFor 的 15ms 轮询与 observer 的 0ms 兜底扫描
-  // 保持真实，避免假死。
-  const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = ((fn: (...args: any[]) => void, ms?: number, ...args: any[]) =>
-    realSetTimeout(
-      fn,
-      ms !== undefined && ms >= 1000 ? 15 : ms,
-      ...args,
-    )) as unknown as typeof setTimeout;
+  const timeouts = captureMermaidTimeouts(t);
 
   try {
     const container = buildMermaidContainer(harness.contentEl.ownerDocument);
@@ -561,8 +567,10 @@ test('[C-42] onLateSettled 迟到成功不得覆盖已 error 的容器', async (
 
     await harness.hydrateMermaidContainers();
 
-    // 渲染仍 pending，但（被缩短的）调用方超时先落错误占位。
+    // 底层渲染仍 pending，手动触发真实服务的调用方超时。
     const lightCall = await waitForRenderCall(seam.calls, 'light');
+    assert.equal(timeouts.length, 2);
+    timeouts[0]();
     assert.equal(
       lightCall.result.settled,
       false,
@@ -581,8 +589,8 @@ test('[C-42] onLateSettled 迟到成功不得覆盖已 error 的容器', async (
     assert.equal(body.querySelector('[data-lumi-diagram]'), null);
 
     // 迟到成功：mermaidService 的 onLateSettled 分支必须真的执行（迟到结果写入
-    // 缓存是确定性信号，因为写缓存在调用 onLateSettled 之前），但 hook 里的
-    // stale guard 必须丢弃它，容器保持 error。
+    // 缓存是确定性信号，因为写缓存在调用 onLateSettled 之前），hook 应用同轮
+    // 结果恢复超时卡片。
     lightCall.result.resolve({ svg: svgForTheme('light') });
     await waitFor(
       () => getCachedMermaidSvg('graph TD; A-->B', 'light') !== null,
@@ -591,20 +599,92 @@ test('[C-42] onLateSettled 迟到成功不得覆盖已 error 的容器', async (
 
     assert.equal(
       container.getAttribute('data-mermaid-rendered'),
-      'error',
-      'a late success must never overwrite the error fallback',
+      'rendered',
+      'a late success must replace its own timeout fallback',
     );
     assert.equal(container.getAttribute('data-mermaid-theme'), 'light');
-    assert.match(body.textContent ?? '', /图表渲染异常/);
-    assert.equal(body.querySelector('[data-lumi-diagram]'), null, 'no diagram SVG may be painted');
-    assert.doesNotMatch(body.innerHTML, /THEME_LIGHT_MARKER/);
+    assert.ok(body.querySelector('[data-lumi-diagram] svg'));
+    assert.match(body.textContent ?? '', /THEME_LIGHT_MARKER/);
+    assert.equal(body.querySelector('.lumi-mermaid-retry-btn'), null);
   } finally {
-    globalThis.setTimeout = realSetTimeout;
     await seam.restore();
     clearMermaidCache();
     await harness.cleanup();
   }
 });
+
+for (const supersession of ['同主题重试', '主题往返', '禁用', '卸载'] as const) {
+  test(`[Fix 15/22] 超时后${supersession}不会被旧 onLateSettled 覆盖`, async t => {
+    const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
+    const seam = await installControllableMermaidRender();
+    const timeouts = captureMermaidTimeouts(t);
+    clearMermaidCache();
+    try {
+      const container = buildMermaidContainer(harness.contentEl.ownerDocument);
+      harness.contentEl.appendChild(container);
+      await harness.hydrateMermaidContainers();
+      const oldCall = await waitForRenderCall(seam.calls, 'light');
+      assert.equal(timeouts.length, 2);
+      timeouts[0]();
+      await waitFor(
+        () => container.getAttribute('data-mermaid-rendered') === 'error',
+        'the caller timeout fallback',
+      );
+      const oldId = container.getAttribute('data-mermaid-render-id');
+      assert.ok(oldId);
+
+      if (supersession === '同主题重试') {
+        container.setAttribute(
+          'data-mermaid-code',
+          encodeURIComponent('graph TD; Updated-->Retry'),
+        );
+        container.setAttribute('data-mermaid-rendered', 'false');
+        await harness.hydrateMermaidContainers();
+      } else if (supersession === '主题往返') {
+        await harness.rerender({ enableMermaid: true, theme: 'dark' });
+        await harness.rerender({ enableMermaid: true, theme: 'light' });
+      } else if (supersession === '禁用') {
+        await harness.rerender({ enableMermaid: false, theme: 'light' });
+      } else {
+        // 把容器移出 React root，验证卸载后仍连接 document 的旧 DOM 也不会被写回。
+        container.ownerDocument.body.appendChild(container);
+        await harness.unmount();
+        assert.equal(container.isConnected, true);
+      }
+      if (supersession === '同主题重试' || supersession === '主题往返') {
+        assert.notEqual(container.getAttribute('data-mermaid-render-id'), oldId);
+      }
+
+      // 旧源码晚到缓存不会命中新源码重试；主题往返则先阻塞在暗色请求。
+      // 两条路径都能单独观察旧回调是否错误绘制 DOM。
+      oldCall.result.resolve({ svg: svgForTheme('light') });
+      await waitFor(
+        () => getCachedMermaidSvg('graph TD; A-->B', 'light') !== null,
+        'the old late render to settle',
+      );
+      const body = container.querySelector('.lumi-mermaid-body');
+      assert.ok(body);
+      assert.equal(body.querySelector('[data-lumi-diagram]'), null);
+      assert.doesNotMatch(body.textContent ?? '', /THEME_LIGHT_MARKER/);
+      if (supersession === '同主题重试') {
+        await waitFor(() => seam.calls.length >= 2, 'the current retry to start');
+        seam.calls[1].result.resolve({ svg: '<svg><text>CURRENT_RETRY</text></svg>' });
+        await waitFor(
+          () => container.getAttribute('data-mermaid-rendered') === 'rendered',
+          'the current retry to paint',
+        );
+        assert.equal(
+          body.querySelector('[data-lumi-diagram] svg text')?.textContent,
+          'CURRENT_RETRY',
+        );
+      }
+    } finally {
+      await seam.restore();
+      clearMermaidCache();
+      await harness.cleanup();
+    }
+  });
+}
 
 test('C-59 mermaid：卸载后 MutationObserver 必须 disconnect，不留观察者', async () => {
   clearMermaidCache();

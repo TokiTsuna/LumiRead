@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SETTINGS,
   OPEN_DB_TIMEOUT_MS,
+  STORAGE_WRITE_TIMEOUT_MS,
   StorageService,
   StorageUnavailableError,
+  WriteAbortedError,
 } from '../../src/services/storage';
 // 静态 import：vite-node 直跑时「测试回调内首次 await import(src 模块)」会永久挂起，
 // 因此队列单例必须在文件顶部静态载入。
@@ -47,7 +49,7 @@ test('93. StorageService 真实 IndexedDB 保存/进度/级联删除集成测试
   await StorageService.updateProgress(book.id, 42.4, '10.5', 1);
   // M1：进度节流写只更新轻量 bookMeta；books 内的进度字段延迟到整书保存时同步。
   const updatedMeta = await StorageService.getBookMeta(book.id);
-  assert.equal(updatedMeta?.readingProgress, 42);
+  assert.equal(updatedMeta?.readingProgress, 42.4);
   assert.equal(updatedMeta?.currentLocation, '10.5');
   assert.equal(updatedMeta?.currentChapterIndex, 1);
   const staleBook = await StorageService.getBook(book.id);
@@ -275,6 +277,33 @@ test('updateProgress 连续节流写只更新 bookMeta，不重写含大内容�
     book.lastReadAt,
     'books 大记录在进度节流写期间应完全不被触碰',
   );
+});
+
+test('updateProgress 保留两位小数并限制 BookMetadata 进度在有效百分比范围', async () => {
+  const book: BookData = {
+    id: 'book-progress-precision',
+    title: 'Progress Precision Book',
+    format: 'markdown',
+    fileSize: 1,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  await StorageService.saveBook(book);
+
+  for (const [progress, expected] of [
+    [12.344, 12.34],
+    [12.346, 12.35],
+    [99.999, 100],
+    [-1, 0],
+    [101, 100],
+    [NaN, 0],
+    [Infinity, 0],
+    [-Infinity, 0],
+  ]) {
+    await StorageService.updateProgress(book.id, progress);
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, expected);
+  }
 });
 
 test('整书保存（saveBook）后 books 与 bookMeta 的进度重新同步', async () => {
@@ -918,6 +947,228 @@ test('saveHighlight/saveBookmark 跳过孤儿写入时返回 false，正常写�
     '正常写入必须返回 true',
   );
 });
+
+test('StorageService 全部写事务在请求被锁阻塞时超时中止，且不会迟到提交', async t => {
+  const book: BookData = {
+    id: 'book-write-timeout',
+    title: 'Write Timeout Book',
+    format: 'markdown',
+    fileSize: 0,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  const highlight: Highlight = {
+    id: 'highlight-write-timeout',
+    bookId: book.id,
+    text: 'text',
+    color: 'yellow',
+    createdAt: 1,
+  };
+  const bookmark: Bookmark = {
+    id: 'bookmark-write-timeout',
+    bookId: book.id,
+    title: 'Bookmark',
+    location: '0',
+    createdAt: 1,
+  };
+  const operations = [
+    { name: 'saveBook', run: () => StorageService.saveBook({ ...book, title: 'changed' }) },
+    { name: 'saveBookMeta', run: () => StorageService.saveBookMeta({ ...book, title: 'changed' }) },
+    { name: 'deleteBook', run: () => StorageService.deleteBook(book.id) },
+    { name: 'updateProgress', run: () => StorageService.updateProgress(book.id, 42.38) },
+    {
+      name: 'saveHighlight',
+      run: () => StorageService.saveHighlight({ ...highlight, text: 'changed' }),
+    },
+    { name: 'deleteHighlight', run: () => StorageService.deleteHighlight(highlight.id) },
+    {
+      name: 'saveBookmark',
+      run: () => StorageService.saveBookmark({ ...bookmark, title: 'changed' }),
+    },
+    { name: 'deleteBookmark', run: () => StorageService.deleteBookmark(bookmark.id) },
+    {
+      name: 'saveSettings',
+      run: () => StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 22 }),
+    },
+    {
+      name: 'getAllBooks 懒迁移',
+      prepare: () => mutateBookMetaStore(store => store.delete(book.id)),
+      run: () => StorageService.getAllBooks(),
+    },
+  ];
+  const readState = () =>
+    Promise.all([
+      StorageService.getBook(book.id),
+      StorageService.getBookMeta(book.id),
+      StorageService.getHighlights(book.id),
+      StorageService.getBookmarks(book.id),
+      StorageService.getSettings(),
+    ]);
+
+  for (const operation of operations) {
+    await t.test(operation.name, { timeout: 5000 }, async context => {
+      await resetDatabase();
+      await StorageService.saveBook(book);
+      await StorageService.saveHighlight(highlight);
+      await StorageService.saveBookmark(bookmark);
+      await StorageService.saveSettings(DEFAULT_SETTINGS);
+      await operation.prepare?.();
+      const before = await readState();
+      const originalTransaction = IDBDatabase.prototype.transaction;
+      const originalAbort = IDBTransaction.prototype.abort;
+      let blocker: IDBTransaction | undefined;
+      let target: IDBTransaction | undefined;
+      let abortCalls = 0;
+      let holding = true;
+      let signalBlocked: () => void = () => {};
+      const blocked = new Promise<void>(resolve => {
+        signalBlocked = resolve;
+      });
+      // 在服务创建写事务前插入真实 IDB 锁。循环读请求保持锁有效，
+      // 迁移的前置只读扫描仍可完成，所有写方法都稳定阻塞在事务内。
+      const transactionMock = context.mock.method(
+        IDBDatabase.prototype,
+        'transaction',
+        function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+          if (args[1] === 'readwrite' && !blocker) {
+            const lock = originalTransaction.call(this, args[0], 'readwrite');
+            blocker = lock;
+            const keepAlive = () => {
+              if (!holding) return;
+              const request = lock.objectStore(lock.objectStoreNames[0]).get('__timeout_probe__');
+              request.onsuccess = () => {
+                signalBlocked();
+                keepAlive();
+              };
+              request.onerror = event => event.preventDefault();
+            };
+            keepAlive();
+            target = originalTransaction.apply(this, args);
+            return target;
+          }
+          return originalTransaction.apply(this, args);
+        },
+      );
+      const abortMock = context.mock.method(
+        IDBTransaction.prototype,
+        'abort',
+        function (this: IDBTransaction) {
+          if (this === target) abortCalls++;
+          return originalAbort.call(this);
+        },
+      );
+      context.mock.timers.enable({ apis: ['setTimeout'] });
+      const pending = operation.run().then(
+        () => ({ error: undefined }),
+        (error: unknown) => ({ error }),
+      );
+      try {
+        await blocked;
+        context.mock.timers.tick(STORAGE_WRITE_TIMEOUT_MS);
+        await new Promise(resolve => setImmediate(resolve));
+        const outcome = await Promise.race([pending, Promise.resolve(null)]);
+        assert.ok(outcome, '写入必须在基础超时内结束，不能继续 pending');
+        assert.ok(outcome.error instanceof WriteAbortedError);
+        assert.equal(outcome.error.timeoutMs, STORAGE_WRITE_TIMEOUT_MS);
+        assert.equal(abortCalls, 1, '必须主动 abort 被阻塞的写事务以释放后续队列');
+      } finally {
+        context.mock.timers.reset();
+        holding = false;
+        // 红灯阶段无守卫的写事务也必须取消，避免污染后续测试。
+        for (const tx of [target, blocker]) {
+          try {
+            tx?.abort();
+          } catch {
+            // 超时守卫已经取消的事务无需再次 abort。
+          }
+        }
+        await pending;
+        transactionMock.mock.restore();
+        abortMock.mock.restore();
+      }
+      assert.deepEqual(await readState(), before, '超时后不得留下部分写入或迟到提交');
+      await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 24 });
+      assert.equal((await StorageService.getSettings()).fontSize, 24, '取消后下一笔写入必须可完成');
+    });
+  }
+});
+
+test(
+  'saveSettings 请求成功但 tx.done 挂起时仍超时取消且回滚设置',
+  { timeout: 5000 },
+  async context => {
+    await resetDatabase();
+    await StorageService.saveSettings(DEFAULT_SETTINGS);
+    const originalTransaction = IDBDatabase.prototype.transaction;
+    const originalPut = IDBObjectStore.prototype.put;
+    let target: IDBTransaction | undefined;
+    let holding = true;
+    let signalWritten: () => void = () => {};
+    const written = new Promise<void>(resolve => {
+      signalWritten = resolve;
+    });
+    const transactionMock = context.mock.method(
+      IDBDatabase.prototype,
+      'transaction',
+      function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+        const tx = originalTransaction.apply(this, args);
+        if (args[1] === 'readwrite') {
+          target = tx;
+          // 设置 put 正常成功，但保持事务活跃，不让 complete 事件发生。
+          const keepAlive = () => {
+            if (!holding) return;
+            const request = tx.objectStore('settings').get('__timeout_probe__');
+            request.onsuccess = keepAlive;
+            request.onerror = event => event.preventDefault();
+          };
+          keepAlive();
+        }
+        return tx;
+      },
+    );
+    const putMock = context.mock.method(
+      IDBObjectStore.prototype,
+      'put',
+      function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+        const request = originalPut.apply(this, args);
+        if (this.transaction === target) request.addEventListener('success', signalWritten);
+        return request;
+      },
+    );
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const pending = StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 22 }).then(
+      () => ({ error: undefined }),
+      (error: unknown) => ({ error }),
+    );
+    try {
+      await written;
+      assert.equal(
+        await Promise.race([pending, Promise.resolve(null)]),
+        null,
+        '请求成功不等于事务提交',
+      );
+      context.mock.timers.tick(STORAGE_WRITE_TIMEOUT_MS);
+      assert.ok((await pending).error instanceof WriteAbortedError);
+    } finally {
+      context.mock.timers.reset();
+      holding = false;
+      try {
+        target?.abort();
+      } catch {
+        // 超时守卫已取消事务。
+      }
+      await pending;
+      transactionMock.mock.restore();
+      putMock.mock.restore();
+    }
+    assert.deepEqual(
+      await StorageService.getSettings(),
+      DEFAULT_SETTINGS,
+      '已成功的 put 也必须回滚',
+    );
+  },
+);
 
 test('[B-23] saveBookMeta 只写 bookMeta，不改写含大内容的 books 记录', async () => {
   await resetDatabase();

@@ -60,6 +60,80 @@ export const TTS_TEXT_BUDGET_CHARS = 2_000_000;
 
 const DEFAULT_CHAPTERS_PER_SLICE = 8;
 
+export interface TtsTextWindowOptions {
+  progress?: number;
+  /** 相对于整本纯文本的字符偏移，优先于进度。 */
+  anchorCharOffset?: number;
+  budgetChars?: number;
+}
+
+export interface TtsTextWindow {
+  text: string;
+  sentences: string[];
+  startSentenceIndex: number;
+  windowStart: number;
+  windowEnd: number;
+  /** 去除空白后的全文窗口起点，供伴读 DOM 索引使用。 */
+  textStartOffset: number;
+  /** 窗口之后仍有未纳入的正文。 */
+  truncated: boolean;
+}
+
+/** 按原文字符位置找句子；跳过句间空白，并兼容分句器的 CRLF 归一化。 */
+export function findSentenceIndexAtOffset(
+  text: string,
+  sentences: readonly string[],
+  charOffset: number,
+): number {
+  const offset = Number.isFinite(charOffset) ? Math.max(0, Math.floor(charOffset)) : 0;
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const normalizedOffset = text.slice(0, offset).replace(/\r\n?/g, '\n').length;
+  let cursor = 0;
+  for (let index = 0; index < sentences.length; index++) {
+    const start = normalized.indexOf(sentences[index], cursor);
+    if (start < 0) continue;
+    cursor = start + sentences[index].length;
+    if (normalizedOffset < cursor) return index;
+  }
+  return Math.max(0, sentences.length - 1);
+}
+
+/** 只对当前位置附近的预算窗口分句，起点始终用原文偏移映射。 */
+export function buildTtsTextWindow(
+  plainText: string,
+  options: TtsTextWindowOptions = {},
+): TtsTextWindow {
+  const progress = options.progress ?? 0;
+  const anchorCharOffset = options.anchorCharOffset;
+  const requestedOffset =
+    anchorCharOffset !== undefined && Number.isFinite(anchorCharOffset)
+      ? anchorCharOffset
+      : (Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0)) / 100) *
+        plainText.length;
+  const anchor = Math.max(0, Math.min(plainText.length - 1, Math.floor(requestedOffset)));
+  const budget = Math.max(0, Math.floor(options.budgetChars ?? TTS_TEXT_BUDGET_CHARS));
+  // 留一条最长句（200 字）的回看空间；临近书尾时将窗口向前移，保证尾部可读。
+  const lookBehind = Math.min(200, Math.max(0, budget - 1));
+  const windowStart = Math.max(0, Math.min(anchor - lookBehind, plainText.length - budget));
+  const windowEnd = Math.min(plainText.length, windowStart + budget);
+  const text = plainText.slice(windowStart, windowEnd);
+  const sentences = splitTextIntoSentences(text);
+  let textStartOffset = windowStart;
+  for (const match of plainText.matchAll(/\s+/gu)) {
+    if (match.index >= windowStart) break;
+    textStartOffset -= Math.min(match[0].length, windowStart - match.index);
+  }
+  return {
+    text,
+    sentences,
+    startSentenceIndex: findSentenceIndexAtOffset(text, sentences, anchor - windowStart),
+    windowStart,
+    windowEnd,
+    textStartOffset,
+    truncated: windowEnd < plainText.length,
+  };
+}
+
 function cacheKeyFor(bookId: string | undefined, chapterId: string): string {
   return `${bookId ?? ''}\u0000${chapterId}`;
 }

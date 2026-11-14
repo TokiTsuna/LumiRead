@@ -142,7 +142,10 @@ export function initMermaidOnce(): Promise<void> {
         suppressErrorRendering: true,
         logLevel: 'error',
         fontFamily: 'Inter, system-ui, sans-serif',
-        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+        // Keep labels in native SVG text/tspan so the SVG-only sanitizer
+        // preserves them without admitting HTML inside foreignObject.
+        htmlLabels: false,
+        flowchart: { useMaxWidth: true, htmlLabels: false, curve: 'basis' },
         sequence: { useMaxWidth: true },
         gantt: { useMaxWidth: true },
       });
@@ -182,10 +185,12 @@ export interface MermaidRenderResult {
 }
 
 export const MERMAID_DOMPURIFY_CONFIG = {
+  // Native text/tspan and SVG presentation/style attributes stay allowed;
+  // HTML labels are disabled at initialization instead of widening this profile.
   USE_PROFILES: { svg: true, svgFilters: true },
   // 'style' is intentionally NOT allowed: injected <style> is scoped to the
   // diagram container instead (see sanitizeSvg) so CSS cannot leak document-wide.
-  ADD_TAGS: ['foreignObject'],
+  ADD_TAGS: ['foreignObject'], // Legacy SVGs degrade to text without admitting nested HTML.
   ADD_ATTR: [
     'class',
     'viewBox',

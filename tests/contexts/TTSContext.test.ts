@@ -17,7 +17,7 @@ class FakeUtterance {
   onerror: (() => void) | null = null;
 }
 
-async function setup(t: TestContext, format: 'markdown' | 'epub' = 'markdown') {
+async function setup(t: TestContext, format: 'markdown' | 'epub' | 'txt' = 'markdown') {
   const env = await createDomHarness({ overrides: { SpeechSynthesisUtterance: FakeUtterance } });
   const calls: SpeechSynthesisUtterance[] = [];
   let cancelCount = 0;
@@ -112,6 +112,9 @@ async function setup(t: TestContext, format: 'markdown' | 'epub' = 'markdown') {
     setBookId(value: string) {
       bookId = value;
     },
+    setPlainText(value: string) {
+      markdown.plainText = value;
+    },
     navigate: (index: number) => navigate(index),
     get chapter() {
       return chapter;
@@ -134,6 +137,129 @@ test('TTS 默认按实时阅读进度起读，显式起点优先且 100% 不越�
     await harness.render();
     await harness.env.run(() => harness.context.startReading('甲。乙。丙。丁。'));
     assert.equal(harness.context.ttsState.currentSentenceIndex, 3);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS 500 万字符 TXT 从 70% 起读不倒退，并能连续朗读到书尾', async t => {
+  const harness = await setup(t, 'txt');
+  try {
+    const tail = '当前位置。' + '后'.repeat(1_500_000 - 9) + '。结尾。';
+    harness.setPlainText('前'.repeat(3_499_999) + '。' + tail);
+    harness.setProgress(70);
+    await harness.render();
+    await harness.env.run(() => harness.context.toggleTts());
+    await harness.waitForPlayback();
+    assert.equal(harness.context.ttsState.currentSentence, '当前位置。');
+    assert.ok(harness.context.ttsState.currentText.length <= 2_000_000);
+    assert.ok(harness.context.ttsState.currentText.endsWith('结尾。'));
+    await harness.env.run(() => {
+      for (let count = 0; harness.service.getState().isPlaying && count < 10_000; count++) {
+        harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+      }
+    });
+    assert.equal(harness.calls.at(-1)!.text, '结尾。');
+    assert.equal(harness.context.ttsState.isPlaying, false);
+    assert.equal(harness.context.ttsState.progress, 100);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS 屏幕起读以首个可见正文段落为准，优先于滞后的阅读进度', async t => {
+  const harness = await setup(t);
+  try {
+    harness.setProgress(0);
+    await harness.render();
+    const reader = harness.env.document.createElement('div');
+    reader.id = 'reader-scroll-container';
+    reader.innerHTML =
+      '<article class="reader-content"><p>第一句。</p><p>第二句。</p>' +
+      '<p>第三<mark>句</mark>。</p><p>第四句。</p></article>';
+    harness.env.document.body.appendChild(reader);
+    reader.getBoundingClientRect = () => new harness.env.window.DOMRect(0, 100, 500, 500);
+    reader.querySelectorAll('p').forEach((paragraph, index) => {
+      paragraph.getBoundingClientRect = () =>
+        new harness.env.window.DOMRect(0, index * 60 - 60, 500, 60);
+    });
+    await harness.env.run(() => harness.context.startFromCurrentPosition());
+    await harness.waitForPlayback();
+    assert.equal(harness.context.ttsState.currentSentence, '第三句。');
+    assert.equal(harness.context.ttsState.currentSentenceIndex, 2);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS 屏幕锚点可以定位到 200 万字符之后的 Markdown 正文', async t => {
+  const harness = await setup(t);
+  try {
+    harness.setPlainText('前'.repeat(3_499_999) + '。当前位置。' + '后'.repeat(1_499_995));
+    harness.setProgress(0);
+    await harness.render();
+    const reader = harness.env.document.createElement('div');
+    reader.id = 'reader-scroll-container';
+    reader.innerHTML = '<article class="reader-content"><p>当前位置。</p></article>';
+    harness.env.document.body.appendChild(reader);
+    reader.getBoundingClientRect = () => new harness.env.window.DOMRect(0, 0, 500, 500);
+    reader.querySelector('p')!.getBoundingClientRect = () =>
+      new harness.env.window.DOMRect(0, 100, 500, 100);
+    await harness.env.run(() => harness.context.startFromCurrentPosition());
+    await harness.waitForPlayback();
+    assert.equal(harness.context.ttsState.currentSentence, '当前位置。');
+    assert.equal(harness.context.readingPosition?.textStartOffset, 3_000_000);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS 屏幕文本无法匹配时按实时横向滚动比例兜底', async t => {
+  const harness = await setup(t);
+  try {
+    harness.setProgress(0);
+    await harness.render();
+    const reader = harness.env.document.createElement('div');
+    reader.id = 'reader-scroll-container';
+    reader.dataset.readingMode = 'paginated';
+    reader.innerHTML = '<article class="reader-content"><p>无法匹配。</p></article>';
+    harness.env.document.body.appendChild(reader);
+    Object.defineProperties(reader, {
+      clientWidth: { value: 500 },
+      scrollWidth: { value: 2500 },
+    });
+    reader.scrollLeft = 1500;
+    reader.getBoundingClientRect = () => new harness.env.window.DOMRect(0, 0, 500, 500);
+    reader.querySelector('p')!.getBoundingClientRect = () =>
+      new harness.env.window.DOMRect(0, 100, 500, 100);
+    await harness.env.run(() => harness.context.startFromCurrentPosition());
+    await harness.waitForPlayback();
+    assert.equal(harness.context.ttsState.currentSentence, '第四句。');
+  } finally {
+    await harness.close();
+  }
+});
+
+test('TTS EPUB 屏幕起读优先匹配当前章节可见段落，并继续朗读后续章节', async t => {
+  const harness = await setup(t, 'epub');
+  try {
+    harness.setProgress(0);
+    await harness.render();
+    const reader = harness.env.document.createElement('div');
+    reader.id = 'reader-scroll-container';
+    reader.innerHTML = '<article class="reader-content"><p>首句。</p><p>末句。</p></article>';
+    harness.env.document.body.appendChild(reader);
+    reader.getBoundingClientRect = () => new harness.env.window.DOMRect(0, 100, 500, 500);
+    reader.querySelectorAll('p').forEach((paragraph, index) => {
+      paragraph.getBoundingClientRect = () =>
+        new harness.env.window.DOMRect(0, index * 100, 500, 100);
+    });
+    await harness.env.run(() => harness.context.startFromCurrentPosition());
+    await harness.waitForPlayback();
+    assert.equal(harness.context.ttsState.currentSentence, '末句。');
+    await harness.env.run(() => harness.calls.at(-1)!.onend?.({} as SpeechSynthesisEvent));
+    assert.equal(harness.chapter, 2);
+    assert.equal(harness.context.ttsState.currentSentence, '后句。');
   } finally {
     await harness.close();
   }

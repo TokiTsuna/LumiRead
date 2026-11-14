@@ -55,7 +55,7 @@ let dbPromise: Promise<IDBPDatabase<LumiReadDB>> | null = null;
 /**
  * C-28：IDB 写事务超时中止错误。
  *
- * saveBook/deleteBook 在超时后会调用 tx.abort() 并抛本错误——事务确定未提交，
+ * 写事务在超时后会调用 tx.abort() 并抛本错误——事务确定未提交，
  * 调用方可以据此放心回滚内存/墓碑状态（区别于队列层 WriteTimeoutError 的
  * “结果未知”）。
  */
@@ -116,8 +116,7 @@ async function runTransactionWithTimeout<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    const value = await operation();
-    await tx.done;
+    const [value] = await Promise.all([Promise.resolve().then(operation), tx.done]);
     return value;
   }
 
@@ -142,8 +141,8 @@ async function runTransactionWithTimeout<T>(
     }
   };
   const task = (async () => {
-    const value = await operation();
-    await tx.done;
+    // 同时观察请求与事务的拒绝；abort 会让两者分别失败，不能漏接 tx.done。
+    const [value] = await Promise.all([Promise.resolve().then(operation), tx.done]);
     return value;
   })();
 
@@ -153,6 +152,11 @@ async function runTransactionWithTimeout<T>(
     // abort 会让在途请求以 AbortError 拒绝；超时语义优先，统一映射为
     // WriteAbortedError，调用方无需区分底层异常形状。
     if (timedOut) throw new WriteAbortedError(timeoutMs);
+    try {
+      tx.abort();
+    } catch {
+      // 事务可能已完成/中止。请求失败时仍需尽力取消，避免部分写入提交。
+    }
     throw err;
   } finally {
     clear();
@@ -340,20 +344,21 @@ export const StorageService = {
       // getBook 返回 undefined 静默失败）。迁移写入前同样过一遍读取路径同款的
       // parseBookMetadata 校验，无效旧记录只告警跳过、不落库。
       const tx = db.transaction(['bookMeta', 'books'], 'readwrite');
-      for (const id of unmigratedIds) {
-        const book = await tx.objectStore('books').get(id);
-        if (!book) continue;
-        const parsed = parseBookMetadata(toBookMetadata(book));
-        if (!parsed) {
-          console.warn(
-            `LumiRead storage: skipped invalid legacy books record during migration (id=${id})`,
-          );
-          continue;
+      await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
+        for (const id of unmigratedIds) {
+          const book = await tx.objectStore('books').get(id);
+          if (!book) continue;
+          const parsed = parseBookMetadata(toBookMetadata(book));
+          if (!parsed) {
+            console.warn(
+              `LumiRead storage: skipped invalid legacy books record during migration (id=${id})`,
+            );
+            continue;
+          }
+          await tx.objectStore('bookMeta').put(parsed);
+          metas.push(parsed);
         }
-        await tx.objectStore('bookMeta').put(parsed);
-        metas.push(parsed);
-      }
-      await tx.done;
+      });
     }
 
     // L3：无效记录不再静默丢弃——输出含 id 的一次性告警便于排查数据损坏。
@@ -430,21 +435,22 @@ export const StorageService = {
     // 期间持续触发。books 内的进度字段延迟到整书保存（enqueueBookSave）时同步；
     // 读取侧（handleSelectBook）打开书籍时以 bookMeta 的进度为准覆盖旧值。
     const tx = db.transaction(['bookMeta'], 'readwrite');
-    const meta = await tx.objectStore('bookMeta').get(bookId);
-    if (meta) {
-      const numericProgress = Number(progress);
-      meta.readingProgress = Number.isFinite(numericProgress)
-        ? Math.max(0, Math.min(100, Math.round(numericProgress)))
-        : 0;
-      meta.lastReadAt = Date.now();
-      if (currentLocation !== undefined) meta.currentLocation = currentLocation;
-      if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
-      await tx.objectStore('bookMeta').put(meta);
-    } else {
-      // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
-      console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);
-    }
-    await tx.done;
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
+      const meta = await tx.objectStore('bookMeta').get(bookId);
+      if (meta) {
+        const numericProgress = Number(progress);
+        meta.readingProgress = Number.isFinite(numericProgress)
+          ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
+          : 0;
+        meta.lastReadAt = Date.now();
+        if (currentLocation !== undefined) meta.currentLocation = currentLocation;
+        if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
+        await tx.objectStore('bookMeta').put(meta);
+      } else {
+        // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
+        console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);
+      }
+    });
   },
 
   // Highlights
@@ -455,7 +461,7 @@ export const StorageService = {
   async saveHighlight(highlight: Highlight, replacedIds: readonly string[] = []): Promise<boolean> {
     const db = await getDB();
     const tx = db.transaction(['highlights', 'bookMeta'], 'readwrite');
-    const save = async (): Promise<boolean> => {
+    return runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
       const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
       if (!meta) {
         console.warn(
@@ -472,21 +478,7 @@ export const StorageService = {
         if (previous?.bookId === highlight.bookId) await store.delete(id);
       }
       return true;
-    };
-    try {
-      // Observe request and transaction failures together, including aborts
-      // during deletion; neither rejection may escape as an unhandled promise.
-      const [saved] = await Promise.all([save(), tx.done]);
-      return saved;
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch {
-        // An already completed/aborted transaction cannot be aborted again.
-      }
-      await tx.done.catch(() => {});
-      throw error;
-    }
+    });
   },
 
   async getHighlights(bookId: string): Promise<Highlight[]> {
@@ -497,7 +489,10 @@ export const StorageService = {
 
   async deleteHighlight(id: string): Promise<void> {
     const db = await getDB();
-    await db.delete('highlights', id);
+    const tx = db.transaction(['highlights'], 'readwrite');
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
+      tx.objectStore('highlights').delete(id),
+    );
   },
 
   // Bookmarks
@@ -506,17 +501,17 @@ export const StorageService = {
   async saveBookmark(bookmark: Bookmark): Promise<boolean> {
     const db = await getDB();
     const tx = db.transaction(['bookmarks', 'bookMeta'], 'readwrite');
-    const meta = await tx.objectStore('bookMeta').get(bookmark.bookId);
-    if (!meta) {
-      console.warn(
-        `saveBookmark skipped: book "${bookmark.bookId}" no longer exists (orphan defense)`,
-      );
-      await tx.done;
-      return false;
-    }
-    await tx.objectStore('bookmarks').put(bookmark);
-    await tx.done;
-    return true;
+    return runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
+      const meta = await tx.objectStore('bookMeta').get(bookmark.bookId);
+      if (!meta) {
+        console.warn(
+          `saveBookmark skipped: book "${bookmark.bookId}" no longer exists (orphan defense)`,
+        );
+        return false;
+      }
+      await tx.objectStore('bookmarks').put(bookmark);
+      return true;
+    });
   },
 
   async getBookmarks(bookId: string): Promise<Bookmark[]> {
@@ -527,7 +522,10 @@ export const StorageService = {
 
   async deleteBookmark(id: string): Promise<void> {
     const db = await getDB();
-    await db.delete('bookmarks', id);
+    const tx = db.transaction(['bookmarks'], 'readwrite');
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
+      tx.objectStore('bookmarks').delete(id),
+    );
   },
 
   // Settings
@@ -570,6 +568,9 @@ export const StorageService = {
 
   async saveSettings(settings: ReaderSettings): Promise<void> {
     const db = await getDB();
-    await db.put('settings', settings, 'current');
+    const tx = db.transaction(['settings'], 'readwrite');
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
+      tx.objectStore('settings').put(settings, 'current'),
+    );
   },
 };

@@ -275,6 +275,27 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
   });
 });
 
+test('Markdown 无语言或未知语言代码块安全转义为纯文本并保留代码样式与复制内容', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const source = 'const html = \'<img src="x" onerror="alert(1)">\';\nif (a < b && b > 0) {}';
+
+  for (const language of ['', 'lumi-unregistered-language']) {
+    const result = parseMarkdown(`\`\`\`${language}\n${source}\n\`\`\``);
+    const fragment = JSDOM.fragment(result.html);
+    const code = fragment.querySelector('pre > code');
+    assert.ok(code, '保留 pre/code 结构');
+    assert.ok(code.classList.contains('hljs'), '保留 hljs 样式类');
+    assert.equal(code.childElementCount, 0, '纯文本代码不得生成语法高亮 span 或 HTML 元素');
+    assert.equal(code.textContent, source, 'HTML、引号与 & 必须作为原始代码显示');
+    assert.equal(
+      decodeURIComponent(fragment.querySelector('.copy-code-btn')?.getAttribute('data-code') ?? ''),
+      source,
+      '复制按钮保留原始代码',
+    );
+  }
+});
+
 test('31. 代码块单次高亮与 Mermaid 原始文本保留 (Code block single highlight & Mermaid text)', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 

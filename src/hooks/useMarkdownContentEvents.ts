@@ -9,6 +9,7 @@ import {
   safeDecodeURIComponent,
 } from '../utils/linkUtils';
 import { useSafeTimeout } from './useSafeTimeout';
+import { revealFoldScope } from '@/utils/readerNavigation';
 import {
   findBestWikiTargetBook,
   findMarkdownHeading,
@@ -345,9 +346,15 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       if (href.startsWith('#')) {
         e.preventDefault();
         e.stopPropagation();
-        const targetId = href.slice(1);
-        const targetEl = document.getElementById(targetId);
+        const targetId = safeDecodeURIComponent(href.slice(1).trim());
+        if (!targetId) return;
+        const content = contentRef.current;
+        const targetEl =
+          document.getElementById(targetId) ??
+          document.getElementById(`heading-${targetId}`) ??
+          (content ? findMarkdownHeading(content, targetId) : null);
         if (targetEl) {
+          revealFoldScope(targetEl);
           targetEl.scrollIntoView({ behavior: 'smooth' });
         }
         return;

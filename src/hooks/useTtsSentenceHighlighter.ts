@@ -42,6 +42,7 @@ function indexSentences(
   root: HTMLElement,
   sentences: readonly string[],
   epub: boolean,
+  textStartOffset: number,
 ): (SentenceTarget | null)[] {
   const excluded = [
     ...getProtectedSelectors(epub ? 'epub' : 'markdown'),
@@ -63,7 +64,7 @@ function indexSentences(
     length += text.length;
   }
   const corpus = parts.join('');
-  let cursor = 0;
+  let cursor = textStartOffset;
   let spanIndex = 0;
   return sentences.map(sentence => {
     const needle = compact(sentence);
@@ -129,11 +130,13 @@ export function useTtsSentenceHighlighter({
   const fallbackSentences = useMemo(() => splitTextIntoSentences(fallbackText), [fallbackText]);
   const sentences = position?.sentences ?? fallbackSentences;
   const sentenceIndex = position?.sentenceIndex ?? state?.currentSentenceIndex ?? 0;
+  const textStartOffset = position?.textStartOffset ?? 0;
   const canHighlight = !!suppliedState || !!position;
   const cache = useRef<{
     root: HTMLElement;
     version?: string;
     sentences: readonly string[];
+    textStartOffset: number;
     targets: (SentenceTarget | null)[];
   } | null>(null);
 
@@ -148,13 +151,15 @@ export function useTtsSentenceHighlighter({
       !cache.current ||
       cache.current.root !== root ||
       cache.current.version !== contentVersion ||
-      cache.current.sentences !== sentences
+      cache.current.sentences !== sentences ||
+      cache.current.textStartOffset !== textStartOffset
     ) {
       cache.current = {
         root,
         version: contentVersion,
         sentences,
-        targets: indexSentences(root, sentences, chapterIndex !== undefined),
+        textStartOffset,
+        targets: indexSentences(root, sentences, chapterIndex !== undefined, textStartOffset),
       };
     }
     const target = cache.current.targets[sentenceIndex];
@@ -175,6 +180,7 @@ export function useTtsSentenceHighlighter({
     state?.isPaused,
     state?.currentSentence,
     sentenceIndex,
+    textStartOffset,
     sentences,
     canHighlight,
     position?.chapterIndex,

@@ -614,7 +614,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
   }
 });
 
-test('persistProgress 节流：窗口内连续调用只落一次最新值，强刷后首次调用立即落库', async () => {
+test('persistProgress 节流保留两位小数：立即写入、合并待定值与重新打开 BookMetadata', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
 
@@ -633,6 +633,12 @@ test('persistProgress 节流：窗口内连续调用只落一次最新值，强�
   const harness = await renderReaderHarness();
   try {
     // 通过真实入口设置 currentBook（loadMarkdownContent 同步解析并 setCurrentBook）
+    for (let i = 0; i < 50 && harness.api().books.length === 0; i++) {
+      await actWrap(async () => {
+        await sleep(20);
+      });
+    }
+    assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
     await actWrap(async () => {
       const loaded = harness.api().loadMarkdownContent(book.rawContent, book);
       assert.equal(loaded, true, 'sanity：Markdown 加载必须成功');
@@ -641,21 +647,23 @@ test('persistProgress 节流：窗口内连续调用只落一次最新值，强�
 
     // 首次调用：距上次实际保存（初始 0）超过 1500ms 强刷阈值 → 立即落库
     await actWrap(async () => {
-      harness.api().persistProgress(10, '10', 0);
+      harness.api().persistProgress(10.1234, '10', 0);
       await sleep(120);
     });
     let meta = await StorageService.getBookMeta(book.id);
-    assert.equal(meta?.readingProgress, 10, '超过强刷阈值的首次调用必须立即落库');
+    assert.equal(meta?.readingProgress, 10.12, '超过强刷阈值的首次调用必须立即落库并保留两位小数');
+    assert.equal(harness.api().currentBook?.readingProgress, 10.12);
+    assert.equal(harness.api().books.find(item => item.id === book.id)?.readingProgress, 10.12);
     assert.equal(meta?.currentLocation, '10');
 
     // 节流窗口内连续调用：中间值不得落库，最终只写入最新值一次
     await actWrap(async () => {
-      harness.api().persistProgress(20, '20', 0);
-      harness.api().persistProgress(30, '30', 0);
+      harness.api().persistProgress(20.9876, '20', 0);
+      harness.api().persistProgress(30.4567, '30', 0);
       await sleep(80); // 200ms 定时器尚未到期
     });
     meta = await StorageService.getBookMeta(book.id);
-    assert.equal(meta?.readingProgress, 10, '节流窗口内（定时器未到期）不得写入中间进度值');
+    assert.equal(meta?.readingProgress, 10.12, '节流窗口内（定时器未到期）不得写入中间进度值');
 
     await actWrap(async () => {
       await sleep(350); // 定时器到期 + 串行写完成
@@ -663,10 +671,20 @@ test('persistProgress 节流：窗口内连续调用只落一次最新值，强�
     meta = await StorageService.getBookMeta(book.id);
     assert.equal(
       meta?.readingProgress,
-      30,
+      30.46,
       '节流窗口结束后必须只落一次最新值（20 被 30 覆盖合并）',
     );
     assert.equal(meta?.currentLocation, '30', 'currentLocation 必须随最新值同步');
+    assert.equal(harness.api().currentBook?.readingProgress, 30.46);
+    assert.equal(harness.api().books.find(item => item.id === book.id)?.readingProgress, 30.46);
+
+    await actWrap(async () => {
+      harness.api().setCurrentBook(null);
+    });
+    await actWrap(async () => {
+      await harness.api().handleSelectBook(book.id);
+    });
+    assert.equal(harness.api().currentBook?.readingProgress, 30.46, '重开书籍必须恢复小数进度');
   } finally {
     await harness.cleanup();
   }

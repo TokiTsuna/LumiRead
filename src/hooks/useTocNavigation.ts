@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
-import { shouldDeferTocActiveForFormat } from '../utils/readerNavigation';
+import { revealFoldScope, shouldDeferTocActiveForFormat } from '@/utils/readerNavigation';
 import { safeDecodeURIComponent } from '../utils/linkUtils';
 
 export interface EpubTocJump {
@@ -80,16 +80,17 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
 
   const selectTocItem = useCallback(
     (item: TocItem) => {
-      // Markdown: defer activeTocId to ScrollSpy so the sidebar locator does not
+      // Markdown/TXT: defer activeTocId to ScrollSpy so the sidebar locator does not
       // flash at the target before the smooth scroll reaches it.
       if (!shouldDeferTocActiveForFormat(currentBookFormat)) {
         setActiveTocId(item.id);
       }
 
-      // Markdown jump
-      if (currentBookFormat === 'markdown' && item.targetId) {
+      // Markdown/TXT jump
+      if ((currentBookFormat === 'markdown' || currentBookFormat === 'txt') && item.targetId) {
         const el = document.getElementById(item.targetId);
         if (el) {
+          revealFoldScope(el);
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }

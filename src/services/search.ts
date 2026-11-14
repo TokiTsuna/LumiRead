@@ -45,6 +45,19 @@ export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string):
   return text;
 }
 
+/** Count all matches in one EPUB chapter, independently of Sidebar result caps. */
+export function countChapterSearchMatches(
+  chapter: EpubChapter,
+  bookId: string,
+  query: string,
+): number {
+  let count = 0;
+  forEachCorpusMatch(getCachedChapterPlainText(chapter, bookId), query, () => {
+    count++;
+  });
+  return count;
+}
+
 export function clearChapterSearchCache(): void {
   chapterPlainTextCache.clear();
   searchCacheBytes = 0;

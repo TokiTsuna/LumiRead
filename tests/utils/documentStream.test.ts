@@ -1,6 +1,66 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Highlight } from '../../src/types/reader';
+import type { BookMetadata, EpubChapter, Highlight } from '../../src/types/reader';
+
+test('EPUB 前三章耗尽侧边栏 60 条摘要后，第四章正文高亮不受摘要计数裁剪', async () => {
+  const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
+  const { searchDocumentOutcome, countChapterSearchMatches } =
+    await import('../../src/services/search.ts');
+  const { JSDOM } = await import('jsdom');
+  const book: BookMetadata = {
+    id: 'epub-sidebar-cap',
+    title: 'Search Book',
+    format: 'epub',
+    fileSize: 0,
+    addedAt: 0,
+    lastReadAt: 0,
+    readingProgress: 0,
+  };
+  const chapters: EpubChapter[] = [25, 25, 25, 75].map((count, index) => ({
+    id: `chapter-${index}`,
+    title: `第 ${index + 1} 章`,
+    href: `chapter-${index}.xhtml`,
+    htmlContent: '<p>needle</p>'.repeat(count),
+    order: index,
+  }));
+  const outcome = searchDocumentOutcome(book, undefined, chapters, 'needle');
+  assert.equal(outcome.totalMatched, 150);
+  assert.equal(outcome.matches.length, 60);
+  assert.equal(outcome.truncated, true);
+  const sidebarChapterCount = outcome.matches.filter(match => match.chapterIndex === 3).length;
+  assert.equal(sidebarChapterCount, 0, '前三章各占 20 条摘要，第四章不在侧边栏结果内');
+  const chapterCount = countChapterSearchMatches(chapters[3], book.id, 'needle');
+  assert.equal(chapterCount, 75, '活跃章节的语料诊断计数独立于侧边栏摘要');
+
+  const warnMock = mock.method(console, 'warn', () => {});
+  try {
+    // A stale/capped expectation is a diagnostic, never an EPUB rendering cap.
+    for (const expected of [sidebarChapterCount, undefined, chapterCount]) {
+      warnMock.mock.resetCalls();
+      const injected = injectHighlightsSafely(
+        chapters[3].htmlContent,
+        [],
+        'needle',
+        'epub',
+        expected,
+      );
+      const marks = JSDOM.fragment(injected).querySelectorAll('mark.search-highlight');
+      assert.equal(marks.length, 75, '第四章全部 75 处命中必须高亮，包括第 60 条之后的命中');
+      assert.deepEqual(
+        Array.from(marks, mark => mark.getAttribute('data-search-index')),
+        Array.from({ length: 75 }, (_, index) => String(index)),
+      );
+      assert.ok(Array.from(marks).every(mark => mark.textContent === 'needle'));
+      assert.equal(
+        warnMock.mock.callCount(),
+        expected === sidebarChapterCount ? 1 : 0,
+        '只对错误语料预期告警，未提供预期或传入真实章节计数时不得虚报漂移',
+      );
+    }
+  } finally {
+    warnMock.mock.restore();
+  }
+});
 
 test('EPUB 样式和脚本不占语料偏移，DOM Range、搜索与 Highlight 保持一致', async () => {
   const { buildMatchCorpus, buildCorpusFromRange, injectHighlightsSafely } =

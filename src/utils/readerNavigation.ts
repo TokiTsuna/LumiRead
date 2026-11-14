@@ -101,8 +101,8 @@ export function querySearchHighlightElement(searchIndex: number): Element | null
 }
 
 /**
- * Polls for an element with bounded retries, then scrolls it into view.
- * Returns a cancel handle; cancellation stops polling without scrolling.
+ * Polls for an element with bounded retries, reveals its folded scope, then scrolls it into view.
+ * Returns a cancel handle; cancellation stops polling and any queued scroll.
  * `onExhausted` fires when the attempts run out without finding the element,
  * so callers can surface a user-visible message instead of failing silently.
  */
@@ -117,15 +117,24 @@ export function pollAndScrollToElement(
     onExhausted,
   } = options;
 
+  let cancelled = false;
   const handle = pollUntil(queryFn, { attempts: maxRetries, intervalMs });
   void handle.promise.then(el => {
+    if (cancelled) return;
     if (el) {
+      // Reveal after the poll hits: chapter rendering/highlight injection may
+      // mount the target after navigation starts. This synchronously opens its
+      // details/heading ancestors and measures layout before scrolling.
+      revealFoldScope(el);
       el.scrollIntoView(scrollOptions);
     } else if (onExhausted) {
       onExhausted();
     }
   });
-  return handle.cancel;
+  return () => {
+    cancelled = true;
+    handle.cancel();
+  };
 }
 
 function findFoldedHeading(scope: Element, target: Element): HTMLElement | undefined {
@@ -238,13 +247,13 @@ export function pollAndScrollContainer(
  * Whether a TOC selection should defer updating `activeTocId` until the
  * reader's ScrollSpy actually reaches the target.
  *
- * Markdown has a heading-level ScrollSpy, so setting active immediately makes
+ * Markdown and TXT have a heading-level ScrollSpy, so setting active immediately makes
  * the sidebar locator flash at the clicked item before the smooth scroll even
  * starts. EPUB has no heading-level ScrollSpy inside a chapter, so it keeps
  * the immediate update to preserve sub-item highlighting.
  */
 export function shouldDeferTocActiveForFormat(format?: string): boolean {
-  return format === 'markdown';
+  return format === 'markdown' || format === 'txt';
 }
 
 /**

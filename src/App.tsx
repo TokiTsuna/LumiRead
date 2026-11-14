@@ -19,6 +19,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { showToast, subscribeToast } from './utils/toastBus';
+import { countChapterSearchMatches } from '@/services/search';
 
 interface ParseUnavailableNoticeProps {
   format: 'markdown' | 'txt' | 'epub';
@@ -166,9 +167,18 @@ const ReaderLayout: React.FC = () => {
   const markdownExpectedMatchCount = activeSearchQuery
     ? annotations.searchResults.length
     : undefined;
-  const epubExpectedMatchCount = activeSearchQuery
-    ? annotations.searchResults.filter(m => m.chapterIndex === currentChapterIndex).length
-    : undefined;
+  const activeEpubChapter =
+    epubParseResult?.chapters[currentChapterIndex] ?? epubParseResult?.chapters[0];
+  const currentBookId = currentBook?.id;
+  // Count only the displayed chapter; capped Sidebar summaries cannot validate
+  // its corpus. Memoization avoids rescanning on progress-only renders.
+  const epubExpectedMatchCount = React.useMemo(
+    () =>
+      activeSearchQuery && activeEpubChapter && currentBookId
+        ? countChapterSearchMatches(activeEpubChapter, currentBookId, activeSearchQuery)
+        : undefined,
+    [activeSearchQuery, activeEpubChapter, currentBookId],
+  );
 
   const viewerSelection = resolveViewerSelection(
     currentBook,
@@ -249,11 +259,7 @@ const ReaderLayout: React.FC = () => {
           >
             <TtsPlayer />
           </WidgetBoundary>
-          <WidgetBoundary
-            label="消息提示"
-            resetKey={toastSequence}
-            onReturnToShelf={returnToShelf}
-          >
+          <WidgetBoundary label="消息提示" resetKey={toastSequence} onReturnToShelf={returnToShelf}>
             <ToastHost />
           </WidgetBoundary>
         </main>

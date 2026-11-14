@@ -374,6 +374,8 @@ export interface HighlightInjectionOptions {
  * Protects verbatim/code blocks, splits HTML tags, aligns entity offsets, and sanitizes output.
  * Parser-sanitized input may opt out of the final full-document sanitization:
  * injected marks use fixed tags, allowlisted colors and escaped attributes.
+ * EPUB expectedMatchCount is the uncapped chapter count, used only for corpus
+ * diagnostics. Markdown retains its result-count rendering limit.
  */
 export function injectHighlightsSafely(
   html: string,
@@ -572,40 +574,27 @@ export function injectHighlightsSafely(
   // case folding, same whitespace normalization, same non-overlapping advance).
   let searchIndex = 0;
   if (cleanSearchQuery.length >= 1) {
-    const maxLimit = expectedMatchCount !== undefined ? expectedMatchCount : 60;
-    const searchMatches: { start: number; end: number; idx: number }[] = [];
-
-    // Collect at most the cap we will actually render, while still counting all
-    // matches so the mismatch warning can report the true total. This bounds
-    // memory even when a huge chapter has tens of thousands of matches.
+    // Sidebar caps must not suppress matches in the displayed EPUB chapter.
+    // Keep Markdown's historical rendering cap separate from EPUB diagnostics.
+    const maxLimit = format === 'epub' ? Infinity : (expectedMatchCount ?? 60);
     forEachCorpusMatch(fullDecodedDoc, cleanSearchQuery, (start, end) => {
       const idx = searchIndex++;
-      if (searchMatches.length < maxLimit) {
-        searchMatches.push({ start, end, idx });
-      }
-    });
-
-    // Requirement 2: Fallback check & truncation (宁缺勿错位)。
-    // 截断机制：expectedMatchCount 存在时 maxLimit 即为其值（L351），收集
-    // 与注入均被限制在该数量内；不一致时以 searchDocument 的计数为准。
-    // 告警是语料漂移的 tripwire：两侧语料自 M2 起同源（cleanHtml），
-    // 正常情况计数必然一致，出现不一致应排查对齐问题而非依赖截断兜底。
-    if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
-      console.warn(
-        `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
-      );
-    }
-
-    const allowedCount = Math.min(searchMatches.length, maxLimit);
-
-    for (let i = 0; i < allowedCount; i++) {
-      const match = searchMatches[i];
+      if (idx >= maxLimit) return;
       addMarkToSegments(
-        match.start,
-        match.end,
-        `<mark class="search-highlight" data-search-index="${match.idx}">`,
+        start,
+        end,
+        `<mark class="search-highlight" data-search-index="${idx}">`,
         '</mark>',
         2,
+      );
+    });
+
+    // Compare real corpus totals, never a truncated EPUB Sidebar result count.
+    if (expectedMatchCount !== undefined && searchIndex !== expectedMatchCount) {
+      console.warn(
+        format === 'epub'
+          ? `[LumiRead search] Corpus match count (${searchIndex}) does not match expected chapter match count (${expectedMatchCount}).`
+          : `[LumiRead search] Injected mark count (${searchIndex}) does not match searchDocument result count (${expectedMatchCount}). Truncating to min(${searchIndex}, ${expectedMatchCount}) to prevent index shift.`,
       );
     }
   }

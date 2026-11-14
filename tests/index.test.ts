@@ -31,6 +31,7 @@ const registeredTestFiles = [
   'utils/linkUtils.test.ts',
   'utils/wikiLinks.test.ts',
   'utils/toastBus.test.ts',
+  'utils/ttsPosition.test.ts',
   'utils/schemas.test.ts',
   'contexts/ReaderContext.test.ts',
   'contexts/UIContext.test.ts',
@@ -82,6 +83,7 @@ const registeredTestFiles = [
   'services/ttsText.test.ts',
   'contexts/StrictMode.test.ts',
   'components/MarkdownPagination.test.ts',
+  'components/ViewerPageNavigation.test.ts',
   'components/MarkdownWikiLinks.test.ts',
 ];
 

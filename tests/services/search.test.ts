@@ -5,6 +5,7 @@ import {
   searchDocument,
   searchDocumentOutcome,
   getCachedChapterPlainText,
+  countChapterSearchMatches,
   clearChapterSearchCache,
 } from '../../src/services/search.ts';
 import { parseMarkdown } from '../../src/services/markdownParser.ts';
@@ -608,7 +609,7 @@ test('B-05 EPUB 每章上限 20 条且 chapterIndex/matchIndex 正确', () => {
   assert.equal(sparseMatches[0].matchIndex, 0);
 });
 
-test('B-05 截断章节注入的 data-search-index 与本章结果 matchIndex 一一对应', async () => {
+test('EPUB 摘要截断为 20 条时正文仍完整高亮，摘要 matchIndex 与对应 mark 对齐且无漂移告警', () => {
   const book = makeSearchBook('b05-injection-contract');
   const html = `<p>${Array.from({ length: 30 }, () => 'target').join(' ')}</p>`;
   const chapter: EpubChapter = {
@@ -624,22 +625,27 @@ test('B-05 截断章节注入的 data-search-index 与本章结果 matchIndex �
   assert.equal(chapterResults.length, 20, '本章结果数被单章上限截断为 20');
   assert.equal(outcome.totalMatched, 30);
 
-  // 注入侧 expectedMatchCount 仍取「结果数组里本章命中数」（App.tsx 契约），
-  // 因此语料里多出的命中会触发既有的 mismatch tripwire 告警，但注入索引必须对齐。
+  // App uses the real active-chapter count for diagnostics, not Sidebar length.
+  const expectedMatchCount = countChapterSearchMatches(chapter, book.id, 'target');
+  assert.equal(expectedMatchCount, 30);
   const warnMock = mock.method(console, 'warn', () => {});
   try {
-    const injected = injectHighlightsSafely(html, [], 'target', 'epub', chapterResults.length);
+    const injected = injectHighlightsSafely(html, [], 'target', 'epub', expectedMatchCount);
     const injectedIndexes = [
       ...new Set(
         [...injected.matchAll(/data-search-index="(\d+)"/g)].map(match => Number(match[1])),
       ),
     ];
     assert.deepEqual(
-      injectedIndexes,
+      injectedIndexes.slice(0, 20),
       chapterResults.map(match => match.matchIndex),
-      '注入的 data-search-index 必须与本章结果 matchIndex 一一对应',
+      '摘要的 matchIndex 必须仍指向正文相应的 data-search-index',
     );
-    assert.equal(injectedIndexes.length, chapterResults.length);
+    assert.deepEqual(
+      injectedIndexes,
+      Array.from({ length: 30 }, (_, index) => index),
+    );
+    assert.equal(warnMock.mock.callCount(), 0, '正常摘要截断不得误报 corpus drift');
   } finally {
     warnMock.mock.restore();
   }
@@ -726,7 +732,11 @@ test('C-16 Markdown 特殊字符大小写折叠：searchDocument 计数 === 注�
         'markdown',
         outcome.matches.length,
       );
-      assert.equal(warnMock.mock.callCount(), 0, `${testCase.note}: 计数一致时不得出现 mismatch 告警`);
+      assert.equal(
+        warnMock.mock.callCount(),
+        0,
+        `${testCase.note}: 计数一致时不得出现 mismatch 告警`,
+      );
     } finally {
       warnMock.mock.restore();
     }
@@ -761,6 +771,11 @@ test('C-16 EPUB 特殊字符大小写折叠：searchDocument/searchDocumentOutco
       order: 0,
     };
     const outcome = searchDocumentOutcome(book, undefined, [chapter], testCase.query);
+    assert.equal(
+      countChapterSearchMatches(chapter, book.id, testCase.query),
+      testCase.expected,
+      `${testCase.name}: 活跃章节诊断计数使用相同匹配语义`,
+    );
     assert.equal(outcome.totalMatched, testCase.expected, `${testCase.name}: EPUB 搜索总数`);
     // searchDocument keeps its original signature/semantics as a thin wrapper.
     assert.deepEqual(

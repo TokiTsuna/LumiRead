@@ -256,6 +256,40 @@ test('TTS 连续朗读多个 2～8 秒短句时全程不发送保活脉冲', t =
   }
 });
 
+test('TTS 单句超过保活阈值但引擎没有 speaking 时不得发送脉冲，切句后从零计时', t => {
+  const restore = installUtteranceStub();
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 0 });
+  const engine = createFakeEngine({ speaking: true });
+  const service = new TtsService({ engine });
+  try {
+    service.startReading('长句。下一句。');
+    engine.speakCalls.at(-1)!.onstart?.({} as SpeechSynthesisEvent);
+    t.mock.timers.tick(12_000);
+    engine.speaking = false;
+    engine.pending = true;
+    t.mock.timers.tick(1_000);
+    assert.equal(engine.pauseCount, 0, '超过 12 秒也必须确认 speaking');
+    assert.equal(engine.resumeCount, 0);
+    engine.speakCalls.at(-1)!.onend?.({} as SpeechSynthesisEvent);
+    engine.speaking = true;
+    engine.pending = false;
+    engine.speakCalls.at(-1)!.onstart?.({} as SpeechSynthesisEvent);
+    t.mock.timers.tick(12_000);
+    assert.equal(engine.pauseCount, 0, '上一句时长不能累计到下一句');
+    t.mock.timers.tick(1_000);
+    assert.equal(engine.pauseCount, 1);
+    assert.equal(engine.resumeCount, 1);
+    assert.equal(engine.speakCalls.length, 2, '保活不应重播或创建新的 utterance');
+    service.stop();
+    t.mock.timers.tick(30_000);
+    assert.equal(engine.pauseCount, 1, '停止后不残留保活任务');
+    assert.equal(engine.resumeCount, 1);
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
 test('TTS 等待 onstart 和用户暂停不计入单句连续播放时长，恢复后重新计时', t => {
   const restore = installUtteranceStub();
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 3_000_000 });

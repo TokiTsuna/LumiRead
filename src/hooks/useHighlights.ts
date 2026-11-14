@@ -4,11 +4,7 @@ import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import {
-  queryHighlightElement,
-  pollAndScrollToElement,
-  revealFoldScope,
-} from '../utils/readerNavigation';
+import { queryHighlightElement, pollAndScrollToElement } from '@/utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
@@ -227,70 +223,44 @@ export function useHighlights({
     (hl: Highlight) => {
       const navId = ++navIdCounterRef.current;
       cancelPendingScroll();
+      pendingNavigationRef.current = null;
 
-      // 1. Search for mark[data-highlight-id="..."] first
-      const markEl = queryHighlightElement(hl.id);
-      if (markEl) {
-        pendingNavigationRef.current = null;
-        if (!revealFoldScope(markEl)) {
-          showToast('该标注位于已折叠的章节内，请先展开章节');
-          return;
-        }
-        markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const chapterHref = hl.chapterHref;
+      const targetChapter =
+        chapterHref && epubParseResult
+          ? epubParseResult.chapters.findIndex((c: EpubChapter) =>
+              matchEpubHref(c.href, chapterHref),
+            )
+          : currentChapterIndex;
+      if (targetChapter === -1) {
+        showToast('该标注所属章节已不存在');
+        return;
+      }
+      if (targetChapter !== currentChapterIndex) {
+        pendingNavigationRef.current = {
+          targetChapter,
+          highlightId: hl.id,
+          targetId: hl.targetId,
+          navigationId: navId,
+        };
+        setCurrentChapterIndex(targetChapter);
         return;
       }
 
-      // 2. Fallback to targetId
-      if (hl.targetId) {
-        const el = typeof document !== 'undefined' ? document.getElementById(hl.targetId) : null;
-        if (el) {
-          pendingNavigationRef.current = null;
-          if (!revealFoldScope(el)) {
-            showToast('该标注位于已折叠的章节内，请先展开章节');
-            return;
-          }
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          return;
-        }
-      }
-
-      // 3. Fallback to chapterHref for EPUB
-      const chapterHref = hl.chapterHref;
-      if (chapterHref && epubParseResult) {
-        const idx = epubParseResult.chapters.findIndex((c: EpubChapter) =>
-          matchEpubHref(c.href, chapterHref),
-        );
-        if (idx !== -1) {
-          if (idx !== currentChapterIndex) {
-            pendingNavigationRef.current = {
-              targetChapter: idx,
-              highlightId: hl.id,
-              targetId: hl.targetId,
-              navigationId: navId,
-            };
-            setCurrentChapterIndex(idx);
-          } else {
-            pendingNavigationRef.current = null;
-            setScrollCancel(
-              pollAndScrollToElement(
-                () =>
-                  queryHighlightElement(hl.id) ||
-                  (hl.targetId ? document.getElementById(hl.targetId) : null),
-                {
-                  maxRetries: 5,
-                  intervalMs: 150,
-                  onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
-                },
-              ),
-            );
-          }
-          return;
-        }
-      }
-
-      // Neither the mark/targetId nor the chapter could be resolved: a silent
-      // return would leave the user staring at an unchanged viewport.
-      showToast('该标注所属章节已不存在');
+      // Poll even within the current chapter: highlight reinjection can mount
+      // the mark later. The shared navigation utility reveals before scrolling.
+      setScrollCancel(
+        pollAndScrollToElement(
+          () =>
+            queryHighlightElement(hl.id) ||
+            (hl.targetId ? document.getElementById(hl.targetId) : null),
+          {
+            maxRetries: 5,
+            intervalMs: 150,
+            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
+          },
+        ),
+      );
     },
     [
       epubParseResult,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
 import { escapeHtml } from '../utils/htmlUtils';
@@ -16,15 +16,20 @@ export interface UseMermaidHydrationResult {
 
 /**
  * Stale-render guard (B-19): a render result may only be painted while its
- * container is still mounted, still marked as loading, and still waiting on
- * this exact theme. `.then`, `.catch` and `onLateSettled` share it so a newer
- * theme, an error fallback or the disabled placeholder can never be
- * overwritten by an older in-flight render.
+ * container is still mounted and waiting on this exact render and theme.
+ * A caller timeout leaves the same render in error state; its late success
+ * may recover that fallback, but never supersede a retry or disabled state.
  */
-function isStillCurrentRender(container: HTMLElement, themeAtRender: string): boolean {
+function isStillCurrentRender(
+  container: HTMLElement,
+  themeAtRender: string,
+  renderId: string,
+): boolean {
+  const state = container.getAttribute('data-mermaid-rendered');
   return (
     container.isConnected &&
-    container.getAttribute('data-mermaid-rendered') === 'loading' &&
+    (state === 'loading' || state === 'error') &&
+    container.getAttribute('data-mermaid-render-id') === renderId &&
     container.getAttribute('data-mermaid-theme') === themeAtRender
   );
 }
@@ -41,12 +46,15 @@ export function useMermaidHydration(
   options: UseMermaidHydrationOptions,
 ): UseMermaidHydrationResult {
   const { contentRef, settings, contentVersion } = options;
+  const runIdRef = useRef(0);
+  const renderIdRef = useRef(0);
 
   /**
    * Native DOM Hydration Pipeline for Mermaid Diagrams
    */
   const hydrateMermaidContainers = useCallback(async () => {
     if (!contentRef.current) return;
+    const currentRunId = runIdRef.current;
 
     const containers = contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-container');
     if (containers.length === 0) return;
@@ -119,7 +127,12 @@ export function useMermaidHydration(
       // of skipping: the global serialized queue guarantees the new render
       // runs after the stale one, whose result the stale guard below discards.
       if (currentThemeState === 'loading') {
-        if (renderedTheme === settings.theme) continue;
+        if (
+          renderedTheme === settings.theme &&
+          container.getAttribute('data-mermaid-render-id')?.startsWith(`${currentRunId}:`)
+        ) {
+          continue;
+        }
         container.setAttribute('data-mermaid-theme', settings.theme);
       }
 
@@ -129,6 +142,8 @@ export function useMermaidHydration(
       }
 
       // 2. Asynchronous Render through Sequential Mutex Queue
+      const renderId = `${currentRunId}:${++renderIdRef.current}`;
+      container.setAttribute('data-mermaid-render-id', renderId);
       container.setAttribute('data-mermaid-rendered', 'loading');
       container.setAttribute('data-mermaid-theme', settings.theme);
       bodyEl.innerHTML = `
@@ -139,12 +154,16 @@ export function useMermaidHydration(
       `;
 
       const themeAtRender = settings.theme;
+      const isCurrentRender = (): boolean =>
+        runIdRef.current === currentRunId &&
+        isStillCurrentRender(container, themeAtRender, renderId) &&
+        contentRef.current?.contains(bodyEl) === true;
       renderMermaidSvgSafe(rawCode, settings.theme, {
         // Late settlement (M12): the render outlived the caller timeout but may
         // still finish. It shares the unified stale-render guard below, so a
-        // newer error fallback, theme or disabled state is never overridden.
+        // newer render, theme or disabled state is never overridden.
         onLateSettled: lateResult => {
-          if (!isStillCurrentRender(container, themeAtRender)) return;
+          if (!isCurrentRender()) return;
           if (lateResult.success && lateResult.svg) {
             bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${lateResult.svg}</div>`;
             container.setAttribute('data-mermaid-rendered', 'rendered');
@@ -154,7 +173,7 @@ export function useMermaidHydration(
         .then(result => {
           // Discard renders superseded by a theme switch, the disabled state or
           // an unmount: the DOM must never be painted from a stale result.
-          if (!isStillCurrentRender(container, themeAtRender)) return;
+          if (!isCurrentRender()) return;
 
           if (result.success && result.svg) {
             bodyEl.innerHTML = `<div data-lumi-diagram="" class="mermaid-svg-container w-full overflow-x-auto flex justify-center py-2">${result.svg}</div>`;
@@ -188,7 +207,7 @@ export function useMermaidHydration(
         .catch(err => {
           // Same guard: a failed old-theme render must not paint its error
           // fallback over a newer theme or the disabled placeholder.
-          if (!isStillCurrentRender(container, themeAtRender)) return;
+          if (!isCurrentRender()) return;
           const errorMsg = err instanceof Error ? err.message : '图表渲染异常';
           bodyEl.innerHTML = `
           <div class="w-full p-4 border border-red-500/30 bg-red-500/5 rounded-md flex flex-col items-center justify-center text-center font-sans space-y-2">
@@ -204,6 +223,14 @@ export function useMermaidHydration(
         });
     }
   }, [settings.theme, settings.enableMermaid, contentRef]);
+
+  // Invalidate callbacks on settings changes and unmount, even if their DOM
+  // stays connected. A scan in the same run must still reuse pending renders.
+  useLayoutEffect(() => {
+    return () => {
+      runIdRef.current += 1;
+    };
+  }, [hydrateMermaidContainers]);
 
   // Cache hits are restored synchronously before paint, including innerHTML
   // replacements caused by search/Highlight updates. Cache misses still use

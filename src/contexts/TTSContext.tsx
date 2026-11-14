@@ -12,18 +12,22 @@ import { ttsService, splitTextIntoSentences, TtsState } from '@/services/tts';
 import { ProgressStateContext } from '@/contexts/ProgressContext';
 import {
   buildRemainingBookTextChunked,
-  TTS_TEXT_BUDGET_CHARS,
+  buildTtsTextWindow,
+  findSentenceIndexAtOffset,
   yieldToMainThread,
 } from '@/services/ttsText';
 import { useUI } from '../hooks/useUI';
 import { useReader } from '../hooks/useReader';
-import { clearEpubPlainTextCache } from '../utils/htmlUtils';
+import { clearEpubPlainTextCache, getEpubPlainTextCached } from '@/utils/htmlUtils';
 import { showToast } from '../utils/toastBus';
+import { findTtsAnchorOffset, getTtsScreenPosition } from '@/utils/ttsPosition';
 
 export interface TtsReadingPosition {
   chapterIndex: number | null;
   sentenceIndex: number;
   sentences: readonly string[];
+  /** 去除空白后的正文窗口起点；EPUB 相对于章节。 */
+  textStartOffset?: number;
 }
 
 interface ReadingSection {
@@ -31,6 +35,7 @@ interface ReadingSection {
   startIndex: number;
   endIndex: number;
   sentences: string[];
+  textStartOffset?: number;
 }
 
 interface ReadingSession {
@@ -157,6 +162,7 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           chapterIndex: section.chapterIndex,
           sentenceIndex: ttsState.currentSentenceIndex - section.startIndex,
           sentences: section.sentences,
+          textStartOffset: section.textStartOffset,
         }
       : null;
   }, [session, ttsState.currentText, ttsState.currentSentenceIndex, ttsState.isPlaying]);
@@ -218,7 +224,13 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         text: fullText,
         sections: [{ chapterIndex: null, startIndex: 0, endIndex: sentences.length, sentences }],
       });
-      const index = startIndex ?? Math.floor((progressRef.current / 100) * sentences.length);
+      const index =
+        startIndex ??
+        findSentenceIndexAtOffset(
+          fullText,
+          sentences,
+          (progressRef.current / 100) * fullText.length,
+        );
       ttsService.startReading(fullText, index, sentences);
     },
     [cancelTextPreparation],
@@ -250,6 +262,15 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
       const startingProgress = progressRef.current;
+      // 在让出主线程及朗读高亮自动滚动之前冻结用户点击时的屏幕锚点。
+      const screen = fromScreen
+        ? getTtsScreenPosition(
+            typeof document === 'undefined'
+              ? null
+              : document.getElementById('reader-scroll-container'),
+            currentBook?.format === 'epub' ? 'epub' : 'markdown',
+          )
+        : null;
       // C-32: depend on the scalar format instead of the whole currentBook object —
       // progress persistence rebuilds currentBook every ~1.5s, which would otherwise
       // change toggleTts identity and rebuild the TTS context value for all consumers.
@@ -287,16 +308,26 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const lengths = chapters.map(chapter => Math.max(1, chapter.htmlContent.length));
             const total = lengths.reduce((sum, length) => sum + length, 0);
             const before = lengths.slice(0, startIndex).reduce((sum, length) => sum + length, 0);
-            const fraction = Math.max(
-              0,
-              Math.min(1, ((startingProgress / 100) * total - before) / lengths[startIndex]),
-            );
+            const fraction =
+              screen?.scrollRatio ??
+              Math.max(
+                0,
+                Math.min(1, ((startingProgress / 100) * total - before) / lengths[startIndex]),
+              );
             const firstSection = sections[0];
+            const chapterText = chapters[startIndex]
+              ? getEpubPlainTextCached(
+                  `${bookId ?? ''}\u0000${chapters[startIndex].id}`,
+                  chapters[startIndex].htmlContent,
+                )
+              : '';
+            const anchor = findTtsAnchorOffset(chapterText, screen);
             const offset =
               firstSection?.chapterIndex === startIndex
-                ? Math.min(
-                    firstSection.sentences.length - 1,
-                    Math.floor(fraction * firstSection.sentences.length),
+                ? findSentenceIndexAtOffset(
+                    chapterText,
+                    firstSection.sentences,
+                    anchor ?? fraction * chapterText.length,
                   )
                 : 0;
             setSession({ text: built.text, sections });
@@ -326,26 +357,29 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           try {
             await yieldToMainThread();
             if (requestId !== preparationRequestRef.current) return;
-            // 整本 50MB 文本不直接交给 splitTextIntoSentences：只切预算内的前缀，
-            // 避免一次性主线程切句与数十 MB 字符串峰值。
-            const truncated = plainText.length > TTS_TEXT_BUDGET_CHARS;
-            const textToRead = truncated ? plainText.slice(0, TTS_TEXT_BUDGET_CHARS) : plainText;
+            const built = buildTtsTextWindow(plainText, {
+              progress: screen?.scrollRatio == null ? startingProgress : screen.scrollRatio * 100,
+              anchorCharOffset: findTtsAnchorOffset(plainText, screen),
+            });
+            const textToRead = built.text;
             if (!textToRead.trim()) return;
-            if (truncated) {
-              showToast('文本较长，本次朗读仅包含前 200 万字符');
+            if (built.truncated) {
+              showToast('文本较长，本次朗读从当前位置起，最多包含 200 万字符');
             }
-            const sentences = splitTextIntoSentences(textToRead);
+            const sentences = built.sentences;
             setSession({
               text: textToRead,
               sections: [
-                { chapterIndex: null, startIndex: 0, endIndex: sentences.length, sentences },
+                {
+                  chapterIndex: null,
+                  startIndex: 0,
+                  endIndex: sentences.length,
+                  sentences,
+                  textStartOffset: built.textStartOffset,
+                },
               ],
             });
-            ttsService.startReading(
-              textToRead,
-              Math.floor((startingProgress / 100) * sentences.length),
-              sentences,
-            );
+            ttsService.startReading(textToRead, built.startSentenceIndex, sentences);
           } catch (err) {
             console.error('Failed to prepare TTS text:', err);
             if (requestId === preparationRequestRef.current) {

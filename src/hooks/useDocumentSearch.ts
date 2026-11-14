@@ -1,11 +1,7 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
 import { searchDocumentOutcome, clearChapterSearchCache } from '../services/search';
-import {
-  pollAndScrollToElement,
-  querySearchHighlightElement,
-  revealFoldScope,
-} from '../utils/readerNavigation';
+import { pollAndScrollToElement, querySearchHighlightElement } from '@/utils/readerNavigation';
 import { usePollCleanup } from './usePollCleanup';
 import { showToast } from '../utils/toastBus';
 
@@ -108,10 +104,6 @@ export function useDocumentSearch({
         setCurrentChapterIndex(match.chapterIndex);
       } else {
         pendingNavigationRef.current = null;
-        // Folded Markdown sections hide search marks; unfold the containing
-        // scope before polling so the found element is actually scrollable.
-        const existingTarget = querySearchHighlightElement(match.matchIndex);
-        if (existingTarget) revealFoldScope(existingTarget);
         setScrollCancel(
           pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
             maxRetries: 5,
