@@ -13,6 +13,11 @@ import { applyCodeTheme } from '../utils/codeTheme';
 import { showToast } from '../utils/toastBus';
 import { serializedWriteQueue } from '@/utils/writeQueue';
 
+export interface PageNavigator {
+  goPrevPage: () => void;
+  goNextPage: () => void;
+}
+
 export interface UIContextType {
   settings: ReaderSettings;
   updateSettings: (partial: Partial<ReaderSettings>) => void;
@@ -43,6 +48,9 @@ export interface UIContextType {
    */
   registerModal: (id: string) => () => void;
   isAnyModalOpen: boolean;
+  /** 活跃 Viewer 注册分页动作，退出分页或卸载时注销。 */
+  registerPageNavigator: (navigator: PageNavigator) => () => void;
+  navigatePage: (direction: 'prev' | 'next') => void;
 }
 
 export const UIContext = createContext<UIContextType | undefined>(undefined);
@@ -127,6 +135,21 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [textSelection, setTextSelection] = useState<TextSelectionData | null>(null);
   const [searchFocusRequest, setSearchFocusRequest] = useState<number>(0);
   const [openModalIds, setOpenModalIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const pageNavigatorRef = useRef<PageNavigator | null>(null);
+
+  const registerPageNavigator = useCallback((navigator: PageNavigator) => {
+    const registration = { ...navigator };
+    pageNavigatorRef.current = registration;
+    return () => {
+      // 旧 Viewer 的延后清理不能注销新 Viewer 的分页动作。
+      if (pageNavigatorRef.current === registration) pageNavigatorRef.current = null;
+    };
+  }, []);
+
+  const navigatePage = useCallback((direction: 'prev' | 'next') => {
+    if (direction === 'prev') pageNavigatorRef.current?.goPrevPage();
+    else pageNavigatorRef.current?.goNextPage();
+  }, []);
 
   const requestSearchFocus = useCallback(() => {
     setSearchFocusRequest(prev => prev + 1);
@@ -392,6 +415,8 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       requestSearchFocus,
       registerModal,
       isAnyModalOpen,
+      registerPageNavigator,
+      navigatePage,
     }),
     [
       settings,
@@ -415,6 +440,8 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       requestSearchFocus,
       registerModal,
       isAnyModalOpen,
+      registerPageNavigator,
+      navigatePage,
     ],
   );
 

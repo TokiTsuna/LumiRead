@@ -24,11 +24,12 @@ interface HotkeysHarness {
   setFullscreenElement: (element: Element | null) => void;
   press: (key: string, init?: KeyboardEventInit, target?: EventTarget) => Promise<KeyboardEvent>;
   stopTts: () => Promise<void>;
+  setDeleteDialogOpen: (open: boolean) => Promise<void>;
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
 }
 
-/** B-43 风格假引擎：不需要真实语音合成，停在「正在播放」状态由测试手动切换。 */
+/** 不依赖真实语音合成，播放状态由测试手动切换。 */
 function createFakeSynthesisEngine() {
   return {
     speak() {},
@@ -65,12 +66,13 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
       '<div id="reader-scroll-container"></div>' +
       '<button id="tts-button" type="button">button</button>' +
       '<textarea></textarea></body></html>',
+    { url: 'http://localhost/' },
   );
 
   const engine = createFakeSynthesisEngine();
   Object.defineProperty(dom.window, 'speechSynthesis', { configurable: true, value: engine });
 
-  // 统计 useHotkeys 的 keydown 监听注册次数（C-31 性能回归）。
+  // 设置更新不能反复拆装全局监听，统计注册次数以保护这一行为。
   const keydownListenerCounts = { added: 0, removed: 0 };
   const originalWindowAdd = dom.window.addEventListener;
   const originalWindowRemove = dom.window.removeEventListener;
@@ -144,6 +146,7 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
   const { useUI } = await import('../../src/hooks/useUI');
   const { useTTS } = await import('../../src/hooks/useTTS');
   const { ttsService } = await import('../../src/services/tts');
+  const { DeleteConfirmDialog } = await import('../../src/components/sidebar/DeleteConfirmDialog');
 
   // 全量套件里 ttsService 单例在 DOM 安装前就已构造（synth=null），并在文件间
   // 共享；这里注入假引擎，让 startReading 能驱动真实 TTS 状态机。
@@ -156,12 +159,21 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
   let uiValue!: UIContextType;
   let ttsValue!: TTSContextType;
   let unmounted = false;
+  let setDeleteDialogOpen!: (open: boolean) => void;
 
   function Harness() {
+    const [deleteDialogOpen, setOpen] = React.useState(false);
+    setDeleteDialogOpen = setOpen;
     useHotkeys();
     uiValue = useUI();
     ttsValue = useTTS();
-    return null;
+    return React.createElement(DeleteConfirmDialog, {
+      open: deleteDialogOpen,
+      title: '删除书籍',
+      message: '确认删除当前书籍？',
+      onConfirm: () => setOpen(false),
+      onCancel: () => setOpen(false),
+    });
   }
 
   const errors: string[] = [];
@@ -215,6 +227,9 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
       await React.act(async () => {
         ttsService.stop();
       });
+    },
+    async setDeleteDialogOpen(open) {
+      await React.act(async () => setDeleteDialogOpen(open));
     },
     unmount,
     async cleanup() {
@@ -391,27 +406,27 @@ test('Ctrl/Cmd+F 每次只发出一次聚焦请求，输入框聚焦时仍生效
   }
 });
 
-test('j/k/Arrow 滚动阅读容器 ±120，修饰键组合被忽略', async () => {
+test('滚动模式所有阅读导航键每次只滚动一次，PageUp/PageDown 按视口高度移动', async () => {
   const harness = await mountHotkeysHarness();
   try {
-    const down = await harness.press('j');
-    assert.deepEqual(harness.scrollCalls, [{ top: 120, behavior: 'smooth' }]);
-    assert.equal(down.defaultPrevented, true);
-
-    await harness.press('k');
-    assert.deepEqual(harness.scrollCalls, [
-      { top: 120, behavior: 'smooth' },
-      { top: -120, behavior: 'smooth' },
-    ]);
-
-    await harness.press('ArrowDown');
-    assert.deepEqual(harness.scrollCalls.slice(-1), [{ top: 120, behavior: 'smooth' }]);
-    await harness.press('ArrowUp');
-    assert.deepEqual(harness.scrollCalls.slice(-1), [{ top: -120, behavior: 'smooth' }]);
-
-    // 大写字母与无修饰键的语义一致。
-    await harness.press('J');
-    assert.deepEqual(harness.scrollCalls.slice(-1), [{ top: 120, behavior: 'smooth' }]);
+    const reader = harness.dom.window.document.getElementById('reader-scroll-container')!;
+    Object.defineProperty(reader, 'clientHeight', { value: 600 });
+    for (const [key, top] of [
+      ['j', 120],
+      ['J', 120],
+      ['ArrowRight', 120],
+      ['ArrowDown', 120],
+      ['PageDown', 600],
+      ['k', -120],
+      ['K', -120],
+      ['ArrowLeft', -120],
+      ['ArrowUp', -120],
+      ['PageUp', -600],
+    ] as const) {
+      harness.scrollCalls.length = 0;
+      assert.equal((await harness.press(key)).defaultPrevented, true, key);
+      assert.deepEqual(harness.scrollCalls, [{ top, behavior: 'smooth' }], key);
+    }
 
     const callsBeforeModifiers = harness.scrollCalls.length;
     const ctrlJ = await harness.press('j', { ctrlKey: true });
@@ -438,13 +453,10 @@ test('分页模式 J/K、方向键与 PageUp/PageDown 只触发一次分页导�
     const reader = document.getElementById('reader-scroll-container')!;
     reader.dataset.readingMode = 'paginated';
     const directions: string[] = [];
-    const prev = document.createElement('button');
-    prev.setAttribute('aria-label', '上一页');
-    prev.addEventListener('click', () => directions.push('prev'));
-    const next = document.createElement('button');
-    next.setAttribute('aria-label', '下一页');
-    next.addEventListener('click', () => directions.push('next'));
-    reader.parentElement!.append(prev, next);
+    const unregister = harness.ui().registerPageNavigator({
+      goPrevPage: () => directions.push('prev'),
+      goNextPage: () => directions.push('next'),
+    });
 
     for (const key of ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown']) {
       const event = await harness.press(key);
@@ -468,14 +480,6 @@ test('分页模式 J/K、方向键与 PageUp/PageDown 只触发一次分页导�
     ]);
     assert.deepEqual(harness.scrollCalls, [], '分页按键不得执行纵向滚动');
 
-    next.disabled = true;
-    await harness.press('ArrowDown');
-    prev.disabled = true;
-    await harness.press('K');
-    assert.equal(directions.length, 10, '分页边界不得触发禁用按钮');
-    next.disabled = false;
-    prev.disabled = false;
-
     const textarea = document.querySelector('textarea')!;
     for (const key of ['J', 'K', 'ArrowDown', 'PageUp']) {
       assert.equal((await harness.press(key, { ctrlKey: true })).defaultPrevented, false);
@@ -489,15 +493,114 @@ test('分页模式 J/K、方向键与 PageUp/PageDown 只触发一次分页导�
     document.removeEventListener('keydown', consumedByViewer);
     assert.equal(directions.length, 10, 'Viewer 已处理的按键不得再次翻页');
 
+    let unregisterModal = () => {};
     await harness.React.act(async () => {
-      harness.ui().registerModal('pagination-modal');
+      unregisterModal = harness.ui().registerModal('pagination-modal');
     });
-    for (const key of ['J', 'K', 'ArrowDown', 'PageDown']) {
+    for (const key of [
+      'j',
+      'J',
+      'k',
+      'K',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'PageUp',
+      'PageDown',
+    ]) {
       assert.equal((await harness.press(key)).defaultPrevented, false);
     }
     assert.equal(directions.length, 10, '模态、输入框与修饰键均不得翻页');
     assert.deepEqual(harness.scrollCalls, []);
     assert.deepEqual(harness.errors, []);
+    await harness.React.act(async () => unregisterModal());
+    unregister();
+    await harness.press('J');
+    assert.equal(directions.length, 10, '注销后不得调用旧 Viewer 的分页动作');
+    assert.deepEqual(harness.scrollCalls, [], '分页动作缺席时不得回退为纵向滚动');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+for (const readingMode of ['paginated', 'scroll'] as const) {
+  test(`${readingMode} 阅读导航在注册模态和 DeleteConfirmDialog 打开期间完全隔离`, async () => {
+    const harness = await mountHotkeysHarness();
+    const keys = [
+      'j',
+      'J',
+      'k',
+      'K',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'PageUp',
+      'PageDown',
+    ];
+    try {
+      const reader = harness.dom.window.document.getElementById('reader-scroll-container')!;
+      reader.dataset.readingMode = readingMode;
+      const pages: string[] = [];
+      harness.ui().registerPageNavigator({
+        goPrevPage: () => pages.push('prev'),
+        goNextPage: () => pages.push('next'),
+      });
+      for (const modalId of ['settings', 'help', 'mermaid', 'other-modal']) {
+        let unregister = () => {};
+        await harness.React.act(async () => {
+          unregister = harness.ui().registerModal(modalId);
+        });
+        for (const key of keys) assert.equal((await harness.press(key)).defaultPrevented, false);
+        assert.deepEqual(pages, [], modalId);
+        assert.deepEqual(harness.scrollCalls, [], modalId);
+        await harness.React.act(async () => unregister());
+      }
+      await harness.setDeleteDialogOpen(true);
+      assert.equal(harness.ui().isAnyModalOpen, true);
+      const dialog =
+        harness.dom.window.document.querySelector<HTMLElement>('[data-confirm-dialog]')!;
+      assert.ok(dialog);
+      for (const key of keys) {
+        await harness.press(key, {}, dialog.querySelector('button')!);
+        await harness.press(key);
+      }
+      assert.deepEqual(pages, [], '删除确认期间不得翻页');
+      assert.deepEqual(harness.scrollCalls, [], '删除确认期间不得滚动');
+      await harness.setDeleteDialogOpen(false);
+      assert.equal(harness.ui().isAnyModalOpen, false);
+      await harness.press('J');
+      if (readingMode === 'paginated') assert.deepEqual(pages, ['next']);
+      else assert.deepEqual(harness.scrollCalls, [{ top: 120, behavior: 'smooth' }]);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+}
+
+test('分页动作只分发给活跃 Viewer，旧注册的清理不会移除新注册', async () => {
+  const harness = await mountHotkeysHarness();
+  try {
+    harness.dom.window.document.getElementById('reader-scroll-container')!.dataset.readingMode =
+      'paginated';
+    const pages: string[] = [];
+    const oldRegistration = harness.ui().registerPageNavigator({
+      goPrevPage: () => pages.push('old-prev'),
+      goNextPage: () => pages.push('old-next'),
+    });
+    const activeRegistration = harness.ui().registerPageNavigator({
+      goPrevPage: () => pages.push('active-prev'),
+      goNextPage: () => pages.push('active-next'),
+    });
+    oldRegistration();
+    await harness.press('J');
+    await harness.press('K');
+    assert.deepEqual(pages, ['active-next', 'active-prev']);
+    activeRegistration();
+    await harness.press('J');
+    assert.deepEqual(pages, ['active-next', 'active-prev']);
+    assert.deepEqual(harness.scrollCalls, []);
   } finally {
     await harness.cleanup();
   }

@@ -73,6 +73,7 @@ export async function installDomGlobals(
       window: dom.window,
       document: dom.window.document,
       HTMLElement: dom.window.HTMLElement,
+      Element: dom.window.Element,
       Node: dom.window.Node,
       MutationObserver: dom.window.MutationObserver,
       IS_REACT_ACT_ENVIRONMENT: true,

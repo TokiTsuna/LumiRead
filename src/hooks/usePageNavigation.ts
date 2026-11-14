@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { UIContext } from '@/contexts/UIContext';
 import { waitForFontsReady } from '../utils/fonts';
 
 /**
- * B-14：水平多列分页的页宽/页数/当前页状态。
+ * 水平多列分页的页宽/页数/当前页状态。
  *
  * 分页视口（containerRef）在 paginated 模式下是横向滚动容器：
  * - 一页可视宽度 = 容器 clientWidth（两列 + 页内列间距）；
@@ -86,16 +87,6 @@ function metricsEqual(a: PageMetrics, b: PageMetrics): boolean {
   );
 }
 
-function isInputControl(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      Boolean(
-        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'),
-      ))
-  );
-}
-
 export function usePageNavigation({
   containerRef,
   contentRef,
@@ -103,6 +94,7 @@ export function usePageNavigation({
   contentVersion,
   chapterIndex,
 }: UsePageNavigationOptions): UsePageNavigationResult {
+  const registerPageNavigator = useContext(UIContext)?.registerPageNavigator;
   const [metrics, setMetrics] = useState<PageMetrics>(INITIAL_METRICS);
   const rafRef = useRef<number | null>(null);
 
@@ -133,7 +125,7 @@ export function usePageNavigation({
     measure();
   }, [enabled, measure, contentVersion, chapterIndex]);
 
-  // B-31：拉丁字体 swap 完成后列宽/列数可能变化；字体就绪后再量一次页数。
+  // 拉丁字体 swap 完成后列宽/列数可能变化；字体就绪后再量一次页数。
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -202,30 +194,11 @@ export function usePageNavigation({
     if (currentPage < pageCount - 1) goToPage(currentPage + 1);
   }, [containerRef, contentRef, goToPage]);
 
-  // 两个 Viewer 共用分页快捷键；对话框和输入控件优先处理自己的按键。
+  // 两个 Viewer 通过同一桥接入口交给 useHotkeys 分发，避免事件冒泡时重复翻页。
   useEffect(() => {
-    if (!enabled) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        document.querySelector('[role="dialog"], [aria-modal="true"]')
-      )
-        return;
-      if (isInputControl(event.target) || isInputControl(document.activeElement)) return;
-      if (['ArrowLeft', 'k', 'K'].includes(event.key)) {
-        event.preventDefault();
-        goPrevPage();
-      } else if (['ArrowRight', 'j', 'J'].includes(event.key)) {
-        event.preventDefault();
-        goNextPage();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [enabled, goPrevPage, goNextPage]);
+    if (!enabled || !registerPageNavigator) return;
+    return registerPageNavigator({ goPrevPage, goNextPage });
+  }, [enabled, registerPageNavigator, goPrevPage, goNextPage]);
 
   if (!enabled) {
     return {

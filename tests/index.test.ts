@@ -62,6 +62,7 @@ const registeredTestFiles = [
   'hooks/usePresence.test.ts',
   'hooks/useModalFocusTrap.test.ts',
   'hooks/useHotkeys.test.ts',
+  'hooks/usePageNavigation.test.ts',
   'components/Sidebar.test.ts',
   'components/ToastHost.test.ts',
   'electron/filePayload.test.ts',

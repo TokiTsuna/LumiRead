@@ -2,6 +2,16 @@ import { useEffect, useRef } from 'react';
 import { useUI } from './useUI';
 import { useTTS } from './useTTS';
 
+function isInputControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    (Boolean(
+      target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'),
+    ) ||
+      (target instanceof HTMLElement && target.isContentEditable))
+  );
+}
+
 export function useHotkeys() {
   const {
     cycleTheme,
@@ -15,10 +25,11 @@ export function useHotkeys() {
     isAnyModalOpen,
     requestSearchFocus,
     toggleFullscreen,
+    navigatePage,
   } = useUI();
   const { ttsState, pause, resume } = useTTS();
 
-  // C-31: cycleTheme closes over the whole settings object, so its identity
+  // cycleTheme closes over the whole settings object, so its identity
   // changes on every settings write (slider drags, progress-driven updates).
   // Keeping it in a ref avoids tearing down and re-adding the document-wide
   // keydown listener for unrelated setting changes; the handler always calls
@@ -50,12 +61,7 @@ export function useHotkeys() {
 
       // 2. Ignore plain character shortcuts when typing in inputs/controls (except Escape)
       const target = e.target instanceof Element ? e.target : null;
-      const isInputControl = Boolean(
-        target?.closest('input, textarea, select, [contenteditable="true"]') ||
-        (target instanceof HTMLElement && target.isContentEditable),
-      );
-
-      if (isInputControl) {
+      if (isInputControl(target) || isInputControl(document.activeElement)) {
         if (e.key === 'Escape') {
           if (target instanceof HTMLElement) target.blur();
           // Fall through to execute modal/selection close
@@ -67,49 +73,26 @@ export function useHotkeys() {
       // Ignore navigation keys if modifier keys (Ctrl/Alt/Meta) are pressed (e.g. system shortcuts or text selection)
       const hasModifiers = e.ctrlKey || e.metaKey || e.altKey;
 
-      if (reader?.dataset.readingMode === 'paginated' && !hasModifiers) {
-        const pageLabel = ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
-          ? '下一页'
-          : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
-            ? '上一页'
-            : null;
-        if (pageLabel) {
-          e.preventDefault();
-          // Reuse the Viewer's page step (including column gaps) and disabled boundaries.
-          reader.parentElement
-            ?.querySelector<HTMLButtonElement>(`button[aria-label="${pageLabel}"]`)
-            ?.click();
-          return;
+      const navigationDirection = ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
+        ? 'next'
+        : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
+          ? 'prev'
+          : null;
+      if (reader && navigationDirection && !hasModifiers) {
+        e.preventDefault();
+        if (reader.dataset.readingMode === 'paginated') {
+          navigatePage(navigationDirection);
+        } else {
+          const distance = e.key === 'PageUp' || e.key === 'PageDown' ? reader.clientHeight : 120;
+          reader.scrollBy({
+            top: navigationDirection === 'next' ? distance : -distance,
+            behavior: 'smooth',
+          });
         }
+        return;
       }
 
       switch (e.key) {
-        case 'j':
-        case 'J':
-        case 'ArrowDown': {
-          if (hasModifiers && e.key !== 'ArrowDown') break;
-          if (!hasModifiers) {
-            e.preventDefault();
-            const container = document.getElementById('reader-scroll-container');
-            if (container) {
-              container.scrollBy({ top: 120, behavior: 'smooth' });
-            }
-          }
-          break;
-        }
-        case 'k':
-        case 'K':
-        case 'ArrowUp': {
-          if (hasModifiers && e.key !== 'ArrowUp') break;
-          if (!hasModifiers) {
-            e.preventDefault();
-            const container = document.getElementById('reader-scroll-container');
-            if (container) {
-              container.scrollBy({ top: -120, behavior: 'smooth' });
-            }
-          }
-          break;
-        }
         case 'm':
         case 'M':
           if (!hasModifiers) {
@@ -175,6 +158,7 @@ export function useHotkeys() {
     isAnyModalOpen,
     requestSearchFocus,
     toggleFullscreen,
+    navigatePage,
     ttsState.isPlaying,
     ttsState.isPaused,
     pause,

@@ -1,7 +1,10 @@
+import 'fake-indexeddb/auto';
 import * as React from 'react';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
 import { ReaderContext } from '../../src/contexts/ReaderContext';
 import { ProgressSetContext } from '../../src/contexts/ProgressContext';
+import { UIProvider } from '@/contexts/UIContext';
+import { ReadingHotkeys } from '../helpers/readingHotkeys';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,11 +39,16 @@ for (const format of ['markdown', 'txt'] as const) {
           React.createElement(
             ProgressSetContext.Provider,
             { value: () => {} },
-            React.createElement(MarkdownViewer, {
-              htmlContent: '<h1 class="reader-heading" id="heading">标题</h1><p>正文</p>',
-              settings: { ...DEFAULT_SETTINGS, enableMermaid: false, readingMode },
-              initialScrollPosition: '50',
-            }),
+            React.createElement(
+              UIProvider,
+              null,
+              React.createElement(ReadingHotkeys),
+              React.createElement(MarkdownViewer, {
+                htmlContent: '<h1 class="reader-heading" id="heading">标题</h1><p>正文</p>',
+                settings: { ...DEFAULT_SETTINGS, enableMermaid: false, readingMode },
+                initialScrollPosition: '50',
+              }),
+            ),
           ),
         ),
       );

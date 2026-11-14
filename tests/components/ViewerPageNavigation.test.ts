@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import * as React from 'react';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +8,11 @@ import { HelpModal } from '@/components/HelpModal';
 import { BottomBar } from '@/components/BottomBar';
 import { ReaderContext, type ReaderContextType } from '@/contexts/ReaderContext';
 import { ProgressSetContext, ProgressStateContext } from '@/contexts/ProgressContext';
-import { UIContext, type UIContextType } from '@/contexts/UIContext';
+import { UIProvider, type UIContextType } from '@/contexts/UIContext';
+import { useUI } from '@/hooks/useUI';
 import { DEFAULT_SETTINGS } from '@/services/storage';
 import { createDomHarness } from '../helpers/jsdomHarness';
+import { ReadingHotkeys } from '../helpers/readingHotkeys';
 
 for (const format of ['epub', 'markdown'] as const) {
   test(`${format} Viewer 双栏分页共享键盘翻页、边界、输入与对话框让位及监听清理`, async () => {
@@ -38,14 +41,13 @@ for (const format of ['epub', 'markdown'] as const) {
       pendingAnchor: null,
       setPendingAnchor: () => {},
     } as unknown as ReaderContextType;
+    let ui!: UIContextType;
+    function UiProbe(): null {
+      ui = useUI();
+      return null;
+    }
     const render = (readingMode: 'paginated' | 'scroll', helpOpen = false) => {
       const settings = { ...DEFAULT_SETTINGS, enableMermaid: false, readingMode };
-      const ui = {
-        settings,
-        isHelpOpen: helpOpen,
-        setIsHelpOpen: () => {},
-        registerModal: () => () => {},
-      } as unknown as UIContextType;
       const viewer =
         format === 'epub'
           ? React.createElement(EpubViewer, { settings })
@@ -58,15 +60,17 @@ for (const format of ['epub', 'markdown'] as const) {
             ProgressSetContext.Provider,
             { value: () => {} },
             React.createElement(
-              UIContext.Provider,
-              { value: ui },
+              UIProvider,
+              null,
+              React.createElement(UiProbe),
+              React.createElement(ReadingHotkeys),
               React.createElement(
                 ProgressStateContext.Provider,
                 { value: 50 },
                 viewer,
                 React.createElement(BottomBar),
               ),
-              helpOpen ? React.createElement(HelpModal) : null,
+              helpOpen ? React.createElement(HelpModal, { isOpen: true }) : null,
             ),
           ),
         ),
@@ -106,6 +110,10 @@ for (const format of ['epub', 'markdown'] as const) {
         ['k', 0],
         ['K', 0],
         ['J', 800],
+        ['ArrowDown', 1600],
+        ['ArrowUp', 800],
+        ['PageDown', 1600],
+        ['PageUp', 800],
       ] as const) {
         assert.equal((await press(key)).defaultPrevented, true, `${key} 应阻止默认滚动`);
         assert.equal(viewport.scrollLeft, expected, `${key} 只翻一页且不越界`);
@@ -139,13 +147,11 @@ for (const format of ['epub', 'markdown'] as const) {
         control.remove();
       }
 
-      for (const attribute of ['role', 'aria-modal']) {
-        const dialog = harness.document.createElement('div');
-        dialog.setAttribute(attribute, attribute === 'role' ? 'dialog' : 'true');
-        harness.document.body.append(dialog);
+      for (const modalId of ['settings', 'mermaid', 'other-modal']) {
+        const unregister = await harness.run(() => ui.registerModal(modalId));
         assert.equal((await press('ArrowRight')).defaultPrevented, false);
-        assert.equal(viewport.scrollLeft, 800, `${attribute} 对话框存在时应让位`);
-        dialog.remove();
+        assert.equal(viewport.scrollLeft, 800, `${modalId} 注册期间应让位`);
+        await harness.run(unregister);
       }
       const scrollCalls: ScrollToOptions[] = [];
       Object.defineProperty(viewport, 'scrollTo', {
@@ -181,8 +187,14 @@ for (const format of ['epub', 'markdown'] as const) {
         '#reader-scroll-container',
       )!;
       const before = scrollViewport.scrollLeft;
-      assert.equal((await press('ArrowRight')).defaultPrevented, false);
-      assert.equal(scrollViewport.scrollLeft, before, '连续滚动模式不绑定分页键盘监听');
+      const verticalScrolls: ScrollToOptions[] = [];
+      scrollViewport.scrollBy = (options?: ScrollToOptions | number) => {
+        assert.equal(typeof options, 'object');
+        if (typeof options === 'object') verticalScrolls.push(options);
+      };
+      assert.equal((await press('ArrowRight')).defaultPrevented, true);
+      assert.deepEqual(verticalScrolls, [{ top: 120, behavior: 'smooth' }]);
+      assert.equal(scrollViewport.scrollLeft, before, '连续滚动模式不应触发分页动作');
 
       await render('paginated');
       const remounted = harness.container.querySelector<HTMLElement>('#reader-scroll-container')!;

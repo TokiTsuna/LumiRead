@@ -352,6 +352,8 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       requestSearchFocus: () => {},
       registerModal: () => () => {},
       isAnyModalOpen: false,
+      registerPageNavigator: () => () => {},
+      navigatePage: () => {},
     };
 
     const annotationsValue: AnnotationsContextType = {
