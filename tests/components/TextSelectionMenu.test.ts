@@ -6,7 +6,12 @@ import type { Root } from 'react-dom/client';
 import type { UIContextType } from '../../src/contexts/UIContext';
 import type { TextSelectionData } from '../../src/types/reader';
 
-type ListenerLog = { resizeAdds: number; resizeRemoves: number; scrollAdds: number; scrollRemoves: number };
+type ListenerLog = {
+  resizeAdds: number;
+  resizeRemoves: number;
+  scrollAdds: number;
+  scrollRemoves: number;
+};
 
 interface MenuHarness {
   dom: JSDOM;
@@ -123,6 +128,41 @@ function makeSelection(): TextSelectionData {
     } as unknown as DOMRect,
   };
 }
+
+test('TextSelectionMenu 保留当前选区草稿，新选区重置批注编辑状态', async () => {
+  const harness = await mountMenuHarness();
+  try {
+    await harness.React.act(async () => harness.ui().setTextSelection(makeSelection()));
+    const noteButton = () =>
+      harness.dom.window.document.querySelector<HTMLButtonElement>('[aria-label="写批注"]');
+    await harness.React.act(async () => noteButton()?.click());
+    const textarea = harness.dom.window.document.querySelector('textarea');
+    assert.ok(textarea);
+    const setValue = Object.getOwnPropertyDescriptor(
+      harness.dom.window.HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    assert.ok(setValue);
+    await harness.React.act(async () => {
+      setValue.call(textarea, '未提交草稿');
+      textarea.dispatchEvent(new harness.dom.window.Event('input', { bubbles: true }));
+    });
+    await harness.React.act(async () => harness.ui().updateSettings({ theme: 'sepia' }));
+    assert.equal(harness.dom.window.document.querySelector('textarea')?.value, '未提交草稿');
+
+    await harness.React.act(async () =>
+      harness.ui().setTextSelection({
+        ...makeSelection(),
+        text: '另一段选区',
+      }),
+    );
+    assert.equal(harness.dom.window.document.querySelector('textarea'), null);
+    await harness.React.act(async () => noteButton()?.click());
+    assert.equal(harness.dom.window.document.querySelector('textarea')?.value, '');
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('C-31：UI 主题变化不重建 TextSelectionMenu 的 scroll/resize 监听', async () => {
   const harness = await mountMenuHarness();

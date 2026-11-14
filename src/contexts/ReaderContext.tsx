@@ -16,7 +16,11 @@ import { cleanupEpubBlobUrls, type EpubParseResult } from '../services/epubParse
 import { serializedWriteQueue } from '../utils/writeQueue';
 import { showToast } from '../utils/toastBus';
 import { useTocNavigation } from '../hooks/useTocNavigation';
-import { useBookContentLoader, type LatestBookProgress } from '../hooks/useBookContentLoader';
+import {
+  useBookContentLoader,
+  type BookOpenCommit,
+  type LatestBookProgress,
+} from '@/hooks/useBookContentLoader';
 import { useBookFileActions } from '../hooks/useBookFileActions';
 import { UIContext } from '@/contexts/UIContext';
 
@@ -368,22 +372,54 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     [writePendingProgress, reportWriteFailure],
   );
 
-  const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
+  // Loaders submit a complete session instead of coordinating independent reader setters.
+  const commitBookOpen = useCallback((commit: BookOpenCommit) => {
+    setCurrentBook(commit.book);
+    setMdParseResult(commit.format === 'text' ? commit.result : null);
+    setEpubParseResult(commit.format === 'epub' ? commit.result : null);
+    setToc(commit.result.toc);
+    setActiveTocId(null);
+    setCurrentChapterIndex(commit.chapterIndex);
+    setOpenSequence(commit.sequence);
+  }, []);
+
+  const replaceTextContent = useCallback((result: MarkdownParseResult) => {
+    setMdParseResult(result);
+    setToc(result.toc);
+  }, []);
+
+  const beginContentLoad = useCallback((keepPendingAnchor: boolean) => {
+    if (!keepPendingAnchor) setPendingAnchor(null);
+    setIsLoading(true);
+  }, []);
+  const finishContentLoad = useCallback(() => setIsLoading(false), []);
+  const clearPendingAnchor = useCallback(() => setPendingAnchor(null), []);
+  const cancelBookLoad = useCallback(() => {
+    setIsLoading(false);
+    setPendingAnchor(null);
+  }, []);
+  const resetReaderSession = useCallback(() => {
+    setCurrentBook(null);
+    setMdParseResult(null);
+    setEpubParseResult(null);
+    setToc([]);
+    setActiveTocId(null);
+    setCurrentChapterIndex(0);
+  }, []);
+
+  const sessionRefs = {
     loadSeqRef,
     activeBlobUrlsRef,
-    settings,
-    currentBookId: currentBook?.id ?? null,
-    // B-18：解析期间的最新进度来源（覆盖点击时快照，防止进度回退）。
-    resolveLatestProgress,
-    setPendingAnchor,
-    setIsLoading,
-    setMdParseResult,
-    setEpubParseResult,
-    setToc,
-    setActiveTocId,
-    setCurrentChapterIndex,
-    setCurrentBook,
-    setOpenSequence,
+    deletedBookIdsRef,
+    currentBookRef,
+    pendingProgressRef,
+    hiddenFileInputRef,
+  };
+  const { loadMarkdownContent, loadEpubBlob } = useBookContentLoader({
+    sessionRefs,
+    readerState: { settings, currentBookId: currentBook?.id ?? null },
+    progress: { resolveLatestProgress },
+    stateActions: { beginContentLoad, finishContentLoad, commitBookOpen, replaceTextContent },
   });
 
   const {
@@ -395,27 +431,19 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     handleSelectBook,
     handleDeleteBook,
   } = useBookFileActions({
-    flushPendingProgress,
-    enqueueBookSave,
-    loadMarkdownContent,
-    loadEpubBlob,
-    loadSeqRef,
-    deletedBookIdsRef,
-    currentBookRef,
-    activeBlobUrlsRef,
-    pendingProgressRef,
-    hiddenFileInputRef,
-    setBooks,
-    setCurrentBook,
-    setMdParseResult,
-    setEpubParseResult,
-    setToc,
-    setActiveTocId,
-    setCurrentChapterIndex,
-    setPendingAnchor,
-    setIsLoading,
-    maxWebEpubSizeBytes: MAX_WEB_EPUB_SIZE_BYTES,
-    maxWebTextSizeBytes: MAX_WEB_TEXT_SIZE_BYTES,
+    sessionRefs,
+    persistence: { flushPendingProgress, enqueueBookSave },
+    loaderActions: { loadMarkdownContent, loadEpubBlob },
+    stateActions: {
+      updateBookList: setBooks,
+      clearPendingAnchor,
+      cancelBookLoad,
+      resetReaderSession,
+    },
+    limits: {
+      maxWebEpubSizeBytes: MAX_WEB_EPUB_SIZE_BYTES,
+      maxWebTextSizeBytes: MAX_WEB_TEXT_SIZE_BYTES,
+    },
   });
 
   const { selectTocItem } = useTocNavigation({

@@ -39,14 +39,16 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
   // re-set innerHTML on every drag/zoom state update, causing SVG flicker.
   const svgHtmlObject = useMemo(() => ({ __html: safeSvgHtml }), [safeSvgHtml]);
 
-  // Reset zoom & pan on open
-  useEffect(() => {
+  const [displayedDiagram, setDisplayedDiagram] = useState({ isOpen, svgHtml });
+  // Reset the view before painting a newly opened diagram, without an effect-driven second frame.
+  if (displayedDiagram.isOpen !== isOpen || displayedDiagram.svgHtml !== svgHtml) {
+    setDisplayedDiagram({ isOpen, svgHtml });
     if (isOpen) {
       setScale(1);
       setPosition({ x: 0, y: 0 });
       setIsCopied(false);
     }
-  }, [isOpen, svgHtml]);
+  }
 
   // Handle escape key
   useEffect(() => {

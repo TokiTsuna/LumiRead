@@ -1,10 +1,9 @@
 import { useCallback, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { BookData, BookFormat, BookMetadata, TocItem } from '../types/reader';
+import { BookData, BookFormat, BookMetadata } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
 import { StorageService, StorageUnavailableError, WriteAbortedError } from '../services/storage';
-import type { MarkdownParseResult } from '../services/markdownParser';
-import type { EpubParseResult } from '../services/epubParser';
+import type { useBookContentLoader } from '@/hooks/useBookContentLoader';
 import { cleanupEpubBlobUrls } from '../services/epubParser';
 import { preloadKatex } from '../services/markdown/math';
 import { clearChapterSearchCache } from '../services/search';
@@ -90,12 +89,12 @@ export function buildBookToSave(
 
 /** C-36：两条打开流水线共用的 seq 起点（作废旧请求 + 可选清空 pending anchor）。 */
 function beginOpenSeq(
-  state: { loadSeqRef: { current: number }; setPendingAnchor(anchor: string | null): void },
+  state: { loadSeqRef: { current: number }; clearPendingAnchor(): void },
   opts?: { keepPendingAnchor?: boolean },
 ): number {
   const seq = ++state.loadSeqRef.current;
   if (!opts?.keepPendingAnchor) {
-    state.setPendingAnchor(null);
+    state.clearPendingAnchor();
   }
   return seq;
 }
@@ -181,69 +180,45 @@ function isWriteTimeoutError(err: unknown): boolean {
 }
 
 export interface UseBookFileActionsOptions {
-  flushPendingProgress(): Promise<void>;
-  enqueueBookSave(save: () => Promise<void>): Promise<void>;
-  loadMarkdownContent(
-    rawText: string,
-    metadata: BookMetadata,
-    explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean },
-  ): boolean;
-  loadEpubBlob(
-    blob: Blob,
-    metadata: BookMetadata,
-    explicitSeq?: number,
-    opts?: { keepPendingAnchor?: boolean },
-  ): Promise<BookMetadata | null>;
-  loadSeqRef: { current: number };
-  deletedBookIdsRef: { current: Set<string> };
-  currentBookRef: { current: BookMetadata | null };
-  activeBlobUrlsRef: { current: string[] };
-  pendingProgressRef: {
-    current: {
-      bookId: string;
-      progress: number;
-      currentLocation?: string;
-      chapterIndex?: number;
-    } | null;
+  sessionRefs: {
+    loadSeqRef: { current: number };
+    deletedBookIdsRef: { current: Set<string> };
+    currentBookRef: { current: BookMetadata | null };
+    activeBlobUrlsRef: { current: string[] };
+    pendingProgressRef: { current: PendingProgressSnapshot | null };
+    hiddenFileInputRef: { current: HTMLInputElement | null };
   };
-  hiddenFileInputRef: { current: HTMLInputElement | null };
-  setBooks: Dispatch<SetStateAction<BookMetadata[]>>;
-  setCurrentBook: Dispatch<SetStateAction<BookMetadata | null>>;
-  setMdParseResult: Dispatch<SetStateAction<MarkdownParseResult | null>>;
-  setEpubParseResult: Dispatch<SetStateAction<EpubParseResult | null>>;
-  setToc: Dispatch<SetStateAction<TocItem[]>>;
-  setActiveTocId: Dispatch<SetStateAction<string | null>>;
-  setCurrentChapterIndex: Dispatch<SetStateAction<number>>;
-  setPendingAnchor: Dispatch<SetStateAction<string | null>>;
-  setIsLoading: Dispatch<SetStateAction<boolean>>;
-  maxWebEpubSizeBytes: number;
-  maxWebTextSizeBytes: number;
+  stateActions: {
+    updateBookList: Dispatch<SetStateAction<BookMetadata[]>>;
+    clearPendingAnchor(): void;
+    cancelBookLoad(): void;
+    resetReaderSession(): void;
+  };
+  loaderActions: ReturnType<typeof useBookContentLoader>;
+  persistence: {
+    flushPendingProgress(): Promise<void>;
+    enqueueBookSave(save: () => Promise<void>): Promise<void>;
+  };
+  limits: {
+    maxWebEpubSizeBytes: number;
+    maxWebTextSizeBytes: number;
+  };
 }
 
 export function useBookFileActions(options: UseBookFileActionsOptions) {
   const {
-    flushPendingProgress,
-    enqueueBookSave,
-    loadMarkdownContent,
-    loadEpubBlob,
-    loadSeqRef,
-    deletedBookIdsRef,
-    currentBookRef,
-    activeBlobUrlsRef,
-    pendingProgressRef,
-    hiddenFileInputRef,
-    setBooks,
-    setCurrentBook,
-    setMdParseResult,
-    setEpubParseResult,
-    setToc,
-    setActiveTocId,
-    setCurrentChapterIndex,
-    setPendingAnchor,
-    setIsLoading,
-    maxWebEpubSizeBytes,
-    maxWebTextSizeBytes,
+    persistence: { flushPendingProgress, enqueueBookSave },
+    loaderActions: { loadMarkdownContent, loadEpubBlob },
+    sessionRefs: {
+      loadSeqRef,
+      deletedBookIdsRef,
+      currentBookRef,
+      activeBlobUrlsRef,
+      pendingProgressRef,
+      hiddenFileInputRef,
+    },
+    stateActions: { updateBookList, clearPendingAnchor, cancelBookLoad, resetReaderSession },
+    limits: { maxWebEpubSizeBytes, maxWebTextSizeBytes },
   } = options;
 
   // C-27：当前在途的 handleSelectBook 目标书 id（其余打开流水线不登记）。
@@ -257,7 +232,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       try {
         const updatedBooks = await StorageService.getAllBooks();
         if (seq === undefined || seq === loadSeqRef.current) {
-          setBooks(updatedBooks);
+          updateBookList(updatedBooks);
         }
       } catch (e) {
         console.error('Failed to refresh books list:', e);
@@ -265,7 +240,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         showToast('书架刷新失败，请重试');
       }
     },
-    [loadSeqRef, setBooks],
+    [loadSeqRef, updateBookList],
   );
 
   // M3：文件重新打开并成功持久化后清除墓碑。墓碑只用于拦截「删除瞬间
@@ -303,7 +278,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         );
         return;
       }
-      const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor });
+      const seq = beginOpenSeq({ loadSeqRef, clearPendingAnchor });
 
       let content: ResolvedBookContent;
       let fingerprint: string;
@@ -384,7 +359,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       loadEpubBlob,
       loadMarkdownContent,
       loadSeqRef,
-      setPendingAnchor,
+      clearPendingAnchor,
       refreshBooks,
       clearTombstone,
       currentBookRef,
@@ -462,7 +437,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
 
   const handleOpenSampleMd = useCallback(async () => {
     await flushPendingProgress();
-    const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor });
+    const seq = beginOpenSeq({ loadSeqRef, clearPendingAnchor });
     const bookId = 'sample-lumi-markdown-guide';
     let existing;
     try {
@@ -514,7 +489,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     enqueueBookSave,
     loadMarkdownContent,
     loadSeqRef,
-    setPendingAnchor,
+    clearPendingAnchor,
     refreshBooks,
     clearTombstone,
     currentBookRef,
@@ -523,7 +498,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
 
   const handleOpenSampleEpub = useCallback(async () => {
     await flushPendingProgress();
-    const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor });
+    const seq = beginOpenSeq({ loadSeqRef, clearPendingAnchor });
     const bookId = 'sample-suntzu-art-of-war';
     let existing;
     try {
@@ -586,7 +561,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
     enqueueBookSave,
     loadEpubBlob,
     loadSeqRef,
-    setPendingAnchor,
+    clearPendingAnchor,
     refreshBooks,
     clearTombstone,
     currentBookRef,
@@ -600,7 +575,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       inFlightBookIdRef.current = bookId;
       try {
         await flushPendingProgress();
-        const seq = beginOpenSeq({ loadSeqRef, setPendingAnchor }, opts);
+        const seq = beginOpenSeq({ loadSeqRef, clearPendingAnchor }, opts);
 
         let fullBook: BookData | undefined;
         let latestMeta: BookMetadata | undefined;
@@ -708,7 +683,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       deletedBookIdsRef,
       currentBookRef,
       pendingProgressRef,
-      setPendingAnchor,
+      clearPendingAnchor,
       refreshBooks,
     ],
   );
@@ -726,8 +701,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         loadSeqRef.current++;
       }
       // A stale parse that was invalidated by this delete may never clear loading
-      setIsLoading(false);
-      setPendingAnchor(null);
+      cancelBookLoad();
       await flushPendingProgress();
       try {
         // H1：删书级联必须与高亮/书签/进度/整书保存共用同一条 serializedWriteQueue
@@ -756,12 +730,7 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         clearChapterSearchCache();
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = [];
-        setCurrentBook(null);
-        setMdParseResult(null);
-        setEpubParseResult(null);
-        setToc([]);
-        setActiveTocId(null);
-        setCurrentChapterIndex(0);
+        resetReaderSession();
       }
 
       await refreshBooks();
@@ -772,16 +741,10 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       enqueueBookSave,
       loadSeqRef,
       deletedBookIdsRef,
-      setIsLoading,
-      setPendingAnchor,
+      cancelBookLoad,
       currentBookRef,
       activeBlobUrlsRef,
-      setCurrentBook,
-      setMdParseResult,
-      setEpubParseResult,
-      setToc,
-      setActiveTocId,
-      setCurrentChapterIndex,
+      resetReaderSession,
       refreshBooks,
       clearTombstone,
     ],

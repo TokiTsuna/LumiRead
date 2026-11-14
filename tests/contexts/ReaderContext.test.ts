@@ -482,7 +482,9 @@ async function renderReaderHarness(): Promise<{
   const root = createRoot(container);
   await act(async () => {
     root.render(React.createElement(ReaderProvider, null, React.createElement(Harness)));
-    // 等待初始 getAllBooks effect 完成（避免后续断言与初始化写入交错）
+  });
+  // The initial fetch starts after the mount commits; settle it in a separate act scope.
+  await act(async () => {
     await sleep(30);
   });
 

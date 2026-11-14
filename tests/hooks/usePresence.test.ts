@@ -79,6 +79,17 @@ test('usePresence 打开时渲染且非退出态', async () => {
   }
 });
 
+test('usePresence 初始关闭时不进入退出动画，首次打开立即渲染', async () => {
+  const harness = await renderPresenceHarness(false);
+  try {
+    assert.deepEqual(harness.api(), { shouldRender: false, isExiting: false });
+    await harness.render(true);
+    assert.deepEqual(harness.api(), { shouldRender: true, isExiting: false });
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('usePresence 关闭后保留挂载退出态，到期后卸载', async () => {
   const harness = await renderPresenceHarness(true);
   try {

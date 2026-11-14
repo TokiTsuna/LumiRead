@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
@@ -67,23 +67,28 @@ export function useBookmarks({
     navigationId: number;
   } | null>(null);
 
-  const bookmarkGuard = useMemo(
-    () =>
+  // Create the guard when a mutation runs so refs are only consumed outside render.
+  const runBookmarkMutation = useCallback(
+    (mutate: () => Promise<void>) =>
       createBookGuard({
         getBookId: () => currentBookRef.current?.id,
         refetch: (id: string) => StorageService.getBookmarks(id),
         setState: setBookmarks,
-      }),
+      }).run(mutate),
     [],
   );
 
   // Sync bookmarks on currentBook change with race condition protection
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
+  const [bookmarksBookId, setBookmarksBookId] = useState(currentBookId);
+  if (bookmarksBookId !== currentBookId) {
+    setBookmarksBookId(currentBookId);
+    setBookmarks([]);
+  }
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
-    setBookmarks([]);
     if (!currentBookId) return;
 
     const bookId = currentBookId;
@@ -166,7 +171,7 @@ export function useBookmarks({
     try {
       // H1：书签写入与删书级联/整书保存共用 serializedWriteQueue，同链串行。
       let saved = true;
-      const res = await bookmarkGuard.run(async () => {
+      const res = await runBookmarkMutation(async () => {
         saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
       });
       if (res.status === 'mutate_error') {
@@ -191,7 +196,7 @@ export function useBookmarks({
     currentBookFormat,
     epubParseResult,
     currentChapterIndex,
-    bookmarkGuard,
+    runBookmarkMutation,
     bookmarks,
   ]);
 
@@ -199,7 +204,7 @@ export function useBookmarks({
     async (id: string) => {
       if (!currentBookId) return;
 
-      const res = await bookmarkGuard.run(() =>
+      const res = await runBookmarkMutation(() =>
         serializedWriteQueue.run(() => StorageService.deleteBookmark(id)),
       );
       if (res.status === 'mutate_error') {
@@ -211,7 +216,7 @@ export function useBookmarks({
         showToast('已删除书签');
       }
     },
-    [currentBookId, bookmarkGuard],
+    [currentBookId, runBookmarkMutation],
   );
 
   const handleSelectBookmark = useCallback(

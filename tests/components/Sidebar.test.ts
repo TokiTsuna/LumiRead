@@ -281,6 +281,33 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
   );
 }
 
+test('Sidebar 同书进度更新保留筛选和折叠，切书重建局部状态', async () => {
+  const harness = await mountSidebar();
+  try {
+    const filter = harness.container.querySelector<HTMLInputElement>('[aria-label="筛选目录章节"]');
+    const fold = harness.container.querySelector<HTMLButtonElement>('[aria-label="折叠子节"]');
+    assert.ok(filter);
+    assert.ok(fold);
+    await harness.React.act(async () => fold.click());
+    await setInputValue(harness.React, filter, '第一章');
+    await harness.setOptions({ currentBook: { ...book, readingProgress: 30 } });
+    assert.equal(filter.value, '第一章');
+    await setInputValue(harness.React, filter, '');
+    assert.equal(harness.container.textContent?.includes('子节一'), false);
+
+    await setInputValue(harness.React, filter, '第一章');
+    await harness.setOptions({ currentBook: { ...book, id: 'another-book' } });
+    const nextFilter =
+      harness.container.querySelector<HTMLInputElement>('[aria-label="筛选目录章节"]');
+    assert.ok(nextFilter);
+    assert.notEqual(nextFilter, filter, '新书拥有独立的侧栏局部状态');
+    assert.equal(nextFilter.value, '');
+    assert.ok(harness.container.textContent?.includes('子节一'));
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('Sidebar 防剧透目录开关写入 ReaderSettings，筛选后仍使用完整 TOC 的未读边界', async () => {
   const harness = await mountSidebar({ activeTocId: 'ch-1-a' });
   try {

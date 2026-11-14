@@ -25,12 +25,10 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // This codebase intentionally exports contexts from the same file as
-      // components and uses effect/ref patterns that the React Compiler-oriented
-      // rules flag heavily; those rules are disabled to keep lint actionable.
+      // Contexts and their providers intentionally share modules.
       'react-refresh/only-export-components': 'off',
-      'react-hooks/set-state-in-effect': 'off',
-      'react-hooks/refs': 'off',
+      'react-hooks/set-state-in-effect': 'error',
+      'react-hooks/refs': 'error',
       // This codebase intentionally uses `any` in a few Electron/sanitizer
       // boundary adapters; keep the rule as a warning rather than an error.
       '@typescript-eslint/no-explicit-any': 'warn',

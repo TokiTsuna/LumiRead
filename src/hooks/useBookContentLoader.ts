@@ -69,25 +69,30 @@ function countTocNodes(items: TocItem[]): number {
   return count;
 }
 
+export type BookOpenCommit = {
+  book: BookMetadata;
+  chapterIndex: number;
+  sequence: number;
+} & ({ format: 'text'; result: MarkdownParseResult } | { format: 'epub'; result: EpubParseResult });
+
+export interface BookContentStateActions {
+  beginContentLoad(keepPendingAnchor: boolean): void;
+  finishContentLoad(): void;
+  commitBookOpen(commit: BookOpenCommit): void;
+  replaceTextContent(result: MarkdownParseResult): void;
+}
+
 export interface UseBookContentLoaderOptions {
-  loadSeqRef: { current: number };
-  activeBlobUrlsRef: { current: string[] };
-  settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
-  currentBookId?: string | null;
-  /**
-   * B-18：解析期间的新进度来源。若返回非 null，则在提交 currentBook 前用它覆盖
-   * 点击时快照，避免异步解析完成后按旧位置重挂载 Viewer 并回写旧进度。
-   */
-  resolveLatestProgress?: ResolveLatestProgress;
-  setPendingAnchor(anchor: string | null): void;
-  setIsLoading(loading: boolean): void;
-  setMdParseResult(result: MarkdownParseResult | null): void;
-  setEpubParseResult(result: EpubParseResult | null): void;
-  setToc(toc: TocItem[]): void;
-  setActiveTocId(id: string | null): void;
-  setCurrentChapterIndex(index: number | ((prev: number) => number)): void;
-  setCurrentBook(book: BookMetadata | null): void;
-  setOpenSequence(seq: number): void;
+  sessionRefs: {
+    loadSeqRef: { current: number };
+    activeBlobUrlsRef: { current: string[] };
+  };
+  stateActions: BookContentStateActions;
+  readerState?: {
+    settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+    currentBookId?: string | null;
+  };
+  progress?: { resolveLatestProgress?: ResolveLatestProgress };
 }
 
 interface LoadedPlainText {
@@ -112,22 +117,13 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
   ): Promise<BookMetadata | null>;
 } {
   const {
-    loadSeqRef,
-    activeBlobUrlsRef,
-    resolveLatestProgress,
-    currentBookId,
-    setPendingAnchor,
-    setIsLoading,
-    setMdParseResult,
-    setEpubParseResult,
-    setToc,
-    setActiveTocId,
-    setCurrentChapterIndex,
-    setCurrentBook,
-    setOpenSequence,
+    sessionRefs: { loadSeqRef, activeBlobUrlsRef },
+    stateActions: { beginContentLoad, finishContentLoad, commitBookOpen, replaceTextContent },
   } = options;
-  const heuristicUnwrap = options.settings?.txtHeuristicUnwrap ?? true;
-  const cjkCornerQuotes = options.settings?.cjkCornerQuotes ?? false;
+  const resolveLatestProgress = options.progress?.resolveLatestProgress;
+  const currentBookId = options.readerState?.currentBookId;
+  const heuristicUnwrap = options.readerState?.settings?.txtHeuristicUnwrap ?? true;
+  const cjkCornerQuotes = options.readerState?.settings?.cjkCornerQuotes ?? false;
   const loadedPlainTextRef = useRef<LoadedPlainText | null>(null);
 
   useEffect(() => {
@@ -143,9 +139,8 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     // 只更新解析结果，避免切换排版开关时重开书籍、重置进度或锚点。
     const result = parsePlainText(source.rawText, { heuristicUnwrap, cjkCornerQuotes });
     loadedPlainTextRef.current = { ...source, heuristicUnwrap, cjkCornerQuotes };
-    setMdParseResult(result);
-    setToc(result.toc);
-  }, [currentBookId, heuristicUnwrap, cjkCornerQuotes, setMdParseResult, setToc]);
+    replaceTextContent(result);
+  }, [currentBookId, heuristicUnwrap, cjkCornerQuotes, replaceTextContent]);
 
   const loadMarkdownContent = useCallback(
     (
@@ -155,10 +150,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       opts?: { keepPendingAnchor?: boolean },
     ): boolean => {
       const seq = explicitSeq ?? ++loadSeqRef.current;
-      if (!opts?.keepPendingAnchor) {
-        setPendingAnchor(null);
-      }
-      setIsLoading(true);
+      beginContentLoad(opts?.keepPendingAnchor ?? false);
       try {
         // Parse first so a failure does not destroy the currently displayed
         // book's active assets (e.g. EPUB blob URLs). TXT books use the
@@ -202,13 +194,13 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
           metadata.format === 'txt'
             ? { bookId: metadata.id, rawText, heuristicUnwrap, cjkCornerQuotes }
             : null;
-        setMdParseResult(result);
-        setEpubParseResult(null);
-        setToc(result.toc);
-        setActiveTocId(null);
-        setCurrentChapterIndex(committedChapterIndex);
-        setCurrentBook(committedMetadata);
-        setOpenSequence(seq);
+        commitBookOpen({
+          format: 'text',
+          result,
+          book: committedMetadata,
+          chapterIndex: committedChapterIndex,
+          sequence: seq,
+        });
         return true;
       } catch (err) {
         console.error('Markdown parse failed:', err);
@@ -218,7 +210,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         return false;
       } finally {
         if (seq === loadSeqRef.current) {
-          setIsLoading(false);
+          finishContentLoad();
         }
       }
     },
@@ -228,15 +220,9 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       resolveLatestProgress,
       heuristicUnwrap,
       cjkCornerQuotes,
-      setPendingAnchor,
-      setIsLoading,
-      setMdParseResult,
-      setEpubParseResult,
-      setToc,
-      setActiveTocId,
-      setCurrentChapterIndex,
-      setCurrentBook,
-      setOpenSequence,
+      beginContentLoad,
+      finishContentLoad,
+      commitBookOpen,
     ],
   );
 
@@ -248,10 +234,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       opts?: { keepPendingAnchor?: boolean },
     ): Promise<BookMetadata | null> => {
       const seq = explicitSeq ?? ++loadSeqRef.current;
-      if (!opts?.keepPendingAnchor) {
-        setPendingAnchor(null);
-      }
-      setIsLoading(true);
+      beginContentLoad(opts?.keepPendingAnchor ?? false);
       try {
         // 1. Parse first so failure doesn't destroy existing active reader assets
         const result = await parseEpub(blob);
@@ -299,14 +282,13 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         clearMermaidCache();
         clearEpubPlainTextCache();
         loadedPlainTextRef.current = null;
-        setEpubParseResult(result);
-        setMdParseResult(null);
-        setToc(result.toc);
-        setActiveTocId(null);
-        setCurrentBook(mergedMetadata);
-        setOpenSequence(seq);
-
-        setCurrentChapterIndex(initialChapter);
+        commitBookOpen({
+          format: 'epub',
+          result,
+          book: mergedMetadata,
+          chapterIndex: initialChapter,
+          sequence: seq,
+        });
 
         return mergedMetadata;
       } catch (err) {
@@ -321,7 +303,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
         return null;
       } finally {
         if (seq === loadSeqRef.current) {
-          setIsLoading(false);
+          finishContentLoad();
         }
       }
     },
@@ -329,15 +311,9 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       loadSeqRef,
       activeBlobUrlsRef,
       resolveLatestProgress,
-      setPendingAnchor,
-      setIsLoading,
-      setMdParseResult,
-      setEpubParseResult,
-      setToc,
-      setActiveTocId,
-      setCurrentChapterIndex,
-      setCurrentBook,
-      setOpenSequence,
+      beginContentLoad,
+      finishContentLoad,
+      commitBookOpen,
     ],
   );
 

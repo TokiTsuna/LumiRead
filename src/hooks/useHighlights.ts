@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
@@ -44,13 +44,14 @@ export function useHighlights({
     navigationId: number;
   } | null>(null);
 
-  const highlightGuard = useMemo(
-    () =>
+  // Create the guard when a mutation runs so refs are only consumed outside render.
+  const runHighlightMutation = useCallback(
+    (mutate: () => Promise<void>) =>
       createBookGuard({
         getBookId: () => currentBookRef.current?.id,
         refetch: (id: string) => StorageService.getHighlights(id),
         setState: setHighlights,
-      }),
+      }).run(mutate),
     [],
   );
 
@@ -61,10 +62,14 @@ export function useHighlights({
   // Sync highlights on currentBook change with race condition protection
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
+  const [highlightsBookId, setHighlightsBookId] = useState(currentBookId);
+  if (highlightsBookId !== currentBookId) {
+    setHighlightsBookId(currentBookId);
+    setHighlights([]);
+  }
   useEffect(() => {
     pendingNavigationRef.current = null;
     cancelPendingScroll();
-    setHighlights([]);
     if (!currentBookId) return;
 
     const bookId = currentBookId;
@@ -150,7 +155,7 @@ export function useHighlights({
         let saved = true;
         let duplicate = false;
         let replacedIds: string[] = [];
-        const res = await highlightGuard.run(async () => {
+        const res = await runHighlightMutation(async () => {
           await serializedWriteQueue.run(async () => {
             // Read inside the queue: consecutive overlapping updates must see
             // earlier writes even before React has refreshed its state.
@@ -196,7 +201,7 @@ export function useHighlights({
       epubParseResult,
       currentChapterIndex,
       setTextSelection,
-      highlightGuard,
+      runHighlightMutation,
     ],
   );
 
@@ -204,7 +209,7 @@ export function useHighlights({
     async (id: string) => {
       if (!currentBookId) return;
 
-      const res = await highlightGuard.run(() =>
+      const res = await runHighlightMutation(() =>
         serializedWriteQueue.run(() => StorageService.deleteHighlight(id)),
       );
       if (res.status === 'mutate_error') {
@@ -216,7 +221,7 @@ export function useHighlights({
         showToast('已删除高亮');
       }
     },
-    [currentBookId, highlightGuard],
+    [currentBookId, runHighlightMutation],
   );
 
   const handleSelectHighlight = useCallback(

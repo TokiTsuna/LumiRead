@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import React from 'react';
@@ -8,10 +8,16 @@ import type { BookMetadata, ReaderSettings, TocItem } from '../../src/types/read
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
 import { applyLatestProgress, useBookContentLoader } from '../../src/hooks/useBookContentLoader';
-import type { LatestBookProgress } from '../../src/hooks/useBookContentLoader';
+import type { BookOpenCommit, LatestBookProgress } from '../../src/hooks/useBookContentLoader';
 import { subscribeToast } from '../../src/utils/toastBus';
+import { createPurifier } from '../../src/utils/sanitizeFactory';
 
 const { act } = React;
+
+// The purifier owns a separate DOM lifetime because each loader test closes its render window.
+before(() => {
+  createPurifier();
+});
 
 // Node 测试环境没有 FileReader，而 JSZip 读取 Blob 输入依赖 FileReader。
 // 用 Blob.arrayBuffer() 实现最小 shim，让 loadEpubBlob(blob) 的真实链路可测。
@@ -92,6 +98,9 @@ interface LoaderRecorder {
   activeTocId: string | null;
   chapterIndexes: number[];
   openSequences: number[];
+  commits: BookOpenCommit[];
+  loadStates: boolean[];
+  preservedAnchors: boolean[];
 }
 
 interface LoaderHarness {
@@ -116,42 +125,40 @@ async function createLoaderHarness(options: {
     activeTocId: null,
     chapterIndexes: [],
     openSequences: [],
+    commits: [],
+    loadStates: [],
+    preservedAnchors: [],
   };
   const loadSeqRef = { current: 0 };
   const activeBlobUrlsRef = { current: [] as string[] };
-  let currentChapterIndex = 0;
-
   let api: ReturnType<typeof useBookContentLoader> | null = null;
   function Harness() {
     api = useBookContentLoader({
-      loadSeqRef,
-      activeBlobUrlsRef,
-      resolveLatestProgress: options.resolveLatestProgress,
-      settings: options.settings,
-      currentBookId: options.currentBookId,
-      setPendingAnchor: () => undefined,
-      setIsLoading: () => undefined,
-      setMdParseResult: result => {
-        recorder.mdParseResult = result;
-      },
-      setEpubParseResult: result => {
-        recorder.epubParseResult = result;
-      },
-      setToc: toc => {
-        recorder.toc = toc;
-      },
-      setActiveTocId: id => {
-        recorder.activeTocId = id;
-      },
-      setCurrentChapterIndex: index => {
-        currentChapterIndex = typeof index === 'function' ? index(currentChapterIndex) : index;
-        recorder.chapterIndexes.push(currentChapterIndex);
-      },
-      setCurrentBook: book => {
-        recorder.currentBook = book;
-      },
-      setOpenSequence: seq => {
-        recorder.openSequences.push(seq);
+      sessionRefs: { loadSeqRef, activeBlobUrlsRef },
+      progress: { resolveLatestProgress: options.resolveLatestProgress },
+      readerState: { settings: options.settings, currentBookId: options.currentBookId },
+      stateActions: {
+        beginContentLoad: keepPendingAnchor => {
+          recorder.loadStates.push(true);
+          recorder.preservedAnchors.push(keepPendingAnchor);
+        },
+        finishContentLoad: () => {
+          recorder.loadStates.push(false);
+        },
+        replaceTextContent: result => {
+          recorder.mdParseResult = result;
+          recorder.toc = result.toc;
+        },
+        commitBookOpen: commit => {
+          recorder.commits.push(commit);
+          recorder.currentBook = commit.book;
+          recorder.mdParseResult = commit.format === 'text' ? commit.result : null;
+          recorder.epubParseResult = commit.format === 'epub' ? commit.result : null;
+          recorder.toc = commit.result.toc;
+          recorder.activeTocId = null;
+          recorder.chapterIndexes.push(commit.chapterIndex);
+          recorder.openSequences.push(commit.sequence);
+        },
       },
     });
     return null;
@@ -246,6 +253,53 @@ function flattenToc(items: TocItem[]): TocItem[] {
   return items.flatMap(item => [item, ...(item.children ? flattenToc(item.children) : [])]);
 }
 
+test('useBookContentLoader 分组动作只提交成功且未过期的完整阅读会话', async () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const restoreDom = installDomGlobals(dom);
+  let harness: LoaderHarness | null = null;
+  try {
+    harness = (await createLoaderHarness({})).harness;
+    const book = makeMetadata();
+    assert.equal(
+      harness.api().loadMarkdownContent('# 当前书籍', book, undefined, {
+        keepPendingAnchor: true,
+      }),
+      true,
+    );
+    const { recorder } = harness;
+    assert.equal(recorder.commits.length, 1);
+    assert.equal(recorder.commits[0].book, book);
+    assert.equal(recorder.commits[0].format, 'text');
+    assert.equal(recorder.commits[0].result.toc[0].title, '当前书籍');
+    assert.equal(recorder.commits[0].chapterIndex, 0);
+    assert.equal(recorder.commits[0].sequence, 1);
+    assert.deepEqual(recorder.loadStates, [true, false]);
+    assert.deepEqual(recorder.preservedAnchors, [true]);
+
+    harness.loadSeqRef.current = 2;
+    assert.equal(harness.api().loadMarkdownContent('# 过期请求', makeMetadata(), 1), false);
+    assert.equal(recorder.commits.length, 1, '过期请求不能提交阅读会话');
+    await act(async () => {
+      assert.equal(
+        await harness!.api().loadEpubBlob(
+          new Blob(['broken EPUB']),
+          makeMetadata({
+            format: 'epub',
+          }),
+        ),
+        null,
+      );
+    });
+    assert.equal(recorder.commits.length, 1, '解析失败不能提交部分会话或覆盖当前书籍');
+    assert.equal(recorder.currentBook, book);
+    assert.equal(recorder.mdParseResult?.toc[0].title, '当前书籍');
+    assert.equal(recorder.loadStates.at(-1), false);
+  } finally {
+    if (harness) await harness.unmount();
+    restoreDom();
+  }
+});
+
 test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读会话与进度', async () => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   const restoreDom = installDomGlobals(dom);
@@ -268,6 +322,7 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
       harness.recorder.mdParseResult?.html.includes(
         `<p>${'春'.repeat(35)}</p>\n<p>夏天「到了」。</p>`,
       ),
+      harness.recorder.mdParseResult?.html,
     );
     assert.ok(harness.recorder.mdParseResult?.html.includes('「到了」'));
     assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 「起点」');
@@ -275,7 +330,7 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
     options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
     await harness.rerender();
     const updatedResult = harness.recorder.mdParseResult;
-    assert.ok(updatedResult?.html.includes(`${'春'.repeat(35)}夏天“到了”。`));
+    assert.ok(updatedResult?.html.includes(`${'春'.repeat(35)}夏天“到了”。`), updatedResult?.html);
     assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 “起点”');
     assert.equal(harness.recorder.currentBook, metadata);
     assert.deepEqual(harness.recorder.openSequences, [1], '重排不重开阅读会话');
@@ -289,7 +344,7 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
 
     harness.api().loadMarkdownContent('# 普通 Markdown “标题”', makeMetadata());
     const markdownResult = harness.recorder.mdParseResult;
-    assert.ok(markdownResult?.html.includes('“标题”'));
+    assert.ok(markdownResult?.html.includes('“标题”'), markdownResult?.html);
     options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
     await harness.rerender();
     assert.equal(harness.recorder.mdParseResult, markdownResult, 'TXT 设置不重排 Markdown');

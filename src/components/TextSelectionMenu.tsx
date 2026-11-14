@@ -105,16 +105,21 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Reset all internal state when selection changes or closes
+  const [previousSelection, setPreviousSelection] = useState(selection);
+  // A new selection owns a fresh note editor; reset it before committing the menu to the DOM.
+  if (previousSelection !== selection) {
+    setPreviousSelection(selection);
+    setIsNoteInputOpen(false);
+    setNoteText('');
+    setSelectedColor('yellow');
+    setIsCopied(false);
+  }
+
   useEffect(() => {
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-    setIsNoteInputOpen(false);
-    setNoteText('');
-    setSelectedColor('yellow');
-    setIsCopied(false);
   }, [selection]);
 
   // Measure the floating menu before paint so the clamped position is final.

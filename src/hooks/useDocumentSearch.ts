@@ -31,6 +31,15 @@ export function useDocumentSearch({
   // (ReaderContext shallow-copies currentBook on every persisted progress tick).
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
+  const [searchBookId, setSearchBookId] = useState(currentBookId);
+  // Reset before children render, so another book's results never reach the reader DOM.
+  if (searchBookId !== currentBookId) {
+    setSearchBookId(currentBookId);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchTruncated(false);
+    setSearchTotal(0);
+  }
   const searchBook = useMemo<BookMetadata | null>(
     () =>
       currentBookId && currentBookFormat
@@ -52,10 +61,6 @@ export function useDocumentSearch({
     pendingNavigationRef.current = null;
     cancelPendingScroll();
     clearChapterSearchCache();
-    setSearchQuery('');
-    setSearchResults([]);
-    setSearchTruncated(false);
-    setSearchTotal(0);
   }, [currentBookId, cancelPendingScroll]);
 
   const handleSearch = useCallback(

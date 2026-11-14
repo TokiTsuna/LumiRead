@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /**
  * 退出过渡期保持挂载：`isOpen` 翻为 false 后，仍渲染 `exitMs` 毫秒并暴露
@@ -12,33 +12,16 @@ export function usePresence(
   shouldRender: boolean;
   isExiting: boolean;
 } {
-  const [shouldRender, setShouldRender] = useState(isOpen);
-  const [isExiting, setIsExiting] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [presence, setPresence] = useState({ open: isOpen, mounted: isOpen });
+  if (presence.open !== isOpen) {
+    setPresence({ open: isOpen, mounted: true });
+  }
 
   useEffect(() => {
-    if (isOpen) {
-      setShouldRender(true);
-      setIsExiting(false);
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      return;
-    }
+    if (isOpen || !presence.mounted) return;
+    const timer = setTimeout(() => setPresence({ open: false, mounted: false }), exitMs);
+    return () => clearTimeout(timer);
+  }, [isOpen, exitMs, presence.mounted]);
 
-    setIsExiting(true);
-    timerRef.current = setTimeout(() => {
-      setShouldRender(false);
-      setIsExiting(false);
-      timerRef.current = null;
-    }, exitMs);
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, [isOpen, exitMs]);
-
-  return { shouldRender, isExiting };
+  return { shouldRender: isOpen || presence.mounted, isExiting: !isOpen && presence.mounted };
 }

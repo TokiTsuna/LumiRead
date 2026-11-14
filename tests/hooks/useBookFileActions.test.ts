@@ -6,7 +6,10 @@ import { StorageService } from '../../src/services/storage';
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
 import { computeTextFingerprintForFile } from '../../src/utils/fileFingerprint';
-import type { PendingProgressSnapshot } from '../../src/hooks/useBookFileActions';
+import type {
+  PendingProgressSnapshot,
+  UseBookFileActionsOptions,
+} from '../../src/hooks/useBookFileActions';
 import { applyBookMetaProgress, buildBookToSave } from '../../src/hooks/useBookFileActions';
 
 function makeFullBook(overrides: Partial<BookData> = {}): BookData {
@@ -67,41 +70,43 @@ test('[M26] 原生对话框选中文件但加载失败时不再弹出第二个�
     // 记录隐藏文件选择框是否被点击（= 弹出 Web 选择框）
     const fakeInput = {
       click: () => {
-        (fakeInput as any).clickCount++;
+        fakeInput.clickCount++;
       },
       clickCount: 0,
     };
     const noopSet = () => {};
 
-    function makeOptions(flushBehavior: 'ok' | 'throw') {
+    function makeOptions(flushBehavior: 'ok' | 'throw'): UseBookFileActionsOptions {
       return {
-        flushPendingProgress:
-          flushBehavior === 'ok'
-            ? async () => {}
-            : async () => {
-                throw new Error('simulated load failure');
-              },
-        enqueueBookSave: async () => {},
-        loadMarkdownContent: () => true,
-        loadEpubBlob: async () => null,
-        loadSeqRef: { current: 0 },
-        deletedBookIdsRef: { current: new Set<string>() },
-        currentBookRef: { current: null },
-        activeBlobUrlsRef: { current: [] as string[] },
-        pendingProgressRef: { current: null },
-        hiddenFileInputRef: { current: fakeInput as unknown as HTMLInputElement },
-        setBooks: noopSet,
-        setCurrentBook: noopSet,
-        setMdParseResult: noopSet,
-        setEpubParseResult: noopSet,
-        setToc: noopSet,
-        setActiveTocId: noopSet,
-        setCurrentChapterIndex: noopSet,
-        setPendingAnchor: noopSet,
-        setIsLoading: noopSet,
-        maxWebEpubSizeBytes: 500 * 1024 * 1024,
-        maxWebTextSizeBytes: 50 * 1024 * 1024,
-      } as any;
+        persistence: {
+          flushPendingProgress:
+            flushBehavior === 'ok'
+              ? async () => {}
+              : async () => {
+                  throw new Error('simulated load failure');
+                },
+          enqueueBookSave: async () => {},
+        },
+        loaderActions: { loadMarkdownContent: () => true, loadEpubBlob: async () => null },
+        sessionRefs: {
+          loadSeqRef: { current: 0 },
+          deletedBookIdsRef: { current: new Set<string>() },
+          currentBookRef: { current: null },
+          activeBlobUrlsRef: { current: [] },
+          pendingProgressRef: { current: null },
+          hiddenFileInputRef: { current: fakeInput as unknown as HTMLInputElement },
+        },
+        stateActions: {
+          updateBookList: noopSet,
+          clearPendingAnchor: noopSet,
+          cancelBookLoad: noopSet,
+          resetReaderSession: noopSet,
+        },
+        limits: {
+          maxWebEpubSizeBytes: 500 * 1024 * 1024,
+          maxWebTextSizeBytes: 50 * 1024 * 1024,
+        },
+      };
     }
 
     const harnesses: Array<{
@@ -368,71 +373,64 @@ async function renderFileActionsHarness(dom: JSDOMType, options: FileActionsHarn
   let api: ReturnType<typeof useBookFileActions> | null = null;
   function Harness() {
     api = useBookFileActions({
-      flushPendingProgress: options.flushPendingProgress ?? (async () => {}),
-      enqueueBookSave:
-        options.enqueueBookSave ??
-        (async (save: () => Promise<void>) => {
-          await save();
-        }),
-      loadMarkdownContent: (rawText, metadata, seq) => {
-        state.loadMarkdownCalls.push(metadata);
-        const loaded = options.loadMarkdownContent
-          ? options.loadMarkdownContent(rawText, metadata, seq)
-          : true;
-        if (loaded) {
-          state.currentBook = metadata;
-          refs.currentBookRef.current = metadata;
-        }
-        return loaded;
+      persistence: {
+        flushPendingProgress: options.flushPendingProgress ?? (async () => {}),
+        enqueueBookSave:
+          options.enqueueBookSave ??
+          (async (save: () => Promise<void>) => {
+            await save();
+          }),
       },
-      loadEpubBlob: async (blob, metadata, seq) => {
-        state.loadEpubCalls.push(metadata);
-        const result = options.loadEpubBlob
-          ? await options.loadEpubBlob(blob, metadata, seq)
-          : metadata;
-        if (result) {
-          state.currentBook = result;
-          refs.currentBookRef.current = result;
-        }
-        return result;
+      loaderActions: {
+        loadMarkdownContent: (rawText, metadata, seq) => {
+          state.loadMarkdownCalls.push(metadata);
+          const loaded = options.loadMarkdownContent
+            ? options.loadMarkdownContent(rawText, metadata, seq)
+            : true;
+          if (loaded) {
+            state.currentBook = metadata;
+            refs.currentBookRef.current = metadata;
+          }
+          return loaded;
+        },
+        loadEpubBlob: async (blob, metadata, seq) => {
+          state.loadEpubCalls.push(metadata);
+          const result = options.loadEpubBlob
+            ? await options.loadEpubBlob(blob, metadata, seq)
+            : metadata;
+          if (result) {
+            state.currentBook = result;
+            refs.currentBookRef.current = result;
+          }
+          return result;
+        },
       },
-      loadSeqRef: refs.loadSeqRef,
-      deletedBookIdsRef: refs.deletedBookIdsRef,
-      currentBookRef: refs.currentBookRef,
-      activeBlobUrlsRef: refs.activeBlobUrlsRef,
-      pendingProgressRef: refs.pendingProgressRef,
-      hiddenFileInputRef: refs.hiddenFileInputRef,
-      setBooks: value => {
-        state.books = typeof value === 'function' ? value(state.books) : value;
+      sessionRefs: refs,
+      stateActions: {
+        updateBookList: value => {
+          state.books = typeof value === 'function' ? value(state.books) : value;
+        },
+        clearPendingAnchor: () => {
+          state.pendingAnchor = null;
+        },
+        cancelBookLoad: () => {
+          state.isLoading = false;
+          state.pendingAnchor = null;
+        },
+        resetReaderSession: () => {
+          state.currentBook = null;
+          refs.currentBookRef.current = null;
+          state.mdParseResult = null;
+          state.epubParseResult = null;
+          state.toc = [];
+          state.activeTocId = null;
+          state.currentChapterIndex = 0;
+        },
       },
-      setCurrentBook: value => {
-        state.currentBook = typeof value === 'function' ? value(state.currentBook) : value;
-        refs.currentBookRef.current = state.currentBook;
+      limits: {
+        maxWebEpubSizeBytes: 500 * 1024 * 1024,
+        maxWebTextSizeBytes: 50 * 1024 * 1024,
       },
-      setMdParseResult: value => {
-        state.mdParseResult = typeof value === 'function' ? value(state.mdParseResult) : value;
-      },
-      setEpubParseResult: value => {
-        state.epubParseResult = typeof value === 'function' ? value(state.epubParseResult) : value;
-      },
-      setToc: value => {
-        state.toc = typeof value === 'function' ? value(state.toc) : value;
-      },
-      setActiveTocId: value => {
-        state.activeTocId = typeof value === 'function' ? value(state.activeTocId) : value;
-      },
-      setCurrentChapterIndex: value => {
-        state.currentChapterIndex =
-          typeof value === 'function' ? value(state.currentChapterIndex) : value;
-      },
-      setPendingAnchor: value => {
-        state.pendingAnchor = typeof value === 'function' ? value(state.pendingAnchor) : value;
-      },
-      setIsLoading: value => {
-        state.isLoading = typeof value === 'function' ? value(state.isLoading) : value;
-      },
-      maxWebEpubSizeBytes: 500 * 1024 * 1024,
-      maxWebTextSizeBytes: 50 * 1024 * 1024,
     });
     return null;
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { ReaderSettings } from '../types/reader';
 import { ttsService, TtsState } from '../services/tts';
 
@@ -12,6 +12,29 @@ export interface UseSettingsTtsResult {
   ttsState: TtsState;
   loadVoices(): void;
 }
+
+function createVoiceStore() {
+  let voices: SpeechSynthesisVoice[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => voices,
+    loadVoices: () => {
+      const available = ttsService.getVoices();
+      if (available.length === 0) return;
+      voices = available;
+      listeners.forEach(notify => notify());
+    },
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+}
+
+const subscribePlayback = (notify: () => void) => ttsService.subscribe(notify);
+const getPlaybackSnapshot = () => ttsService.getState();
 
 /**
  * useSettingsTts
@@ -30,45 +53,47 @@ export function useSettingsTts(options: UseSettingsTtsOptions): UseSettingsTtsRe
   // TTSProvider applies them globally); only the open/closed gate is local.
   const { isOpen } = options;
 
-  const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [ttsState, setTtsState] = useState<TtsState>(ttsService.getState());
-
-  // Subscribe to real-time TTS playback state
-  useEffect(() => {
-    return ttsService.subscribe(setTtsState);
-  }, []);
-
-  // Load available system TTS voices with listener cleanup
-  const loadVoices = useCallback(() => {
-    const voices = ttsService.getVoices();
-    if (voices && voices.length > 0) {
-      setSystemVoices(voices);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    loadVoices();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      if (window.speechSynthesis.addEventListener) {
-        window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-        return () => {
-          window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
-        };
-      } else {
-        const prev = window.speechSynthesis.onvoiceschanged;
-        window.speechSynthesis.onvoiceschanged = loadVoices;
-        return () => {
-          window.speechSynthesis.onvoiceschanged = prev;
+  const [voiceStore] = useState(createVoiceStore);
+  const subscribeVoices = useCallback(
+    (notify: () => void) => {
+      if (!isOpen) return () => {};
+      const unsubscribe = voiceStore.subscribe(notify);
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+      const loadVoices = voiceStore.loadVoices;
+      let removeListener = () => {};
+      if (synth?.addEventListener) {
+        synth.addEventListener('voiceschanged', loadVoices);
+        removeListener = () => synth.removeEventListener('voiceschanged', loadVoices);
+      } else if (synth) {
+        const previous = synth.onvoiceschanged;
+        synth.onvoiceschanged = loadVoices;
+        removeListener = () => {
+          synth.onvoiceschanged = previous;
         };
       }
-    }
-  }, [isOpen, loadVoices]);
+      // Read after subscribing so a voice change between mounting and subscription is not lost.
+      loadVoices();
+      return () => {
+        removeListener();
+        unsubscribe();
+      };
+    },
+    [isOpen, voiceStore],
+  );
+  const systemVoices = useSyncExternalStore(
+    subscribeVoices,
+    voiceStore.getSnapshot,
+    voiceStore.getSnapshot,
+  );
+  const ttsState = useSyncExternalStore(
+    subscribePlayback,
+    getPlaybackSnapshot,
+    getPlaybackSnapshot,
+  );
 
   return {
     voices: systemVoices,
     ttsState,
-    loadVoices,
+    loadVoices: voiceStore.loadVoices,
   };
 }

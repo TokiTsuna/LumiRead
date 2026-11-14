@@ -102,25 +102,16 @@ const SidebarComponent: React.FC = () => {
     return focusSearchInput();
   }, [searchFocusRequest, focusSearchInput]);
 
-  // Clear search results and reset TOC collapsed state on book switch
-  useEffect(() => {
-    setSearchInputVal('');
-    setSearchQuery('');
-    setSearchResults([]);
-    setCollapsedItems({});
-    setTocFilter('');
-    setHighlightColorFilter('all');
-  }, [currentBook?.id, setSearchQuery, setSearchResults]);
-
   // Clear search results when the input is emptied or edited to a different query,
   // so the visible result list always matches what the user is currently searching for.
-  useEffect(() => {
-    const trimmed = searchInputVal.trim();
+  const handleSearchInputChange = (value: string) => {
+    setSearchInputVal(value);
+    const trimmed = value.trim();
     if (!trimmed || trimmed !== searchQuery) {
       setSearchQuery('');
       setSearchResults([]);
     }
-  }, [searchInputVal, searchQuery, setSearchQuery, setSearchResults]);
+  };
 
   const toggleCollapse = useCallback((id: string) => {
     setCollapsedItems(prev => ({ ...prev, [id]: !prev[id] }));
@@ -273,7 +264,7 @@ const SidebarComponent: React.FC = () => {
           <SearchTab
             searchInputRef={searchInputRef}
             searchInputValue={searchInputVal}
-            onSearchInputChange={setSearchInputVal}
+            onSearchInputChange={handleSearchInputChange}
             onSearchSubmit={handleSearchSubmit}
             searchQuery={searchQuery}
             searchResults={searchResults}
@@ -317,4 +308,10 @@ const SidebarComponent: React.FC = () => {
   );
 };
 
-export const Sidebar = React.memo(SidebarComponent);
+function BookSidebar(): React.ReactElement {
+  const { currentBook } = useReader();
+  // Filters, collapsed rows and pending confirmations belong to one book's sidebar session.
+  return <SidebarComponent key={currentBook?.id ?? 'library'} />;
+}
+
+export const Sidebar = React.memo(BookSidebar);
