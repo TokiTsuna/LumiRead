@@ -9,10 +9,11 @@ import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
 import { RENDER_DECORATION_PATTERNS, buildMatchCorpus } from '../utils/documentStream';
 import { makeProtectStart, makeProtectEnd, replaceProtectedBlocks } from '../utils/protectTokens';
-import { processMath } from './markdown/math';
-import { processObsidianHighlights } from './markdown/highlights';
-import { processWikiLinks } from './markdown/wikilinks';
-import { processFootnotes } from './markdown/footnotes';
+import { transformMathInProtected } from './markdown/math';
+import { transformObsidianHighlightsInProtected } from './markdown/highlights';
+import { transformWikiLinksInProtected } from './markdown/wikilinks';
+import { transformFootnotesInProtected } from './markdown/footnotes';
+import { protectCodeBlocks } from './markdown/protectCodeBlocks';
 import { processObsidianCallouts } from './markdown/callouts';
 
 // URI whitelist single source of truth lives in sanitizeConfig (M10);
@@ -113,17 +114,20 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
   // 1. Extract YAML Frontmatter
   const { content: cleanMarkdown, frontmatter } = extractFrontmatter(markdownText);
 
+  // Share code protection across the ordered transforms; footnotes restore their own definitions.
+  const { processed, restore } = protectCodeBlocks(cleanMarkdown, 'MD_CODE');
+
   // 2. Preprocess Math (Katex)
-  const { processed: withMath, mathMap, mathTextMap } = processMath(cleanMarkdown);
+  const { processed: withMath, mathMap, mathTextMap } = transformMathInProtected(processed);
 
   // 3. Preprocess Obsidian Highlights (==...==)
-  const withHighlights = processObsidianHighlights(withMath);
+  const withHighlights = transformObsidianHighlightsInProtected(withMath);
 
   // 4. Preprocess Obsidian WikiLinks ([[...]])
-  const withWikiLinks = processWikiLinks(withHighlights);
+  const withWikiLinks = transformWikiLinksInProtected(withHighlights);
 
   // 5. Preprocess Footnotes ([^1])
-  const withFootnotes = processFootnotes(withWikiLinks);
+  const withFootnotes = transformFootnotesInProtected(withWikiLinks, restore);
 
   // 6. Configure Marked with custom renderers
   const marked = new Marked();
@@ -259,7 +263,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     },
   });
 
-  let rawHtml = marked.parse(withFootnotes) as string;
+  let rawHtml = marked.parse(restore(withFootnotes)) as string;
 
   // Restore Math placeholders
   rawHtml = rawHtml.replace(

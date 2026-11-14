@@ -63,15 +63,24 @@ export function processMath(markdown: string): {
   mathMap: Map<string, string>;
   mathTextMap: Map<string, string>;
 } {
+  const { processed, restore } = protectCodeBlocks(markdown, 'CODE_PROT');
+  const result = transformMathInProtected(processed);
+  return { ...result, processed: restore(result.processed) };
+}
+
+/** The caller owns code protection so the parser can share it across preprocessors. */
+export function transformMathInProtected(markdown: string): {
+  processed: string;
+  mathMap: Map<string, string>;
+  mathTextMap: Map<string, string>;
+} {
   const mathMap = new Map<string, string>();
   // Token -> original equation text (used for TOC titles: no KaTeX HTML in titles).
   const mathTextMap = new Map<string, string>();
   const randPrefix = generateRandomPrefix();
   let placeholderCount = 0;
 
-  // Protect fenced/inline code with the shared single-pass scanner (F-D06-08).
-  const { processed: protectedMarkdown, restore } = protectCodeBlocks(markdown, 'CODE_PROT');
-  let processed = protectedMarkdown;
+  let processed = markdown;
 
   // 1. Display math: independent $$ fences or $$...$$ within one paragraph.
   // Blank lines and Markdown headings terminate a candidate, including an unclosed fence.
@@ -126,9 +135,6 @@ export function processMath(markdown: string): {
       return placeholder;
     },
   );
-
-  // 3. Restore protected code blocks with a single global regex pass (F-D06-04).
-  processed = restore(processed);
 
   return { processed, mathMap, mathTextMap };
 }

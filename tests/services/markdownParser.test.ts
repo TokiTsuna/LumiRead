@@ -1,4 +1,4 @@
-import test, { before } from 'node:test';
+import test, { before, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { isExternalHref } from '../../src/utils/linkUtils.ts';
@@ -7,6 +7,149 @@ import { isExternalHref } from '../../src/utils/linkUtils.ts';
 before(async () => {
   const { preloadKatex } = await import('../../src/services/markdown/math.ts');
   await preloadKatex();
+});
+
+const PREPROCESSING_DOCUMENT = [
+  '---',
+  'title: 预处理顺序',
+  '---',
+  '# 公式 $x^2$ 与 `标题代码`',
+  '',
+  '正文 $a+b$ 与 $$c^2$$，==高亮 `code & <tag>` 与 $d$==。',
+  '==[[笔记#小节|双链高亮]]== 与 [[笔记|==高亮别名==]]。',
+  '行内 ``a ` b ==不转换== [[不转换]] $z$ [^note]``。',
+  '首次引用[^note]、再次引用[^note] 与围栏脚注[^fence]。',
+  '',
+  '> [!TIP] 提示',
+  '> ==提示高亮== 与 [[#小节]]。',
+  '',
+  '- [x] 已读',
+  '',
+  '````',
+  '==代码高亮== [[代码双链]] $code$ [^note]',
+  '```',
+  '````',
+  '',
+  '[^note]: 定义 `code & <tag>` 与 ``a ` b``，==高亮 `嵌套代码`==、$e$ 和 [[笔记]]。',
+  '[^fence]: 围栏定义',
+  '    ~~~',
+  '    ==原样== [[原样]] $raw$ [^note]',
+  '    ~~~',
+].join('\n');
+
+function replaceModuleExport(
+  context: TestContext,
+  module: Record<string, unknown>,
+  name: string,
+  replacement: unknown,
+): void {
+  // vite-node exposes exports as getters, so replace their configurable descriptors.
+  const descriptor = Object.getOwnPropertyDescriptor(module, name);
+  assert.ok(descriptor);
+  Object.defineProperty(module, name, { configurable: true, value: replacement });
+  context.after(() => Object.defineProperty(module, name, descriptor));
+}
+
+test('Markdown 全特性文档只保护主文档一次', async context => {
+  const protection = await import('../../src/services/markdown/protectCodeBlocks.ts');
+  const { parseMarkdown, extractFrontmatter } =
+    await import('../../src/services/markdownParser.ts');
+  const scanner = context.mock.fn(protection.protectCodeBlocks);
+  replaceModuleExport(context, protection, 'protectCodeBlocks', scanner);
+
+  const result = parseMarkdown(PREPROCESSING_DOCUMENT);
+
+  assert.ok(result.html.includes('obsidian-footnotes'));
+  assert.ok(result.html.includes('katex-inline-wrapper'));
+  assert.equal(scanner.mock.callCount(), 1, 'Math、Highlight、WikiLink、Footnote 共用一次代码保护');
+  assert.deepEqual(scanner.mock.calls[0].arguments, [
+    extractFrontmatter(PREPROCESSING_DOCUMENT).content,
+    'MD_CODE',
+  ]);
+});
+
+test('Markdown 单次保护的完整解析结果与独立预处理器分步执行一致', async context => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const protection = await import('../../src/services/markdown/protectCodeBlocks.ts');
+  const math = await import('../../src/services/markdown/math.ts');
+  const highlights = await import('../../src/services/markdown/highlights.ts');
+  const wikilinks = await import('../../src/services/markdown/wikilinks.ts');
+  const footnotes = await import('../../src/services/markdown/footnotes.ts');
+  const documents = [
+    PREPROCESSING_DOCUMENT,
+    '==代码 ``a ` b`` 与 [[笔记|别名]]==，[[笔记|==高亮别名==]] 与 $x$。',
+    '正文[^code]。\n\n[^code]: ==高亮 `& <code>`== 与 ``a ` b``、$x$、[[笔记]]。',
+    '正文[^note]。\n\n[^note]: 围栏\n    ```\n    $x$ ==原样==\n    ```',
+    '正文 ==高亮==\n\n````\n==原样== [[原样]] $x$ [^note]',
+    '行内 `%%LUMI_MD_CODE_literal_0%%` 与 %%LUMI_MD_CODE_literal_99%%、%%KATEX_INLINE_literal%%。',
+  ].flatMap(document => [document, document.replace(/\n/g, '\r\n')]);
+  const sharedResults = documents.map(parseMarkdown);
+  const standaloneScanner = context.mock.fn(protection.protectCodeBlocks);
+
+  // Reuse the same renderer with the original four self-protecting preprocessors as the oracle.
+  replaceModuleExport(
+    context,
+    protection,
+    'protectCodeBlocks',
+    (text: string, namespace: string) =>
+      namespace === 'MD_CODE'
+        ? { processed: text, codeBlocks: [], restore: (value: string) => value }
+        : standaloneScanner(text, namespace),
+  );
+  replaceModuleExport(context, math, 'transformMathInProtected', math.processMath);
+  replaceModuleExport(
+    context,
+    highlights,
+    'transformObsidianHighlightsInProtected',
+    highlights.processObsidianHighlights,
+  );
+  replaceModuleExport(
+    context,
+    wikilinks,
+    'transformWikiLinksInProtected',
+    wikilinks.processWikiLinks,
+  );
+  replaceModuleExport(
+    context,
+    footnotes,
+    'transformFootnotesInProtected',
+    footnotes.processFootnotes,
+  );
+
+  documents.forEach((document, index) => {
+    assert.deepEqual(sharedResults[index], parseMarkdown(document), document);
+  });
+  assert.equal(standaloneScanner.mock.callCount(), documents.length * 4);
+});
+
+test('Markdown 共享保护在高亮和脚注中还原代码并保留代码内的扩展语法', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const result = parseMarkdown(PREPROCESSING_DOCUMENT);
+  const fragment = JSDOM.fragment(result.html);
+
+  assert.deepEqual(
+    [...fragment.querySelectorAll('.obsidian-highlight code')].map(code => code.textContent),
+    ['code & <tag>', '嵌套代码'],
+  );
+  assert.deepEqual(
+    [...fragment.querySelectorAll('#fn-note code')].map(code => code.textContent),
+    ['code & <tag>', 'a ` b', '嵌套代码'],
+  );
+  assert.equal(
+    fragment.querySelector('.code-block-wrapper code')?.textContent,
+    '==代码高亮== [[代码双链]] $code$ [^note]\n```',
+  );
+  assert.ok(fragment.querySelector('.obsidian-highlight .obsidian-wikilink'));
+  assert.equal(fragment.querySelectorAll('.footnote-ref').length, 3);
+  assert.equal(fragment.querySelectorAll('#fn-note .footnote-backref').length, 2);
+  assert.ok(fragment.querySelector('#fn-fence')?.textContent?.includes('$raw$ [^note]'));
+  assert.equal(
+    fragment.querySelectorAll('#fn-fence .obsidian-highlight, #fn-fence .katex').length,
+    0,
+  );
+  assert.equal(result.html.includes('%%LUMI_'), false);
+  assert.equal(result.html.includes('%%KATEX_'), false);
 });
 
 test('Markdown 标题保留目录 ID，并生成净化和 Highlight 注入后稳定的标题 slug', async () => {

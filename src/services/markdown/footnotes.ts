@@ -6,17 +6,22 @@ import { escapeHtml } from '../../utils/htmlUtils';
 import { protectCodeBlocks } from './protectCodeBlocks';
 
 export function processFootnotes(markdown: string): string {
-  // Protect fenced/inline code with the shared single-pass scanner
-  // (F-D06-08), then backfill all placeholders in one pass (F-D06-04).
-  const { processed: temp, restore } = protectCodeBlocks(markdown, 'FN_CODE');
+  const { processed, restore } = protectCodeBlocks(markdown, 'FN_CODE');
+  return restore(transformFootnotesInProtected(processed, restore));
+}
 
+/** Definitions need their code restored before inline parsing; the document stays protected. */
+export function transformFootnotesInProtected(
+  markdown: string,
+  restoreCode: (text: string) => string,
+): string {
   const footnoteDefs = new Map<string, string>();
   let noteIndex = 1;
   const noteIndexMap = new Map<string, number>();
   const refCounts = new Map<string, number>();
 
   // Extract footnote definitions: [^1]: definition text
-  let cleaned = temp.replace(
+  let cleaned = markdown.replace(
     new RegExp(
       '(?:\\r?\\n|^)\\[\\^([a-zA-Z0-9_-]+)\\]:\\s*([^\\r\\n]+(?:\\r?\\n[ \\t]+[^\\r\\n]+)*)',
       'g',
@@ -31,7 +36,7 @@ export function processFootnotes(markdown: string): string {
   );
 
   if (footnoteDefs.size === 0) {
-    return restore(cleaned);
+    return cleaned;
   }
 
   // Reserve the first-reference IDs so a repeated foo cannot collide with a real foo-2.
@@ -73,7 +78,7 @@ export function processFootnotes(markdown: string): string {
     .map(([id, rawDefText]) => {
       const idx = noteIndexMap.get(id) || 1;
       const escapedId = escapeHtml(id);
-      const textWithCode = restore(rawDefText);
+      const textWithCode = restoreCode(rawDefText);
       let parsedText = '';
       try {
         parsedText = inlineMarked.parseInline(textWithCode) as string;
@@ -92,6 +97,5 @@ export function processFootnotes(markdown: string): string {
 
   cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 data-lumi-decoration="true" class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
 
-  // Restore protected code blocks (single global regex pass, F-D06-04)
-  return restore(cleaned);
+  return cleaned;
 }

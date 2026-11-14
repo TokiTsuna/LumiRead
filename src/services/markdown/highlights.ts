@@ -5,13 +5,13 @@ import { escapeHtml } from '../../utils/htmlUtils';
 import { protectCodeBlocks } from './protectCodeBlocks';
 
 export function processObsidianHighlights(markdown: string): string {
-  // Protect fenced/inline code with the shared single-pass scanner
-  // (F-D06-08), then backfill all placeholders in one pass (F-D06-04).
   const { processed, restore } = protectCodeBlocks(markdown, 'HL_CODE');
+  return restore(transformObsidianHighlightsInProtected(processed));
+}
 
-  const withHighlights = processed.replace(/==([^=\n\r]+?)==/g, (_, text) => {
+/** Code placeholders survive escaping until the caller restores the shared protection. */
+export function transformObsidianHighlightsInProtected(markdown: string): string {
+  return markdown.replace(/==([^=\n\r]+?)==/g, (_, text) => {
     return `<mark class="obsidian-highlight bg-amber-400/25 dark:bg-amber-500/30 border-b-2 border-amber-500 text-inherit px-1 py-0.5 rounded-sm mx-0.5 font-medium transition-colors">${escapeHtml(text)}</mark>`;
   });
-
-  return restore(withHighlights);
 }
