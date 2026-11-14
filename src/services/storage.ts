@@ -32,6 +32,7 @@ interface LumiReadDB extends DBSchema {
 
 const DB_NAME = 'lumiread_database';
 const DB_VERSION = 3;
+const PENDING_SETTINGS_KEY = 'lumiread:pending-settings';
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
@@ -529,9 +530,37 @@ export const StorageService = {
   },
 
   // Settings
-  // saveSettings 无需走 serializedWriteQueue：settings 是独立单键 store，
-  // 不参与 books/bookMeta 的级联删除或覆盖链，不存在“孤儿写入”或新旧覆盖竞态；
-  // 入队反而会让轻量的设置写排在可能耗时的大书整存之后。
+  // 与其他写入一致，由调用方通过 serializedWriteQueue 提交，保证设置快照的顺序。
+  /** 卸载时不能等待 IndexedDB，先同步暂存；加载前只暂存用户改动的字段。 */
+  stagePendingSettings(settings: Partial<ReaderSettings>): void {
+    try {
+      window.localStorage.setItem(PENDING_SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      console.warn('LumiRead storage: failed to stage pending settings', error);
+    }
+  },
+
+  getPendingSettings(): Partial<ReaderSettings> | null {
+    try {
+      const saved = window.localStorage.getItem(PENDING_SETTINGS_KEY);
+      return saved === null ? null : parseSettings(JSON.parse(saved));
+    } catch (error) {
+      console.warn('LumiRead storage: failed to read pending settings', error);
+      return null;
+    }
+  },
+
+  /** 只清理本次已提交的快照，旧写入完成时不能删掉更新的卸载暂存。 */
+  clearPendingSettings(settings: ReaderSettings): void {
+    try {
+      if (window.localStorage.getItem(PENDING_SETTINGS_KEY) === JSON.stringify(settings)) {
+        window.localStorage.removeItem(PENDING_SETTINGS_KEY);
+      }
+    } catch (error) {
+      console.warn('LumiRead storage: failed to clear pending settings', error);
+    }
+  },
+
   /**
    * B-09：设置读取的显式失败语义。
    *

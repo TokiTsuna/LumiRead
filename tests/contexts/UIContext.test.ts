@@ -5,6 +5,7 @@ import type { ContextType } from 'react';
 import type { JSDOM } from 'jsdom';
 import type { ReaderSettings, ThemeMode } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
+import { serializedWriteQueue } from '../../src/utils/writeQueue';
 
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -272,6 +273,42 @@ test('连续 updateSettings 在防抖窗口内只落库一次且最终值为最�
   }
 });
 
+test('ReaderSettings 常规持久化等待 serializedWriteQueue 中的在途写入', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const env = await installDomEnvironment();
+  const originalSaveSettings = StorageService.saveSettings;
+  const saved: ReaderSettings[] = [];
+  StorageService.saveSettings = async settings => {
+    saved.push(settings);
+    await originalSaveSettings(settings);
+  };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const blocker = serializedWriteQueue.run(() => gate);
+  let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+  try {
+    harness = await renderUiProvider(env.dom);
+    await actWrap(async () => {
+      harness!.api().updateSettings({ fontSize: 23 });
+    });
+    await sleep(300);
+    assert.equal(saved.length, 0, '设置不得绕过在途写入直接落库');
+    release();
+    await serializedWriteQueue.flush();
+    assert.equal((await StorageService.getSettings()).fontSize, 23);
+  } finally {
+    release();
+    await blocker;
+    if (harness) await harness.unmount();
+    await serializedWriteQueue.flush();
+    StorageService.saveSettings = originalSaveSettings;
+    env.restore();
+  }
+});
+
 test('unload flush 后最后一次改动已持久化', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
@@ -304,6 +341,183 @@ test('unload flush 后最后一次改动已持久化', async () => {
   }
 });
 
+test('ReaderSettings 在途 B→C→B 写入中旧 B 确认不能清空最后一次 B 的卸载暂存', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const env = await installDomEnvironment();
+  const originalSaveSettings = StorageService.saveSettings;
+  let releaseQueue!: () => void;
+  let releaseFinal!: () => void;
+  let signalFinalStarted!: () => void;
+  const queueGate = new Promise<void>(resolve => {
+    releaseQueue = resolve;
+  });
+  const finalGate = new Promise<void>(resolve => {
+    releaseFinal = resolve;
+  });
+  const finalStarted = new Promise<void>(resolve => {
+    signalFinalStarted = resolve;
+  });
+  let calls = 0;
+  StorageService.saveSettings = async snapshot => {
+    if (++calls === 3) {
+      signalFinalStarted();
+      await finalGate;
+    }
+    await originalSaveSettings(snapshot);
+  };
+  const blocker = serializedWriteQueue.run(() => queueGate);
+  let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+  try {
+    harness = await renderUiProvider(env.dom);
+    for (const fontSize of [21, 28, 21]) {
+      await actWrap(async () => {
+        harness!.api().updateSettings({ fontSize });
+      });
+      env.dom.window.dispatchEvent(new env.dom.window.Event('pagehide'));
+    }
+    releaseQueue();
+    await finalStarted;
+    assert.equal((await StorageService.getSettings()).fontSize, 28, '最后一笔 B 尚未落库');
+    const staged = env.dom.window.localStorage.getItem('lumiread:pending-settings');
+    assert.ok(staged, '旧 B 虽与最终快照等值，但中间 C 仍会覆盖它，必须保留兜底');
+    assert.equal(JSON.parse(staged).fontSize, 21);
+    releaseFinal();
+    await serializedWriteQueue.flush();
+    assert.equal((await StorageService.getSettings()).fontSize, 21);
+    assert.equal(env.dom.window.localStorage.getItem('lumiread:pending-settings'), null);
+  } finally {
+    if (harness) await harness.unmount();
+    releaseQueue();
+    releaseFinal();
+    await blocker;
+    await serializedWriteQueue.flush();
+    StorageService.saveSettings = originalSaveSettings;
+    env.restore();
+  }
+});
+
+test('ReaderSettings 加载前再次关闭合并已有暂存与本次改动，卸载不清空暂存', async () => {
+  await resetDatabase();
+  const { StorageService, DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+  const env = await installDomEnvironment();
+  const originalGetSettingsResult = StorageService.getSettingsResult;
+  let finishLoad!: (value: Awaited<ReturnType<typeof originalGetSettingsResult>>) => void;
+  StorageService.getSettingsResult = () =>
+    new Promise(resolve => {
+      finishLoad = resolve;
+    });
+  env.dom.window.localStorage.setItem(
+    'lumiread:pending-settings',
+    JSON.stringify({ fontSize: 28 }),
+  );
+  let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+  try {
+    harness = await renderUiProvider(env.dom);
+    await actWrap(async () => {
+      harness!.api().updateSettings({ theme: 'dark' });
+      env.dom.window.dispatchEvent(new env.dom.window.Event('beforeunload'));
+    });
+    await harness.unmount();
+    harness = null;
+    assert.deepEqual(
+      JSON.parse(env.dom.window.localStorage.getItem('lumiread:pending-settings')!),
+      { fontSize: 28, theme: 'dark' },
+    );
+  } finally {
+    if (harness) await harness.unmount();
+    finishLoad({ status: 'empty', settings: DEFAULT_SETTINGS });
+    StorageService.getSettingsResult = originalGetSettingsResult;
+    env.restore();
+  }
+});
+
+for (const action of ['updateSettings', 'resetSettings', 'cycleTheme'] as const) {
+  test(`ReaderSettings ${action} 后同一事件立即关闭也同步暂存最新值`, async () => {
+    await resetDatabase();
+    const { StorageService, DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    const initial = { ...DEFAULT_SETTINGS, fontSize: 24, theme: 'forest' as const };
+    await StorageService.saveSettings(initial);
+    const env = await installDomEnvironment();
+    let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+    try {
+      harness = await renderUiProvider(env.dom);
+      await actWrap(async () => {
+        const api = harness!.api();
+        if (action === 'updateSettings') api.updateSettings({ fontSize: 28 });
+        else api[action]();
+        env.dom.window.dispatchEvent(new env.dom.window.Event('beforeunload'));
+        const staged = env.dom.window.localStorage.getItem('lumiread:pending-settings');
+        assert.ok(staged, 'React 提交前就必须同步暂存事件处理函数中的最新值');
+        const expected =
+          action === 'resetSettings'
+            ? DEFAULT_SETTINGS
+            : { ...initial, ...(action === 'cycleTheme' ? { theme: 'amber' } : { fontSize: 28 }) };
+        assert.deepEqual(JSON.parse(staged), expected);
+      });
+    } finally {
+      if (harness) await harness.unmount();
+      await serializedWriteQueue.flush();
+      env.restore();
+    }
+  });
+}
+
+for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
+  test(`ReaderSettings ${eventName} 同步暂存在途设置，重启合并且成功落库后清理`, async () => {
+    await resetDatabase();
+    const { StorageService, DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontFamily: 'serif' });
+    const env = await installDomEnvironment();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const blocker = serializedWriteQueue.run(() => gate);
+    let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
+    try {
+      harness = await renderUiProvider(env.dom);
+      await actWrap(async () => {
+        harness!.api().updateSettings({ fontSize: 21, theme: 'dark' });
+      });
+      // 防抖已触发，写入仍被前一项阻塞；关窗口仍必须保住这一快照。
+      if (eventName === 'unmount') {
+        await harness.unmount();
+        harness = null;
+      } else {
+        await sleep(300);
+        env.dom.window.dispatchEvent(new env.dom.window.Event(eventName));
+      }
+      const staged = env.dom.window.localStorage.getItem('lumiread:pending-settings');
+      assert.ok(staged, '卸载事件返回前必须同步保存待冲刷设置');
+      assert.equal(JSON.parse(staged).fontSize, 21);
+      assert.equal((await StorageService.getSettings()).fontSize, 18, '在途写入尚未落库');
+      if (harness) await harness.unmount();
+
+      harness = await renderUiProvider(env.dom, api => api.updateSettings({ theme: 'forest' }));
+      assert.equal(harness.api().settings.fontSize, 21, '恢复上次卸载暂存的字号');
+      assert.equal(harness.api().settings.fontFamily, 'serif', '保留库中已有设置');
+      assert.equal(harness.api().settings.theme, 'forest', '本次启动的改动优先于暂存设置');
+      assert.ok(
+        env.dom.window.localStorage.getItem('lumiread:pending-settings'),
+        '写库成功前不得清理恢复快照',
+      );
+      release();
+      await sleep(300);
+      await serializedWriteQueue.flush();
+      assert.equal((await StorageService.getSettings()).fontSize, 21);
+      assert.equal((await StorageService.getSettings()).theme, 'forest');
+      assert.equal(env.dom.window.localStorage.getItem('lumiread:pending-settings'), null);
+    } finally {
+      if (harness) await harness.unmount();
+      release();
+      await blocker;
+      await serializedWriteQueue.flush();
+      env.restore();
+    }
+  });
+}
+
 test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改不落库', async () => {
   await resetDatabase();
   const { StorageService, DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
@@ -326,6 +540,8 @@ test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改
 
   let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
   try {
+    const staged = JSON.stringify({ fontSize: 28 });
+    env.dom.window.localStorage.setItem('lumiread:pending-settings', staged);
     harness = await renderUiProvider(env.dom);
 
     assert.deepEqual(
@@ -346,6 +562,12 @@ test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改
     });
     assert.equal(harness.api().settings.theme, 'dark', 'error 状态下内存修改仍应应用');
     assert.equal(saveCalls.length, 0, 'error 状态下本次会话不得把设置写回 IndexedDB');
+    env.dom.window.dispatchEvent(new env.dom.window.Event('beforeunload'));
+    assert.equal(
+      env.dom.window.localStorage.getItem('lumiread:pending-settings'),
+      staged,
+      '读取失败时保留上次暂存，不用当前默认值覆盖',
+    );
   } finally {
     unsubscribeToast();
     StorageService.getSettingsResult = originalGetSettingsResult;

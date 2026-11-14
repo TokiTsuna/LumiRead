@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { decodeTextBuffer } from '../shared/textEncoding';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
+import { extractFilePathFromArgv } from './fileArguments';
 import {
   checkFileSizeLimit,
   createIpcHandlers,
@@ -35,25 +36,6 @@ if (process.env.NODE_ENV === 'development' || Boolean(process.env.VITE_DEV_SERVE
 let mainWindow: BrowserWindow | null = null;
 const pendingFilesToOpen: string[] = [];
 
-// Parse file argument from command line argv
-function extractFilePathFromArgv(argv: string[]): string | null {
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i];
-    if (!arg.startsWith('--') && !arg.startsWith('-') && fs.existsSync(arg)) {
-      try {
-        if (fs.statSync(arg).isFile()) {
-          if (isAllowedExtension(arg)) {
-            return arg;
-          }
-        }
-      } catch {
-        // Ignore stat errors
-      }
-    }
-  }
-  return null;
-}
-
 // Convert a file on disk into payload for renderer
 async function readFilePayload(filePath: string) {
   const ext = path.extname(filePath).toLowerCase();
@@ -83,12 +65,12 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on('second-instance', async (_, commandLine) => {
+  app.on('second-instance', async (_event, commandLine, workingDirectory) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
 
-      const newFilePath = extractFilePathFromArgv(commandLine);
+      const newFilePath = extractFilePathFromArgv(commandLine, workingDirectory);
       if (newFilePath) {
         try {
           const payload = await readFilePayload(newFilePath);

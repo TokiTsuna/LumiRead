@@ -11,6 +11,7 @@ import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../typ
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 import { applyCodeTheme } from '../utils/codeTheme';
 import { showToast } from '../utils/toastBus';
+import { serializedWriteQueue } from '@/utils/writeQueue';
 
 export interface UIContextType {
   settings: ReaderSettings;
@@ -84,15 +85,24 @@ export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {
   );
 }
 
-/** 提交一次设置写库；失败时沿用既有日志文案（调用方不等待结果）。 */
-function persistSettings(settings: ReaderSettings): void {
-  StorageService.saveSettings(settings).catch(err =>
-    console.error('Failed to save settings:', err),
-  );
+let settingsWriteVersion = 0;
+
+/** 所有设置快照共用应用级串行队列，只有最新一笔成功才能清理暂存。 */
+function persistSettings(settings: ReaderSettings): Promise<void> {
+  const version = ++settingsWriteVersion;
+  StorageService.stagePendingSettings(settings);
+  return serializedWriteQueue
+    .run(() => StorageService.saveSettings(settings))
+    .then(() => {
+      // B→C→B 或 Provider 重挂载时，旧 B 已落库也不能确认最后一笔 B。
+      if (version === settingsWriteVersion) StorageService.clearPendingSettings(settings);
+    });
 }
 
 export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
+  // 事件中同步更新，卸载可能发生在 React 提交和持久化 effect 之前。
+  const settingsRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
   /**
    * B-09：显式加载状态，替代原来用 isLoadedRef 布尔值判断“是否已加载成功”。
    * - pending：读取中，用户改动先记入 pendingRef 等加载后合并；
@@ -101,9 +111,11 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
    */
   const loadStatusRef = useRef<'pending' | 'ok' | 'empty' | 'error'>('pending');
   const pendingRef = useRef<Partial<ReaderSettings> | null>(null);
-  // 最后一次已提交到 IndexedDB 的快照：等值时短路，加载结果也不会被回写。
+  // 区分已确认落库与已排队的快照：在途写入仍需要卸载兜底。
   const lastPersistedRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
-  // 防抖窗口内待写入的设置；页面卸载时据此同步 flush。
+  const lastSubmittedRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
+  const submissionVersionRef = useRef(0);
+  // 保留最新未确认设置，直到对应的 IndexedDB 写入成功。
   const pendingSettingsRef = useRef<ReaderSettings | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('toc');
@@ -138,6 +150,28 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   const isAnyModalOpen = openModalIds.size > 0;
 
+  const submitSettings = useCallback((snapshot: ReaderSettings) => {
+    const version = ++submissionVersionRef.current;
+    lastSubmittedRef.current = snapshot;
+    persistSettings(snapshot)
+      .then(() => {
+        lastPersistedRef.current = snapshot;
+        if (
+          version === submissionVersionRef.current &&
+          pendingSettingsRef.current &&
+          isEqualSettings(pendingSettingsRef.current, snapshot)
+        ) {
+          pendingSettingsRef.current = null;
+        }
+      })
+      .catch(err => {
+        if (version === submissionVersionRef.current) {
+          lastSubmittedRef.current = lastPersistedRef.current;
+        }
+        console.error('Failed to save settings:', err);
+      });
+  }, []);
+
   // Initial load from IndexedDB
   useEffect(() => {
     let cancelled = false;
@@ -152,14 +186,23 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
           return;
         }
         const loaded = result.status === 'ok' ? result.settings : DEFAULT_SETTINGS;
-        const merged = pendingRef.current ? { ...loaded, ...pendingRef.current } : loaded;
+        const recovered = StorageService.getPendingSettings();
+        const merged = { ...loaded, ...recovered, ...pendingRef.current };
         pendingRef.current = null;
-        // 持久化基线取“库中读到的值”而不是 merged：无 pending 时两者是同一引用，
+        // 持久化基线取“库中读到的值”而不是 merged：
         // 首次提交与基线等值 → 不回写（加载不覆盖库值）；加载前用户已改过设置时
         // merged 与基线不同，防抖 effect 会把“库值 + 用户改动”补写一次，确保
         // cycleTheme 等早期改动最终落库。
         lastPersistedRef.current = loaded;
+        lastSubmittedRef.current = loaded;
+        pendingSettingsRef.current = isEqualSettings(merged, loaded) ? null : merged;
+        if (recovered) {
+          // 恢复快照必须等合并结果落库后再删除，防止启动后再次立刻关闭丢数据。
+          StorageService.stagePendingSettings(merged);
+          if (!pendingSettingsRef.current) StorageService.clearPendingSettings(merged);
+        }
         loadStatusRef.current = result.status === 'ok' ? 'ok' : 'empty';
+        settingsRef.current = merged;
         setSettings(merged);
       })
       .catch(err => {
@@ -183,9 +226,10 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     if (loadStatusRef.current !== 'ok' && loadStatusRef.current !== 'empty') {
       return;
     }
-    if (isEqualSettings(settings, lastPersistedRef.current)) {
-      // 回退到已持久化值（或加载完成后的首次提交）时取消未决写入，避免写回旧快照。
-      pendingSettingsRef.current = null;
+    if (isEqualSettings(settings, lastSubmittedRef.current)) {
+      if (isEqualSettings(settings, lastPersistedRef.current)) {
+        pendingSettingsRef.current = null;
+      }
       return;
     }
 
@@ -194,8 +238,7 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       saveTimerRef.current = null;
       const pending = pendingSettingsRef.current;
       if (!pending) return;
-      lastPersistedRef.current = pending;
-      persistSettings(pending);
+      submitSettings(pending);
     }, SETTINGS_SAVE_DEBOUNCE_MS);
 
     return () => {
@@ -204,20 +247,25 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
         saveTimerRef.current = null;
       }
     };
-  }, [settings]);
+  }, [settings, submitSettings]);
 
-  // 页面卸载时同步 flush 未决设置：防抖窗口内关闭/隐藏页面不会丢掉最后一次改动。
+  // 页面销毁不会等待异步写库；同步暂存后再尝试提交，下一次启动负责恢复。
   useEffect(() => {
     const flushPendingSettings = () => {
+      if (loadStatusRef.current === 'pending' && pendingRef.current) {
+        StorageService.stagePendingSettings({
+          ...StorageService.getPendingSettings(),
+          ...pendingRef.current,
+        });
+      }
       const pending = pendingSettingsRef.current;
       if (!pending) return;
-      pendingSettingsRef.current = null;
+      StorageService.stagePendingSettings(pending);
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      lastPersistedRef.current = pending;
-      persistSettings(pending);
+      if (!isEqualSettings(pending, lastSubmittedRef.current)) submitSettings(pending);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -229,36 +277,38 @@ export const UIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      flushPendingSettings();
       window.removeEventListener('pagehide', flushPendingSettings);
       window.removeEventListener('beforeunload', flushPendingSettings);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [submitSettings]);
 
   const updateSettings = useCallback((partial: Partial<ReaderSettings>) => {
+    const next = { ...settingsRef.current, ...partial };
     if (loadStatusRef.current === 'pending') {
       pendingRef.current = { ...pendingRef.current, ...partial };
+    } else if (loadStatusRef.current !== 'error') {
+      pendingSettingsRef.current = next;
     }
-    setSettings(prev => ({ ...prev, ...partial }));
+    settingsRef.current = next;
+    setSettings(next);
   }, []);
 
   const resetSettings = useCallback(() => {
     if (loadStatusRef.current === 'pending') {
       pendingRef.current = { ...DEFAULT_SETTINGS };
+    } else if (loadStatusRef.current !== 'error') {
+      pendingSettingsRef.current = DEFAULT_SETTINGS;
     }
+    settingsRef.current = DEFAULT_SETTINGS;
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
   const cycleTheme = useCallback(() => {
-    // L1：state updater 必须是纯函数（React 可能丢弃/重放 updater，StrictMode
-    // 下还会双调用）。nextTheme 的计算与 pendingRef 的记录都放在事件处理函数
-    // 体内，setSettings 的 updater 只做纯状态推导。
-    const nextTheme = nextThemeInCycle(settings.theme);
-    if (loadStatusRef.current === 'pending') {
-      pendingRef.current = { ...pendingRef.current, theme: nextTheme };
-    }
-    setSettings(prev => ({ ...prev, theme: nextTheme }));
-  }, [settings]);
+    // L1：在事件处理函数中计算和记录，避免 React 重放 state updater 的副作用。
+    updateSettings({ theme: nextThemeInCycle(settingsRef.current.theme) });
+  }, [updateSettings]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {

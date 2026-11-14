@@ -13,6 +13,56 @@ import {
 // 因此队列单例必须在文件顶部静态载入。
 import { serializedWriteQueue } from '../../src/utils/writeQueue';
 import { BookData, Highlight, Bookmark } from '../../src/types/reader';
+import { installDomGlobals } from '../helpers/jsdom.ts';
+
+test('ReaderSettings 同步暂存经过字段校验，旧写入确认不得清理较新的快照', async () => {
+  const env = await installDomGlobals();
+  const warnings = mock.method(console, 'warn', () => {});
+  try {
+    StorageService.stagePendingSettings({ ...DEFAULT_SETTINGS, fontSize: 21 });
+    assert.equal(StorageService.getPendingSettings()?.fontSize, 21);
+    const newer = { ...DEFAULT_SETTINGS, fontSize: 28 };
+    StorageService.stagePendingSettings(newer);
+    StorageService.clearPendingSettings({ ...DEFAULT_SETTINGS, fontSize: 21 });
+    assert.equal(StorageService.getPendingSettings()?.fontSize, 28);
+    StorageService.clearPendingSettings(newer);
+    assert.equal(StorageService.getPendingSettings(), null);
+
+    env.window.localStorage.setItem(
+      'lumiread:pending-settings',
+      JSON.stringify({ fontSize: 999, theme: 'dark', unknown: true }),
+    );
+    assert.deepEqual(StorageService.getPendingSettings(), { theme: 'dark' });
+    env.window.localStorage.setItem('lumiread:pending-settings', '{broken json');
+    assert.equal(StorageService.getPendingSettings(), null, '损坏暂存不能中断设置加载');
+    assert.ok(warnings.mock.callCount() >= 2, '非法字段与损坏 JSON 必须告警');
+  } finally {
+    warnings.mock.restore();
+    env.restore();
+  }
+});
+
+test('ReaderSettings localStorage 不可用时暂存、读取和清理均降级且告警', async () => {
+  const env = await installDomGlobals();
+  const descriptor = Object.getOwnPropertyDescriptor(env.window, 'localStorage')!;
+  const warnings = mock.method(console, 'warn', () => {});
+  Object.defineProperty(env.window, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new Error('storage access denied');
+    },
+  });
+  try {
+    assert.doesNotThrow(() => StorageService.stagePendingSettings(DEFAULT_SETTINGS));
+    assert.equal(StorageService.getPendingSettings(), null);
+    assert.doesNotThrow(() => StorageService.clearPendingSettings(DEFAULT_SETTINGS));
+    assert.equal(warnings.mock.callCount(), 3);
+  } finally {
+    Object.defineProperty(env.window, 'localStorage', descriptor);
+    warnings.mock.restore();
+    env.restore();
+  }
+});
 
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {

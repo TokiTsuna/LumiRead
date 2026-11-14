@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   checkFileSizeLimit,
@@ -25,7 +26,39 @@ import {
   createFilePayload,
 } from '../../electron/filePayload.ts';
 import { createOpenFileDispatcher } from '../../electron/openFileDispatcher.ts';
+import { extractFilePathFromArgv } from '../../electron/fileArguments.ts';
 import { buildMatchCorpus, injectHighlightsSafely } from '../../src/utils/documentStream.ts';
+
+test('extractFilePathFromArgv 按 second-instance workingDirectory 解析相对 Markdown/EPUB 路径并忽略目录', () => {
+  const workingDirectory = mkdtempSync(path.join(tmpdir(), 'lumiread-argv-'));
+  try {
+    mkdirSync(path.join(workingDirectory, 'folder.md'));
+    writeFileSync(path.join(workingDirectory, 'notes.md'), '# notes');
+    writeFileSync(path.join(workingDirectory, 'novel.epub'), 'epub');
+    assert.equal(
+      extractFilePathFromArgv(['electron', '.', 'folder.md'], workingDirectory),
+      null,
+      '即使目录名带受支持扩展名也不得当成书籍',
+    );
+    for (const fileName of ['notes.md', 'novel.epub']) {
+      assert.equal(
+        extractFilePathFromArgv(
+          ['electron', '.', '--inspect', '-v', 'missing.md', 'folder.md', `./${fileName}`],
+          workingDirectory,
+        ),
+        path.join(workingDirectory, fileName),
+        '相对路径必须基于第二实例的目录解析，返回稳定的绝对路径',
+      );
+    }
+    const absolutePath = path.join(workingDirectory, 'notes.md');
+    assert.equal(extractFilePathFromArgv(['electron', absolutePath]), absolutePath);
+    assert.equal(extractFilePathFromArgv(['electron', absolutePath], tmpdir()), absolutePath);
+  } finally {
+    assert.equal(path.dirname(workingDirectory), path.resolve(tmpdir()));
+    assert.ok(path.basename(workingDirectory).startsWith('lumiread-argv-'));
+    rmSync(workingDirectory, { recursive: true, force: true });
+  }
+});
 
 test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列（真实 openFileDispatcher）', () => {
   // Test ArrayBuffer data extraction and TypedArray creation
