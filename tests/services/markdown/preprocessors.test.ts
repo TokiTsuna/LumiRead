@@ -119,21 +119,16 @@ test('[F-D06-08] 同长度行内代码配对：双反引号与单反引号互不
 });
 
 test('[F-D06-04] 每个预处理器独立复用共享保护且输出逐字还原', async () => {
-  const { processObsidianHighlights } = await import(
-    '../../../src/services/markdown/highlights.ts'
-  );
+  const { processObsidianHighlights } =
+    await import('../../../src/services/markdown/highlights.ts');
   const { processWikiLinks } = await import('../../../src/services/markdown/wikilinks.ts');
   const { processMath } = await import('../../../src/services/markdown/math.ts');
   const { processFootnotes } = await import('../../../src/services/markdown/footnotes.ts');
 
   const specialSyntax = '==x== [[doc#h|alias]] $y$ [^1]';
-  const markdown = [
-    '正文',
-    '````js',
-    specialSyntax,
-    '````',
-    '行内 `==z==` 与 ``[[in]]``',
-  ].join('\n');
+  const markdown = ['正文', '````js', specialSyntax, '````', '行内 `==z==` 与 ``[[in]]``'].join(
+    '\n',
+  );
 
   assert.equal(
     processObsidianHighlights(markdown),
@@ -173,4 +168,136 @@ test('[F-D06-04] 大量代码块（含特殊语法）单次回填后输出一致
   assert.equal(result.html.includes('obsidian-wikilink'), false);
   assert.equal(result.html.includes('katex'), false);
   assert.equal(result.html.includes('footnote-ref'), false);
+});
+
+test('Markdown 同一脚注多次引用的 DOM id 唯一且每个返回链接指向对应引用', async () => {
+  const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
+  const { JSDOM } = await import('jsdom');
+  const result = parseMarkdown(
+    '首次[^1]、再次[^1]与第三次[^1]。\n\n[^1]: 同一条脚注。\n[^unused]: 未引用脚注。',
+  );
+  const fragment = JSDOM.fragment(result.html);
+  const refs = [...fragment.querySelectorAll('.footnote-ref')];
+  const ids = [...fragment.querySelectorAll('[id]')].map(element => element.id);
+
+  assert.deepEqual(
+    refs.map(ref => ref.id),
+    ['fnref-1', 'fnref-1-2', 'fnref-1-3'],
+  );
+  assert.equal(new Set(ids).size, ids.length, '脚注与引用都拥有唯一的 DOM id');
+  assert.deepEqual(
+    refs.map(ref => ref.getAttribute('href')),
+    ['#fn-1', '#fn-1', '#fn-1'],
+  );
+  assert.deepEqual(
+    refs.map(ref => ref.textContent),
+    ['[1]', '[1]', '[1]'],
+  );
+  const backrefs = [...fragment.querySelectorAll('#fn-1 .footnote-backref')];
+  assert.deepEqual(
+    backrefs.map(ref => ref.getAttribute('href')),
+    ['#fnref-1', '#fnref-1-2', '#fnref-1-3'],
+  );
+  for (const ref of backrefs) {
+    assert.equal(ref.getAttribute('href'), `#fnref-${ref.getAttribute('data-footnote-backref')}`);
+  }
+  assert.equal(fragment.querySelectorAll('#fn-unused .footnote-backref').length, 0);
+});
+
+test('Markdown 重复引用的 ID 后缀不与其他脚注标识符碰撞', async () => {
+  const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
+  const { JSDOM } = await import('jsdom');
+  const result = parseMarkdown(
+    '正文[^foo][^foo][^foo-2][^foo-3][^foo]。\n\n[^foo]: 注一\n[^foo-2]: 注二\n[^foo-3]: 注三',
+  );
+  const fragment = JSDOM.fragment(result.html);
+  const refs = [...fragment.querySelectorAll('.footnote-ref')];
+  const ids = [...fragment.querySelectorAll('[id]')].map(element => element.id);
+
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(refs[0].id, 'fnref-foo');
+  assert.equal(refs[2].id, 'fnref-foo-2');
+  assert.equal(refs[3].id, 'fnref-foo-3');
+  for (const ref of fragment.querySelectorAll('.footnote-backref')) {
+    const targetId = ref.getAttribute('href')?.slice(1);
+    assert.ok(targetId && refs.some(ref => ref.id === targetId));
+    assert.equal(ref.getAttribute('href'), `#fnref-${ref.getAttribute('data-footnote-backref')}`);
+  }
+});
+
+test('Markdown 孤立的 $$ 不跨空段落或章节标题吞噬正文', async () => {
+  const { processMath } = await import('../../../src/services/markdown/math.ts');
+  const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
+  const cases = [
+    '脚本进程变量 $$ 的说明。\n\n后面的普通段落含 $$，不是公式。',
+    '$$\n第一段小说正文。\n \t\n第二段小说正文。\n$$',
+    '$$\n第一段小说正文。\n\n# 第二章\n\n后续正文。\n$$',
+    ...Array.from(
+      { length: 6 },
+      (_, index) => `$$未闭合\n${'#'.repeat(index + 1)} 第二章\n后续正文$$`,
+    ),
+    '脚本变量 $$甲\n\n乙$$ 与 $z$。',
+  ];
+
+  for (const markdown of cases) {
+    for (const newline of ['\n', '\r\n']) {
+      const input = markdown.replace(/\n/g, newline);
+      const math = processMath(input);
+      const result = parseMarkdown(input);
+      assert.ok(
+        ![...math.mathMap.values()].some(html => html.includes('katex-display-wrapper')),
+        input,
+      );
+      assert.ok(!result.html.includes('katex-display-wrapper'), input);
+      if (!input.includes('$z$')) {
+        assert.equal(math.processed, input, '拒绝的 $$ 保留字面文本，不降级为行内公式');
+        assert.equal(math.mathMap.size, 0);
+      } else {
+        assert.deepEqual([...math.mathTextMap.values()], ['z']);
+      }
+      if (input.includes('第二章')) {
+        assert.equal(result.toc[0]?.title, '第二章', '章节标题仍进入 TocItem');
+        assert.ok(result.searchText.includes('后续正文'), '章节正文仍可搜索');
+      }
+    }
+  }
+});
+
+test('Markdown 独立围栏、段内多行展示公式与行内公式正常渲染且不吞掉相邻段落', async () => {
+  const { processMath } = await import('../../../src/services/markdown/math.ts');
+  const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
+  const markdown = [
+    '# 第一章',
+    '',
+    '  $$  ',
+    'a + b = c',
+    'x + y = z',
+    '  $$  ',
+    '',
+    '正文 $$u +',
+    'v$$ 与 $w$。',
+    '',
+    '# 第二章',
+    '',
+    '$$q^2$$',
+    '',
+    '后续正文。',
+  ].join('\n');
+
+  for (const newline of ['\n', '\r\n']) {
+    const input = markdown.replace(/\n/g, newline);
+    const math = processMath(input);
+    const result = parseMarkdown(input);
+    assert.deepEqual(
+      [...math.mathTextMap.values()].map(equation => equation.replace(/\r\n/g, '\n')).sort(),
+      ['a + b = c\nx + y = z', 'q^2', 'u +\nv', 'w'].sort(),
+    );
+    assert.equal((result.html.match(/katex-display-wrapper/g) ?? []).length, 3);
+    assert.equal((result.html.match(/katex-inline-wrapper/g) ?? []).length, 1);
+    assert.deepEqual(
+      result.toc.map(item => item.title),
+      ['第一章', '第二章'],
+    );
+    assert.ok(result.searchText.includes('后续正文'));
+  }
 });

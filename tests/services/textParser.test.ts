@@ -168,6 +168,22 @@ test('parsePlainText 将成对中文弯引号转为直角引号且保持语料�
   assert.deepEqual(parsePlainText(raw, { cjkCornerQuotes: false }), original);
 });
 
+test('parsePlainText 的落单引号不跨空段落配对且后续章节正常转换', async () => {
+  const { parsePlainText } = await import('../../src/services/textParser.ts');
+  for (const boundary of ['\n \t\n', '\n']) {
+    const raw = `第一章\n“未闭合的双引号与‘单引号${boundary}第二章\n”落单右引号’与“正常‘引用’。”`;
+    const original = parsePlainText(raw);
+    const converted = parsePlainText(raw, { cjkCornerQuotes: true });
+
+    assert.equal(
+      converted.plainText,
+      '第一章 “未闭合的双引号与‘单引号 第二章 ”落单右引号’与「正常『引用』。」',
+    );
+    assert.equal(converted.searchText.length, original.searchText.length);
+    assert.equal(converted.searchText.indexOf('正常'), original.searchText.indexOf('正常'));
+  }
+});
+
 test('parsePlainText 识别中英文 TXT 标题并拒绝正文与超过 60 字的行', async () => {
   const { parsePlainText } = await import('../../src/services/textParser.ts');
   const headings = [

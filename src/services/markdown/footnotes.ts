@@ -13,6 +13,7 @@ export function processFootnotes(markdown: string): string {
   const footnoteDefs = new Map<string, string>();
   let noteIndex = 1;
   const noteIndexMap = new Map<string, number>();
+  const refCounts = new Map<string, number>();
 
   // Extract footnote definitions: [^1]: definition text
   let cleaned = temp.replace(
@@ -33,6 +34,10 @@ export function processFootnotes(markdown: string): string {
     return restore(cleaned);
   }
 
+  // Reserve the first-reference IDs so a repeated foo cannot collide with a real foo-2.
+  const usedRefIds = new Set(footnoteDefs.keys());
+  const refIds = new Map<string, string[]>();
+
   // Replace inline footnote references: [^1]
   cleaned = cleaned.replace(/(?<!\[)\[\^([a-zA-Z0-9_-]+)\](?!:)/g, (_, id) => {
     const safeId = id.replace(/[^\w-]/g, '');
@@ -41,8 +46,18 @@ export function processFootnotes(markdown: string): string {
       noteIndexMap.set(safeId, noteIndex++);
     }
     const idx = noteIndexMap.get(safeId)!;
+    let count = (refCounts.get(safeId) ?? 0) + 1;
     const escapedId = escapeHtml(safeId);
-    return `<sup><a href="#fn-${escapedId}" id="fnref-${escapedId}" class="footnote-ref text-swiss-red hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${escapedId}">[${idx}]</a></sup>`;
+    let refId = count === 1 ? safeId : `${safeId}-${count}`;
+    while (count > 1 && usedRefIds.has(refId)) {
+      refId = `${safeId}-${++count}`;
+    }
+    refCounts.set(safeId, count);
+    usedRefIds.add(refId);
+    const ids = refIds.get(safeId) ?? [];
+    ids.push(refId);
+    refIds.set(safeId, ids);
+    return `<sup><a href="#fn-${escapedId}" id="fnref-${refId}" class="footnote-ref text-swiss-red hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${escapedId}">[${idx}]</a></sup>`;
   });
 
   // Assign sequential index numbers for unreferenced footnote definitions
@@ -65,7 +80,13 @@ export function processFootnotes(markdown: string): string {
       } catch {
         parsedText = escapeHtml(textWithCode);
       }
-      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${parsedText}<a href="#fnref-${escapedId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${escapedId}" title="返回正文引用处">↩</a></div></li>`;
+      const backrefs = (refIds.get(id) ?? [])
+        .map((refId, index) => {
+          const title = index === 0 ? '返回正文引用处' : `返回第 ${index + 1} 处正文引用`;
+          return `<a href="#fnref-${refId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${refId}" title="${title}">↩</a>`;
+        })
+        .join('');
+      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${parsedText}${backrefs}</div></li>`;
     })
     .join('');
 

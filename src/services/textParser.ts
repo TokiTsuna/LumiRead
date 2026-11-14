@@ -56,20 +56,36 @@ function replacePairedQuotes(
   cornerOpening: string,
   cornerClosing: string,
 ): string {
-  const characters = text.split('');
-  const openings: number[] = [];
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === opening) {
-      openings.push(index);
-    } else if (text[index] === closing) {
-      const start = openings.pop();
-      if (start !== undefined) {
-        characters[start] = cornerOpening;
-        characters[index] = cornerClosing;
+  const quotePattern = new RegExp(`[${opening}${closing}]`, 'g');
+  // 每次只保存一个空行分隔段落内的引号位置，不为全书每个字符分配数组元素。
+  return text.replace(/[\s\S]+?(?:\n[^\S\n]*\n|$)/g, paragraph => {
+    const openings: number[] = [];
+    const paired = new Set<number>();
+    let lineStart = 0;
+    while (lineStart < paragraph.length) {
+      const newline = paragraph.indexOf('\n', lineStart);
+      const lineEnd = newline === -1 ? paragraph.length : newline;
+      const isHeading = headingLevel(paragraph.slice(lineStart, lineEnd).trim()) !== null;
+      if (isHeading) openings.length = 0;
+      for (let index = lineStart; index < lineEnd; index++) {
+        if (paragraph[index] === opening) {
+          openings.push(index);
+        } else if (paragraph[index] === closing) {
+          const start = openings.pop();
+          if (start !== undefined) {
+            paired.add(start);
+            paired.add(index);
+          }
+        }
       }
+      // 没有空行的卷章标题也必须隔断配对状态；段内硬回车仍允许跨行引用。
+      if (isHeading) openings.length = 0;
+      lineStart = lineEnd + 1;
     }
-  }
-  return characters.join('');
+    return paragraph.replace(quotePattern, (quote, index: number) =>
+      paired.has(index) ? (quote === opening ? cornerOpening : cornerClosing) : quote,
+    );
+  });
 }
 
 /**

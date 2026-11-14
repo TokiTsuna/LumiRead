@@ -73,8 +73,11 @@ export function processMath(markdown: string): {
   const { processed: protectedMarkdown, restore } = protectCodeBlocks(markdown, 'CODE_PROT');
   let processed = protectedMarkdown;
 
-  // 1. Display math: $$...$$
-  processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, equation) => {
+  // 1. Display math: independent $$ fences or $$...$$ within one paragraph.
+  // Blank lines and Markdown headings terminate a candidate, including an unclosed fence.
+  const displayMath =
+    /(?<![\\$])\$\$(?!\$)((?:(?!\$\$|\r?\n[^\S\n]*\r?\n|\r?\n[ \t]*#{1,6}[ \t])[\s\S])+?)\$\$(?!\$)/g;
+  processed = processed.replace(displayMath, (_, equation) => {
     const placeholder = `%%KATEX_BLOCK_${randPrefix}_${placeholderCount++}%%`;
     mathTextMap.set(placeholder, equation.trim());
     try {
@@ -99,7 +102,7 @@ export function processMath(markdown: string): {
   // 2. Inline math: $...$ (strictly single line, no cross-paragraph matching, Pandoc tight constraints;
   //    the closing $ must not be followed by a digit, so CJK price text like 成本$5，售价$10 stays literal)
   processed = processed.replace(
-    /(?<!\\)\$(?!\s)((?:[^\n$])+?)(?<![\s\\])\$(?!\d)/g,
+    /(?<![\\$])\$(?![$\s])((?:[^\r\n$])+?)(?<![\s\\])\$(?![$\d])/g,
     (_, equation) => {
       if (!equation.trim()) return '$' + equation + '$';
       const placeholder = `%%KATEX_INLINE_${randPrefix}_${placeholderCount++}%%`;
