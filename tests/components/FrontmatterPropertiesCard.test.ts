@@ -1,3 +1,4 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
@@ -25,7 +26,7 @@ test('101. [L5] Frontmatter 数组值渲染：重复值不丢失且无 React key
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const baseFrontmatter = {
       title: '标题',

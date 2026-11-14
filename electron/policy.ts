@@ -34,6 +34,31 @@ export function isAllowedPermission(permission: string, isTrustedWebContents: bo
   return isTrustedWebContents === true && ALLOWED_PERMISSIONS.includes(permission);
 }
 
+/** The reader never needs permission prompts to grant additional browser capabilities. */
+export function handlePermissionRequest(
+  _webContents: unknown,
+  _permission: string,
+  callback: (granted: boolean) => void,
+): void {
+  callback(false);
+}
+
+export interface SessionSecurityPolicyTarget {
+  setPermissionRequestHandler(handler: typeof handlePermissionRequest): void;
+  setPermissionCheckHandler(handler: (webContents: unknown, permission: string) => boolean): void;
+}
+
+/** Keep permission prompts denied while allowing existing user-gesture clipboard writes. */
+export function applySessionSecurityPolicy(
+  targetSession: SessionSecurityPolicyTarget,
+  isTrustedWebContents: (webContents: unknown) => boolean = () => false,
+): void {
+  targetSession.setPermissionRequestHandler(handlePermissionRequest);
+  targetSession.setPermissionCheckHandler((webContents, permission) =>
+    isAllowedPermission(permission, Boolean(webContents) && isTrustedWebContents(webContents)),
+  );
+}
+
 export function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

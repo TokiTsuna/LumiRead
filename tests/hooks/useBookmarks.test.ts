@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { installDomGlobals } from '../helpers/jsdom.ts';
+import { renderHookWithAct } from '../helpers/renderHook.ts';
+import { flushAsyncWork } from '../helpers/async.ts';
 import type { BookMetadata, Bookmark, EpubChapter } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
 
@@ -74,10 +75,6 @@ function attachScrollContainer(scrollHeight = 1000, clientHeight = 500): HTMLEle
   return container;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase('lumiread_database');
@@ -104,82 +101,38 @@ async function renderBookmarksHarness(
   switchChapter: (index: number) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const domHandle = await installDomGlobals();
-  const dom = domHandle.dom;
-
-  const React = (await import('react')).default;
-  const { createRoot } = await import('react-dom/client');
-  const { act } = React;
   const { useBookmarks } = await import('../../src/hooks/useBookmarks.ts');
-
-  const epubParseResult = options.epubParseResult ?? null;
-  const onChapterChange = options.onChapterChange;
-  const setReadingProgress = options.setReadingProgress;
-
-  // 稳定的回调身份：C-33 回归断言同书仅阅读进度变化时 hook 回调引用不变，
-  // harness 若每次 render 新建函数会污染被测依赖，故在此只创建一次。
-  function handleChapterChange(index: number): void {
-    onChapterChange?.(index);
-  }
-  function handleReadingProgress(progress: number): void {
-    setReadingProgress?.(progress);
-  }
-
-  let renderedBook: BookMetadata | null = initialBook;
-  let renderedChapterIndex = options.currentChapterIndex ?? 0;
-
-  let currentApi: BookmarksApi | null = null;
-  const Harness = ({ book }: { book: BookMetadata | null }) => {
-    const api = useBookmarks({
-      currentBook: book,
-      epubParseResult,
-      currentChapterIndex: renderedChapterIndex,
-      setCurrentChapterIndex: handleChapterChange,
-      setReadingProgress: setReadingProgress ? handleReadingProgress : undefined,
-    });
-    currentApi = api as unknown as BookmarksApi;
-    return React.createElement('div');
+  const onChapterChange = (index: number): void => {
+    options.onChapterChange?.(index);
   };
-
-  const container = dom.window.document.createElement('div');
-  dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
-  await act(async () => {
-    root.render(React.createElement(Harness, { book: initialBook }));
-  });
-  // 允许挂载时的 getBookmarks 加载 effect 完成
-  await act(async () => {
-    await sleep(20);
-  });
-
+  const onProgress = (progress: number): void => {
+    options.setReadingProgress?.(progress);
+  };
+  let props = { book: initialBook, chapter: options.currentChapterIndex ?? 0 };
+  const hook = await renderHookWithAct(
+    ({ book, chapter }: typeof props) =>
+      useBookmarks({
+        currentBook: book,
+        epubParseResult: options.epubParseResult ?? null,
+        currentChapterIndex: chapter,
+        setCurrentChapterIndex: onChapterChange,
+        setReadingProgress: options.setReadingProgress ? onProgress : undefined,
+      }),
+    { initialProps: props },
+  );
+  await hook.act(flushAsyncWork);
   return {
-    api: () => currentApi as unknown as BookmarksApi,
+    api: () => hook.result.current,
     switchBook: async book => {
-      renderedBook = book;
-      await act(async () => {
-        root.render(React.createElement(Harness, { book }));
-      });
+      props = { ...props, book };
+      await hook.rerender(props);
     },
-    /** 模拟父组件把 setCurrentChapterIndex 落到父级 state：以新章节号重渲染。 */
-    switchChapter: async index => {
-      renderedChapterIndex = index;
-      await act(async () => {
-        root.render(React.createElement(Harness, { book: renderedBook }));
-      });
+    switchChapter: async chapter => {
+      props = { ...props, chapter };
+      await hook.rerender(props);
     },
-    /** 在 React act 内执行会触发状态更新的异步回调。 */
-    run: async (fn: () => Promise<void>) => {
-      await act(async () => {
-        await fn();
-      });
-    },
-    cleanup: async () => {
-      await act(async () => {
-        root.unmount();
-      });
-      // root.unmount 后统一恢复全局并 close window（C-59）。
-      domHandle.restore();
-    },
+    run: hook.act,
+    cleanup: hook.close,
   };
 }
 

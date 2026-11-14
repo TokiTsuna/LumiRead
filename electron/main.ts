@@ -6,13 +6,13 @@ import { decodeTextBuffer } from '../shared/textEncoding';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
 import { extractFilePathFromArgv } from './fileArguments';
 import {
+  applySessionSecurityPolicy,
   checkFileSizeLimit,
   createIpcHandlers,
   getErrorMessage,
   isAllowedExtension,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
-  isAllowedPermission,
   type IpcSenderEvent,
 } from './policy';
 
@@ -229,22 +229,8 @@ ipcHandlers.register({
 
 // App Lifecycle
 app.whenReady().then(() => {
-  // Security: fail-closed least-privilege permission policy. Only allow
-  // user-gesture sanitized clipboard writes from the trusted main window;
-  // deny clipboard-read, geolocation, camera, notifications, fullscreen, etc.
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(
-      isAllowedPermission(
-        permission,
-        Boolean(webContents) && isMainWindowSender({ sender: webContents }),
-      ),
-    );
-  });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) =>
-    isAllowedPermission(
-      permission,
-      Boolean(webContents) && isMainWindowSender({ sender: webContents }),
-    ),
+  applySessionSecurityPolicy(session.defaultSession, webContents =>
+    isMainWindowSender({ sender: webContents }),
   );
 
   // Windows / Linux cold start: double-clicking an associated file passes the

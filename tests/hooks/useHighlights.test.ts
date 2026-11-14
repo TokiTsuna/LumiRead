@@ -1,5 +1,7 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
@@ -97,10 +99,6 @@ function attachFoldController(scope: Element): {
     }
   });
   return { batches: () => batches, unregister };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 async function resetDatabase(): Promise<void> {
@@ -207,7 +205,7 @@ async function renderHighlightsHarness(
   const contentHost = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(contentHost);
 
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   let currentBookState = initialBook;
   let currentChapterIndexState = options?.currentChapterIndex ?? 0;
   const render = () =>
@@ -223,7 +221,7 @@ async function renderHighlightsHarness(
   });
   // 允许挂载时的 getHighlights 加载 effect 完成
   await act(async () => {
-    await sleep(20);
+    await clock.advance(20);
   });
 
   return {
@@ -239,7 +237,7 @@ async function renderHighlightsHarness(
         render();
       });
       await act(async () => {
-        await sleep(20);
+        await clock.advance(20);
       });
     },
     switchChapter: async index => {
@@ -249,7 +247,7 @@ async function renderHighlightsHarness(
       });
       // Flush the cross-chapter pending effect's immediately-resolved poll.
       await act(async () => {
-        await sleep(0);
+        await clock.advance(0);
       });
     },
     setBodyHtml: html => {
@@ -508,7 +506,7 @@ test('book guard：添加写完成前切换书籍，旧书高亮照常落库但�
   try {
     let slowDone = false;
     serializedWriteQueue.run(async () => {
-      await sleep(60);
+      await clock.advance(60);
       slowDone = true;
     });
 
@@ -729,7 +727,6 @@ test('Markdown Highlight 重新注入后由轮询展开所属标题并滚动', a
   const toasts: string[] = [];
   const { subscribeToast } = await import('../../src/utils/toastBus.ts');
   const unsubscribeToast = subscribeToast(message => toasts.push(message));
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   try {
     harness.api().handleSelectHighlight(makeHighlight({ id: 'hl-delayed-mark' }));
     t.mock.timers.tick(150);
@@ -769,7 +766,6 @@ test('Markdown Highlight 目标持续缺失时轮询耗尽后提示且不滚动'
   const toasts: string[] = [];
   const { subscribeToast } = await import('../../src/utils/toastBus.ts');
   const unsubscribeToast = subscribeToast(message => toasts.push(message));
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(console, 'debug', () => {});
   t.mock.method(console, 'warn', () => {});
   try {
@@ -839,7 +835,7 @@ test('B-04 同章 chapterHref 轮询耗尽后提示原文可能已变更', async
       );
     assert.equal(harness.scrollCalls.length, 0, 'sanity：轮询尚未找到目标');
 
-    await sleep(900);
+    await clock.advance(900);
 
     assert.deepEqual(toasts, ['未找到目标位置，原文可能已变更'], '轮询耗尽必须提示原文可能已变更');
     assert.ok(
@@ -911,7 +907,6 @@ test('导出：有高亮时返回 true、创建对象 URL 并在 120s 后 revoke
 
     // exporter 会排一个 120000ms 的 revoke 定时器：用 mock timers 收口，
     // 避免测试进程被拖住，同时精确断言 revoke 时机。
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     timersEnabled = true;
 
     const exported = harness.api().handleExportHighlights();

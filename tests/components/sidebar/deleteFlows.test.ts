@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,8 +63,12 @@ interface SidebarHarness {
 }
 
 async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: '<!doctype html><html><body><div id="root"></div></body></html>',
+    })
+  ).dom;
   const globals = {
     window: dom.window,
     document: dom.window.document,
@@ -96,7 +102,7 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
   };
 
   const container = dom.window.document.getElementById('root') as HTMLElement;
-  const root: Root = createRoot(container);
+  const root: Root = trackReactRoot(createRoot(container));
 
   const ui = {
     settings: {} as ReaderSettings,

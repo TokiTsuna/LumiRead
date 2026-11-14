@@ -1,4 +1,7 @@
-import test, { type TestContext } from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
 import {
@@ -46,9 +49,7 @@ function buildMermaidContainer(doc: Document): HTMLElement {
 }
 
 async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<MermaidHarness> {
-  // mermaidService 的模块级串行渲染队列会跨用例推进并读写 document；关闭旧 window
-  // 会让后续用例的队列推进失效（实测）。此文件为 C-59 的有记录例外，不 close。
-  const domHandle = await installDomGlobals({ closeWindow: false });
+  const domHandle = await installDomGlobals({});
   const dom = domHandle.dom;
 
   if (options.installRic) {
@@ -83,7 +84,7 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -122,10 +123,6 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
       domHandle.restore();
     },
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 interface Deferred<T> {
@@ -209,7 +206,7 @@ async function installControllableMermaidRender(): Promise<MermaidRenderSeam> {
           call.result.resolve({ svg: svgForTheme(call.theme) });
         }
       }
-      await sleep(0);
+      await clock.advance(0);
     },
   };
 }
@@ -222,7 +219,7 @@ async function waitFor(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
-    await sleep(15);
+    await clock.advance(15);
   }
   throw new Error(`timed out waiting for ${description}`);
 }
@@ -279,7 +276,7 @@ test('[复审-3] useMermaidHydration 的 requestIdleCallback 必须携带 timeou
     const mermaidEl = buildMermaidContainer(harness.contentEl.ownerDocument);
     harness.contentEl.appendChild(mermaidEl);
 
-    await sleep(120);
+    await clock.advance(120);
 
     assert.ok(ricRecorded.length > 0, 'mutation burst must schedule an idle scan');
     for (const opts of ricRecorded) {
@@ -307,7 +304,7 @@ test('[复审-3] 无 requestIdleCallback 环境退化到 setTimeout 兜底扫描
     const mermaidEl = buildMermaidContainer(harness.contentEl.ownerDocument);
     harness.contentEl.appendChild(mermaidEl);
 
-    await sleep(120);
+    await clock.advance(120);
 
     assert.equal(
       mermaidEl.getAttribute('data-mermaid-rendered'),
@@ -331,7 +328,7 @@ test('[B-19] 渲染中切换主题后最终 SVG 为新主题', async () => {
     await harness.hydrateMermaidContainers();
     // 让 append 触发的 MutationObserver 去抖扫描在「同主题仍在渲染」状态下跑完
     //（它必须是 no-op，避免主题切换后又多入队一次）。
-    await sleep(20);
+    await clock.advance(20);
 
     const lightCall = await waitForRenderCall(seam.calls, 'light');
     assert.equal(
@@ -384,7 +381,7 @@ test('[B-19] 渲染中禁用后不出现 SVG', async () => {
     harness.contentEl.appendChild(container);
 
     await harness.hydrateMermaidContainers();
-    await sleep(20);
+    await clock.advance(20);
 
     const lightCall = await waitForRenderCall(seam.calls, 'light');
 
@@ -397,7 +394,7 @@ test('[B-19] 渲染中禁用后不出现 SVG', async () => {
 
     // 禁用之后旧渲染才结算：结果必须被丢弃，不得把 SVG 写回禁用占位。
     lightCall.result.resolve({ svg: svgForTheme('light') });
-    await sleep(150);
+    await clock.advance(150);
 
     const body = container.querySelector<HTMLElement>('.lumi-mermaid-body');
     assert.ok(body, 'disabled placeholder must keep the mermaid body element');

@@ -31,9 +31,8 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
   const rate = props.rate !== undefined ? props.rate : ui.settings.ttsRate;
   const onChangeRate = props.onChangeRate || tts.setRate;
   const isVisible = ttsState.isPlaying || ttsState.isPaused || isPreparingText;
-  // C-22：退出过渡必须与 .tts-player 的 CSS 200ms 对齐，120ms 会在约 60% 处
-  // 卸载元素截断淡出；isExiting 映射为 data-exiting 供测试与样式消费。
-  const { shouldRender, isExiting } = usePresence(isVisible, 200);
+  // Keep the player mounted until the CSS fade-out finishes, including its final frame.
+  const { shouldRender, isExiting } = usePresence(isVisible, 220);
 
   if (!shouldRender) return null;
 

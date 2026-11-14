@@ -1,5 +1,6 @@
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import * as React from 'react';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
 import { MarkdownViewerContent } from '../../src/components/markdown/MarkdownViewerContent';
@@ -73,12 +74,12 @@ test('MarkdownViewer [[Doc#Chapter 2]] 跨书后按 data-heading-slug 滚动定�
     await dom.run(() =>
       dom.container.querySelector<HTMLAnchorElement>('.obsidian-wikilink')!.click(),
     );
-    await dom.run(() => new Promise(resolve => setTimeout(resolve, 200)));
+    await dom.run(() => clock.advance(200));
     assert.deepEqual(pendingAnchors, [], '书籍加载完成前不能在旧正文中消费跨书锚点');
     assert.equal(scrolled.length, 0);
     assert.ok(finishOpen);
     await dom.run(finishOpen);
-    await dom.run(() => new Promise(resolve => setTimeout(resolve, 200)));
+    await dom.run(() => clock.advance(200));
     assert.deepEqual(selected, ['doc']);
     assert.deepEqual(pendingAnchors, ['chapter-2', null]);
     assert.equal(scrolled.length, 1);
@@ -143,7 +144,7 @@ test('MarkdownViewer pendingAnchor 依次匹配本篇 ID、slug、标题纯文�
     }
     try {
       await dom.render(React.createElement(Harness));
-      await dom.run(() => new Promise(resolve => setTimeout(resolve, 200)));
+      await dom.run(() => clock.advance(200));
       assert.deepEqual(scrolled, expected ? [expected] : [], anchor);
       assert.deepEqual(cleared, [null]);
     } finally {

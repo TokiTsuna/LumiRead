@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TextSelectionData } from '../../src/types/reader';
@@ -22,27 +24,11 @@ interface MarkdownSelectionHarness {
  * drives a fake Selection object (jsdom has no real selection UI/layout).
  */
 async function renderMarkdownSelectionHarness(html: string): Promise<MarkdownSelectionHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const dom = (await installDomGlobals({ html: '<!doctype html><html><body></body></html>' })).dom;
   const { window } = dom;
 
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as Record<string, unknown>).window,
-    document: (globalThis as Record<string, unknown>).document,
-    HTMLElement: (globalThis as Record<string, unknown>).HTMLElement,
-    Element: (globalThis as Record<string, unknown>).Element,
-    Node: (globalThis as Record<string, unknown>).Node,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as Record<string, unknown>).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as Record<string, unknown>).cancelAnimationFrame,
-  };
   const scope = globalThis as Record<string, unknown>;
-  scope.window = window;
-  scope.document = window.document;
-  scope.HTMLElement = window.HTMLElement;
-  scope.Element = window.Element;
-  scope.Node = window.Node;
-  scope.IS_REACT_ACT_ENVIRONMENT = true;
+
   scope.requestAnimationFrame = () => 1;
   scope.cancelAnimationFrame = () => {};
 
@@ -71,7 +57,7 @@ async function renderMarkdownSelectionHarness(html: string): Promise<MarkdownSel
   };
   const container = window.document.createElement('div');
   window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -114,10 +100,7 @@ async function renderMarkdownSelectionHarness(html: string): Promise<MarkdownSel
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) delete scope[key];
-        else scope[key] = value;
-      }
+      dom.window.close();
     },
   };
 }

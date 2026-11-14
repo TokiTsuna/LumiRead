@@ -1,4 +1,6 @@
-import test from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
@@ -10,7 +12,7 @@ interface PresenceApi {
 async function renderPresenceHarness(initialOpen: boolean): Promise<{
   api: () => PresenceApi;
   render: (open: boolean) => Promise<void>;
-  actSleep: (ms: number) => Promise<void>;
+  advanceTime: (ms: number) => Promise<void>;
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
@@ -31,15 +33,15 @@ async function renderPresenceHarness(initialOpen: boolean): Promise<{
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   const render = (open: boolean) =>
     act(async () => {
       root.render(React.createElement(Harness, { open }));
     });
   // 退出计时器触发 setState 时也必须包在 act 内，避免 React act 告警
-  const actSleep = (ms: number) =>
+  const advanceTime = (ms: number) =>
     act(async () => {
-      await new Promise(resolve => setTimeout(resolve, ms));
+      await clock.advance(ms);
     });
 
   await render(initialOpen);
@@ -48,7 +50,7 @@ async function renderPresenceHarness(initialOpen: boolean): Promise<{
   return {
     api: () => api as PresenceApi,
     render,
-    actSleep,
+    advanceTime,
     unmount: async () => {
       if (unmounted) return;
       unmounted = true;
@@ -98,7 +100,7 @@ test('usePresence 关闭后保留挂载退出态，到期后卸载', async () =>
     assert.equal(harness.api().shouldRender, true, '退出期应保持渲染');
     assert.equal(harness.api().isExiting, true, '应标记退出态');
 
-    await harness.actSleep(120);
+    await harness.advanceTime(120);
     assert.equal(harness.api().shouldRender, false, '退出期结束后应卸载');
     assert.equal(harness.api().isExiting, false);
   } finally {
@@ -118,7 +120,7 @@ test('usePresence 退出期内重新打开会取消卸载，保持渲染', async
     assert.equal(harness.api().isExiting, false, '重新打开应清除退出态');
 
     // 等待超过原退出计时器，确认不会误卸载
-    await harness.actSleep(120);
+    await harness.advanceTime(120);
     assert.equal(harness.api().shouldRender, true, '重新打开后不应被旧计时器卸载');
   } finally {
     await harness.cleanup();

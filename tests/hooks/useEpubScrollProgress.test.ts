@@ -1,12 +1,14 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installTestClock } from '../helpers/async.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
-test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，不被拽回保存位置', async () => {
+test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，不被拽回保存位置', async t => {
+  const clock = installTestClock(t);
   const domHandle = await installDomGlobals();
   const dom = domHandle.dom;
 
-  const originalSetTimeout = globalThis.setTimeout;
   try {
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
@@ -38,7 +40,7 @@ test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(React.createElement(Harness, { initialLocation: '50' }));
@@ -53,7 +55,7 @@ test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，�
       el.dispatchEvent(new dom.window.Event('scroll'));
     });
 
-    await new Promise(resolve => originalSetTimeout(resolve, 200));
+    await act(async () => clock.advance(200));
     assert.equal(
       el.scrollTop,
       400,
@@ -89,7 +91,7 @@ test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，�
     const elB = container.firstElementChild as HTMLElement;
     Object.defineProperty(elB, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(elB, 'scrollHeight', { value: 1100, configurable: true });
-    await new Promise(resolve => originalSetTimeout(resolve, 200));
+    await act(async () => clock.advance(200));
     assert.equal(elB.scrollTop, 800, '无用户滚动时恢复必须照常执行到 80%');
 
     await act(async () => {
@@ -100,11 +102,11 @@ test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，�
   }
 });
 
-test('useEpubScrollProgress resets initial-scroll state when switching to a new book with the same chapter index', async () => {
+test('useEpubScrollProgress resets initial-scroll state when switching to a new book with the same chapter index', async t => {
+  const clock = installTestClock(t);
   const domHandle = await installDomGlobals();
   const dom = domHandle.dom;
 
-  const originalSetTimeout = globalThis.setTimeout;
   try {
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
@@ -147,7 +149,7 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(React.createElement(Harness));
@@ -156,7 +158,7 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
 
-    await new Promise(resolve => originalSetTimeout(resolve, 150));
+    await act(async () => clock.advance(150));
     assert.equal(el.scrollTop, 250, 'first book should restore to 50% scroll');
 
     // Simulate user scrolling in the old book before opening a new book.
@@ -169,7 +171,7 @@ test('useEpubScrollProgress resets initial-scroll state when switching to a new 
       root.render(React.createElement(Harness));
     });
 
-    await new Promise(resolve => originalSetTimeout(resolve, 150));
+    await act(async () => clock.advance(150));
     assert.equal(el.scrollTop, 800, 'new book must restore to its own 80% scroll position');
 
     await act(async () => {
@@ -244,7 +246,7 @@ test('B-47 EPUB 加权总进度：0/50/100% 与章节切换写入 (progress, "0"
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();
@@ -369,7 +371,7 @@ test('B-47 EPUB pendingAnchor 存在时切章不归零 scrollTop；卸载取消 
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();
@@ -438,105 +440,89 @@ test('B-47 EPUB pendingAnchor 存在时切章不归零 scrollTop；卸载取消 
   }
 });
 
-test('[B-14/B-31] 分页横向轴按 scrollLeft 恢复，且等待 document.fonts.ready', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = () => 1;
-  (globalThis as any).cancelAnimationFrame = () => {};
-
-  let releaseFonts!: () => void;
-  const fontsReady = new Promise<void>(resolve => {
-    releaseFonts = resolve;
+test('[B-14/B-31] 分页横向轴按 scrollLeft 恢复，且等待 document.fonts.ready', async t => {
+  const clock = installTestClock(t);
+  const domEnvironment = await installDomGlobals({
+    html: `<!doctype html><html><body></body></html>`,
   });
-  Object.defineProperty(dom.window.document, 'fonts', {
-    value: { ready: fontsReady },
-    configurable: true,
-  });
-
+  const dom = domEnvironment.dom;
   try {
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
 
-    const chapters = [
-      {
-        id: 'page-1',
-        title: 'P1',
-        href: 'p1.xhtml',
-        htmlContent: '<p>' + 'p'.repeat(1000) + '</p>',
-        order: 0,
-      },
-    ];
+    let releaseFonts!: () => void;
+    const fontsReady = new Promise<void>(resolve => {
+      releaseFonts = resolve;
+    });
+    Object.defineProperty(dom.window.document, 'fonts', {
+      value: { ready: fontsReady },
+      configurable: true,
+    });
 
-    const Harness = () => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
-      useEpubScrollProgress({
-        containerRef,
-        chapters,
-        currentChapterIndex: 0,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
-        initialLocation: '50',
-        scrollAxis: 'horizontal',
+    try {
+      const React = (await import('react')).default;
+      const { createRoot } = await import('react-dom/client');
+      const { act } = React;
+      const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
+
+      const chapters = [
+        {
+          id: 'page-1',
+          title: 'P1',
+          href: 'p1.xhtml',
+          htmlContent: '<p>' + 'p'.repeat(1000) + '</p>',
+          order: 0,
+        },
+      ];
+
+      const Harness = () => {
+        const containerRef = React.useRef<HTMLElement | null>(null);
+        useEpubScrollProgress({
+          containerRef,
+          chapters,
+          currentChapterIndex: 0,
+          onScrollProgress: () => {},
+          persistProgress: () => {},
+          initialLocation: '50',
+          scrollAxis: 'horizontal',
+        });
+        return React.createElement('div', { ref: containerRef });
+      };
+
+      const container = dom.window.document.createElement('div');
+      dom.window.document.body.appendChild(container);
+      const root = trackReactRoot(createRoot(container));
+      await act(async () => {
+        root.render(React.createElement(Harness));
       });
-      return React.createElement('div', { ref: containerRef });
-    };
 
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(React.createElement(Harness));
-    });
+      const el = container.firstElementChild as HTMLElement;
+      Object.defineProperty(el, 'clientWidth', { value: 800, configurable: true });
+      Object.defineProperty(el, 'scrollWidth', { value: 1800, configurable: true });
 
-    const el = container.firstElementChild as HTMLElement;
-    Object.defineProperty(el, 'clientWidth', { value: 800, configurable: true });
-    Object.defineProperty(el, 'scrollWidth', { value: 1800, configurable: true });
+      await act(async () => clock.advance(200));
+      assert.equal(el.scrollLeft, 0, '字体未就绪时不得恢复横向翻列位置');
 
-    await new Promise(resolve => setTimeout(resolve, 200));
-    assert.equal(el.scrollLeft, 0, '字体未就绪时不得恢复横向翻列位置');
+      await act(async () => {
+        releaseFonts();
+        await fontsReady;
+      });
+      await act(async () => clock.advance(0));
+      assert.equal(
+        el.scrollLeft,
+        500,
+        '字体就绪后按 (scrollWidth - clientWidth) * 50% 恢复到纵向对应百分比（500px）',
+      );
 
-    await act(async () => {
-      releaseFonts();
-      await fontsReady;
-    });
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(
-      el.scrollLeft,
-      500,
-      '字体就绪后按 (scrollWidth - clientWidth) * 50% 恢复到纵向对应百分比（500px）',
-    );
-
-    await act(async () => {
-      root.unmount();
-    });
-  } finally {
-    for (const [key, value] of Object.entries(previousGlobals)) {
-      if (value === undefined) {
-        delete (globalThis as any)[key];
-      } else {
-        (globalThis as any)[key] = value;
-      }
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      dom.window.close();
+      dom.window.close();
     }
-    dom.window.close();
+  } finally {
+    domEnvironment.restore();
   }
 });
 
@@ -628,7 +614,7 @@ test('EPUB 滚动进度按纯文本权重计算：50KB 内联 SVG + 10 字章节
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();

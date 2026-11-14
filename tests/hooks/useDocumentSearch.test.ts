@@ -1,4 +1,8 @@
-import test, { mock } from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
+import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BookMetadata, EpubChapter, SearchMatch } from '../../src/types/reader';
 import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
@@ -130,27 +134,8 @@ async function renderSearchHarness(
   initialBook: BookMetadata | null,
   options?: SearchHarnessOptions,
 ): Promise<SearchHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
+  const dom = (await installDomGlobals({ html: `<!doctype html><html><body></body></html>` })).dom;
 
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
 
@@ -185,7 +170,7 @@ async function renderSearchHarness(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
 
   const renderHarness = async () => {
     await act(async () => {
@@ -202,7 +187,7 @@ async function renderSearchHarness(
 
   const flush = async () => {
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await clock.advance(0);
     });
   };
 
@@ -222,7 +207,7 @@ async function renderSearchHarness(
       await renderHarness();
       // 允许重置 effect（依赖 currentBook?.id）跑完并提交状态更新
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 10));
+        await clock.advance(10);
       });
     },
     switchChapter: async index => {
@@ -234,13 +219,7 @@ async function renderSearchHarness(
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      dom.window.close();
     },
   };
 }
@@ -602,7 +581,7 @@ test('useDocumentSearch 搜索目标轮询耗尽时触发 toast 且不滚动（B
       harness.api().handleSelectSearchResult(makeMatch({ matchIndex: 7 }));
     });
     // 5 次尝试 × 150ms 间隔 ≈ 750ms，留出余量后断言
-    await new Promise(resolve => setTimeout(resolve, 900));
+    await clock.advance(900);
 
     assert.deepEqual(
       toasts,

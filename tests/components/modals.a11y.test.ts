@@ -1,5 +1,10 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import type { UIContextType } from '../../src/contexts/UIContext.tsx';
+import type { ReaderSettings } from '../../src/types/reader.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomHarness } from '../helpers/jsdomHarness';
 import { HelpModal } from '@/components/HelpModal';
@@ -13,44 +18,11 @@ interface JsdomHarness {
 }
 
 async function setupJsdom(): Promise<JsdomHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = () => 1;
-  (globalThis as any).cancelAnimationFrame = () => {};
-
-  return {
-    dom,
-    restore: () => {
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as any)[key];
-        } else {
-          (globalThis as any)[key] = value;
-        }
-      }
-    },
-  };
+  return installDomGlobals();
 }
 
 /** 只填 SettingsModal 用得到的字段；其余字段保持形状齐全以满足 context 类型。 */
-function makeMockUi(settings: unknown): any {
+function makeMockUi(settings: ReaderSettings): UIContextType {
   return {
     settings,
     updateSettings: async () => {},
@@ -76,6 +48,8 @@ function makeMockUi(settings: unknown): any {
     requestSearchFocus: () => {},
     registerModal: () => () => {},
     isAnyModalOpen: true,
+    registerPageNavigator: () => () => {},
+    navigatePage: () => {},
   };
 }
 
@@ -187,15 +161,13 @@ test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出�
     const backdrop = harness.container.querySelector<HTMLElement>('[data-modal="help"]')!;
     await harness.run(() => backdrop.click());
     assert.equal(closeCalls, 3, '点击遮罩暗区关闭帮助');
-
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
       await renderModal(false);
       assert.equal(backdrop.getAttribute('data-exiting'), 'true');
       assertSameElement(harness.document.activeElement, last, '退出动画期间焦点留在帮助面板');
       await harness.run(() => t.mock.timers.tick(1000));
     } finally {
-      t.mock.timers.reset();
+      await clock.advance(0);
     }
     assert.equal(harness.container.querySelector('[role="dialog"]'), null);
     assertSameElement(harness.document.activeElement, trigger, '关闭后归还来源焦点');
@@ -225,7 +197,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -323,7 +295,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const renderModal = (isOpen: boolean) => {
       root.render(
@@ -401,7 +373,6 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     // 计时器此时尚未被安排（usePresence 的 effect 还没跑），sleep 多久都不会触发，
     // 对话框永远不卸载——这正是此前“测试挂死”的根因。这里把提交与计时器推进拆成
     // 两次 act，并用假时钟推进退出计时器，不做任何真实等待。
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
       await act(async () => {
         renderModal(false);
@@ -416,7 +387,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
         t.mock.timers.tick(1000);
       });
     } finally {
-      t.mock.timers.reset();
+      await clock.advance(0);
     }
 
     const dialogAfterClose = container.querySelector('[role="dialog"]');
@@ -570,7 +541,7 @@ test('DeleteConfirmDialog 打开时注册模态隔离全局热键（t/m），关
 
     await renderState(false);
     // 等待 UIProvider 初始从 fake-indexeddb 读取设置完成，避免后续状态更新落出 act。
-    await harness.run(() => new Promise(resolve => setTimeout(resolve, 40)));
+    await harness.run(() => clock.advance(40));
 
     assert.equal(uiApi.isAnyModalOpen, false, '未打开确认框时 isAnyModalOpen 应为 false');
     const themeBeforeOpen = uiApi.settings.theme;
@@ -799,7 +770,7 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
 
         await renderHost(false);
         if (withProvider) {
-          await harness.run(() => new Promise(resolve => setTimeout(resolve, 40)));
+          await harness.run(() => clock.advance(40));
           assert.equal(uiApi!.isAnyModalOpen, false, `${kind} 打开前 isAnyModalOpen 应为 false`);
         }
 
@@ -849,9 +820,6 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
 
         // 关闭模态并验证退出动画时序 / 注销 / 焦点归还
         const hasPresenceExit = kind !== 'delete-confirm';
-        if (hasPresenceExit) {
-          t.mock.timers.enable({ apis: ['setTimeout'] });
-        }
         try {
           if (withProvider && (kind === 'help' || kind === 'settings')) {
             await harness.run(() => {
@@ -880,7 +848,7 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
           }
         } finally {
           if (hasPresenceExit) {
-            t.mock.timers.reset();
+            await clock.advance(0);
           }
         }
 

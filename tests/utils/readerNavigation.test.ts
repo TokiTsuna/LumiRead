@@ -1,3 +1,5 @@
+import { installTestClock } from '../helpers/async.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -11,8 +13,12 @@ async function withJsdomDom<T>(
   html: string,
   fn: (dom: { window: any; document: any }) => T | Promise<T>,
 ): Promise<T> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: `<!doctype html><html><body>${html}</body></html>`,
+    })
+  ).dom;
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousNode = Object.getOwnPropertyDescriptor(globalThis, 'Node');
   const previousCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
@@ -253,10 +259,9 @@ test('[B-50] computeProgress 加权进度边界：章节起点/中点/终点百�
   assert.equal(progressAt(2, 1), 100);
 });
 
-test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => {
+test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async t => {
+  const clock = installTestClock(t);
   const { pollUntil } = await import('../../src/utils/readerNavigation.ts');
-
-  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
 
   // a. Target appears within 3 attempts → resolves with value, correct attempt count
   let attemptsA = 0;
@@ -267,6 +272,7 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
     },
     { attempts: 5, intervalMs: 5 },
   );
+  await clock.advance(10);
   assert.equal(await handleA.promise, 'found');
   assert.equal(attemptsA, 3);
 
@@ -282,6 +288,7 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
       },
       { attempts: 4, intervalMs: 5 },
     );
+    await clock.advance(15);
     assert.equal(await handleB.promise, null);
     assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
     assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
@@ -299,10 +306,10 @@ test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async () => 
     },
     { attempts: 10, intervalMs: 5 },
   );
-  await sleep(12); // a couple of attempts fire
+  await clock.advance(12); // a couple of attempts fire
   handleC.cancel();
   const attemptsAtCancel = attemptsC;
-  await sleep(25);
+  await clock.advance(25);
   assert.equal(attemptsC, attemptsAtCancel, 'no further polling after cancel');
   assert.ok(attemptsC < 10);
 });

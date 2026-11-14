@@ -1,4 +1,5 @@
-import test from 'node:test';
+import { createClockedTest, flushAsyncWork } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import assert from 'node:assert/strict';
 import { SerializedWriteQueue, WriteTimeoutError } from '../../src/utils/writeQueue';
 
@@ -21,7 +22,7 @@ test('SerializedWriteQueue runs tasks strictly in order', async () => {
 
   const first = queue.run(async () => {
     order.push('1-start');
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await flushAsyncWork();
     order.push('1-end');
   });
   const second = queue.run(async () => {
@@ -48,12 +49,15 @@ test('[M7] 任务 hang 住时超时 reject 且队列继续前进，后续任务�
   const queue = new SerializedWriteQueue({ taskTimeoutMs: 50 });
 
   // 1. 永不 resolve 的任务：旧实现会让队列永久停摆
-  const hangError = await queue
+  const hangResult = queue
     .run(() => new Promise<string>(() => {}))
     .then(
       () => null,
       (err: Error) => err,
     );
+  await flushAsyncWork();
+  await clock.advance(50);
+  const hangError = await hangResult;
   assert.ok(hangError instanceof Error, 'hang 任务必须被超时 reject 而非永久 pending');
   assert.match(hangError.message, /timed out after 50ms/);
 
@@ -70,7 +74,7 @@ test('[M7] 任务 hang 住时超时 reject 且队列继续前进，后续任务�
   // 4. 正常任务不受超时包装影响
   const queue2 = new SerializedWriteQueue({ taskTimeoutMs: 500 });
   const v = await queue2.run(async () => {
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await flushAsyncWork();
     return 'fast-ok';
   });
   assert.equal(v, 'fast-ok', '超时内完成的任务正常返回');
@@ -98,16 +102,21 @@ test('[C-28] 超时后底层任务迟到 resolve 时 flush() 抛 WriteTimeoutErr
     resolveLate = resolve;
   });
 
-  const runError = await queue.run(() => lateTask).then(
-    () => null,
-    (err: unknown) => err,
-  );
+  const runResult = queue
+    .run(() => lateTask)
+    .then(
+      () => null,
+      (err: unknown) => err,
+    );
+  await flushAsyncWork();
+  await clock.advance(30);
+  const runError = await runResult;
   assert.ok(runError instanceof WriteTimeoutError, '队列层超时必须以 WriteTimeoutError 拒绝');
   assert.match(runError.message, /timed out after 30ms/);
 
   // 底层任务在超时之后才 resolve（未被取消）：队列不得把它当成写入成功。
   resolveLate('late-success');
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await flushAsyncWork();
 
   const flushError = await queue.flush().then(
     () => null,
@@ -123,24 +132,29 @@ test('[C-28] 超时后底层任务迟到 resolve 时 flush() 抛 WriteTimeoutErr
 test('[C-28] run() 可按任务传入 timeoutMs 覆盖构造函数默认值', async () => {
   // 构造默认很大，单次任务覆盖为极小值 → 以覆盖值为准
   const queue = new SerializedWriteQueue({ taskTimeoutMs: 5000 });
-  const hangError = await queue
+  const hangResult = queue
     .run(() => new Promise<never>(() => {}), { timeoutMs: 30 })
     .then(
       () => null,
       (err: unknown) => err,
     );
+  await flushAsyncWork();
+  await clock.advance(30);
+  const hangError = await hangResult;
   assert.ok(hangError instanceof WriteTimeoutError);
   assert.equal(hangError.timeoutMs, 30);
   assert.match(hangError.message, /timed out after 30ms/);
 
   // 反向：构造默认很小，单次任务覆盖为较大值 → 慢任务不被误杀
   const queue2 = new SerializedWriteQueue({ taskTimeoutMs: 10 });
-  const value = await queue2.run(
-    async () => {
-      await new Promise(resolve => setTimeout(resolve, 40));
-      return 'slow-ok';
-    },
-    { timeoutMs: 500 },
-  );
+  let finish!: (value: string) => void;
+  const held = new Promise<string>(resolve => {
+    finish = resolve;
+  });
+  const pending = queue2.run(() => held, { timeoutMs: 500 });
+  await flushAsyncWork();
+  await clock.advance(40);
+  finish('slow-ok');
+  const value = await pending;
   assert.equal(value, 'slow-ok');
 });

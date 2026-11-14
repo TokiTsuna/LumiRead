@@ -571,14 +571,14 @@
 }
 
 /* ===== TTS 播放条：上浮淡入（usePresence 提供退出延迟）=====
- * C-22：usePresence 的 exitMs 与这里的 200ms 过渡对齐；退出期元素保持挂载并
+ * usePresence 的 exitMs 与这里的 220ms 过渡对齐；退出期元素保持挂载并
  * 带 data-exiting，淡出完成后才卸载。 */
 .tts-player {
   opacity: 0;
   translate: 0 8px;
   transition:
-    opacity 200ms var(--ease-out),
-    translate 200ms var(--ease-out);
+    opacity 220ms var(--ease-out),
+    translate 220ms var(--ease-out);
 }
 .tts-player[data-open='true'] {
   opacity: 1;

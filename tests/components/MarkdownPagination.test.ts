@@ -1,3 +1,6 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
 import * as React from 'react';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
@@ -6,7 +9,6 @@ import { ProgressSetContext } from '../../src/contexts/ProgressContext';
 import { UIProvider } from '@/contexts/UIContext';
 import { ReadingHotkeys } from '../helpers/readingHotkeys';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom';
 
@@ -21,7 +23,7 @@ for (const format of ['markdown', 'txt'] as const) {
     const { createRoot } = await import('react-dom/client');
     const host = env.document.createElement('div');
     env.document.body.append(host);
-    const root = createRoot(host);
+    const root = trackReactRoot(createRoot(host));
     const progress: number[] = [];
     const value = {
       books: [],
@@ -68,7 +70,7 @@ for (const format of ['markdown', 'txt'] as const) {
         scrollHeight: { value: 600 },
       });
       await React.act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 150));
+        await clock.advance(150);
         env.window.dispatchEvent(new env.window.Event('resize'));
         flush();
       });

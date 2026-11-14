@@ -1,7 +1,8 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { JSDOM } from 'jsdom';
 import React from 'react';
 
 import { useMarkdownTaskList } from '../../src/hooks/useMarkdownTaskList';
@@ -59,30 +60,17 @@ async function renderTaskListHarness(
   switchResetKey: (key: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`, {
-    url: 'https://lumiread.test',
-  });
+  const dom = (
+    await installDomGlobals({
+      html: `<!doctype html><html><body></body></html>`,
+      ...{
+        url: 'https://lumiread.test',
+      },
+    })
+  ).dom;
   if (options.storage)
     Object.defineProperty(dom.window, 'localStorage', { value: options.storage });
 
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
 
@@ -121,7 +109,7 @@ async function renderTaskListHarness(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(WrappingHarness));
   });
@@ -167,13 +155,7 @@ async function renderTaskListHarness(
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      dom.window.close();
       dom.window.close();
     },
   };
@@ -411,7 +393,8 @@ for (const [description, serialized] of [
 ]) {
   test(`useMarkdownTaskList 忽略${description}，仍可保存并重新打开 BookId`, async t => {
     t.mock.method(console, 'warn', () => {});
-    const storageDom = new JSDOM('', { url: 'https://lumiread.test' });
+    const storageDom = (await installDomGlobals({ html: '', ...{ url: 'https://lumiread.test' } }))
+      .dom;
     const storage = storageDom.window.localStorage;
     storage.setItem('lumiread:tasks:task-invalid', serialized!);
     const first = await renderTaskListHarness('task-invalid', { storage, restoreInLayout: true });

@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -7,40 +9,7 @@ interface JsdomHarness {
 }
 
 async function setupJsdom(): Promise<JsdomHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as any).requestAnimationFrame = () => 1;
-  (globalThis as any).cancelAnimationFrame = () => {};
-
-  return {
-    dom,
-    restore: () => {
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as any)[key];
-        } else {
-          (globalThis as any)[key] = value;
-        }
-      }
-    },
-  };
+  return installDomGlobals();
 }
 
 test('[B-37] ToastHost 首帧即挂载 status/alert 两条常驻 live region，消息文本出现且卸载后订阅移除', async () => {
@@ -56,7 +25,7 @@ test('[B-37] ToastHost 首帧即挂载 status/alert 两条常驻 live region，�
     const baselineListeners = getToastListenerCount();
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     // 1. 首帧（无消息）也必须存在两条 live region，且不得隐藏空容器
     await act(async () => {
@@ -89,10 +58,7 @@ test('[B-37] ToastHost 首帧即挂载 status/alert 两条常驻 live region，�
     });
     assert.match(statusRegion.textContent ?? '', /已复制划线内容/);
     assert.equal(alertRegion.textContent, '', 'status 消息不得进入 alert region');
-    assert.ok(
-      container.querySelector('.toast'),
-      '视觉样式仍复用原 .toast fixed 定位节点',
-    );
+    assert.ok(container.querySelector('.toast'), '视觉样式仍复用原 .toast fixed 定位节点');
 
     // 3. type=alert 的消息进入 alert region，并从 status region 移除
     await act(async () => {

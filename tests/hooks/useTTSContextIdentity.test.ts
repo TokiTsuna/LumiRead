@@ -1,3 +1,4 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -44,7 +45,7 @@ test('[C-32] 同一本书进度落库后 toggleTts 引用不变', async () => {
     const act = React.act;
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    root = createRoot(container);
+    root = trackReactRoot(createRoot(container));
 
     let currentContext: TTSContextType | null = null;
     const Consumer = () => {

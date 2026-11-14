@@ -1,4 +1,7 @@
-import test from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import assert from 'node:assert/strict';
 
 interface JsdomEnv {
@@ -7,46 +10,7 @@ interface JsdomEnv {
 }
 
 async function setupJsdomEnv(): Promise<JsdomEnv> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-  const keys = [
-    'window',
-    'document',
-    'HTMLElement',
-    'HTMLDivElement',
-    'HTMLButtonElement',
-    'Node',
-    'Element',
-    'MutationObserver',
-    'IS_REACT_ACT_ENVIRONMENT',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
-  ];
-  const previous: Record<string, unknown> = {};
-  for (const key of keys) previous[key] = (globalThis as Record<string, unknown>)[key];
-
-  (globalThis as Record<string, unknown>).window = dom.window;
-  (globalThis as Record<string, unknown>).document = dom.window.document;
-  (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
-  (globalThis as Record<string, unknown>).HTMLDivElement = dom.window.HTMLDivElement;
-  (globalThis as Record<string, unknown>).HTMLButtonElement = dom.window.HTMLButtonElement;
-  (globalThis as Record<string, unknown>).Node = dom.window.Node;
-  (globalThis as Record<string, unknown>).Element = dom.window.Element;
-  (globalThis as Record<string, unknown>).MutationObserver = dom.window.MutationObserver;
-  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-
-  return {
-    dom,
-    restore: () => {
-      for (const key of keys) {
-        if (previous[key] === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = previous[key];
-        }
-      }
-    },
-  };
+  return installDomGlobals();
 }
 
 type TtsStateShape = {
@@ -57,7 +21,7 @@ type TtsStateShape = {
   currentSentence: string;
 };
 
-test('[C-22] TTS 播放条退出期保持挂载 200ms 并带 data-exiting，到期后才卸载', async () => {
+test('TTS 播放条在 200ms 保持退出态，超过 220ms 后卸载', async () => {
   const env = await setupJsdomEnv();
   try {
     const React = (await import('react')).default;
@@ -90,7 +54,7 @@ test('[C-22] TTS 播放条退出期保持挂载 200ms 并带 data-exiting，到�
 
     const container = env.dom.window.document.createElement('div');
     env.dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const renderPlayer = (ttsState: TtsStateShape) =>
       root.render(
@@ -121,24 +85,25 @@ test('[C-22] TTS 播放条退出期保持挂载 200ms 并带 data-exiting，到�
     assert.equal(player!.getAttribute('data-open'), 'true');
     assert.equal(player!.getAttribute('data-exiting'), null);
 
-    // 停止朗读：退出过渡期（200ms）内必须仍挂载并标记退出态。
+    // 停止朗读：退出过渡期（220ms）内必须仍挂载并标记退出态。
     await act(async () => {
       renderPlayer(stoppedState);
     });
     const exiting = container.querySelector('.tts-player');
-    assert.ok(exiting, '停止朗读的瞬间必须仍挂载（供 200ms 淡出动画）');
+    assert.ok(exiting, '停止朗读的瞬间必须仍挂载（供 220ms 淡出动画）');
     assert.equal(exiting!.getAttribute('data-exiting'), 'true', '退出期必须带 data-exiting');
     assert.equal(exiting!.getAttribute('data-open'), null);
 
-    // 150ms < 200ms：仍应挂载（旧的 120ms 会在此时已卸载）。
+    // 200ms < 220ms：仍应挂载（旧的 120ms 会在此时已卸载）。
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await clock.advance(200);
     });
     assert.ok(container.querySelector('.tts-player'), '200ms 退出动画期间不得提前卸载');
+    assert.equal(container.querySelector('.tts-player')?.getAttribute('data-exiting'), 'true');
 
-    // 超过 200ms 后卸载。
+    // 超过 220ms 后卸载。
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 120));
+      await clock.advance(21);
     });
     assert.equal(container.querySelector('.tts-player'), null, '退出动画结束后必须卸载');
 

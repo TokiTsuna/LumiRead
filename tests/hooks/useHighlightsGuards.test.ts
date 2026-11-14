@@ -1,5 +1,8 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {
   BookData,
@@ -66,10 +69,6 @@ function makeSelection(text: string, options: SelectionOptions = {}): TextSelect
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase('lumiread_database');
@@ -99,29 +98,11 @@ async function renderHarness(
   epubParseResult: EpubParseResult | null,
   initialChapterIndex = 0,
 ): Promise<GuardsHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const dom = (await installDomGlobals({ html: '<!doctype html><html><body></body></html>' })).dom;
   const { window } = dom;
 
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as Record<string, unknown>).window,
-    document: (globalThis as Record<string, unknown>).document,
-    HTMLElement: (globalThis as Record<string, unknown>).HTMLElement,
-    Element: (globalThis as Record<string, unknown>).Element,
-    Node: (globalThis as Record<string, unknown>).Node,
-    MutationObserver: (globalThis as Record<string, unknown>).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as Record<string, unknown>).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as Record<string, unknown>).cancelAnimationFrame,
-  };
   const scope = globalThis as Record<string, unknown>;
-  scope.window = window;
-  scope.document = window.document;
-  scope.HTMLElement = window.HTMLElement;
-  scope.Element = window.Element;
-  scope.Node = window.Node;
-  scope.MutationObserver = window.MutationObserver;
-  scope.IS_REACT_ACT_ENVIRONMENT = true;
+
   scope.requestAnimationFrame = () => 1;
   scope.cancelAnimationFrame = () => {};
 
@@ -150,7 +131,7 @@ async function renderHarness(
 
   const container = window.document.createElement('div');
   window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   const rerender = async (): Promise<void> => {
     await act(async () => {
       root.render(React.createElement(Harness));
@@ -158,7 +139,7 @@ async function renderHarness(
   };
   await rerender();
   await act(async () => {
-    await sleep(20);
+    await clock.advance(20);
   });
 
   return {
@@ -172,17 +153,14 @@ async function renderHarness(
       chapterIndex = index;
       await rerender();
       await act(async () => {
-        await sleep(20);
+        await clock.advance(20);
       });
     },
     async cleanup() {
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) delete scope[key];
-        else scope[key] = value;
-      }
+      dom.window.close();
     },
   };
 }

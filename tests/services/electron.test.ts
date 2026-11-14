@@ -1,12 +1,16 @@
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import appHtml from '../../index.html?raw';
 import {
+  applySessionSecurityPolicy,
   checkFileSizeLimit,
   createIpcHandlers,
+  handlePermissionRequest,
   isAllowedExtension,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
@@ -19,6 +23,7 @@ import type {
   IpcWindow,
   OpenDialogOptionsLike,
   OpenDialogResultLike,
+  SessionSecurityPolicyTarget,
 } from '../../electron/policy.ts';
 import type { FilePayloadResult } from '../../electron/filePayload.ts';
 import {
@@ -61,17 +66,29 @@ test('extractFilePathFromArgv 按 second-instance workingDirectory 解析相对 
   }
 });
 
-test('38. [M9 & LOW 2 & L13] Electron 二进制 Payload 与 Preload 启动队列（真实 openFileDispatcher）', () => {
-  // Test ArrayBuffer data extraction and TypedArray creation
-  const buffer = Buffer.from('PK\x03\x04test-epub-binary-data');
-  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  assert.equal(arrayBuffer.byteLength, buffer.length);
+test('Electron 二进制 Payload 只传输共享内存池中的文件切片且隔离后续写入', () => {
+  // Dirty bytes before and after the view make an incorrect offset or length observable.
+  const pool = Buffer.alloc(128, 0xa5);
+  const fileBytes = [0x50, 0x4b, 0x03, 0x04, 0x00, 0xff];
+  const view = pool.subarray(23, 29);
+  view.set(fileBytes);
+  assert.equal(view.byteOffset, 23, '夹具必须具有非零 byteOffset');
 
-  const uint8 = new Uint8Array(arrayBuffer);
-  assert.equal(uint8[0], 0x50); // 'P'
-  assert.equal(uint8[1], 0x4b); // 'K'
+  const payload = buildBinaryPayload('/books/pooled.epub', view);
+  assert.equal(payload.name, 'pooled.epub');
+  assert.equal(payload.isBinary, true);
+  assert.equal(payload.data.byteLength, 6, '不得传输文件视图之外的内存池内容');
+  assert.deepEqual(Array.from(new Uint8Array(payload.data)), fileBytes, '不得泄露切片前后的脏字节');
+  assert.notEqual(payload.data, pool.buffer, '共享内存池必须复制文件切片');
+  pool.fill(0xee);
+  assert.deepEqual(
+    Array.from(new Uint8Array(payload.data)),
+    fileBytes,
+    '后续内存池写入不得污染 payload',
+  );
+});
 
-  // Preload 启动队列行为改为直接驱动真实 openFileDispatcher 模块（不再手工复刻队列逻辑）
+test('Preload 启动队列在首次订阅时按顺序派发积压的打开文件事件', () => {
   const dispatcher = createOpenFileDispatcher();
 
   // 无订阅者时事件积压不丢弃
@@ -153,10 +170,6 @@ test('39. [优化项 1 & 2] 保护块占位符同构一致性与二进制单份�
   assert.equal('data' in dispatchedText, false);
   assert.equal('dataBase64' in dispatchedText, false);
 });
-
-function readRepoFile(relativePath: string): string {
-  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf-8');
-}
 
 test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真实模块）', () => {
   const dispatcher = createOpenFileDispatcher();
@@ -242,6 +255,65 @@ test('[L10] isAllowedPermission：最小权限白名单仅对主窗口放行 cli
       `非受信任来源请求 ${permission} 必须 fail-closed 拒绝`,
     );
   }
+});
+
+test('handlePermissionRequest 拒绝所有权限请求并且仅回调一次', () => {
+  for (const permission of [
+    'geolocation',
+    'media',
+    'notifications',
+    'clipboard-read',
+    'clipboard-sanitized-write',
+    'fullscreen',
+    'unknown',
+    '',
+  ]) {
+    for (const webContents of [{ id: 'main-window' }, { id: 'other-window' }, null]) {
+      const decisions: boolean[] = [];
+      handlePermissionRequest(webContents, permission, granted => decisions.push(granted));
+      assert.deepEqual(decisions, [false], `${permission} 必须拒绝且不能遗漏或重复回调`);
+    }
+  }
+});
+
+test('applySessionSecurityPolicy 注册真实请求与检查处理器，并按来源限制剪贴板写入', () => {
+  type RequestHandler = Parameters<SessionSecurityPolicyTarget['setPermissionRequestHandler']>[0];
+  type CheckHandler = Parameters<SessionSecurityPolicyTarget['setPermissionCheckHandler']>[0];
+  const requestHandlers: RequestHandler[] = [];
+  const checkHandlers: CheckHandler[] = [];
+  const targetSession: SessionSecurityPolicyTarget = {
+    setPermissionRequestHandler: handler => requestHandlers.push(handler),
+    setPermissionCheckHandler: handler => checkHandlers.push(handler),
+  };
+  const trusted = { id: 'main-window' };
+  const untrusted = { id: 'other-window' };
+  applySessionSecurityPolicy(targetSession, webContents => webContents === trusted);
+  assert.equal(requestHandlers.length, 1, '必须安装权限请求处理器');
+  assert.equal(checkHandlers.length, 1, '必须安装权限检查处理器');
+  for (const permission of ['geolocation', 'media', 'notifications', 'clipboard-read', 'unknown']) {
+    for (const webContents of [trusted, untrusted, null]) {
+      const decisions: boolean[] = [];
+      requestHandlers[0](webContents, permission, granted => decisions.push(granted));
+      assert.deepEqual(decisions, [false], `${permission} 请求必须被注册的处理器拒绝`);
+      assert.equal(checkHandlers[0](webContents, permission), false, `${permission} 检查必须拒绝`);
+    }
+  }
+  const clipboardDecisions: boolean[] = [];
+  requestHandlers[0](trusted, 'clipboard-sanitized-write', granted =>
+    clipboardDecisions.push(granted),
+  );
+  assert.deepEqual(clipboardDecisions, [false], '权限弹窗请求不得扩大已有剪贴板检查能力');
+  assert.equal(checkHandlers[0](trusted, 'clipboard-sanitized-write'), true);
+  assert.equal(checkHandlers[0](untrusted, 'clipboard-sanitized-write'), false);
+  assert.equal(checkHandlers[0](null, 'clipboard-sanitized-write'), false);
+
+  applySessionSecurityPolicy(targetSession);
+  assert.equal(checkHandlers.length, 2);
+  assert.equal(
+    checkHandlers[1](trusted, 'clipboard-sanitized-write'),
+    false,
+    '没有可信来源时默认拒绝',
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -652,61 +724,69 @@ function parseCspDirectiveMap(csp: string): Map<string, string[]> {
   return directives;
 }
 
-test('[C-49][C-01] index.html CSP 性质断言：object-src/img-src/connect-src/script-src/frame-src', () => {
-  const html = readRepoFile('../../index.html');
-  const cspMatch = html.match(/content="([^"]*default-src[^"]*)"/);
-  assert.ok(cspMatch, 'index.html 必须声明 Content-Security-Policy meta');
-  const directives = parseCspDirectiveMap(cspMatch[1]);
-  const tokens = (name: string): string[] => directives.get(name) ?? [];
+test('index.html CSP 性质断言：object-src/img-src/connect-src/script-src/frame-src', async () => {
+  const domEnvironment = await installDomGlobals({ globals: false, html: appHtml });
+  const dom = domEnvironment.dom;
+  try {
+    const csp = dom.window.document.querySelector<HTMLMetaElement>(
+      'meta[http-equiv="Content-Security-Policy"]',
+    )?.content;
+    dom.window.close();
+    assert.ok(csp, 'index.html 必须声明 Content-Security-Policy meta');
+    const directives = parseCspDirectiveMap(csp);
+    const tokens = (name: string): string[] => directives.get(name) ?? [];
 
-  // default-src 必须是本地源兜底
-  assert.deepEqual(tokens('default-src'), ["'self'"]);
+    // default-src 必须是本地源兜底
+    assert.deepEqual(tokens('default-src'), ["'self'"]);
 
-  // object-src 必须完全禁止插件
-  assert.deepEqual(tokens('object-src'), ["'none'"], 'object-src 必须为 none');
+    // object-src 必须完全禁止插件
+    assert.deepEqual(tokens('object-src'), ["'none'"], 'object-src 必须为 none');
 
-  // script-src 不得出现内联/eval 许可（只允许 'self'）
-  const scriptSrc = tokens('script-src');
-  assert.ok(scriptSrc.includes("'self'"), "script-src 必须包含 'self'");
-  assert.equal(
-    scriptSrc.some(token => token === "'unsafe-inline'" || token === "'unsafe-eval'"),
-    false,
-    "script-src 不得包含 'unsafe-inline' / 'unsafe-eval'",
-  );
+    // script-src 不得出现内联/eval 许可（只允许 'self'）
+    const scriptSrc = tokens('script-src');
+    assert.ok(scriptSrc.includes("'self'"), "script-src 必须包含 'self'");
+    assert.equal(
+      scriptSrc.some(token => token === "'unsafe-inline'" || token === "'unsafe-eval'"),
+      false,
+      "script-src 不得包含 'unsafe-inline' / 'unsafe-eval'",
+    );
 
-  // img-src 只允许本地资源（EPUB 资源走 blob:），不得放行任何远程源
-  assert.deepEqual(tokens('img-src'), ["'self'", 'data:', 'blob:']);
+    // img-src 只允许本地资源（EPUB 资源走 blob:），不得放行任何远程源
+    assert.deepEqual(tokens('img-src'), ["'self'", 'data:', 'blob:']);
 
-  // font-src 不得放行远程源
-  assert.ok(tokens('font-src').includes("'self'"));
-  assert.equal(
-    tokens('font-src').some(token => /^(?:https?|wss?):$/.test(token)),
-    false,
-    'font-src 不得放行远程字体源',
-  );
+    // font-src 不得放行远程源
+    assert.ok(tokens('font-src').includes("'self'"));
+    assert.equal(
+      tokens('font-src').some(token => /^(?:https?|wss?):$/.test(token)),
+      false,
+      'font-src 不得放行远程字体源',
+    );
 
-  // connect-src 必须是 'self'，且不得包含 http/https/ws/wss 许可
-  assert.deepEqual(tokens('connect-src'), ["'self'"]);
-  assert.equal(
-    tokens('connect-src').some(token => /^(?:https?|wss?):$/i.test(token)),
-    false,
-    'connect-src 不得包含 ws:/http:/https: 等远程连接许可',
-  );
+    // connect-src 必须是 'self'，且不得包含 http/https/ws/wss 许可
+    assert.deepEqual(tokens('connect-src'), ["'self'"]);
+    assert.equal(
+      tokens('connect-src').some(token => /^(?:https?|wss?):$/i.test(token)),
+      false,
+      'connect-src 不得包含 ws:/http:/https: 等远程连接许可',
+    );
 
-  // 其他固化边界
-  assert.deepEqual(tokens('base-uri'), ["'self'"]);
-  assert.deepEqual(tokens('form-action'), ["'none'"]);
+    // 其他固化边界
+    assert.deepEqual(tokens('base-uri'), ["'self'"]);
+    assert.deepEqual(tokens('form-action'), ["'none'"]);
 
-  // [C-01] 显式禁止嵌入 iframe/frame（不能依赖 default-src 隐式兜底）
-  assert.deepEqual(tokens('frame-src'), ["'none'"], "CSP 必须显式声明 frame-src 'none'");
+    // [C-01] 显式禁止嵌入 iframe/frame（不能依赖 default-src 隐式兜底）
+    assert.deepEqual(tokens('frame-src'), ["'none'"], "CSP 必须显式声明 frame-src 'none'");
 
-  // frame-ancestors 写进 <meta> 会被浏览器忽略（C-01），因此不应出现在 meta CSP 里；
-  // 如需防嵌套必须经响应头注入，避免把无效指令当成防护。
-  assert.equal(
-    directives.has('frame-ancestors'),
-    false,
-    'frame-ancestors 不得写入 meta（浏览器忽略），必须经响应头注入',
-  );
+    // frame-ancestors 写进 <meta> 会被浏览器忽略（C-01），因此不应出现在 meta CSP 里；
+    // 如需防嵌套必须经响应头注入，避免把无效指令当成防护。
+    assert.equal(
+      directives.has('frame-ancestors'),
+      false,
+      'frame-ancestors 不得写入 meta（浏览器忽略），必须经响应头注入',
+    );
+  } finally {
+    domEnvironment.restore();
+  }
 });
 
 test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不拖垮其他订阅者', () => {

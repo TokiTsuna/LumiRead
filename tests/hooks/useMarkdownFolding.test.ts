@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { UseMarkdownFoldingResult } from '../../src/hooks/useMarkdownFolding';
@@ -248,29 +250,17 @@ async function renderFoldingHarness(
   switchBook: (bookId: string) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`, {
-    url: 'https://lumiread.test',
-  });
+  const dom = (
+    await installDomGlobals({
+      html: `<!doctype html><html><body></body></html>`,
+      ...{
+        url: 'https://lumiread.test',
+      },
+    })
+  ).dom;
   if (options.storage)
     Object.defineProperty(dom.window, 'localStorage', { value: options.storage });
 
-  const previousGlobals = {
-    window: (globalThis as any).window,
-    document: (globalThis as any).document,
-    HTMLElement: (globalThis as any).HTMLElement,
-    Node: (globalThis as any).Node,
-    MutationObserver: (globalThis as any).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as any).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as any).cancelAnimationFrame,
-  };
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).HTMLElement = dom.window.HTMLElement;
-  (globalThis as any).Node = dom.window.Node;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as any).requestAnimationFrame = () => 1;
   (globalThis as any).cancelAnimationFrame = () => {};
 
@@ -303,7 +293,7 @@ async function renderFoldingHarness(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -328,13 +318,7 @@ async function renderFoldingHarness(
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as any)[key];
-        } else {
-          (globalThis as any)[key] = value;
-        }
-      }
+      dom.window.close();
       dom.window.close();
     },
   };

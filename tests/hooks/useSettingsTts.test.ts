@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
@@ -32,8 +34,12 @@ interface DomEnvironment {
 
 /** 安装最小 jsdom 全局（React DOM 必须先于 react-dom/client 动态导入前安装）。 */
 async function installDomEnvironment(): Promise<DomEnvironment> {
-  const { JSDOM: JSDOMClass } = await import('jsdom');
-  const dom = new JSDOMClass('<!doctype html><html><body><div id="root"></div></body></html>');
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: '<!doctype html><html><body><div id="root"></div></body></html>',
+    })
+  ).dom;
   const previous = new Map(
     [
       'window',
@@ -127,7 +133,7 @@ async function mountHookHarness(
     return null;
   };
 
-  const root: Root = createRoot(env.dom.window.document.getElementById('root')!);
+  const root: Root = trackReactRoot(createRoot(env.dom.window.document.getElementById('root')!));
   await React.act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -257,7 +263,7 @@ test('C-38：删除同步 effect 后语速改动仍通过 TTSContext 生效', as
 
   try {
     const { createRoot } = await import('react-dom/client');
-    const root = createRoot(env.dom.window.document.getElementById('root')!);
+    const root = trackReactRoot(createRoot(env.dom.window.document.getElementById('root')!));
     await React.act(async () => {
       root.render(React.createElement(Root));
     });

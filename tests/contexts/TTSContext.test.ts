@@ -1,3 +1,4 @@
+import { flushAsyncWork } from '../helpers/async.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -88,7 +89,7 @@ async function setup(t: TestContext, format: 'markdown' | 'epub' | 'txt' = 'mark
   const waitForPlayback = async () => {
     await env.run(async () => {
       for (let attempt = 0; attempt < 100 && !service.getState().isPlaying; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await flushAsyncWork();
       }
     });
     assert.equal(service.getState().isPlaying, true, '准备完成后应开始朗读');
@@ -388,14 +389,14 @@ test('TTS 准备期间停止或换书不会迟到出声', async t => {
       harness.context.stop();
     });
     await harness.env.run(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await flushAsyncWork();
     });
     assert.equal(harness.calls.length, 0);
     await harness.env.run(() => harness.context.toggleTts());
     harness.setBookId('another-book');
     await harness.render();
     await harness.env.run(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await flushAsyncWork();
     });
     assert.equal(harness.context.ttsState.isPlaying, false);
     assert.equal(harness.context.isPreparingText, false);
@@ -447,7 +448,7 @@ test('TTS EPUB 按纯文本权重将阅读进度映射到章节起读位置，�
     await harness.env.run(() => customCtx.toggleTts());
     await harness.env.run(async () => {
       for (let attempt = 0; attempt < 100 && !harness.service.getState().isPlaying; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await flushAsyncWork();
       }
     });
     assert.equal(harness.service.getState().isPlaying, true);

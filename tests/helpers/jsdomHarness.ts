@@ -1,16 +1,17 @@
 import type { JSDOM } from 'jsdom';
 import type { ReactElement, ReactNode } from 'react';
-import { installDomGlobals, type InstallDomGlobalsOptions } from './jsdom.ts';
+import { act } from 'react';
+import {
+  installDomGlobals,
+  registerDomCleanup,
+  registerDomRootCleanup,
+  type InstallDomGlobalsOptions,
+} from './jsdom.ts';
 
 /**
- * C-59：hook 测试共用的 JSDOM + React root 装置。
- *
- * 统一创建 window、安装/恢复全局、创建 root，并提供 render/act/unmount/close。
- * 14 个 hook 测试过去各自复制约 300 行 JSDOM 装置且几乎都不 close window；
- * 迁移后 cleanup 顺序固定为 root.unmount() → dom.window.close()。
- *
- * 注意：react-dom/client 只会在这里（installDomGlobals 之后）被动态 import，
- * 不能在文件顶部静态 import，否则整个测试进程的 React 事件会失效。
+ * Component and hook tests share one cleanup order: unmount effects, remove the
+ * root container, restore globals, then close the window. Load react-dom/client
+ * only after installing the DOM so its event capability probe uses that DOM.
  */
 export interface DomHarnessOptions extends InstallDomGlobalsOptions {
   /** 挂载容器标签，默认 div。 */
@@ -20,6 +21,22 @@ export interface DomHarnessOptions extends InstallDomGlobalsOptions {
 interface RootLike {
   render(node: ReactNode): void;
   unmount(): void;
+}
+
+/** An assertion failure must unmount effects before its document is closed. */
+export function trackReactRoot<T extends RootLike>(root: T): T {
+  const originalUnmount = root.unmount.bind(root);
+  let unmounted = false;
+  const unregister = registerDomRootCleanup(document, () => {
+    act(() => root.unmount());
+  });
+  root.unmount = (): void => {
+    if (unmounted) return;
+    unmounted = true;
+    unregister();
+    originalUnmount();
+  };
+  return root;
 }
 
 export interface DomHarness {
@@ -48,7 +65,7 @@ export async function createDomHarness(options: DomHarnessOptions = {}): Promise
     const React = (await import('react')).default;
     const { createRoot } = await import('react-dom/client');
     const { act } = React;
-    root = createRoot(container) as RootLike;
+    root = trackReactRoot(createRoot(container));
 
     const render = async (element: ReactElement): Promise<void> => {
       await act(async () => {
@@ -76,6 +93,7 @@ export async function createDomHarness(options: DomHarnessOptions = {}): Promise
     const close = async (): Promise<void> => {
       if (closed) return;
       closed = true;
+      unregister();
       try {
         await unmount();
       } finally {
@@ -83,6 +101,7 @@ export async function createDomHarness(options: DomHarnessOptions = {}): Promise
         env.restore();
       }
     };
+    const unregister = registerDomCleanup(close);
 
     return {
       dom: env.dom,

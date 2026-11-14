@@ -1,5 +1,7 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ContextType } from 'react';
 import type { JSDOM } from 'jsdom';
@@ -14,10 +16,6 @@ async function resetDatabase(): Promise<void> {
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('database delete blocked'));
   });
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 type UiApi = NonNullable<
@@ -64,15 +62,15 @@ async function renderUiProvider(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
 
   await act(async () => {
     root.render(React.createElement(UIProvider, null, React.createElement(Harness)));
     // 等待 fake-indexeddb 宏任务：getSettings resolve → 合并 pending → 首次提交
-    await sleep(50);
+    await clock.advance(50);
   });
   await act(async () => {
-    await sleep(30);
+    await clock.advance(30);
   });
 
   return {
@@ -135,7 +133,7 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -151,10 +149,10 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
         ),
       );
       // 等待 fake-indexeddb 宏任务：getSettings resolve → 合并 pending → 持久化
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await clock.advance(50);
     });
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 30));
+      await clock.advance(30);
     });
 
     // 加载完成后：pending 的 sepia 必须胜过库中预存的 dark
@@ -166,7 +164,7 @@ test('cycleTheme 在初始设置加载完成前调用：pending 主题不被库�
     for (let i = 0; i < 80; i++) {
       persistedTheme = (await StorageService.getSettings()).theme;
       if (persistedTheme === 'sepia') break;
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await clock.advance(20);
     }
     assert.equal(persistedTheme, 'sepia', 'cycleTheme 的结果必须被 saveSettings 持久化');
 
@@ -269,12 +267,12 @@ test('连续 updateSettings 在防抖窗口内只落库一次且最终值为最�
       api.updateSettings({ fontSize: 16 });
       api.updateSettings({ fontSize: 17 });
       api.updateSettings({ fontSize: 18 });
-      await sleep(120);
+      await clock.advance(120);
     });
     assert.equal(saveCalls.length, 0, '250ms 防抖窗口未到前一次都不应落库');
 
     await actWrap(async () => {
-      await sleep(450);
+      await clock.advance(450);
     });
     assert.equal(saveCalls.length, 1, '同一防抖窗口内的连续改动只落库一次');
     assert.equal(saveCalls[0].fontSize, 18, '落库值必须是最后一次改动');
@@ -307,7 +305,7 @@ test('ReaderSettings 常规持久化等待 serializedWriteQueue 中的在途写�
     await actWrap(async () => {
       harness!.api().updateSettings({ fontSize: 23 });
     });
-    await sleep(300);
+    await clock.advance(300);
     assert.equal(saved.length, 0, '设置不得绕过在途写入直接落库');
     release();
     await serializedWriteQueue.flush();
@@ -339,12 +337,12 @@ test('unload flush 后最后一次改动已持久化', async () => {
     // 250ms 防抖尚未到期就发生页面卸载：pagehide 必须立即补写未决设置。
     await actWrap(async () => {
       env.dom.window.dispatchEvent(new env.dom.window.Event('pagehide'));
-      await sleep(80);
+      await clock.advance(80);
     });
 
     let persisted = await StorageService.getSettings();
     for (let i = 0; i < 4 && persisted.fontSize !== 21; i++) {
-      await sleep(20);
+      await clock.advance(20);
       persisted = await StorageService.getSettings();
     }
     assert.equal(persisted.fontSize, 21, 'pagehide flush 必须立即持久化最后一次改动');
@@ -498,7 +496,7 @@ for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
         await harness.unmount();
         harness = null;
       } else {
-        await sleep(300);
+        await clock.advance(300);
         env.dom.window.dispatchEvent(new env.dom.window.Event(eventName));
       }
       const staged = env.dom.window.localStorage.getItem('lumiread:pending-settings');
@@ -516,7 +514,7 @@ for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
         '写库成功前不得清理恢复快照',
       );
       release();
-      await sleep(300);
+      await clock.advance(300);
       await serializedWriteQueue.flush();
       assert.equal((await StorageService.getSettings()).fontSize, 21);
       assert.equal((await StorageService.getSettings()).theme, 'forest');
@@ -571,7 +569,7 @@ test('B-09 设置读取失败：不冒充已读取、toast 提示且本次修改
     // error 状态下用户仍可调整（内存生效），但不得写库覆盖未知的库中设置。
     await actWrap(async () => {
       harness!.api().updateSettings({ theme: 'dark' });
-      await sleep(400);
+      await clock.advance(400);
     });
     assert.equal(harness.api().settings.theme, 'dark', 'error 状态下内存修改仍应应用');
     assert.equal(saveCalls.length, 0, 'error 状态下本次会话不得把设置写回 IndexedDB');

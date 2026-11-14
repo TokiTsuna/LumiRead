@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { EpubChapter, TextSelectionData } from '../../src/types/reader';
@@ -30,27 +32,11 @@ const CURRENT_CHAPTER: EpubChapter = {
  * block boundaries.
  */
 async function renderEpubSelectionHarness(html: string): Promise<EpubSelectionHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const dom = (await installDomGlobals({ html: '<!doctype html><html><body></body></html>' })).dom;
   const { window } = dom;
 
-  const previousGlobals: Record<string, unknown> = {
-    window: (globalThis as Record<string, unknown>).window,
-    document: (globalThis as Record<string, unknown>).document,
-    HTMLElement: (globalThis as Record<string, unknown>).HTMLElement,
-    Element: (globalThis as Record<string, unknown>).Element,
-    Node: (globalThis as Record<string, unknown>).Node,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as Record<string, unknown>).requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as Record<string, unknown>).cancelAnimationFrame,
-  };
   const scope = globalThis as Record<string, unknown>;
-  scope.window = window;
-  scope.document = window.document;
-  scope.HTMLElement = window.HTMLElement;
-  scope.Element = window.Element;
-  scope.Node = window.Node;
-  scope.IS_REACT_ACT_ENVIRONMENT = true;
+
   scope.requestAnimationFrame = () => 1;
   scope.cancelAnimationFrame = () => {};
 
@@ -80,7 +66,7 @@ async function renderEpubSelectionHarness(html: string): Promise<EpubSelectionHa
   };
   const container = window.document.createElement('div');
   window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -93,19 +79,18 @@ async function renderEpubSelectionHarness(html: string): Promise<EpubSelectionHa
       const range = window.document.createRange();
       range.setStart(startNode, startOffset);
       range.setEnd(endNode, endOffset);
-      (range as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
-        () =>
-          ({
-            x: 0,
-            y: 0,
-            top: 0,
-            left: 0,
-            right: 10,
-            bottom: 10,
-            width: 10,
-            height: 10,
-            toJSON: () => ({}),
-          }) as DOMRect;
+      (range as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () =>
+        ({
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 10,
+          bottom: 10,
+          width: 10,
+          height: 10,
+          toJSON: () => ({}),
+        }) as DOMRect;
       const fakeSelection = {
         isCollapsed: false,
         anchorNode: range.startContainer,
@@ -124,10 +109,7 @@ async function renderEpubSelectionHarness(html: string): Promise<EpubSelectionHa
       await act(async () => {
         root.unmount();
       });
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) delete scope[key];
-        else scope[key] = value;
-      }
+      dom.window.close();
     },
   };
 }
@@ -154,7 +136,13 @@ test('[B-07/B-11] EPUB 跨行内 <code> 保护块的选区不触发回调', asyn
   const harness = await renderEpubSelectionHarness('<p>before <code>mid</code> after</p>');
   try {
     const paragraph = harness.content.querySelector('p')!;
-    await harness.select(paragraph.firstChild!, 0, paragraph.lastChild!, ' after'.length, 'before mid after');
+    await harness.select(
+      paragraph.firstChild!,
+      0,
+      paragraph.lastChild!,
+      ' after'.length,
+      'before mid after',
+    );
     assert.equal(harness.selections.length, 0, 'selection crossing inline <code> must be ignored');
   } finally {
     await harness.cleanup();

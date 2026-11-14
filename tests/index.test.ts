@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { describe } from 'node:test';
+import { afterEach, beforeEach, describe } from 'node:test';
+import { captureGlobalState, cleanupDomEnvironments } from './helpers/jsdom.ts';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // 测试文件注册表：顺序即执行顺序。新增测试文件必须在此登记，
@@ -90,6 +91,7 @@ const registeredTestFiles = [
   'components/ViewerPageNavigation.test.ts',
   'components/MarkdownWikiLinks.test.ts',
   'utils/clipboard.test.ts',
+  'helpers/infrastructure.test.ts',
 ];
 
 const testsRoot = fileURLToPath(new URL('.', import.meta.url));
@@ -192,6 +194,17 @@ if (registrationProblems.length > 0) {
 console.log(`[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`);
 
 await describe('LumiRead regression suite', async () => {
+  const globalRestorations: Array<() => void> = [];
+  beforeEach(() => {
+    globalRestorations.push(captureGlobalState());
+  });
+  afterEach(async () => {
+    try {
+      await cleanupDomEnvironments();
+    } finally {
+      globalRestorations.pop()?.();
+    }
+  });
   for (const file of registeredTestFiles) {
     await import(pathToFileURL(join(testsRoot, file)).href);
   }

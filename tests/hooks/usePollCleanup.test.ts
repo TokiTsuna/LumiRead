@@ -1,3 +1,4 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
@@ -28,7 +29,7 @@ async function renderPollCleanupHarness(): Promise<{
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });

@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installTestClock } from '../helpers/async.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
@@ -11,6 +13,7 @@ import type { AnnotationsContextType } from '../../src/contexts/AnnotationsConte
 import type { TTSContextType } from '../../src/contexts/TTSContext.tsx';
 import type { ReaderSettings, TextSelectionData } from '../../src/types/reader.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
+import { selectReaderStyleRules } from '../helpers/readerStyles.ts';
 
 for (const format of ['markdown', 'epub'] as const) {
   test(`${format} Viewer 的解析结果与外部 HTML 覆盖均安全注入 Highlight 和搜索标记`, async () => {
@@ -251,43 +254,44 @@ test('EpubViewer 搜索、切章和切换阅读模式时保留当前章节样式
 });
 
 test('EPUB 与 Markdown 分页内容防止整块跨列截断，并限制媒体尺寸', async () => {
-  const { readFileSync } = await import('node:fs');
-  const { default: postcss } = await import('postcss');
-  const { JSDOM } = await import('jsdom');
-  const sheet = postcss.parse(
-    readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8'),
+  const rules = await selectReaderStyleRules(rule =>
+    rule.selectors.some(selector => selector.startsWith('.epub-content--paginated')),
   );
-  const rules: string[] = [];
-  sheet.walkRules(rule => {
-    if (rule.selector.startsWith('.epub-content--paginated')) rules.push(rule.toString());
+  const domEnvironment = await installDomGlobals({
+    globals: false,
+    html: `<style>${rules}</style>`,
   });
-  const dom = new JSDOM(`<style>${rules.join('\n')}</style>`);
+  const dom = domEnvironment.dom;
   try {
-    for (const formatClass of ['epub-content', 'markdown-content']) {
-      const article = dom.window.document.createElement('article');
-      article.className = `reader-content ${formatClass} epub-content--paginated`;
-      article.innerHTML =
-        '<img><svg></svg><figure></figure><table></table><pre></pre>' +
-        '<blockquote></blockquote><div class="lumi-mermaid-container"></div><aside class="callout"></aside><video></video>';
-      dom.window.document.body.append(article);
-      for (const el of article.querySelectorAll(
-        'img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout',
-      )) {
-        const style = dom.window.getComputedStyle(el);
-        assert.equal(style.breakInside, 'avoid', `${formatClass}: ${el.tagName}`);
-        assert.equal(style.pageBreakInside, 'avoid');
+    try {
+      for (const formatClass of ['epub-content', 'markdown-content']) {
+        const article = dom.window.document.createElement('article');
+        article.className = `reader-content ${formatClass} epub-content--paginated`;
+        article.innerHTML =
+          '<img><svg></svg><figure></figure><table></table><pre></pre>' +
+          '<blockquote></blockquote><div class="lumi-mermaid-container"></div><aside class="callout"></aside><video></video>';
+        dom.window.document.body.append(article);
+        for (const el of article.querySelectorAll(
+          'img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout',
+        )) {
+          const style = dom.window.getComputedStyle(el);
+          assert.equal(style.breakInside, 'avoid', `${formatClass}: ${el.tagName}`);
+          assert.equal(style.pageBreakInside, 'avoid');
+        }
+        for (const el of article.querySelectorAll('img, svg, video')) {
+          const style = dom.window.getComputedStyle(el);
+          // JSDOM resolves 768px viewport - 14 * 16px reserved reader space.
+          assert.equal(style.maxHeight, '544px');
+          assert.equal(style.width, 'auto');
+          assert.equal(style.maxWidth, '100%');
+          assert.equal(style.objectFit, 'contain');
+        }
       }
-      for (const el of article.querySelectorAll('img, svg, video')) {
-        const style = dom.window.getComputedStyle(el);
-        // JSDOM resolves 768px viewport - 14 * 16px reserved reader space.
-        assert.equal(style.maxHeight, '544px');
-        assert.equal(style.width, 'auto');
-        assert.equal(style.maxWidth, '100%');
-        assert.equal(style.objectFit, 'contain');
-      }
+    } finally {
+      dom.window.close();
     }
   } finally {
-    dom.window.close();
+    domEnvironment.restore();
   }
 });
 
@@ -457,7 +461,7 @@ test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () 
 
     const rootContainer = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(rootContainer);
-    const root = createRoot(rootContainer);
+    const root = trackReactRoot(createRoot(rootContainer));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -501,39 +505,97 @@ test('51. Mermaid 禁用后再启用能正确重渲染 (New Bug 3.5)', async () 
   }
 });
 
-test('55. 任务清单复选框点击状态安全翻转 (New Bug 4.2)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`
-    <ul>
+test('Markdown 任务清单通过真实点击切换勾选与样式，并在内容重建和重新挂载后恢复', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const { useMarkdownTaskList } = await import('../../src/hooks/useMarkdownTaskList.ts');
+    const { useMarkdownContentEvents } =
+      await import('../../src/hooks/useMarkdownContentEvents.ts');
+    const resetKey = 'task-list-persistence-book';
+    const html = `<ul>
       <li class="task-list-item">
-        <input type="checkbox" class="task-list-checkbox">
-        <div class="task-content">Task Item 1</div>
+        <input type="checkbox" class="task-list-checkbox" data-task-index="0">
+        <div class="task-content">阅读第一章</div>
       </li>
-    </ul>
-  `);
+      <li class="task-list-item">
+        <input type="checkbox" class="task-list-checkbox" data-task-index="1" checked>
+        <div class="task-content line-through opacity-60">整理笔记</div>
+      </li>
+    </ul>`;
 
-  const checkbox = dom.window.document.querySelector<HTMLInputElement>('.task-list-checkbox')!;
-  const contentDiv = dom.window.document.querySelector<HTMLDivElement>('.task-content')!;
-  assert.equal(checkbox.checked, false);
+    function Harness({ revision }: { revision: number }) {
+      const contentRef = React.useRef<HTMLDivElement | null>(null);
+      const { restoreTaskState, handleTaskChange } = useMarkdownTaskList({
+        contentRef,
+        resetKey,
+      });
+      useMarkdownContentEvents({
+        contentRef,
+        books: [],
+        currentBook: null,
+        onSelectBook: async () => {},
+        setPendingAnchor: () => {},
+        settings: { theme: 'paper', enableMermaid: false },
+        hydrateMermaidContainers: async () => {},
+        openMermaidModal: () => {},
+        showToast: () => {},
+        toggleFold: () => {},
+        handleTaskChange,
+      });
+      React.useLayoutEffect(() => {
+        restoreTaskState();
+      }, [restoreTaskState, revision]);
+      return React.createElement('div', {
+        ref: contentRef,
+        dangerouslySetInnerHTML: { __html: `${html}<!-- content revision ${revision} -->` },
+      });
+    }
 
-  // 模拟自定义点击事件：先 preventDefault，再基于当前状态取反
-  let isPrevented = false;
-  const mockEvent = {
-    preventDefault: () => {
-      isPrevented = true;
-    },
-  };
-  mockEvent.preventDefault();
-  assert.equal(isPrevented, true);
+    function assertTask(index: number, checked: boolean): HTMLInputElement {
+      const checkbox = harness.container.querySelector<HTMLInputElement>(
+        `[data-task-index="${index}"]`,
+      );
+      assert.ok(checkbox, `任务 ${index} 的复选框必须存在`);
+      const content = checkbox.nextElementSibling;
+      assert.ok(content, '任务内容必须是复选框的同级元素');
+      assert.equal(content.classList.contains('task-content'), true);
+      assert.equal(checkbox.checked, checked, `任务 ${index} 的勾选状态`);
+      assert.equal(content.classList.contains('line-through'), checked, `任务 ${index} 的删除线`);
+      assert.equal(content.classList.contains('opacity-60'), checked, `任务 ${index} 的淡化样式`);
+      return checkbox;
+    }
 
-  const nextChecked = !checkbox.checked;
-  checkbox.checked = nextChecked;
-  if (nextChecked) {
-    contentDiv.classList.add('line-through', 'opacity-60');
+    await harness.render(React.createElement(Harness, { key: 'first-mount', revision: 0 }));
+    const first = assertTask(0, false);
+    const second = assertTask(1, true);
+    await harness.run(() => first.click());
+    assertTask(0, true);
+    assertTask(1, true);
+    await harness.run(() => second.click());
+    assertTask(0, true);
+    assertTask(1, false);
+
+    // Replacing the HTML removes native checkbox state; the hook must restore both tasks.
+    await harness.render(React.createElement(Harness, { key: 'first-mount', revision: 1 }));
+    const restoredFirst = assertTask(0, true);
+    assert.notEqual(restoredFirst, first, '必须断言新建的 DOM，不能复用旧节点');
+    assertTask(1, false);
+
+    // A fresh hook instance has no in-memory state and must load the persisted book state.
+    await harness.render(React.createElement(Harness, { key: 'second-mount', revision: 0 }));
+    const reloadedFirst = assertTask(0, true);
+    assert.notEqual(reloadedFirst, restoredFirst);
+    assertTask(1, false);
+    await harness.run(() => reloadedFirst.click());
+    assertTask(0, false);
+    await harness.render(React.createElement(Harness, { key: 'third-mount', revision: 0 }));
+    assertTask(0, false);
+    assertTask(1, false);
+  } finally {
+    await harness.close();
   }
-
-  assert.equal(checkbox.checked, true);
-  assert.ok(contentDiv.classList.contains('line-through'));
 });
 
 test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭', async () => {
@@ -588,7 +650,7 @@ test('60. TextSelectionMenu 保存高亮失败时保持菜单和选区不关闭'
 
     const rootContainer = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(rootContainer);
-    const root = createRoot(rootContainer);
+    const root = trackReactRoot(createRoot(rootContainer));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -657,7 +719,7 @@ test('63. useMarkdownFolding toggleFold/applyFoldToHeading 完整保留子标题
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -768,7 +830,7 @@ test('64. useMarkdownTaskList restoreTaskState/handleTaskChange 任务状态保�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness, { html: initialHtml }));
     });
@@ -852,7 +914,7 @@ test('65. useMermaidModal openMermaidModal/closeMermaidModal 状态行为 (Task 
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -921,7 +983,7 @@ test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness, { enableMermaid: false }));
     });
@@ -954,7 +1016,7 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -1001,7 +1063,7 @@ test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', 
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -1074,7 +1136,7 @@ test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-d
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -1100,7 +1162,8 @@ test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-d
   }
 });
 
-test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re-hydrate', async () => {
+test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re-hydrate', async t => {
+  const clock = installTestClock(t);
   const { dom, restore } = await setupJSDomGlobals();
 
   try {
@@ -1142,7 +1205,7 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -1176,7 +1239,7 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
     );
 
     // macrotask 之后：合并后的扫描执行，新容器被 re-hydrate
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await clock.advance(50);
     assert.equal(
       newContainer.getAttribute('data-mermaid-rendered'),
       'rendered',
@@ -1196,39 +1259,53 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
   }
 });
 
-test('[复审-5] 被屏蔽远程资源携带可见占位样式（data-lumi-blocked-remote 不再是死标记）', async () => {
-  const { readFileSync } = await import('node:fs');
-  const { fileURLToPath } = await import('node:url');
-  const css = readFileSync(fileURLToPath(new URL('../../src/index.css', import.meta.url)), 'utf-8');
+test('被屏蔽远程资源在真实样式表中呈现占位边框、尺寸和离线提示', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
+    const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+    const style = harness.document.createElement('style');
+    style.textContent = await selectReaderStyleRules(rule =>
+      rule.selectors.some(selector => selector.includes('[data-lumi-blocked-remote]')),
+    );
+    harness.document.head.append(style);
+    assert.ok(style.sheet, '完整规则必须能够被 JSDOM 样式解析器解析');
+    const blocked = sanitizeSafe(
+      '<p>t</p><img src="https://attacker.example/beacon.png">',
+      MARKDOWN_DOMPURIFY_CONFIG,
+    );
+    await harness.render(
+      React.createElement('article', {
+        className: 'reader-content',
+        dangerouslySetInnerHTML: { __html: blocked },
+      }),
+    );
+    const marked = harness.container.querySelector('[data-lumi-blocked-remote]');
+    assert.ok(marked, '净化后的远程资源必须携带屏蔽标记');
+    assert.equal(marked.tagName, 'IMG');
+    assert.equal(marked.hasAttribute('src'), false);
+    const computed = harness.window.getComputedStyle(marked);
+    assert.equal(computed.display, 'inline-block');
+    assert.equal(computed.minWidth, '200px');
+    assert.equal(computed.minHeight, '96px');
+    assert.equal(computed.borderTopStyle, 'dashed');
+    assert.equal(computed.borderTopWidth, '1px');
+    assert.equal(computed.opacity, '0.55');
 
-  // 1. 阅读区必须存在针对屏蔽标记的占位规则（可见边框 + 最小尺寸 + 提示文案）
-  const ruleIdx = css.indexOf('[data-lumi-blocked-remote]');
-  assert.ok(ruleIdx > -1, 'index.css 必须为 [data-lumi-blocked-remote] 提供可见占位规则');
-  const ruleSlice = css.slice(ruleIdx, ruleIdx + 800);
-  assert.ok(/min-height\s*:/.test(ruleSlice), '占位必须给出最小高度使空 src 元素可见');
-  assert.ok(/border\s*:[^;]*(dashed|solid|double)/.test(ruleSlice), '占位必须有可见边框');
-  assert.ok(
-    /content\s*:\s*['"]/.test(ruleSlice) && ruleSlice.includes('远程内容已离线屏蔽'),
-    '占位必须通过提示文案告知用户资源被离线屏蔽',
-  );
-
-  // 2. 链路闭环：净化器剥离远程 img 后留下的标记必须命中该 CSS 选择器
-  const sanitizeConfig = await import('../../src/utils/sanitizeConfig.ts');
-  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
-  const { JSDOM } = await import('jsdom');
-
-  const blocked = sanitizeSafe(
-    '<p>t</p><img src="https://attacker.example/beacon.png">',
-    sanitizeConfig.MARKDOWN_DOMPURIFY_CONFIG,
-  );
-  const dom = new JSDOM(`<div class="reader-content">${blocked}</div>`);
-  const marked = dom.window.document.querySelector('[data-lumi-blocked-remote]');
-  assert.ok(marked, 'blocked remote element must carry the marker attribute');
-  assert.equal(marked.tagName.toLowerCase(), 'img');
-  assert.ok(
-    marked.matches('.reader-content [data-lumi-blocked-remote]'),
-    'marker must match the reader-content placeholder selector',
-  );
+    // JSDOM does not render pseudo-elements; inspect the parsed CSSOM content declaration.
+    const notice = Array.from(style.sheet.cssRules).find(
+      rule =>
+        rule instanceof harness.window.CSSStyleRule &&
+        rule.selectorText === '.reader-content [data-lumi-blocked-remote]::after',
+    );
+    assert.ok(notice instanceof harness.window.CSSStyleRule, '离线提示必须有合法的伪元素规则');
+    assert.match(notice.style.content, /远程内容已离线屏蔽/);
+    assert.equal(notice.style.position, 'absolute');
+  } finally {
+    await harness.close();
+  }
 });
 
 test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dangerouslySetInnerHTML 对象稳定）', async () => {
@@ -1244,7 +1321,7 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const html = '<div id="marker">stable</div>';
     const props = {
@@ -1308,7 +1385,7 @@ test('[B-32] 六个常驻 widget 的局部 ErrorBoundary 各自渲染行内 fall
 
       const container = dom.window.document.createElement('div');
       dom.window.document.body.appendChild(container);
-      const root = createRoot(container);
+      const root = trackReactRoot(createRoot(container));
 
       await act(async () => {
         root.render(
@@ -1404,7 +1481,7 @@ test('[B-32] WidgetBoundary 在 resetKey 变化后从错误态恢复渲染子组
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const render = (resetKey: string) =>
       React.createElement(WidgetBoundary, {
@@ -1457,7 +1534,7 @@ test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -1496,7 +1573,7 @@ test('[C-35] ReaderLoadingIndicator 消费 useReader().isLoading 渲染「正在
   }
 });
 
-test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现嵌套 button', async () => {
+test('DropZone 最近阅读行由可聚焦的原生 button 承载导航且不出现嵌套 button', async () => {
   const { dom, restore } = await setupJSDomGlobals();
 
   try {
@@ -1523,7 +1600,7 @@ test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(
@@ -1545,27 +1622,18 @@ test('[B-35] DropZone 最近阅读行由原生 button 承载导航且不出现�
       (button.textContent ?? '').includes('最近之书'),
     );
     assert.ok(action, '最近阅读行主体必须是按钮');
-    assert.equal(action!.tagName, 'BUTTON');
-    assert.equal(action!.getAttribute('type'), 'button');
-    assert.ok(action!.tabIndex >= 0, '最近阅读行主体必须可通过 Tab 到达');
+    assert.equal(action.tagName, 'BUTTON');
+    assert.equal(action.getAttribute('type'), 'button');
+    assert.notEqual(action.tabIndex, -1, '最近阅读行主体必须可通过 Tab 到达');
+    assert.equal(action.disabled, false, '最近阅读行主体不得禁用');
+    action.focus();
+    assert.equal(dom.window.document.activeElement, action, '最近阅读行主体必须可聚焦');
+    assert.deepEqual(selected, [], '聚焦不得触发书籍选择');
 
     await act(async () => {
-      action!.click();
+      action.click();
     });
     assert.deepEqual(selected, ['recent-1'], '点击行主体必须触发书籍选择');
-
-    // jsdom 不实现原生 button 的 Enter/Space 激活；keydown 后补发 click 驱动同一处理器。
-    await act(async () => {
-      action!.dispatchEvent(
-        new dom.window.KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      action!.click();
-    });
-    assert.deepEqual(selected, ['recent-1', 'recent-1'], 'Enter 必须触发书籍选择');
 
     await act(async () => {
       root.unmount();
@@ -1593,8 +1661,8 @@ test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变�
     eventTargetPrototype.addEventListener = function (
       this: EventTarget,
       type: string,
-      listener: any,
-      options?: any,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
     ) {
       if (contentTargets.has(this)) registrationTypes.push(type);
       return originalAddEventListener.call(this, type, listener, options);
@@ -1613,7 +1681,14 @@ test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变�
       useMarkdownContentEvents({
         contentRef,
         // 每次渲染都是新数组/新函数，复刻进度落库后 Context 值重建的身份变化。
-        books: books as any,
+        books: books.map(book => ({
+          ...book,
+          format: 'markdown',
+          fileSize: 1,
+          addedAt: 0,
+          lastReadAt: 0,
+          readingProgress: 0,
+        })),
         currentBook: null,
         onSelectBook: async () => {},
         setPendingAnchor: () => {},
@@ -1640,7 +1715,7 @@ test('[B-30] 内容区 click/change 监听只注册一次，且高频 props 变�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const booksA = [{ id: 'b1', title: 'Book' }];
     await act(async () => {

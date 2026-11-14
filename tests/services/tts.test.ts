@@ -52,7 +52,7 @@ function createFakeEngine(overrides: Partial<FakeEngine> = {}): FakeEngine {
  * 用最小替身记录回调，便于手动派发外部取消/结束事件。
  */
 function installUtteranceStub(): () => void {
-  const original = (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'SpeechSynthesisUtterance');
   class FakeUtterance {
     text: string;
     rate = 1;
@@ -67,7 +67,8 @@ function installUtteranceStub(): () => void {
   }
   (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = FakeUtterance;
   return () => {
-    (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = original;
+    if (original) Object.defineProperty(globalThis, 'SpeechSynthesisUtterance', original);
+    else Reflect.deleteProperty(globalThis, 'SpeechSynthesisUtterance');
   };
 }
 
@@ -99,10 +100,7 @@ test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超�
     // 3. onstart 成功后恢复计数清零
     const replay = engine.speakCalls[1] as unknown as { onstart: () => void };
     replay.onstart();
-    assert.equal(
-      (service as unknown as { consecutiveRecoveries: number }).consecutiveRecoveries,
-      0,
-    );
+    assert.equal(service.getState().isPlaying, true);
 
     // 4. 连续外部取消达到上限：不再重试，彻底停止。
     //    onstart 已清零计数；每次错误消耗一次恢复（重播），上限 3 次，
@@ -513,26 +511,19 @@ test('29. 笔记导出格式验证与 TTS 智能语种检测', () => {
     voiceURI: 'en-voice',
   } as SpeechSynthesisVoice;
 
-  const voiceService = new TtsService({
-    engine: createFakeEngine({ getVoices: () => [zhVoice, enVoice] }),
-  });
-  const detect = (text: string): SpeechSynthesisVoice | null =>
-    (
-      voiceService as unknown as {
-        getPreferredVoiceForText: (t: string) => SpeechSynthesisVoice | null;
-      }
-    ).getPreferredVoiceForText(text);
-
-  assert.equal(
-    detect('你好，这是中文测试内容。')?.lang,
-    'zh-CN',
-    'Chinese text must select Chinese voice',
-  );
-  assert.equal(
-    detect('Hello, this is pure English text without any CJK.')?.lang,
-    'en-US',
-    'English text must select English voice',
-  );
+  const restoreUtterance = installUtteranceStub();
+  const voiceEngine = createFakeEngine({ getVoices: () => [zhVoice, enVoice] });
+  const voiceService = new TtsService({ engine: voiceEngine });
+  try {
+    voiceService.startReading('你好，这是中文测试内容。');
+    assert.equal(voiceEngine.speakCalls.at(-1)?.voice?.lang, 'zh-CN');
+    voiceService.stop();
+    voiceService.startReading('Hello, this is pure English text without any CJK.');
+    assert.equal(voiceEngine.speakCalls.at(-1)?.voice?.lang, 'en-US');
+  } finally {
+    voiceService.stop();
+    restoreUtterance();
+  }
 });
 
 test('50. TTS 语音参数即时更新与试听同步 (New Bug 2.4)', () => {
@@ -577,7 +568,8 @@ test('54. stop() 后播放状态与当前句归零 (C-54)', () => {
   }
 });
 
-test('63. TTS 音调/音色修改会重启当前播放以实时生效', async () => {
+test('63. TTS 音调/音色修改会重启当前播放以实时生效', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();
   const service = new TtsService({ engine });
@@ -597,7 +589,8 @@ test('63. TTS 音调/音色修改会重启当前播放以实时生效', async ()
 
     // Changing pitch while playing must schedule a restart of the active sample
     service.setPitch(1.5);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    t.mock.timers.tick(200);
+    await Promise.resolve();
     assert.ok(restartCount >= 2, 'pitch change must restart current playback');
   } finally {
     service.stop();

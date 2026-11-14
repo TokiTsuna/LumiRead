@@ -1,5 +1,8 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
 import type { Root } from 'react-dom/client';
@@ -35,8 +38,12 @@ function emptyListenerLog(): ListenerLog {
  * every unrelated UI change (and re-registers listeners on each one).
  */
 async function mountMenuHarness(): Promise<MenuHarness> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: '<!doctype html><html><body><div id="root"></div></body></html>',
+    })
+  ).dom;
   const globals = {
     window: dom.window,
     document: dom.window.document,
@@ -88,14 +95,14 @@ async function mountMenuHarness(): Promise<MenuHarness> {
     return React.createElement(TextSelectionMenu, null);
   }
 
-  const root: Root = createRoot(dom.window.document.getElementById('root')!);
+  const root: Root = trackReactRoot(createRoot(dom.window.document.getElementById('root')!));
   await React.act(async () => {
     root.render(React.createElement(AppProviders, null, React.createElement(Harness)));
   });
   // Let the UIProvider initial settings read settle so later updates are
   // compared against a real persisted baseline.
   await React.act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 80));
+    await clock.advance(80);
   });
 
   return {
@@ -195,7 +202,7 @@ test('C-31：UI 主题变化不重建 TextSelectionMenu 的 scroll/resize 监听
 
     // 监听仍然可用：过了 250ms 宽限期后，窗口 scroll 应关闭工具栏。
     await harness.React.act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 280));
+      await clock.advance(280);
     });
     await harness.React.act(async () => {
       harness.dom.window.dispatchEvent(new harness.dom.window.Event('scroll'));

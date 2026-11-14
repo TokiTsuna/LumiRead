@@ -1,108 +1,208 @@
-import type { JSDOM } from 'jsdom';
+import type { ConstructorOptions, JSDOM } from 'jsdom';
 
-/**
- * C-43：统一安装/恢复测试所需的 JSDOM 全局。
- *
- * 旧测试在 5-6 个文件里各自复制了 10+ 处安装代码，安装集合不一致
- * （有的 6 项、有的 8 项、有的 9 项），而且渲染/导入抛错时不会恢复全局，
- * 会污染后续测试文件。所有 jsdom 组件/Context 测试应只通过本 helper 安装全局：
- *
- *   const domHandle = await installDomGlobals();
- *   try { ... } finally { domHandle.restore(); }
- *
- * 规则：react-dom/client 只能在 installDomGlobals 之后动态 import
- * （静态 import 会在 JSDOM 安装前缓存 canUseDOM=false，导致整个测试进程的
- * React 事件失效）；需要同时创建 root 的调用方请使用 jsdomHarness.ts。
- */
-export interface InstallDomGlobalsOptions {
+const DOM_GLOBALS = [
+  'window',
+  'document',
+  'HTMLElement',
+  'HTMLDivElement',
+  'HTMLButtonElement',
+  'HTMLInputElement',
+  'Element',
+  'Node',
+  'NodeFilter',
+  'MutationObserver',
+  'DOMParser',
+  'Range',
+  'KeyboardEvent',
+  'MouseEvent',
+  'Event',
+  'CustomEvent',
+  'localStorage',
+  'getComputedStyle',
+] as const;
+
+export interface InstallDomGlobalsOptions extends ConstructorOptions {
   html?: string;
-  url?: string;
-  /**
-   * 是否在 restore() 时关闭 JSDOM window（默认 true）。
-   * C-59 目标：13/14 个 JSDOM 文件统一 close。mermaid 测试依赖模块级串行渲染队列，
-   * 队列任务可能跨用例推进并读写 document；关闭旧 window 会让后续用例的队列推进
-   * 失效（已实测）。该文件显式传 false，属有记录的例外。
-   */
-  closeWindow?: boolean;
-  /**
-   * 追加安装的全局（例如 ResizeObserver / CSS / requestAnimationFrame 的
-   * 可控实现）。restore() 会把这些键一并恢复。
-   */
+  globals?: readonly string[] | false;
+  clearGlobals?: readonly string[];
   overrides?: Record<string, unknown>;
+  windowOverrides?: Record<string, unknown>;
 }
 
 export interface DomGlobalsHandle {
   dom: JSDOM;
   window: JSDOM['window'];
   document: Document;
-  /** 幂等：恢复所有被改写的全局，并 close() 对应的 JSDOM window。 */
+  patch(target: object, values: Record<string, unknown>): void;
   restore(): void;
 }
 
-type GlobalRecord = { [key: string]: unknown };
+const cleanups = new Set<() => void | Promise<void>>();
+const documentCleanups = new WeakMap<Document, Set<() => void>>();
+const CLOCK_GLOBALS = new Set<PropertyKey>([
+  'Date',
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+]);
 
+/** Pure service tests also need to remove globals they introduced without creating a DOM. */
+export function captureGlobalState(): () => void {
+  const descriptors = new Map(
+    Reflect.ownKeys(globalThis).map(key => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key)!,
+    ]),
+  );
+  return () => {
+    for (const key of Reflect.ownKeys(globalThis)) {
+      if (!CLOCK_GLOBALS.has(key) && !descriptors.has(key)) Reflect.deleteProperty(globalThis, key);
+    }
+    for (const [key, descriptor] of descriptors) {
+      if (!CLOCK_GLOBALS.has(key)) Object.defineProperty(globalThis, key, descriptor);
+    }
+  };
+}
+
+export function registerDomRootCleanup(document: Document, cleanup: () => void): () => void {
+  const roots = documentCleanups.get(document);
+  if (!roots) throw new Error('React roots require a managed DOM environment');
+  roots.add(cleanup);
+  return () => roots.delete(cleanup);
+}
+
+/** Safety net for assertion/setup failures; explicit finally cleanup remains idempotent. */
+export function registerDomCleanup(cleanup: () => void | Promise<void>): () => void {
+  cleanups.add(cleanup);
+  return () => cleanups.delete(cleanup);
+}
+
+export async function cleanupDomEnvironments(): Promise<void> {
+  const errors: unknown[] = [];
+  for (const cleanup of Array.from(cleanups).reverse()) {
+    try {
+      await cleanup();
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      cleanups.delete(cleanup);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'DOM cleanup failed');
+}
+
+/** Install only the requested globals and restore descriptors, added properties and DOM patches. */
 export async function installDomGlobals(
   options: InstallDomGlobalsOptions = {},
 ): Promise<DomGlobalsHandle> {
-  const { JSDOM: JSDOMClass } = await import('jsdom');
-  const dom = new JSDOMClass(options.html ?? '<!doctype html><html><body></body></html>', {
-    url: options.url ?? 'http://localhost/',
+  const { JSDOM } = await import('jsdom');
+  const { html, globals, clearGlobals, overrides, windowOverrides, ...domOptions } = options;
+  const dom = new JSDOM(html ?? '<!doctype html><html><body></body></html>', {
+    url: 'http://localhost/',
+    ...domOptions,
   });
-
-  const previous = new Map<string, { had: boolean; value: unknown }>();
+  const roots = new Set<() => void>();
+  documentCleanups.set(dom.window.document, roots);
+  const snapshots = new Map<object, Map<PropertyKey, PropertyDescriptor>>();
+  const track = (target: object): void => {
+    if (snapshots.has(target)) return;
+    const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+    for (const key of Reflect.ownKeys(target)) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (descriptor) descriptors.set(key, descriptor);
+    }
+    snapshots.set(target, descriptors);
+  };
+  track(globalThis);
+  track(dom.window);
+  for (const name of DOM_GLOBALS) {
+    const candidates: unknown[] = [
+      Object.getOwnPropertyDescriptor(globalThis, name)?.value,
+      Reflect.get(dom.window, name),
+    ];
+    for (const target of candidates) {
+      if ((typeof target === 'object' && target !== null) || typeof target === 'function') {
+        if (name !== 'localStorage') track(target);
+        const prototype: unknown = Reflect.get(target, 'prototype');
+        if (typeof prototype === 'object' && prototype !== null) track(prototype);
+      }
+    }
+  }
+  // URL methods are shared with Node in several existing adapters.
+  track(URL);
+  track(URL.prototype);
+  const patch = (target: object, values: Record<string, unknown>): void => {
+    track(target);
+    for (const [key, value] of Object.entries(values)) {
+      Object.defineProperty(target, key, { value, configurable: true, writable: true });
+    }
+  };
+  const closeWindow = dom.window.close.bind(dom.window);
   let restored = false;
-
+  let unregister = (): void => {};
   const restore = (): void => {
     if (restored) return;
     restored = true;
+    unregister();
+    const errors: unknown[] = [];
     try {
-      for (const [key, entry] of previous) {
-        if (entry.had) {
-          (globalThis as GlobalRecord)[key] = entry.value;
-        } else {
-          delete (globalThis as GlobalRecord)[key];
+      for (const cleanup of Array.from(roots).reverse()) {
+        try {
+          cleanup();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      for (const [target, descriptors] of Array.from(snapshots).reverse()) {
+        try {
+          for (const key of Reflect.ownKeys(target)) {
+            if (target === globalThis && CLOCK_GLOBALS.has(key)) continue;
+            if (!descriptors.has(key) && !Reflect.deleteProperty(target, key)) {
+              throw new Error(`Cannot restore added DOM property ${String(key)}`);
+            }
+          }
+          for (const [key, descriptor] of descriptors) {
+            // Native test clocks own their lifecycle and may already have reset before afterEach.
+            if (target === globalThis && CLOCK_GLOBALS.has(key)) continue;
+            Object.defineProperty(target, key, descriptor);
+          }
+        } catch (error) {
+          errors.push(error);
         }
       }
     } finally {
-      if (options.closeWindow !== false) dom.window.close();
+      closeWindow();
     }
+    if (errors.length) throw new AggregateError(errors, 'DOM restoration failed');
   };
-
+  unregister = registerDomCleanup(restore);
   try {
-    const globals: Record<string, unknown> = {
-      window: dom.window,
-      document: dom.window.document,
-      HTMLElement: dom.window.HTMLElement,
-      Element: dom.window.Element,
-      Node: dom.window.Node,
-      MutationObserver: dom.window.MutationObserver,
-      IS_REACT_ACT_ENVIRONMENT: true,
-      // 与旧测试默认值保持一致：默认不自动执行动画帧；需要驱动 rAF 的用例
-      // 通过 overrides 注入可控队列。
-      requestAnimationFrame: () => 1,
-      cancelAnimationFrame: () => {},
-      alert: () => {},
-    };
-
-    // 追加/覆盖全局（例如可控 rAF、ResizeObserver、CSS）一并纳入恢复集合。
-    Object.assign(globals, options.overrides ?? {});
-
-    for (const key of Object.keys(globals)) {
-      previous.set(key, {
-        had: key in globalThis,
-        value: (globalThis as GlobalRecord)[key],
-      });
-      (globalThis as GlobalRecord)[key] = globals[key];
+    if (globals !== false) {
+      const values: Record<string, unknown> = {
+        IS_REACT_ACT_ENVIRONMENT: true,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+        alert: () => {},
+      };
+      for (const key of globals ?? DOM_GLOBALS) {
+        const value: unknown = Reflect.get(dom.window, key);
+        values[key] =
+          key === 'getComputedStyle' && typeof value === 'function'
+            ? dom.window.getComputedStyle.bind(dom.window)
+            : value;
+      }
+      patch(globalThis, values);
     }
-
-    return {
-      dom,
-      window: dom.window,
-      document: dom.window.document,
-      restore,
-    };
+    for (const key of clearGlobals ?? []) Reflect.deleteProperty(globalThis, key);
+    patch(globalThis, overrides ?? {});
+    patch(dom.window, windowOverrides ?? {});
+    if (overrides && 'alert' in overrides) patch(dom.window, { alert: overrides.alert });
+    if (overrides && 'localStorage' in overrides)
+      patch(dom.window, { localStorage: overrides.localStorage });
+    dom.window.close = restore;
+    return { dom, window: dom.window, document: dom.window.document, patch, restore };
   } catch (error) {
-    // 安装中途失败也必须还原已安装的键并关闭 window，避免泄漏到后续文件。
     restore();
     throw error;
   }

@@ -1,4 +1,6 @@
-import test from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
 import { installDomGlobals } from '../helpers/jsdom.ts';
@@ -30,7 +32,7 @@ interface NavHarness {
   clickElement(target: Element): Promise<MouseEvent>;
   clickDetachedAnchor(href: string): Promise<MouseEvent>;
   rerenderChapter(chapterIndex: number): Promise<void>;
-  actSleep(ms: number): Promise<void>;
+  advanceTime(ms: number): Promise<void>;
   parentClickCount(): number;
   pendingAnchorText(): string;
   contentElement(): HTMLElement;
@@ -52,7 +54,7 @@ interface NavHarness {
  * mutates. The electronAPI/web `window.open`/scrollIntoView stubs are recorded.
  */
 async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHarness> {
-  const { JSDOM, VirtualConsole } = await import('jsdom');
+  const { VirtualConsole } = await import('jsdom');
 
   const jsdomErrors: string[] = [];
   const virtualConsole = new VirtualConsole();
@@ -60,7 +62,13 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
     jsdomErrors.push(error.message);
   });
 
-  const dom = new JSDOM('<!doctype html><html><body></body></html>', { virtualConsole });
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: '<!doctype html><html><body></body></html>',
+      ...{ virtualConsole },
+    })
+  ).dom;
   const window = dom.window;
 
   const previousGlobals: Array<[string, unknown]> = [];
@@ -86,8 +94,10 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
   installGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   // The hook resolves anchors through CSS.escape when it is available.
   installGlobal('CSS', window.CSS);
-  installGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
-    setTimeout(() => callback(Date.now()), 0) as unknown as number,
+  installGlobal(
+    'requestAnimationFrame',
+    (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(Date.now()), 0) as unknown as number,
   );
   installGlobal('cancelAnimationFrame', (id: number) => {
     clearTimeout(id);
@@ -171,7 +181,7 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
     parentClicks += 1;
   });
 
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness, { chapterIndex: options.chapterIndex ?? 0 }));
   });
@@ -225,9 +235,9 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
         root.render(React.createElement(Harness, { chapterIndex }));
       });
     },
-    actSleep: async (ms: number) => {
+    advanceTime: async (ms: number) => {
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, ms));
+        await clock.advance(ms);
       });
     },
     parentClickCount: () => parentClicks,
@@ -396,14 +406,18 @@ test('useEpubNavigation scrolls a same-chapter #hash target exactly once', async
     const event = await harness.click('#same-hash-link');
     assert.equal(event.defaultPrevented, true, 'in-chapter hash clicks must not navigate');
 
-    await harness.actSleep(80);
+    await harness.advanceTime(80);
 
     assert.deepEqual(
       harness.scrollCalls,
       [{ id: 'sec-1', options: { behavior: 'smooth', block: 'start' } }],
       'the same-chapter target must be scrolled exactly once',
     );
-    assert.deepEqual(harness.chapterChangeCalls, [], 'a same-chapter hash must not change chapters');
+    assert.deepEqual(
+      harness.chapterChangeCalls,
+      [],
+      'a same-chapter hash must not change chapters',
+    );
     assert.deepEqual(harness.openExternalCalls, [], 'a same-chapter hash is not external');
     assert.deepEqual(harness.windowOpenCalls, [], 'a same-chapter hash must not open a window');
   } finally {
@@ -445,7 +459,11 @@ test('useEpubNavigation changes chapter and forwards the exact decoded anchor fo
           'setPendingAnchor must receive the exact decoded hash',
         );
         assert.deepEqual(harness.openExternalCalls, [], 'a cross-chapter link is not external');
-        assert.deepEqual(harness.windowOpenCalls, [], 'a cross-chapter link must not open a window');
+        assert.deepEqual(
+          harness.windowOpenCalls,
+          [],
+          'a cross-chapter link must not open a window',
+        );
       } finally {
         await harness.cleanup();
       }
@@ -475,7 +493,11 @@ test('useEpubNavigation ignores internal links that do not resolve to a chapter'
         const event = await harness.click('#unknown-link');
         assert.equal(event.defaultPrevented, true, 'unresolved internal links are still cancelled');
 
-        assert.deepEqual(harness.chapterChangeCalls, [], 'an unknown path must not change chapters');
+        assert.deepEqual(
+          harness.chapterChangeCalls,
+          [],
+          'an unknown path must not change chapters',
+        );
         assert.equal(
           harness.pendingAnchorText(),
           'keep-me',
@@ -500,7 +522,7 @@ test('useEpubNavigation cancels a stale same-chapter hash poll when the chapter 
     assert.equal(event.defaultPrevented, true);
 
     // Let the first poll attempt fail and schedule its 50ms retry.
-    await harness.actSleep(20);
+    await harness.advanceTime(20);
     assert.deepEqual(harness.scrollCalls, [], 'the missing anchor must not be scrolled yet');
 
     await harness.rerenderChapter(1);
@@ -517,7 +539,7 @@ test('useEpubNavigation cancels a stale same-chapter hash poll when the chapter 
     ghost.textContent = 'late anchor';
     harness.contentElement().appendChild(ghost);
 
-    await harness.actSleep(250);
+    await harness.advanceTime(250);
     assert.deepEqual(
       harness.scrollCalls,
       [],
@@ -542,7 +564,11 @@ test('useEpubNavigation performs no external calls for clicks after unmount', as
     assert.equal(content.isConnected, false, 'the content must be detached after unmount');
 
     const detachedEvent = await harness.clickElement(anchor);
-    assert.equal(detachedEvent.defaultPrevented, false, 'no click handler must remain after unmount');
+    assert.equal(
+      detachedEvent.defaultPrevented,
+      false,
+      'no click handler must remain after unmount',
+    );
     assert.deepEqual(harness.openExternalCalls, [], 'no openExternal call after unmount');
     assert.deepEqual(harness.windowOpenCalls, [], 'no window.open call after unmount');
 
@@ -604,7 +630,7 @@ test('useEpubNavigation clears a stale pendingAnchor when navigating cross-chapt
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -688,12 +714,12 @@ test('useEpubNavigation scrolls to an anchor whose id contains percent-escape-lo
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 30));
+      await clock.advance(30);
     });
 
     assert.deepEqual(scrolledIds, ['100%25'], 'anchor must be decoded exactly once');
@@ -723,7 +749,7 @@ test('C-08 跨章链接指向不存在锚点时轮询耗尽后清空 pendingAnch
     await harness.rerenderChapter(1);
 
     // 15 次 × 50ms 轮询耗尽后：pendingAnchor 清空、新章滚动位置归零
-    await harness.actSleep(1100);
+    await harness.advanceTime(1100);
 
     assert.equal(
       harness.pendingAnchorText(),
@@ -753,13 +779,9 @@ test('C-08 同章坏锚点轮询耗尽保持现状：不改 scrollTop、仅清 p
     assert.equal(event.defaultPrevented, true, '同章锚点链接必须被取消默认导航');
     assert.deepEqual(harness.chapterChangeCalls, [], '同章锚点不得切换章节');
 
-    await harness.actSleep(1100);
+    await harness.advanceTime(1100);
 
-    assert.equal(
-      scrollContainer.scrollTop,
-      420,
-      '同章坏锚点保持现状：不得重置章节内滚动位置',
-    );
+    assert.equal(scrollContainer.scrollTop, 420, '同章坏锚点保持现状：不得重置章节内滚动位置');
     assert.equal(harness.pendingAnchorText(), 'NULL');
     assert.deepEqual(harness.scrollCalls, [], '锚点不存在时不得调用 scrollIntoView');
   } finally {

@@ -1,3 +1,4 @@
+import { installTestClock, flushAsyncWork } from '../helpers/async.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -179,7 +180,8 @@ test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cach
   assert.equal(emptyRes.error, 'Empty Mermaid code');
 });
 
-test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release / 提示词 E)', async () => {
+test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Timeout & Queue Release / 提示词 E)', async t => {
+  const clock = installTestClock(t);
   const { renderMermaidSvgSafe, clearMermaidCache } =
     await import('../../src/services/mermaidService.ts');
 
@@ -204,6 +206,8 @@ test('17. Mermaid 挂死渲染硬上限竞争与队列防死锁 (Hard Limit Time
   });
 
   // Both promises should resolve
+  await flushAsyncWork();
+  await clock.advance(60);
   const [res1, res2] = await Promise.all([hangingPromise, normalPromise]);
 
   // Task 1 should fail on timeout with unified error message
@@ -222,7 +226,8 @@ test('[M12] Mermaid 默认超时常量解耦（硬上限与调用方超时均为
   assert.equal(mod.MERMAID_DEFAULT_CALLER_TIMEOUT_MS, 15000, '调用方超时默认应提升到 15s');
 });
 
-test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成功写缓存并经 onLateSettled 兑现', async () => {
+test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成功写缓存并经 onLateSettled 兑现', async t => {
+  const clock = installTestClock(t);
   const { renderMermaidSvgSafe, clearMermaidCache, getCachedMermaidSvg } =
     await import('../../src/services/mermaidService.ts');
 
@@ -243,6 +248,8 @@ test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成�
     onLateSettled: result => lateResults.push(result),
   });
 
+  await flushAsyncWork();
+  await clock.advance(40);
   const timedOut = await resultPromise;
   assert.equal(timedOut.success, false);
   assert.equal(timedOut.error, 'render timed out');
@@ -250,7 +257,7 @@ test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成�
 
   // 底层渲染晚到：结果必须写缓存（不被丢弃），并通过 onLateSettled 兑现给仍在等待的调用方
   resolveRender('<svg id="late-ok"><g/></svg>');
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await flushAsyncWork();
 
   assert.equal(lateResults.length, 1, '晚到结果必须通过 onLateSettled 兑现而不是丢弃');
   assert.equal(lateResults[0].success, true);
@@ -259,24 +266,29 @@ test('[M12] 慢于调用方超时的渲染：调用方超时报错，晚到成�
   assert.ok(cached?.includes('late-ok'), '晚到的成功结果必须写入缓存');
 });
 
-test('[M12] 慢渲染未超调用方超时成功返回（超过旧 4s 阈值的等价缩放验证）', async () => {
+test('[M12] 慢渲染未超调用方超时成功返回（超过旧 4s 阈值的等价缩放验证）', async t => {
+  const clock = installTestClock(t);
   const { renderMermaidSvgSafe, clearMermaidCache } =
     await import('../../src/services/mermaidService.ts');
 
   clearMermaidCache();
 
-  const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-  const res = await renderMermaidSvgSafe('graph TD; SlowButFine-->Ok;', 'light', {
+  let finishRender!: (result: { svg: string }) => void;
+  const renderResult = new Promise<{ svg: string }>(resolve => {
+    finishRender = resolve;
+  });
+  const resultPromise = renderMermaidSvgSafe('graph TD; SlowButFine-->Ok;', 'light', {
     // 旧实现硬编码 min(4000, hardLimit)；新实现默认 15s 且可配置。
     // 缩放验证：渲染 120ms 超过旧默认等价值（40ms），但小于配置的调用方超时 500ms。
     callerTimeoutMs: 500,
     hardLimitTimeoutMs: 2_000,
-    renderFn: async () => {
-      await delay(120);
-      return { svg: '<svg id="slow-ok"><g/></svg>' };
-    },
+    renderFn: () => renderResult,
   });
 
+  await flushAsyncWork();
+  await clock.advance(120);
+  finishRender({ svg: '<svg id="slow-ok"><g/></svg>' });
+  const res = await resultPromise;
   assert.equal(res.success, true, '慢于旧阈值但未超新超时的渲染应成功返回');
   assert.ok(res.svg?.includes('slow-ok'));
 });

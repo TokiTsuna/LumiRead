@@ -1,3 +1,4 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -27,7 +28,7 @@ async function createHarness(): Promise<ErrorBoundaryHarness> {
   const act = React.act;
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
 
   const capturedConsoleErrors: unknown[][] = [];
   const originalConsoleError = console.error;

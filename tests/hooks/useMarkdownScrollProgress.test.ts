@@ -1,4 +1,6 @@
-import test from 'node:test';
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest, flushAsyncWork } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
@@ -62,7 +64,7 @@ test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();
@@ -110,7 +112,7 @@ test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消
       freshTimers.forEach(timer => timer.callback());
       await Promise.resolve();
     });
-    await new Promise<void>(resolve => originalSetTimeout(resolve, 0));
+    await flushAsyncWork();
 
     assert.equal(el.scrollTop, 450, '恢复必须使用内容变化后的 scrollHeight');
   } finally {
@@ -124,7 +126,7 @@ test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消
 interface JsdomEnv {
   dom: any;
   restore(): void;
-  sleep(ms: number): Promise<void>;
+  advanceTime(ms: number): Promise<void>;
 }
 
 /** 为单个用例安装 jsdom + React act 所需全局，返回恢复句柄（C-59 统一装置）。 */
@@ -140,7 +142,7 @@ async function setupJsdomEnv(): Promise<JsdomEnv> {
   });
   return {
     dom: domHandle.dom,
-    sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+    advanceTime: (ms: number) => clock.advance(ms),
     restore: () => domHandle.restore(),
   };
 }
@@ -181,7 +183,7 @@ test('[B-06] 无初始位置的书首次进度落库后 scrollTop 不被改写',
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(React.createElement(Harness));
@@ -200,7 +202,7 @@ test('[B-06] 无初始位置的书首次进度落库后 scrollTop 不被改写',
     await act(async () => {
       root.render(React.createElement(Harness));
     });
-    await env.sleep(180);
+    await env.advanceTime(180);
 
     assert.equal(
       el.scrollTop,
@@ -248,7 +250,7 @@ test('[B-06] 有初始位置的书仍恢复到对应百分比', async () => {
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -257,7 +259,7 @@ test('[B-06] 有初始位置的书仍恢复到对应百分比', async () => {
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
 
-    await env.sleep(180);
+    await env.advanceTime(180);
     assert.equal(el.scrollTop, 800, '有保存位置时必须恢复到对应百分比');
 
     await act(async () => {
@@ -329,7 +331,7 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -351,7 +353,7 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
     observer.callback([{ contentRect: { width: 500, height: 100 } }]);
     observer.callback([{ contentRect: { width: 500, height: 160 } }]);
     observer.callback([{ contentRect: { width: 500, height: 220 } }]);
-    await env.sleep(220);
+    await env.advanceTime(220);
     assert.equal(
       headingCacheBuilds,
       buildsAfterMount + 1,
@@ -360,7 +362,7 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
 
     // 尺寸与上一次相同的通知直接跳过
     observer.callback([{ contentRect: { width: 500, height: 220 } }]);
-    await env.sleep(220);
+    await env.advanceTime(220);
     assert.equal(
       headingCacheBuilds,
       buildsAfterMount + 1,
@@ -441,7 +443,7 @@ test('[B-30] 回调身份变化不重绑滚动监听，监听始终调用最新�
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness, { tag: 'first' }));
     });
@@ -469,7 +471,7 @@ test('[B-30] 回调身份变化不重绑滚动监听，监听始终调用最新�
     await act(async () => {
       el.dispatchEvent(new dom.window.Event('scroll'));
     });
-    await env.sleep(80);
+    await env.advanceTime(80);
     (globalThis as any).requestAnimationFrame = originalRequestAnimationFrame;
 
     assert.ok(
@@ -528,7 +530,7 @@ test('[B-31] 初始滚动恢复等待 document.fonts.ready 后再落到保存百
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -537,14 +539,14 @@ test('[B-31] 初始滚动恢复等待 document.fonts.ready 后再落到保存百
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
 
-    await env.sleep(180);
+    await env.advanceTime(180);
     assert.equal(el.scrollTop, 0, 'document.fonts.ready 未完成时不得恢复（避免 swap 后错位）');
 
     await act(async () => {
       releaseFonts();
       await fontsReady;
     });
-    await env.sleep(0);
+    await env.advanceTime(0);
     assert.equal(el.scrollTop, 800, '字体就绪后必须恢复到保存的 80%');
 
     await act(async () => {
@@ -660,7 +662,7 @@ test('B-47 可控 rAF：整数节流进度、两位小数持久化、ScrollSpy �
 
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     await act(async () => {
       root.render(React.createElement(Harness));
     });

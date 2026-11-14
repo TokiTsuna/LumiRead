@@ -1,5 +1,8 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
 import type { Root } from 'react-dom/client';
@@ -129,8 +132,12 @@ function defaultOptions(patch: Partial<SidebarOptions> = {}): SidebarOptions {
 
 async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<SidebarHarness> {
   const options = defaultOptions(patch);
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html: '<!doctype html><html><body><div id="root"></div></body></html>',
+    })
+  ).dom;
   const globals = {
     window: dom.window,
     document: dom.window.document,
@@ -168,7 +175,7 @@ async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<Sideba
   };
 
   const container = dom.window.document.getElementById('root') as HTMLElement;
-  const root: Root = createRoot(container);
+  const root: Root = trackReactRoot(createRoot(container));
 
   const render = async () => {
     const ui = {
@@ -464,7 +471,7 @@ test('filterTocTree 父级命中保留全部子级，子级命中只保留命中
   assert.equal(filterTocTree(tocFixture, '   '), tocFixture, '空白过滤等价于不过滤');
 });
 
-test('Sidebar 列表行主体是 button 且无 button 嵌套，Tab 可达并可用 Enter/Space 触发', async () => {
+test('Sidebar 书架行主体是可聚焦的原生 button，点击只选择书籍', async () => {
   const harness = await mountSidebar({ sidebarTab: 'library' });
   try {
     const action = findButtonByText(harness.container, '测试之书');
@@ -477,39 +484,28 @@ test('Sidebar 列表行主体是 button 且无 button 嵌套，Tab 可达并可�
       'DOM 不得出现嵌套 button',
     );
 
-    const focusables = Array.from(
-      harness.container.querySelectorAll<HTMLElement>('button, input, select'),
-    ).filter(element => !element.hasAttribute('disabled'));
-    assert.ok(focusables.length >= 2, '至少行主体与删除按钮可聚焦');
-    for (const element of focusables) {
-      assert.ok(element.tabIndex >= 0, `${element.outerHTML.slice(0, 60)} 必须可通过 Tab 到达`);
-    }
-
-    // jsdom 不实现原生 button 的 Enter/Space 激活（浏览器会合成 click）；
-    // 这里在 keydown 后补发 click，驱动同一个 React onClick 处理器。
-    await harness.React.act(async () => {
-      action.dispatchEvent(
-        new harness.dom.window.KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      action.click();
-    });
-    assert.deepEqual(harness.calls.selectBook, ['book-1'], 'Enter 必须触发行选择动作');
+    assert.notEqual(action.tabIndex, -1, '书架行主体必须可通过 Tab 到达');
+    assert.equal(action.disabled, false, '书架行主体不得禁用');
+    action.focus();
+    assert.equal(harness.dom.window.document.activeElement, action, '书架行主体必须可聚焦');
+    const deleteButton = harness.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="删除《测试之书》"]',
+    );
+    assert.ok(deleteButton, '书架必须提供独立的删除按钮');
+    assert.equal(action.contains(deleteButton), false, '选择按钮不得嵌套删除按钮');
+    assert.equal(deleteButton.parentElement, action.parentElement, '删除按钮必须是同级操作');
+    assert.deepEqual(harness.calls.selectBook, [], '聚焦不得触发书籍选择');
 
     await harness.React.act(async () => {
-      action.dispatchEvent(
-        new harness.dom.window.KeyboardEvent('keydown', {
-          key: ' ',
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
       action.click();
     });
-    assert.deepEqual(harness.calls.selectBook, ['book-1', 'book-1'], 'Space 必须触发行选择动作');
+    assert.deepEqual(harness.calls.selectBook, ['book-1'], '点击行主体必须选择对应书籍一次');
+    assert.deepEqual(harness.calls.deleteBook, [], '选择书籍不得误触删除');
+    assert.equal(
+      harness.container.querySelector('[data-confirm-dialog]'),
+      null,
+      '选择书籍不得触发删除确认对话框',
+    );
   } finally {
     await harness.cleanup();
   }
@@ -655,7 +651,7 @@ test('B-33 Sidebar 只响应 searchFocusRequest 聚焦搜索框，不自行处�
   const harness = await mountSidebar({ sidebarTab: 'search' });
   try {
     await harness.React.act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80));
+      await clock.advance(80);
     });
     const searchInput = harness.container.querySelector<HTMLInputElement>(
       'input[aria-label="搜索文档全文"]',
@@ -669,14 +665,14 @@ test('B-33 Sidebar 只响应 searchFocusRequest 聚焦搜索框，不自行处�
     });
     await harness.setOptions({});
     await harness.React.act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80));
+      await clock.advance(80);
     });
     assert.notEqual(harness.container.ownerDocument.activeElement, searchInput);
 
     // searchFocusRequest 递增时重新聚焦。
     await harness.setOptions({ searchFocusRequest: 1 });
     await harness.React.act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80));
+      await clock.advance(80);
     });
     assert.equal(
       harness.container.ownerDocument.activeElement,

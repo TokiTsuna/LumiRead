@@ -1,5 +1,7 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ContextType } from 'react';
 import type {
@@ -224,7 +226,7 @@ test('57. Web 回退模式超大文件拦截：真实 handleFileLoaded 提示且
     );
 
     // 拦截发生在读文件/落库之前：假 File 未实现 arrayBuffer，且不得产生任何书架记录。
-    await sleep(50);
+    await clock.advance(50);
     assert.equal(
       (await StorageService.getAllBooks()).length,
       0,
@@ -388,7 +390,7 @@ async function renderReaderNavigationHarness(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
 
   const render = () =>
     root.render(React.createElement(Harness, { chapterIndex: currentChapterIndex }));
@@ -398,12 +400,12 @@ async function renderReaderNavigationHarness(
   });
   // 等待挂载时的 getHighlights/getBookmarks 初始加载完成
   await act(async () => {
-    await sleep(20);
+    await clock.advance(20);
   });
 
   const flush = async (ms = 20) => {
     await act(async () => {
-      await sleep(ms);
+      await clock.advance(ms);
     });
   };
 
@@ -434,10 +436,6 @@ async function renderReaderNavigationHarness(
       domHandle.restore();
     },
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 async function resetDatabase(): Promise<void> {
@@ -479,13 +477,13 @@ async function renderReaderHarness(): Promise<{
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(ReaderProvider, null, React.createElement(Harness)));
   });
   // The initial fetch starts after the mount commits; settle it in a separate act scope.
   await act(async () => {
-    await sleep(30);
+    await clock.advance(30);
   });
 
   return {
@@ -540,7 +538,7 @@ test('初始化书架的迟到快照不能复活已删除 BookMetadata', async (
     assert.deepEqual(harness.api().books, []);
     await actWrap(async () => {
       release([book]);
-      await sleep(20);
+      await clock.advance(20);
     });
     assert.deepEqual(harness.api().books, []);
   } finally {
@@ -584,7 +582,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
     // 首次进度写（强刷阈值立即落库）→ 失败 → 必须 toast
     await actWrap(async () => {
       harness.api().persistProgress(42, '42', 0);
-      await sleep(300);
+      await clock.advance(300);
     });
     assert.ok(
       toasts.some(m => m.includes('部分阅读数据保存失败')),
@@ -594,9 +592,9 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
     // 节流去重：10s 窗口内连续失败不再重复提示
     await actWrap(async () => {
       harness.api().persistProgress(43, '43', 0);
-      await sleep(250);
+      await clock.advance(250);
       harness.api().persistProgress(44, '44', 0);
-      await sleep(250);
+      await clock.advance(250);
     });
     const failToastCount = toasts.filter(m => m.includes('部分阅读数据保存失败')).length;
     assert.equal(failToastCount, 1, '10s 窗口内连续失败只应提示一次（防滚动刷屏）');
@@ -606,7 +604,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
     StorageService.updateProgress = origUpdateProgress;
     await actWrap(async () => {
       window.dispatchEvent(new window.Event('pagehide'));
-      await sleep(100);
+      await clock.advance(100);
     });
     assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 44);
   } finally {
@@ -637,7 +635,7 @@ test('persistProgress 节流保留两位小数：立即写入、合并待定值�
     // 通过真实入口设置 currentBook（loadMarkdownContent 同步解析并 setCurrentBook）
     for (let i = 0; i < 50 && harness.api().books.length === 0; i++) {
       await actWrap(async () => {
-        await sleep(20);
+        await clock.advance(20);
       });
     }
     assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
@@ -650,7 +648,7 @@ test('persistProgress 节流保留两位小数：立即写入、合并待定值�
     // 首次调用：距上次实际保存（初始 0）超过 1500ms 强刷阈值 → 立即落库
     await actWrap(async () => {
       harness.api().persistProgress(10.1234, '10', 0);
-      await sleep(120);
+      await clock.advance(120);
     });
     let meta = await StorageService.getBookMeta(book.id);
     assert.equal(meta?.readingProgress, 10.12, '超过强刷阈值的首次调用必须立即落库并保留两位小数');
@@ -662,13 +660,13 @@ test('persistProgress 节流保留两位小数：立即写入、合并待定值�
     await actWrap(async () => {
       harness.api().persistProgress(20.9876, '20', 0);
       harness.api().persistProgress(30.4567, '30', 0);
-      await sleep(80); // 200ms 定时器尚未到期
+      await clock.advance(80); // 200ms 定时器尚未到期
     });
     meta = await StorageService.getBookMeta(book.id);
     assert.equal(meta?.readingProgress, 10.12, '节流窗口内（定时器未到期）不得写入中间进度值');
 
     await actWrap(async () => {
-      await sleep(350); // 定时器到期 + 串行写完成
+      await clock.advance(350); // 定时器到期 + 串行写完成
     });
     meta = await StorageService.getBookMeta(book.id);
     assert.equal(
@@ -726,14 +724,14 @@ test('flushPendingProgress：卸载（页面关闭语义）时待定进度立即
     // 首次立即落库，让后续调用进入 200ms 节流定时器分支
     await actWrap(async () => {
       harness.api().persistProgress(15, '15', 0);
-      await sleep(120);
+      await clock.advance(120);
     });
     assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 15);
 
     // 新进度落在定时器窗口内（尚未落库）
     await actWrap(async () => {
       harness.api().persistProgress(55, '55', 1);
-      await sleep(50);
+      await clock.advance(50);
     });
     assert.equal(
       (await StorageService.getBookMeta(book.id))?.readingProgress,
@@ -744,7 +742,7 @@ test('flushPendingProgress：卸载（页面关闭语义）时待定进度立即
     // 卸载触发 cleanup 中的 flushPendingProgress（pagehide/beforeunload 同一语义）
     await harness.unmount();
     await serializedWriteQueue.flush();
-    await sleep(50);
+    await clock.advance(50);
 
     const meta = await StorageService.getBookMeta(book.id);
     assert.equal(
@@ -781,7 +779,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     // initBooks 快照失效），再打开书籍。
     for (let i = 0; i < 50 && harness.api().books.length === 0; i++) {
       await actWrap(async () => {
-        await sleep(20);
+        await clock.advance(20);
       });
     }
     assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
@@ -796,7 +794,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     // 首次写入：0 → 10，进度/位置/章节真正变化，会重建 currentBook/books。
     await actWrap(async () => {
       harness.api().persistProgress(10, '10', 0);
-      await sleep(150);
+      await clock.advance(150);
     });
     assert.equal(harness.api().currentBook?.readingProgress, 10);
     assert.equal(harness.api().currentBook?.currentLocation, '10');
@@ -819,7 +817,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     // 相同进度/位置/章节再次落库（第二次调用走 200ms 节流定时器）
     await actWrap(async () => {
       harness.api().persistProgress(10, '10', 0);
-      await sleep(350);
+      await clock.advance(350);
     });
     assert.equal(
       harness.api().currentBook,
@@ -842,7 +840,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     // 对照：进度真正变化时仍必须更新 state 引用。
     await actWrap(async () => {
       harness.api().persistProgress(20, '20', 0);
-      await sleep(350);
+      await clock.advance(350);
     });
     assert.notEqual(
       harness.api().currentBook,

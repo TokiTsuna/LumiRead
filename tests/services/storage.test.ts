@@ -1,3 +1,4 @@
+import { flushAsyncWork } from '../helpers/async.ts';
 import 'fake-indexeddb/auto';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1393,7 +1394,7 @@ test(
       mock.timers.reset();
       legacyDb.close();
       // 被超时放弃的 v3 open 在解除阻塞后会完成并自行关闭连接；等它收尾后再清库。
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await flushAsyncWork();
       try {
         await resetDatabase();
       } catch {

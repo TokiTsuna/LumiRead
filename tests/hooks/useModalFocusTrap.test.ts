@@ -1,5 +1,6 @@
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomHarness } from '../helpers/jsdomHarness';
 import {
@@ -201,7 +202,7 @@ test('useModalFocusTrap 在焦点偏离面板外部时 Tab/Shift+Tab 拉回首�
       );
 
     await renderWithProvider(false);
-    await harness.run(() => new Promise(resolve => setTimeout(resolve, 40)));
+    await harness.run(() => clock.advance(40));
     assert.equal(uiApi.isAnyModalOpen, false);
 
     await renderWithProvider(true);

@@ -1,3 +1,6 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { flushAsyncWork } from '../helpers/async.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,14 +63,17 @@ class FakeUtterance {
 
 /** 渲染真实 AppProviders + useHotkeys，并暴露 UIContext/TTSContext 供断言。 */
 async function mountHotkeysHarness(): Promise<HotkeysHarness> {
-  const { JSDOM: JSDOMClass } = await import('jsdom');
-  const dom = new JSDOMClass(
-    '<!doctype html><html><body><div id="root"></div>' +
-      '<div id="reader-scroll-container"></div>' +
-      '<button id="tts-button" type="button">button</button>' +
-      '<textarea></textarea></body></html>',
-    { url: 'http://localhost/' },
-  );
+  const dom = (
+    await installDomGlobals({
+      globals: false,
+      html:
+        '<!doctype html><html><body><div id="root"></div>' +
+        '<div id="reader-scroll-container"></div>' +
+        '<button id="tts-button" type="button">button</button>' +
+        '<textarea></textarea></body></html>',
+      ...{ url: 'http://localhost/' },
+    })
+  ).dom;
 
   const engine = createFakeSynthesisEngine();
   Object.defineProperty(dom.window, 'speechSynthesis', { configurable: true, value: engine });
@@ -182,12 +188,12 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
     event.preventDefault();
   });
 
-  const root: Root = createRoot(dom.window.document.getElementById('root')!);
+  const root: Root = trackReactRoot(createRoot(dom.window.document.getElementById('root')!));
   await React.act(async () => {
     root.render(React.createElement(AppProviders, null, React.createElement(Harness)));
   });
   await React.act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await flushAsyncWork();
   });
 
   const unmount = async () => {

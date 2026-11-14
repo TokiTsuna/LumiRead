@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,46 +10,9 @@ interface JsdomEnv {
 
 /** 安装 jsdom + React act 所需全局，返回恢复句柄（模式对齐 tests/components/*）。 */
 async function setupJsdomEnv(): Promise<JsdomEnv> {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM(`<!doctype html><html><body></body></html>`);
-  const keys = [
-    'window',
-    'document',
-    'HTMLElement',
-    'HTMLDivElement',
-    'Node',
-    'Element',
-    'MutationObserver',
-    'IS_REACT_ACT_ENVIRONMENT',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
-    'ResizeObserver',
-  ];
-  const previous: Record<string, unknown> = {};
-  for (const key of keys) previous[key] = (globalThis as Record<string, unknown>)[key];
-
-  (globalThis as Record<string, unknown>).window = dom.window;
-  (globalThis as Record<string, unknown>).document = dom.window.document;
-  (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
-  (globalThis as Record<string, unknown>).HTMLDivElement = dom.window.HTMLDivElement;
-  (globalThis as Record<string, unknown>).Node = dom.window.Node;
-  (globalThis as Record<string, unknown>).Element = dom.window.Element;
-  (globalThis as Record<string, unknown>).MutationObserver = dom.window.MutationObserver;
-  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-  // node 环境没有 rAF：保留 undefined，让 useEpubPageNavigation 走同步测量分支。
-
-  return {
-    dom,
-    restore: () => {
-      for (const key of keys) {
-        if (previous[key] === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = previous[key];
-        }
-      }
-    },
-  };
+  return installDomGlobals({
+    overrides: { requestAnimationFrame: undefined, cancelAnimationFrame: undefined },
+  });
 }
 
 const chapters = [
@@ -78,7 +43,7 @@ test('[B-14] 分页控件只在传入 pageNavigation 时渲染，章节翻页行
 
     const container = env.dom.window.document.createElement('div');
     env.dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     const chapterChanges: number[] = [];
     const pageCalls: string[] = [];
@@ -186,7 +151,7 @@ test('[B-14] 分页模式下点击翻页按钮改变横向 scrollLeft 且页数�
 
     const container = env.dom.window.document.createElement('div');
     env.dom.window.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
 
     await act(async () => {
       root.render(

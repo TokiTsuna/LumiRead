@@ -1,3 +1,4 @@
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
@@ -5,6 +6,9 @@ import iconv from 'iconv-lite';
 import { JSDOM } from 'jsdom';
 
 import { createSampleEpubBlob } from '../../src/assets/sampleEpub.ts';
+import { resolveEpubTocJump } from '../../src/hooks/useTocNavigation.ts';
+import { findBestWikiTargetBook } from '../../src/utils/wikiLinks.ts';
+import type { BookMetadata } from '../../src/types/reader.ts';
 import {
   resolvePath,
   getDir,
@@ -135,21 +139,14 @@ interface EpubBrowserStubs {
 }
 
 async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
-  const origDoc = (globalThis as any).document;
-  const origDOMParser = (globalThis as any).DOMParser;
-  const origURL = (globalThis as any).URL;
-  const dom = new JSDOM('');
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-  (globalThis as any).document = dom.window.document;
-
+  const env = await installDomGlobals({ globals: ['document', 'DOMParser'], html: '' });
   const createdUrls: string[] = [];
   const createdBlobSizes = new Map<string, number>();
   const createdBlobTypes = new Map<string, string>();
   const revokedUrls: string[] = [];
-  (globalThis as any).URL = {
-    ...(globalThis as any).URL,
+  env.patch(URL, {
     createObjectURL: (blob: Blob) => {
-      const url = `blob:http://localhost/${Math.random()}`;
+      const url = `blob:http://localhost/${createdUrls.length}`;
       createdUrls.push(url);
       createdBlobSizes.set(url, blob.size);
       createdBlobTypes.set(url, blob.type);
@@ -158,19 +155,8 @@ async function installEpubBrowserStubs(): Promise<EpubBrowserStubs> {
     revokeObjectURL: (url: string) => {
       revokedUrls.push(url);
     },
-  };
-
-  return {
-    restore: () => {
-      (globalThis as any).DOMParser = origDOMParser;
-      (globalThis as any).document = origDoc;
-      (globalThis as any).URL = origURL;
-    },
-    createdUrls,
-    createdBlobSizes,
-    createdBlobTypes,
-    revokedUrls,
-  };
+  });
+  return { restore: env.restore, createdUrls, createdBlobSizes, createdBlobTypes, revokedUrls };
 }
 
 // —— [S4] 测试工具：解压预算绕过场景 ——
@@ -224,10 +210,15 @@ function tamperCentralDirectoryUncompressedSize(
  * 解压大小”抛错（内部流以 error 事件抛出，而不是 uncaught throw）。
  * 用于替代旧测试对 `entry.async = () => Promise.reject(...)` 的 monkeypatch。
  */
-function corruptLoadedZipEntry(loadedZip: any, filePath: string): void {
+function corruptLoadedZipEntry(loadedZip: JSZip, filePath: string): void {
   const entry = loadedZip?.file(filePath);
-  const data = entry?._data;
-  if (!data || typeof data.uncompressedSize !== 'number') {
+  const data: unknown = entry ? Reflect.get(entry, '_data') : undefined;
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !('uncompressedSize' in data) ||
+    typeof data.uncompressedSize !== 'number'
+  ) {
     throw new Error(`cannot corrupt zip entry: ${filePath}`);
   }
   data.uncompressedSize += 1;
@@ -409,10 +400,12 @@ test('21. EPUB DOMPurify SVG 扩展标签白名单防护 (rect, circle, text, gr
 });
 
 test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DOMException)', async () => {
-  const dom = new JSDOM('');
-  const parser = new dom.window.DOMParser();
+  const domEnvironment = await installDomGlobals({ html: '' });
+  const dom = domEnvironment.dom;
+  try {
+    const parser = new dom.window.DOMParser();
 
-  const navHtml = `
+    const navHtml = `
     <nav epub:type="landmarks">
       <h2>Landmarks</h2>
       <ol><li><a href="cover.xhtml">Cover</a></li></ol>
@@ -426,20 +419,23 @@ test('22. EPUB 3 NAV TOC 解析安全匹配 (epub:type, type, id="toc" 与无 DO
     </nav>
   `;
 
-  const navDoc = parser.parseFromString(navHtml, 'text/html');
-  const tocNav = pickTocNav(navDoc);
+    const navDoc = parser.parseFromString(navHtml, 'text/html');
+    const tocNav = pickTocNav(navDoc);
 
-  assert.notEqual(tocNav, null);
-  assert.equal(tocNav?.getAttribute('epub:type'), 'toc');
-  assert.equal(tocNav?.getAttribute('id'), 'toc');
+    assert.notEqual(tocNav, null);
+    assert.equal(tocNav?.getAttribute('epub:type'), 'toc');
+    assert.equal(tocNav?.getAttribute('id'), 'toc');
 
-  // Fallback to single nav without attributes
-  const singleNavHtml = `<nav><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>`;
-  const singleNavDoc = parser.parseFromString(singleNavHtml, 'text/html');
-  const fallbackTocNav = pickTocNav(singleNavDoc);
+    // Fallback to single nav without attributes
+    const singleNavHtml = `<nav><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>`;
+    const singleNavDoc = parser.parseFromString(singleNavHtml, 'text/html');
+    const fallbackTocNav = pickTocNav(singleNavDoc);
 
-  assert.notEqual(fallbackTocNav, null);
-  assert.equal(fallbackTocNav?.querySelectorAll('li').length, 1);
+    assert.notEqual(fallbackTocNav, null);
+    assert.equal(fallbackTocNav?.querySelectorAll('li').length, 1);
+  } finally {
+    domEnvironment.restore();
+  }
 });
 
 test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEpub integration)', async () => {
@@ -562,69 +558,131 @@ test('26. parseEpub 最小完整 EPUB 真实解析链路与资源释放 (parseEp
   }
 });
 
-test('32. 跨文档 WikiLink 锚点保留、EPUB TOC 锚点映射与 URI 解码 (Navigation Fixes)', async () => {
-  // 1. safeDecodeURI / decodeURIComponent on Chinese percent-encoded anchors
-  const rawChineseHash = '%E7%AC%AC%E4%B8%80%E7%AB%A0';
-  const decoded = decodeURIComponent(rawChineseHash);
-  assert.equal(decoded, '第一章');
+test('跨文档 WikiLink 解析书架文档，并在加载完成后交接解码的中文锚点', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+    const { useMarkdownContentEvents } =
+      await import('../../src/hooks/useMarkdownContentEvents.ts');
+    const currentBook: BookMetadata = {
+      id: 'current-note',
+      title: '当前笔记',
+      format: 'markdown',
+      fileSize: 100,
+      addedAt: 0,
+      lastReadAt: 0,
+      readingProgress: 0,
+    };
+    const targetBook: BookMetadata = {
+      ...currentBook,
+      id: 'target-note',
+      title: '阅读笔记',
+      sourcePath: 'C:\\books\\笔记\\目标笔记.md',
+    };
+    const books = [currentBook, targetBook];
+    assert.equal(findBestWikiTargetBook(books, '笔记/目标笔记.md'), targetBook);
+    const parsed = parseMarkdown('[[笔记/目标笔记.md#第一节 细节|跳转]]');
+    const selections: { bookId: string; opts?: { keepPendingAnchor?: boolean } }[] = [];
+    const anchors: (string | null)[] = [];
+    let completeBookLoad!: () => void;
+    const bookLoad = new Promise<void>(resolve => {
+      completeBookLoad = resolve;
+    });
 
-  // 2. EPUB TOC item hash mapping simulation
-  const mockChapters = [
-    {
-      id: 'ch-1',
-      title: 'Chapter 1',
-      href: 'OEBPS/ch1.xhtml',
-      htmlContent: '<h1 id="第一章">第一章</h1>',
-      order: 0,
-    },
-    {
-      id: 'ch-2',
-      title: 'Chapter 2',
-      href: 'OEBPS/ch2.xhtml',
-      htmlContent: '<h1 id="sec-1">Sec 1</h1>',
-      order: 1,
-    },
-  ];
-
-  const tocItemWithHash = {
-    id: 'toc-1',
-    title: 'Chapter 1 Section',
-    level: 1,
-    href: 'OEBPS/ch1.xhtml',
-    hash: '%E7%AC%AC%E4%B8%80%E7%AB%A0',
-  };
-
-  const safeDecode = (s?: string) => {
-    if (!s) return '';
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      return s;
+    function Harness() {
+      const contentRef = React.useRef<HTMLDivElement | null>(null);
+      useMarkdownContentEvents({
+        contentRef,
+        books,
+        currentBook,
+        onSelectBook: async (bookId, opts) => {
+          selections.push({ bookId, opts });
+          await bookLoad;
+        },
+        setPendingAnchor: anchor => anchors.push(anchor),
+        settings: { theme: 'paper', enableMermaid: false },
+        hydrateMermaidContainers: async () => {},
+        openMermaidModal: () => {},
+        showToast: () => {},
+        toggleFold: () => {},
+        handleTaskChange: () => {},
+      });
+      return React.createElement('div', {
+        ref: contentRef,
+        dangerouslySetInnerHTML: { __html: parsed.html },
+      });
     }
-  };
 
-  const path = safeDecode(tocItemWithHash.href);
-  const hash = safeDecode(tocItemWithHash.hash);
+    await harness.render(React.createElement(Harness));
+    const link = harness.container.querySelector<HTMLAnchorElement>('.obsidian-wikilink');
+    assert.ok(link, '必须挂载真实 Markdown 解析器生成的 WikiLink');
+    assert.equal(
+      link.getAttribute('data-wikilink-heading'),
+      '%E7%AC%AC%E4%B8%80%E8%8A%82%20%E7%BB%86%E8%8A%82',
+    );
+    await harness.run(() => link.click());
+    assert.deepEqual(selections, [{ bookId: 'target-note', opts: { keepPendingAnchor: true } }]);
+    assert.deepEqual(anchors, [], '目标文档加载前不得让旧文档消费锚点');
+    await harness.run(async () => {
+      completeBookLoad();
+      await bookLoad;
+    });
+    assert.deepEqual(anchors, ['第一节-细节'], '跨文档跳转必须交接解码并规范化的锚点');
+  } finally {
+    await harness.close();
+  }
+});
 
-  const matchedChapterIdx = mockChapters.findIndex(
-    c => matchEpubHref(c.href, path) || c.id === path,
-  );
-
-  assert.equal(matchedChapterIdx, 0);
-  assert.equal(hash, '第一章');
-
-  // 3. Pure anchor TOC item (href is empty, only hash)
-  const pureAnchorToc = {
-    id: 'toc-anchor-only',
-    title: 'In-page Anchor',
-    level: 2,
-    href: '',
-    hash: 'sub-section-1',
-  };
-  const purePath = safeDecode(pureAnchorToc.href);
-  const pureHash = safeDecode(pureAnchorToc.hash);
-  assert.equal(purePath, '');
-  assert.equal(pureHash, 'sub-section-1');
+test('resolveEpubTocJump 将中文编码路径映射到真实 EPUB 章节并解码锚点', async () => {
+  const stubs = await installEpubBrowserStubs();
+  try {
+    const bytes = await buildEpub({
+      manifestItems: [
+        { id: 'intro', href: 'intro.xhtml', mediaType: 'application/xhtml+xml' },
+        { id: 'chapter-one', href: '第一章.xhtml', mediaType: 'application/xhtml+xml' },
+      ],
+      files: {
+        'OEBPS/intro.xhtml': '<html><body><h1>前言</h1></body></html>',
+        'OEBPS/第一章.xhtml':
+          '<html><body><h1 id="section-1">第一章</h1><h2 id="第一节">第一节</h2></body></html>',
+      },
+    });
+    const result = await parseEpub(bytes);
+    try {
+      const item = { id: 'toc-encoded', title: '第一节', level: 2 };
+      assert.equal(result.chapters[1]?.href, 'OEBPS/第一章.xhtml');
+      assert.deepEqual(
+        resolveEpubTocJump(
+          { ...item, href: '%E7%AC%AC%E4%B8%80%E7%AB%A0.xhtml#section-1' },
+          result,
+        ),
+        { chapterIndex: 1, hash: 'section-1' },
+      );
+      assert.deepEqual(
+        resolveEpubTocJump(
+          {
+            ...item,
+            href: '%E7%AC%AC%E4%B8%80%E7%AB%A0.xhtml',
+            hash: '%E7%AC%AC%E4%B8%80%E8%8A%82',
+          },
+          result,
+        ),
+        { chapterIndex: 1, hash: '第一节' },
+      );
+      assert.deepEqual(
+        resolveEpubTocJump({ ...item, href: '#%E7%AC%AC%E4%B8%80%E8%8A%82' }, result),
+        { hash: '第一节' },
+        '纯锚点导航不得额外切换章节',
+      );
+      assert.equal(resolveEpubTocJump({ ...item, href: 'missing.xhtml#section-1' }, result), null);
+    } finally {
+      cleanupEpubBlobUrls(result.blobUrls);
+    }
+  } finally {
+    stubs.restore();
+  }
 });
 
 test('36. [M6] EPUB 封面提取真实行为：cover-image 顺序、EPUB2 meta 与 XHTML 误认防护', async () => {
@@ -861,11 +919,11 @@ test('47. EPUB 单个损坏/异常图片条目不崩溃整书解析并安全清�
 
     // 让 parseEpub 加载到的 broken.png 条目解压后长度校验失败。
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
       return loaded;
-    }) as any;
+    };
 
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {
@@ -909,11 +967,11 @@ test('88. parseEpub 单个损坏章节不崩溃整书解析并跳过该章', asy
     // Simulate a real decompression failure inside the zip that parseEpub loads:
     // make the chapter2 entry fail JSZip's DataLengthProbe length check.
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       corruptLoadedZipEntry(loaded, 'OEBPS/chapter2.xhtml');
       return loaded;
-    }) as any;
+    };
 
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {
@@ -1034,13 +1092,13 @@ test('91. [L6] 所有章节均损坏时 parseEpub 抛出无有效章节错误而
 
     // 让所有章节在 JSZip DataLengthProbe 长度校验时失败，模拟全部损坏
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       for (const name of ['OEBPS/chapter1.xhtml', 'OEBPS/chapter2.xhtml']) {
         corruptLoadedZipEntry(loaded, name);
       }
       return loaded;
-    }) as any;
+    };
 
     try {
       await assert.rejects(
@@ -1524,11 +1582,11 @@ test('[S4] 失败图片重复引用不重复记账：损坏条目字节回滚，
     const warnMessages: string[] = [];
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {
-      JSZip.loadAsync = (async (...args: any[]) => {
-        const loaded = await originalLoadAsync.apply(JSZip, args as any);
+      JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+        const loaded = await originalLoadAsync.apply(JSZip, args);
         corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
         return loaded;
-      }) as any;
+      };
       console.warn = (...args: unknown[]) => {
         warnMessages.push(args.map(arg => String(arg)).join(' '));
       };
@@ -1889,11 +1947,11 @@ test('C-71 NAV 解码失败降级到 NCX，不中止整书解析', async () => {
     });
 
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       corruptLoadedZipEntry(loaded, 'OEBPS/nav.xhtml');
       return loaded;
-    }) as any;
+    };
 
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {
@@ -1936,11 +1994,11 @@ test('C-71 NCX 解码失败降级到 spine TOC，不中止整书解析', async (
     });
 
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       corruptLoadedZipEntry(loaded, 'OEBPS/toc.ncx');
       return loaded;
-    }) as any;
+    };
 
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {
@@ -2054,11 +2112,11 @@ test('B-26 多图章节引用去重解码、失败引用只告警一次', async 
     });
 
     const originalLoadAsync = JSZip.loadAsync;
-    JSZip.loadAsync = (async (...args: any[]) => {
-      const loaded = await originalLoadAsync.apply(JSZip, args as any);
+    JSZip.loadAsync = async (...args: Parameters<typeof JSZip.loadAsync>) => {
+      const loaded = await originalLoadAsync.apply(JSZip, args);
       corruptLoadedZipEntry(loaded, 'OEBPS/images/broken.png');
       return loaded;
-    }) as any;
+    };
 
     let result: Awaited<ReturnType<typeof parseEpub>>;
     try {

@@ -1,13 +1,12 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createClockedTest } from '../helpers/async.ts';
+const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
-import test, { mock } from 'node:test';
+import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ContextType } from 'react';
 import type { ReaderSettings } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
 
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -50,9 +49,13 @@ test('C-60 StrictMode：UIProvider 两次加载按“最新一次生效”收敛
     return deferred.promise;
   });
   const persistedSettings: ReaderSettings[] = [];
-  const saveSettings = mock.method(StorageService, 'saveSettings', async (settings: ReaderSettings) => {
-    persistedSettings.push(settings);
-  });
+  const saveSettings = mock.method(
+    StorageService,
+    'saveSettings',
+    async (settings: ReaderSettings) => {
+      persistedSettings.push(settings);
+    },
+  );
 
   let cleanupRoot: (() => Promise<void>) | null = null;
   try {
@@ -78,7 +81,7 @@ test('C-60 StrictMode：UIProvider 两次加载按“最新一次生效”收敛
 
     const container = domHandle.document.createElement('div');
     domHandle.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();
@@ -104,7 +107,7 @@ test('C-60 StrictMode：UIProvider 两次加载按“最新一次生效”收敛
       settings: { ...DEFAULT_SETTINGS, fontSize: 21 },
     });
     await act(async () => {
-      await sleep(20);
+      await clock.advance(20);
     });
     assert.equal(ui.settings.fontSize, 21, '最新一次加载的值必须先被应用');
 
@@ -113,14 +116,14 @@ test('C-60 StrictMode：UIProvider 两次加载按“最新一次生效”收敛
       settings: { ...DEFAULT_SETTINGS, theme: 'dark' },
     });
     await act(async () => {
-      await sleep(20);
+      await clock.advance(20);
     });
     assert.equal(ui.settings.theme, 'sepia', '加载前 pending 的主题必须胜过库中旧值');
     assert.equal(ui.settings.fontSize, 21, '陈旧加载结果不得覆盖已生效设置');
 
     // 等待 250ms 防抖窗口：只允许一次“用户改动 + 加载基线”的补写。
     await act(async () => {
-      await sleep(400);
+      await clock.advance(400);
     });
     assert.equal(saveSettings.mock.callCount(), 1, '设置最多只应写库一次，不得重复写');
     assert.deepEqual(persistedSettings[0], { ...DEFAULT_SETTINGS, fontSize: 21, theme: 'sepia' });
@@ -168,7 +171,7 @@ test('C-60 StrictMode：ReaderProvider 初始 effect 的模拟 cleanup 不重复
 
     const container = domHandle.document.createElement('div');
     domHandle.document.body.appendChild(container);
-    const root = createRoot(container);
+    const root = trackReactRoot(createRoot(container));
     cleanupRoot = async () => {
       await act(async () => {
         root.unmount();
@@ -183,16 +186,13 @@ test('C-60 StrictMode：ReaderProvider 初始 effect 的模拟 cleanup 不重复
           React.createElement(ReaderProvider, null, React.createElement(Harness)),
         ),
       );
-      await sleep(60);
+      await clock.advance(60);
     });
     await act(async () => {
-      await sleep(40);
+      await clock.advance(40);
     });
 
-    assert.ok(
-      getAllBooks.mock.callCount() >= 2,
-      'StrictMode 双挂载必须观察到两次初始 getAllBooks',
-    );
+    assert.ok(getAllBooks.mock.callCount() >= 2, 'StrictMode 双挂载必须观察到两次初始 getAllBooks');
     assert.equal(reader.books.length, 1, '双挂载后书架不得出现重复条目');
     assert.deepEqual(
       reader.books.map(book => book.id),

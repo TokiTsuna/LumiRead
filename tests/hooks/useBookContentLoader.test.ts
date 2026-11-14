@@ -1,3 +1,5 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -40,7 +42,7 @@ class FileReaderShim {
 }
 
 /** 安装 hook 运行所需的 JSDOM 全局；返回幂等恢复函数。 */
-function installDomGlobals(dom: JSDOM): () => void {
+function installLoaderDomGlobals(dom: JSDOM): () => void {
   const previous: Record<string, unknown> = {};
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -170,7 +172,7 @@ async function createLoaderHarness(options: {
   // tests/index.test.ts 的导入阶段尚无 DOM，react-dom 会以 canUseDOM=false
   // 初始化（isInputEventSupported=false），污染整个测试进程的 React 事件系统。
   const { createRoot } = await import('react-dom/client');
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -254,8 +256,10 @@ function flattenToc(items: TocItem[]): TocItem[] {
 }
 
 test('useBookContentLoader 分组动作只提交成功且未过期的完整阅读会话', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const restoreDom = installDomGlobals(dom);
+  const dom = (
+    await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
+  ).dom;
+  const restoreDom = installLoaderDomGlobals(dom);
   let harness: LoaderHarness | null = null;
   try {
     harness = (await createLoaderHarness({})).harness;
@@ -301,8 +305,10 @@ test('useBookContentLoader 分组动作只提交成功且未过期的完整阅�
 });
 
 test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读会话与进度', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const restoreDom = installDomGlobals(dom);
+  const dom = (
+    await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
+  ).dom;
+  const restoreDom = installLoaderDomGlobals(dom);
   const options = {
     settings: { txtHeuristicUnwrap: false, cjkCornerQuotes: true },
     currentBookId: 'txt-settings-book' as string | null,
@@ -357,8 +363,10 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
 // [S4] 端到端：解压预算错误必须中止整本书，并通过 toast 明确提示用户，
 // 而不是降级成普通解析失败或静默返回部分书籍。
 test('[S4] loadEpubBlob 将 EpubBudgetExceededError 提示为 toast 并放弃打开该书', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const restoreDom = installDomGlobals(dom);
+  const dom = (
+    await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
+  ).dom;
+  const restoreDom = installLoaderDomGlobals(dom);
 
   let restoreLoadAsync: (() => void) | null = null;
   let unsubscribeToast: (() => void) | null = null;
@@ -419,8 +427,10 @@ test('[S4] loadEpubBlob 将 EpubBudgetExceededError 提示为 toast 并放弃打
 });
 
 test('[B-18] loadEpubBlob 提交前用解析期间的最新进度覆盖点击时快照并 clamp 章节', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const restoreDom = installDomGlobals(dom);
+  const dom = (
+    await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
+  ).dom;
+  const restoreDom = installLoaderDomGlobals(dom);
 
   let harness: LoaderHarness | null = null;
   const resolvedIds: string[] = [];
@@ -476,8 +486,10 @@ test('[B-18] loadEpubBlob 提交前用解析期间的最新进度覆盖点击时
 });
 
 test('[B-18] loadMarkdownContent 用最新进度覆盖快照并 clamp 到 TOC 范围；无更新时行为不变', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const restoreDom = installDomGlobals(dom);
+  const dom = (
+    await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
+  ).dom;
+  const restoreDom = installLoaderDomGlobals(dom);
 
   let harness: LoaderHarness | null = null;
   let harnessWithoutLatest: LoaderHarness | null = null;

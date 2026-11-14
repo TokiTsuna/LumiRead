@@ -1,3 +1,4 @@
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -113,30 +114,34 @@ test('10. Windows 保留文件名与末尾空格/点净化 (sanitizeFilename Win
 });
 
 test('35. [M5] HTML 实体大小写区分与缓存隔离 (decodeSingleEntity)', async () => {
-  const { JSDOM } = await import('jsdom');
-  const dom = new JSDOM();
-  const origDOMParser = (globalThis as any).DOMParser;
-  (globalThis as any).DOMParser = dom.window.DOMParser;
-
+  const domEnvironment = await installDomGlobals({ globals: false, html: undefined });
+  const dom = domEnvironment.dom;
   try {
-    const { decodeSingleEntity } = await import('../../src/utils/htmlUtils.ts');
+    const origDOMParser = (globalThis as any).DOMParser;
+    (globalThis as any).DOMParser = dom.window.DOMParser;
 
-    // &Aacute; (Á, U+00C1) vs &aacute; (á, U+00E1)
-    const upper = decodeSingleEntity('&Aacute;');
-    const lower = decodeSingleEntity('&aacute;');
-    assert.equal(upper, 'Á');
-    assert.equal(lower, 'á');
-    assert.notEqual(upper, lower);
+    try {
+      const { decodeSingleEntity } = await import('../../src/utils/htmlUtils.ts');
 
-    // Re-verify caching maintains distinction
-    assert.equal(decodeSingleEntity('&Aacute;'), 'Á');
-    assert.equal(decodeSingleEntity('&aacute;'), 'á');
+      // &Aacute; (Á, U+00C1) vs &aacute; (á, U+00E1)
+      const upper = decodeSingleEntity('&Aacute;');
+      const lower = decodeSingleEntity('&aacute;');
+      assert.equal(upper, 'Á');
+      assert.equal(lower, 'á');
+      assert.notEqual(upper, lower);
 
-    // Numeric entities case insensitive
-    assert.equal(decodeSingleEntity('&#X41;'), 'A');
-    assert.equal(decodeSingleEntity('&#x41;'), 'A');
+      // Re-verify caching maintains distinction
+      assert.equal(decodeSingleEntity('&Aacute;'), 'Á');
+      assert.equal(decodeSingleEntity('&aacute;'), 'á');
+
+      // Numeric entities case insensitive
+      assert.equal(decodeSingleEntity('&#X41;'), 'A');
+      assert.equal(decodeSingleEntity('&#x41;'), 'A');
+    } finally {
+      (globalThis as any).DOMParser = origDOMParser;
+    }
   } finally {
-    (globalThis as any).DOMParser = origDOMParser;
+    domEnvironment.restore();
   }
 });
 

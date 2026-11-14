@@ -1,6 +1,7 @@
+import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
 import React from 'react';
 import { useMarkdownContentEvents } from '../../src/hooks/useMarkdownContentEvents.ts';
 import { useMarkdownFolding } from '../../src/hooks/useMarkdownFolding';
@@ -42,26 +43,8 @@ function wikiLinkMarkup(doc: string, heading: string, label: string): string {
 async function renderWikiLinkHarness(
   options: WikiLinkHarnessOptions,
 ): Promise<WikiLinkHarnessResult> {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const dom = (await installDomGlobals({ html: '<!doctype html><html><body></body></html>' })).dom;
 
-  const previousGlobals = {
-    window: (globalThis as { window?: unknown }).window,
-    document: (globalThis as { document?: unknown }).document,
-    HTMLElement: (globalThis as { HTMLElement?: unknown }).HTMLElement,
-    Node: (globalThis as { Node?: unknown }).Node,
-    MutationObserver: (globalThis as { MutationObserver?: unknown }).MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: unknown })
-      .IS_REACT_ACT_ENVIRONMENT,
-    requestAnimationFrame: (globalThis as { requestAnimationFrame?: unknown })
-      .requestAnimationFrame,
-    cancelAnimationFrame: (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame,
-  };
-  (globalThis as { window: unknown }).window = dom.window;
-  (globalThis as { document: unknown }).document = dom.window.document;
-  (globalThis as { HTMLElement?: unknown }).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { Node?: unknown }).Node = dom.window.Node;
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = dom.window.MutationObserver;
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: unknown }).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
   (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
 
@@ -113,7 +96,7 @@ async function renderWikiLinkHarness(
 
   const container = dom.window.document.createElement('div');
   dom.window.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = trackReactRoot(createRoot(container));
   await React.act(async () => {
     root.render(React.createElement(Harness));
   });
@@ -138,13 +121,7 @@ async function renderWikiLinkHarness(
       });
       dom.window.HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
       dom.window.close();
-      for (const [key, value] of Object.entries(previousGlobals)) {
-        if (value === undefined) {
-          delete (globalThis as Record<string, unknown>)[key];
-        } else {
-          (globalThis as Record<string, unknown>)[key] = value;
-        }
-      }
+      dom.window.close();
     },
   };
 }
