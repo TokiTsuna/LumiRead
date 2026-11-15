@@ -1,10 +1,12 @@
 import { usePageNavigation } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
-import React, { useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import React, { useLayoutEffect, useRef, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { MermaidModal } from './MermaidModal';
 import { ErrorBoundary } from './ErrorBoundary';
-import { injectHighlightsSafely } from '../utils/documentStream';
+import { sanitizeSafe } from '@/utils/sanitizeFactory';
+import { MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
+import { useTextDecorations } from '@/hooks/useTextDecorations';
 
 import { useReader } from '../hooks/useReader';
 import { useProgressSetter } from '../hooks/useProgress';
@@ -63,10 +65,14 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   const initialScrollPosition = props.initialScrollPosition;
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const baseHtml = useMemo(
+    () => (skipReSanitize ? htmlContent : sanitizeSafe(htmlContent, MARKDOWN_DOMPURIFY_CONFIG)),
+    [htmlContent, skipReSanitize],
+  );
 
   const { safeSetTimeout } = useSafeTimeout();
 
-  const { restoreFoldAndTaskState: restoreFoldState, toggleFold } = useMarkdownFolding({
+  const { restoreFoldState, toggleFold } = useMarkdownFolding({
     contentRef,
     resetKey: currentBook?.id,
   });
@@ -79,7 +85,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   useLayoutEffect(() => {
     restoreFoldState();
     restoreTaskState();
-  }, [restoreFoldState, restoreTaskState]);
+  }, [baseHtml, restoreFoldState, restoreTaskState]);
 
   // Toast 反馈走全局 toastBus（ToastHost 统一渲染）；WikiLink 跳转、
   // Mermaid 渲染失败等就地提示复用同一出口。
@@ -87,21 +93,19 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   // Fullscreen Mermaid modal state is owned by useMermaidModal.
   const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal();
 
-  // Process highlights safely
-  const processedHtml = useMemo(() => {
-    return injectHighlightsSafely(
-      htmlContent,
-      highlights,
-      activeSearchQuery,
-      'markdown',
-      expectedMatchCount,
-      { skipReSanitize },
-    );
-  }, [htmlContent, highlights, activeSearchQuery, expectedMatchCount, skipReSanitize]);
+  useTextDecorations({
+    contentRef,
+    baseHtml,
+    highlights,
+    activeSearchQuery,
+    format: 'markdown',
+    expectedMatchCount,
+    resetKey: currentBook?.id,
+  });
 
   const { hydrateMermaidContainers } = useMermaidHydration({
     contentRef,
-    contentVersion: processedHtml,
+    contentVersion: baseHtml,
     settings: {
       enableMermaid: settings.enableMermaid,
       theme: settings.theme,
@@ -112,13 +116,13 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     containerRef,
     contentRef,
     enabled: isPaginated,
-    contentVersion: `${processedHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
+    contentVersion: `${baseHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
   });
   const { goPrevPage, goNextPage } = pageNavigation;
   useTtsSentenceHighlighter({
     contentRef,
     containerRef,
-    contentVersion: processedHtml,
+    contentVersion: baseHtml,
     isPaginated,
     goToPage: pageNavigation.goToPage,
   });
@@ -131,15 +135,8 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     onActiveHeadingChange,
     initialScrollPosition,
     scrollAxis: isPaginated ? 'horizontal' : 'vertical',
-    contentVersion: processedHtml,
+    contentVersion: baseHtml,
   });
-
-  // Mermaid cache restoration runs before paint in useMermaidHydration.
-  // Restore fold/task state when content or theme changes.
-  useEffect(() => {
-    restoreFoldState();
-    restoreTaskState();
-  }, [processedHtml, settings.theme, settings.enableMermaid, restoreFoldState, restoreTaskState]);
 
   // Delegate click/change event handling to the extracted hook.
   useMarkdownContentEvents({
@@ -197,7 +194,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
 
           <MarkdownViewerContent
             contentRef={contentRef}
-            processedHtml={processedHtml}
+            baseHtml={baseHtml}
             settings={settings}
             pendingAnchor={pendingAnchor}
             safeSetTimeout={safeSetTimeout}

@@ -1,4 +1,11 @@
-import { BookFormat, BookMetadata } from '../types/reader';
+import { BookFormat, BookMetadata, BookData } from '../types/reader';
+
+/** Runtime metadata must not keep an imported archive or source text alive. */
+export function withoutBookContent(book: BookData): BookMetadata {
+  if (!('rawContent' in book) && !('epubBlob' in book)) return book;
+  const { rawContent: _rawContent, epubBlob: _epubBlob, ...metadata } = book;
+  return metadata;
+}
 
 export interface BuildBookMetadataInput {
   id: string;

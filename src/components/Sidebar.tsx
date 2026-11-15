@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { BookMetadata, Highlight, SidebarTab } from '../types/reader';
 import { useUI } from '../hooks/useUI';
@@ -69,6 +69,7 @@ const SidebarComponent: React.FC = () => {
     setSearchResults,
     searchTruncated,
     searchTotal,
+    isSearching,
   } = useAnnotations();
 
   const [searchInputVal, setSearchInputVal] = useState('');
@@ -78,29 +79,13 @@ const SidebarComponent: React.FC = () => {
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const focusSearchInput = useCallback(() => {
-    const timer = setTimeout(() => {
-      if (searchInputRef.current) {
-        searchInputRef.current.focus();
-        searchInputRef.current.select();
-      }
-    }, 50);
-    return () => clearTimeout(timer);
-  }, []);
-
-  // Focus and select search input when switching to search tab or opening sidebar
-  useEffect(() => {
-    if (isSidebarOpen && sidebarTab === 'search') {
-      return focusSearchInput();
-    }
-  }, [isSidebarOpen, sidebarTab, focusSearchInput]);
-
-  // B-33: Ctrl/Cmd+F is handled once in useHotkeys; it bumps searchFocusRequest and
-  // the sidebar only reacts to that request (no second window keydown listener here).
-  useEffect(() => {
-    if (searchFocusRequest === 0) return;
-    return focusSearchInput();
-  }, [searchFocusRequest, focusSearchInput]);
+  // Conditional children have attached their refs before the parent's layout effect.
+  // Prevent focus from scrolling the reader while the sidebar is transitioning.
+  useLayoutEffect(() => {
+    if (!isSidebarOpen || sidebarTab !== 'search') return;
+    searchInputRef.current?.focus({ preventScroll: true });
+    searchInputRef.current?.select();
+  }, [isSidebarOpen, sidebarTab, searchFocusRequest, shouldRenderSidebar]);
 
   // Clear search results when the input is emptied or edited to a different query,
   // so the visible result list always matches what the user is currently searching for.
@@ -270,6 +255,7 @@ const SidebarComponent: React.FC = () => {
             searchResults={searchResults}
             searchTruncated={searchTruncated}
             searchTotal={searchTotal}
+            isSearching={isSearching}
             onSelectResult={handleSelectSearchResult}
           />
         )}

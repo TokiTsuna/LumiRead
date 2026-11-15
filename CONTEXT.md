@@ -56,6 +56,7 @@ LumiRead/
 
 - **ADR-0002 已接受**：保留 `MarkdownViewer` 与 `EpubViewer` 双 Viewer，统一发生在共享纯函数管线层。
 - **ADR-0001 已废弃**：统一 `ReaderDocument` + `ReaderViewer` 方案未落地，仅作历史记录。
+- **ADR-0003 已接受**：Electron 本地大文件保存带凭证的来源引用；EPUB 使用按需章节/资源会话，保留 v3 数据库与浏览器离线副本兼容。
 - 未来新增格式（TXT/PDF/HTML）时，先新增解析器与 Viewer；只有出现第三个格式且共享逻辑重复明显时，才重新评估轻量统一抽象。
 
 ## 工程化约定

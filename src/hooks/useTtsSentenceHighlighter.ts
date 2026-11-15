@@ -48,6 +48,7 @@ function indexSentences(
     ...getProtectedSelectors(epub ? 'epub' : 'markdown'),
     '.heading-anchor',
     '.footnote-backref',
+    '[data-lumi-decoration="true"]',
     '[hidden]',
     '[aria-hidden="true"]',
   ].join(', ');
@@ -143,31 +144,46 @@ export function useTtsSentenceHighlighter({
   useEffect(() => {
     const root = contentRef.current;
     const container = containerRef.current;
-    if (!root || !container || !state?.isPlaying || !state.currentSentence) return;
-    // Samples have no document position. A different EPUB chapter must not match repeated text.
-    if (!canHighlight) return;
-    if (position?.chapterIndex != null && position.chapterIndex !== chapterIndex) return;
-    if (
-      !cache.current ||
-      cache.current.root !== root ||
-      cache.current.version !== contentVersion ||
-      cache.current.sentences !== sentences ||
-      cache.current.textStartOffset !== textStartOffset
-    ) {
-      cache.current = {
-        root,
-        version: contentVersion,
-        sentences,
-        textStartOffset,
-        targets: indexSentences(root, sentences, chapterIndex !== undefined, textStartOffset),
-      };
-    }
-    const target = cache.current.targets[sentenceIndex];
-    if (!target || !root.contains(target.element)) return;
-    target.element.setAttribute('data-tts-active', 'true');
-    if (!state.isPaused) followSentence(target, container, root, isPaginated, goToPage);
+    if (!root || !container) return;
+    let activeTarget: SentenceTarget | null = null;
+    const updateSentence = (follow = true): void => {
+      activeTarget?.element.removeAttribute('data-tts-active');
+      activeTarget = null;
+      if (!state?.isPlaying || !state.currentSentence) return;
+      // Samples have no document position. A different EPUB chapter must not match repeated text.
+      if (!canHighlight) return;
+      if (position?.chapterIndex != null && position.chapterIndex !== chapterIndex) return;
+      if (
+        !cache.current ||
+        cache.current.root !== root ||
+        cache.current.version !== contentVersion ||
+        cache.current.sentences !== sentences ||
+        cache.current.textStartOffset !== textStartOffset
+      ) {
+        cache.current = {
+          root,
+          version: contentVersion,
+          sentences,
+          textStartOffset,
+          targets: indexSentences(root, sentences, chapterIndex !== undefined, textStartOffset),
+        };
+      }
+      const target = cache.current.targets[sentenceIndex];
+      if (!target || !root.contains(target.element)) return;
+      activeTarget = target;
+      target.element.setAttribute('data-tts-active', 'true');
+      if (follow && !state.isPaused) followSentence(target, container, root, isPaginated, goToPage);
+    };
+    const refreshTextNodes = (): void => {
+      // Local marks preserve body elements but split/merge the Text nodes backing DOM Ranges.
+      cache.current = null;
+      if (contentRef.current === root) updateSentence(false);
+    };
+    root.addEventListener('lumi-text-decorations-change', refreshTextNodes);
+    updateSentence();
     return () => {
-      target.element.removeAttribute('data-tts-active');
+      root.removeEventListener('lumi-text-decorations-change', refreshTextNodes);
+      activeTarget?.element.removeAttribute('data-tts-active');
     };
   }, [
     contentRef,

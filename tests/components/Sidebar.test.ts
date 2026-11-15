@@ -19,6 +19,48 @@ import type {
   TocItem,
 } from '../../src/types/reader';
 
+test('Ctrl+F 从关闭状态唤起搜索并立即聚焦，重复快捷键立即选中已有查询', async () => {
+  const React = await import('react');
+  const { createAppHarness } = await import('../helpers/appHarness');
+  const { Sidebar } = await import('@/components/Sidebar');
+  const { useHotkeys } = await import('@/hooks/useHotkeys');
+  const app = await createAppHarness();
+  function SearchShortcut() {
+    useHotkeys();
+    return React.createElement(Sidebar);
+  }
+  try {
+    await app.render(React.createElement(SearchShortcut));
+    await app.run(() => {
+      app.ui.setIsSidebarOpen(false);
+      app.ui.setSidebarTab('toc');
+    });
+    const ctrlF = () =>
+      app.document.dispatchEvent(
+        new app.window.KeyboardEvent('keydown', {
+          key: 'f',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await app.run(ctrlF);
+    const input = app.document.querySelector<HTMLInputElement>('input[aria-label="搜索文档全文"]');
+    assert.ok(input);
+    assert.equal(app.document.activeElement, input, '无需推进计时器或动画帧');
+    await setInputValue(React, input, '已有查询');
+    assert.equal(input.value, '已有查询');
+    input.blur();
+    await app.run(ctrlF);
+    assert.equal(app.document.activeElement, input);
+    assert.equal(input.selectionStart, 0);
+    assert.equal(input.selectionEnd, input.value.length);
+    await app.unmount();
+  } finally {
+    await app.close();
+  }
+});
+
 const book: BookMetadata = {
   id: 'book-1',
   title: '测试之书',
@@ -642,6 +684,27 @@ test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称�
         `option 不得硬编码深色类：${option.textContent}`,
       );
     }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Sidebar 打开和重复搜索聚焦请求在提交后立即生效，无需推进计时器', async () => {
+  const harness = await mountSidebar({ isSidebarOpen: false, sidebarTab: 'toc' });
+  try {
+    await harness.setOptions({ isSidebarOpen: true, sidebarTab: 'search', searchFocusRequest: 1 });
+    const input = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="搜索文档全文"]',
+    );
+    assert.ok(input);
+    assert.equal(harness.dom.window.document.activeElement, input);
+    input.blur();
+    await harness.setOptions({ searchFocusRequest: 2 });
+    assert.equal(harness.dom.window.document.activeElement, input);
+    await harness.setOptions({ isSidebarOpen: false });
+    input.blur();
+    await harness.setOptions({ searchFocusRequest: 3 });
+    assert.notEqual(harness.dom.window.document.activeElement, input);
   } finally {
     await harness.cleanup();
   }

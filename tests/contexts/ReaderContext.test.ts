@@ -1,3 +1,4 @@
+import { createAnimationFrames } from '../helpers/animationFrames';
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { createClockedTest } from '../helpers/async.ts';
 const { test, clock } = createClockedTest();
@@ -78,6 +79,7 @@ test('48. 跨章节导航 pendingNavigation 真实 hooks：同章直滚、手动
         .highlights()
         .handleSelectHighlight(makeTestHighlight({ id: 'hl-same', chapterHref: chapters[0].href }));
     });
+    await harness.flush();
     assert.equal(scroll.calls.length, 2, '同章高亮 mark 命中必须直接滚动一次');
     assert.equal(
       scroll.calls[1],
@@ -345,7 +347,8 @@ async function renderReaderNavigationHarness(
   epubParseResult: EpubParseResult | null,
   initialChapterIndex = 0,
 ): Promise<ReaderNavigationHarness> {
-  const domHandle = await installDomGlobals();
+  const frames = createAnimationFrames();
+  const domHandle = await installDomGlobals({ overrides: frames.overrides });
   const dom = domHandle.dom;
 
   const React = (await import('react')).default;
@@ -406,6 +409,7 @@ async function renderReaderNavigationHarness(
   const flush = async (ms = 20) => {
     await act(async () => {
       await clock.advance(ms);
+      frames.flush();
     });
   };
 

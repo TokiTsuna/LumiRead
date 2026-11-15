@@ -10,16 +10,14 @@ import {
   MERMAID_DEFAULT_CALLER_TIMEOUT_MS,
 } from '../../src/services/mermaidService.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
-
-interface RicOptions {
-  timeout?: number;
-}
+import { createPurifier } from '../../src/utils/sanitizeFactory.ts';
 
 type MermaidTheme = 'light' | 'dark';
 
 interface RenderSettings {
   enableMermaid: boolean;
   theme: string;
+  contentVersion?: string;
 }
 
 interface MermaidHarness {
@@ -33,8 +31,6 @@ interface MermaidHarness {
 interface MermaidHarnessOptions {
   enableMermaid: boolean;
   theme?: string;
-  installRic?: (win: unknown, recorded: RicOptions[]) => void;
-  ricRecorded?: RicOptions[];
 }
 
 function buildMermaidContainer(doc: Document): HTMLElement {
@@ -49,12 +45,10 @@ function buildMermaidContainer(doc: Document): HTMLElement {
 }
 
 async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<MermaidHarness> {
+  // Give the shared sanitizer a durable document before per-test windows are closed.
+  createPurifier();
   const domHandle = await installDomGlobals({});
   const dom = domHandle.dom;
-
-  if (options.installRic) {
-    options.installRic(dom.window, options.ricRecorded ?? []);
-  }
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -72,6 +66,7 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
     const hydration = useMermaidHydration({
       contentRef: ref,
       settings: { enableMermaid: settings.enableMermaid, theme: settings.theme },
+      contentVersion: settings.contentVersion,
     });
     hydrate = hydration.hydrateMermaidContainers;
     return React.createElement('div', {
@@ -93,7 +88,7 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
   return {
     contentEl: contentEl as unknown as HTMLElement,
     rerender: async (next: RenderSettings) => {
-      settings = { enableMermaid: next.enableMermaid, theme: next.theme };
+      settings = next;
       await act(async () => {
         root.render(React.createElement(Harness));
       });
@@ -119,7 +114,7 @@ async function renderMermaidHarness(options: MermaidHarnessOptions): Promise<Mer
         });
         unmounted = true;
       }
-      // root.unmount 后统一恢复全局并 close window（C-59）。
+      // Restore globals after unmount so pending cleanup still has its document.
       domHandle.restore();
     },
   };
@@ -173,7 +168,7 @@ function svgForTheme(theme: MermaidTheme): string {
 }
 
 /**
- * Deterministic render seam (B-19): mermaidService resolves its default
+ * mermaidService resolves its default
  * renderFn at call time as `mermaid.render(id, code)`, so replacing that method
  * on mermaid's default export makes the global serialized queue hand back a
  * manually settled promise per request. The theme pragma at the start of
@@ -251,72 +246,67 @@ function captureMermaidTimeouts(t: TestContext): Array<() => void> {
   return timeouts;
 }
 
-test('[复审-3] useMermaidHydration 的 requestIdleCallback 必须携带 timeout 兜底', async () => {
-  const ricRecorded: RicOptions[] = [];
-  const harness = await renderMermaidHarness({
-    enableMermaid: false,
-    ricRecorded,
-    installRic: (win, recorded) => {
-      const w = win as {
-        requestIdleCallback: (cb: () => void, opts?: RicOptions) => number;
-        cancelIdleCallback: (id: number) => void;
-      };
-      w.requestIdleCallback = (cb, opts) => {
-        recorded.push(opts ?? {});
-        // 立即触发回调本身，验证调度链路最终仍会执行扫描
-        setTimeout(cb, 0);
-        return 1;
-      };
-      w.cancelIdleCallback = () => {};
-    },
-  });
-
+test('Mermaid 新正文版本在绘制前水合，搜索文本节点变动不触发全量扫描', async () => {
+  const harness = await renderMermaidHarness({ enableMermaid: false, theme: 'light' });
   try {
-    // 模拟内容更新：MutationObserver 检测到新增 mermaid 容器 → scheduleScan
-    const mermaidEl = buildMermaidContainer(harness.contentEl.ownerDocument);
-    harness.contentEl.appendChild(mermaidEl);
-
+    const container = buildMermaidContainer(harness.contentEl.ownerDocument);
+    harness.contentEl.appendChild(container);
     await clock.advance(120);
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'false');
 
-    assert.ok(ricRecorded.length > 0, 'mutation burst must schedule an idle scan');
-    for (const opts of ricRecorded) {
-      assert.ok(
-        typeof opts.timeout === 'number' && opts.timeout > 0,
-        `requestIdleCallback must receive a positive timeout fallback, got ${JSON.stringify(opts)}`,
-      );
+    await harness.rerender({ enableMermaid: false, theme: 'light', contentVersion: 'chapter-1' });
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'disabled');
+    const body = container.querySelector('.lumi-mermaid-body');
+    assert.ok(body);
+    const disabledPlaceholder = body.firstElementChild;
+    const paragraph = harness.contentEl.ownerDocument.createElement('p');
+    paragraph.textContent = '搜索正文';
+    harness.contentEl.appendChild(paragraph);
+    await harness.rerender({ enableMermaid: false, theme: 'light', contentVersion: 'chapter-1' });
+    await clock.advance(120);
+    assert.equal(body.firstElementChild, disabledPlaceholder);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Mermaid 正文未变时保留渲染中的请求与已水合 SVG 实例', async () => {
+  const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
+  const seam = await installControllableMermaidRender();
+  clearMermaidCache();
+  try {
+    const container = buildMermaidContainer(harness.contentEl.ownerDocument);
+    harness.contentEl.appendChild(container);
+    await harness.rerender({ enableMermaid: true, theme: 'light', contentVersion: 'chapter-1' });
+    const call = await waitForRenderCall(seam.calls, 'light');
+    const renderId = container.getAttribute('data-mermaid-render-id');
+    for (let update = 0; update < 3; update++) {
+      const mark = harness.contentEl.ownerDocument.createElement('mark');
+      mark.textContent = '搜索命中';
+      harness.contentEl.appendChild(mark);
+      await harness.rerender({ enableMermaid: true, theme: 'light', contentVersion: 'chapter-1' });
+      mark.remove();
     }
-    // 扫描最终执行：禁用态容器被水合为源码展示（data-mermaid-rendered=disabled）
-    assert.equal(
-      mermaidEl.getAttribute('data-mermaid-rendered'),
-      'disabled',
-      'idle scan must hydrate the newly added container',
+    assert.equal(container.getAttribute('data-mermaid-render-id'), renderId);
+    assert.equal(seam.calls.length, 1);
+    call.result.resolve({ svg: svgForTheme('light') });
+    await waitFor(
+      () => container.getAttribute('data-mermaid-rendered') === 'rendered',
+      'the original render to paint',
     );
+    const svg = container.querySelector('[data-lumi-diagram] svg');
+    assert.ok(svg);
+    await harness.rerender({ enableMermaid: true, theme: 'light', contentVersion: 'chapter-1' });
+    await harness.hydrateMermaidContainers();
+    assert.equal(container.querySelector('[data-lumi-diagram] svg'), svg);
+    assert.equal(seam.calls.length, 1);
   } finally {
+    await seam.restore();
+    clearMermaidCache();
     await harness.cleanup();
   }
 });
-
-test('[复审-3] 无 requestIdleCallback 环境退化到 setTimeout 兜底扫描仍能水合', async () => {
-  // JSDOM 默认不提供 requestIdleCallback → 退化分支必须兜底
-  const harness = await renderMermaidHarness({ enableMermaid: false });
-
-  try {
-    const mermaidEl = buildMermaidContainer(harness.contentEl.ownerDocument);
-    harness.contentEl.appendChild(mermaidEl);
-
-    await clock.advance(120);
-
-    assert.equal(
-      mermaidEl.getAttribute('data-mermaid-rendered'),
-      'disabled',
-      'setTimeout fallback scan must hydrate the container when rIC is unavailable',
-    );
-  } finally {
-    await harness.cleanup();
-  }
-});
-
-test('[B-19] 渲染中切换主题后最终 SVG 为新主题', async () => {
+test('渲染中切换主题后最终 SVG 为新主题', async () => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'swiss-light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -326,8 +316,7 @@ test('[B-19] 渲染中切换主题后最终 SVG 为新主题', async () => {
     harness.contentEl.appendChild(container);
 
     await harness.hydrateMermaidContainers();
-    // 让 append 触发的 MutationObserver 去抖扫描在「同主题仍在渲染」状态下跑完
-    //（它必须是 no-op，避免主题切换后又多入队一次）。
+    // Let the original request enter the serialized renderer before switching themes.
     await clock.advance(20);
 
     const lightCall = await waitForRenderCall(seam.calls, 'light');
@@ -371,7 +360,7 @@ test('[B-19] 渲染中切换主题后最终 SVG 为新主题', async () => {
   }
 });
 
-test('[B-19] 渲染中禁用后不出现 SVG', async () => {
+test('渲染中禁用后不出现 SVG', async () => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'swiss-light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -413,7 +402,7 @@ test('[B-19] 渲染中禁用后不出现 SVG', async () => {
   }
 });
 
-test('[C-42] 渲染 loading 占位后成功注入 SVG wrapper', async () => {
+test('渲染 loading 占位后成功注入 SVG wrapper', async () => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -456,7 +445,7 @@ test('[C-42] 渲染 loading 占位后成功注入 SVG wrapper', async () => {
   }
 });
 
-test('[C-42] 渲染失败注入错误占位与 .lumi-mermaid-retry-btn', async () => {
+test('渲染失败注入错误占位与 .lumi-mermaid-retry-btn', async () => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -503,7 +492,7 @@ test('[C-42] 渲染失败注入错误占位与 .lumi-mermaid-retry-btn', async (
   }
 });
 
-test('[C-42] 已 rendered 后切换主题会重新渲染为新主题', async () => {
+test('已 rendered 后切换主题会重新渲染为新主题', async () => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -551,7 +540,7 @@ test('[C-42] 已 rendered 后切换主题会重新渲染为新主题', async () 
   }
 });
 
-test('[Fix 15/22] onLateSettled 迟到成功恢复当前超时错误卡片', async t => {
+test('onLateSettled 迟到成功恢复当前超时错误卡片', async t => {
   const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
   const seam = await installControllableMermaidRender();
   clearMermaidCache();
@@ -611,7 +600,7 @@ test('[Fix 15/22] onLateSettled 迟到成功恢复当前超时错误卡片', asy
 });
 
 for (const supersession of ['同主题重试', '主题往返', '禁用', '卸载'] as const) {
-  test(`[Fix 15/22] 超时后${supersession}不会被旧 onLateSettled 覆盖`, async t => {
+  test(`超时后${supersession}不会被旧 onLateSettled 覆盖`, async t => {
     const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'light' });
     const seam = await installControllableMermaidRender();
     const timeouts = captureMermaidTimeouts(t);
@@ -682,25 +671,3 @@ for (const supersession of ['同主题重试', '主题往返', '禁用', '卸载
     }
   });
 }
-
-test('C-59 mermaid：卸载后 MutationObserver 必须 disconnect，不留观察者', async () => {
-  clearMermaidCache();
-  const harness = await renderMermaidHarness({ enableMermaid: true });
-  const observerCtor = (globalThis as unknown as { MutationObserver: typeof MutationObserver })
-    .MutationObserver;
-  const originalDisconnect = observerCtor.prototype.disconnect;
-  let disconnects = 0;
-  observerCtor.prototype.disconnect = function (this: MutationObserver): void {
-    disconnects += 1;
-    originalDisconnect.call(this);
-  };
-  try {
-    harness.contentEl.appendChild(buildMermaidContainer(harness.contentEl.ownerDocument));
-    await harness.unmount();
-    assert.ok(disconnects >= 1, '卸载必须 disconnect hook 安装的 MutationObserver');
-  } finally {
-    observerCtor.prototype.disconnect = originalDisconnect;
-    clearMermaidCache();
-    await harness.cleanup();
-  }
-});

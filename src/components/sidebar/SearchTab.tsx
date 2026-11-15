@@ -10,6 +10,7 @@ export interface SearchTabProps {
   searchResults: SearchMatch[];
   searchTruncated: boolean;
   searchTotal: number;
+  isSearching?: boolean;
   onSelectResult: (match: SearchMatch) => void;
 }
 
@@ -23,6 +24,7 @@ export const SearchTab: React.FC<SearchTabProps> = ({
   searchResults,
   searchTruncated,
   searchTotal,
+  isSearching,
   onSelectResult,
 }) => (
   <div className="space-y-3">
@@ -57,7 +59,11 @@ export const SearchTab: React.FC<SearchTabProps> = ({
       </div>
     </form>
 
-    {searchResults.length > 0 ? (
+    {isSearching ? (
+      <div role="status" className="py-12 text-center text-xs opacity-60">
+        正在搜索书籍…
+      </div>
+    ) : searchResults.length > 0 ? (
       <div className="space-y-2">
         <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
           {searchTruncated

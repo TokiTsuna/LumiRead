@@ -1,8 +1,13 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
-import { searchDocumentOutcome, clearChapterSearchCache } from '../services/search';
-import { pollAndScrollToElement, querySearchHighlightElement } from '@/utils/readerNavigation';
-import { usePollCleanup } from './usePollCleanup';
+import {
+  searchDocumentOutcome,
+  clearChapterSearchCache,
+  searchEpubSessionOutcome,
+} from '../services/search';
+import type { EpubResourceSession } from '@/services/epubSession';
+import { scrollToReaderTarget, querySearchHighlightElement } from '@/utils/readerNavigation';
+import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 
 export interface UseDocumentSearchOptions {
@@ -10,6 +15,8 @@ export interface UseDocumentSearchOptions {
   mdPlainText?: string;
   mdSearchText?: string;
   epubChapters?: EpubChapter[];
+  epubSession?: EpubResourceSession;
+  chapterReady?: boolean;
   currentChapterIndex?: number;
   setCurrentChapterIndex?: (index: number) => void;
 }
@@ -19,6 +26,8 @@ export function useDocumentSearch({
   mdPlainText,
   mdSearchText,
   epubChapters,
+  epubSession,
+  chapterReady = true,
   currentChapterIndex = 0,
   setCurrentChapterIndex,
 }: UseDocumentSearchOptions) {
@@ -26,6 +35,8 @@ export function useDocumentSearch({
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [searchTruncated, setSearchTruncated] = useState(false);
   const [searchTotal, setSearchTotal] = useState(0);
+  const [isSearching, setIsSearching] = useState(false);
+  const searchRequestRef = useRef(0);
 
   // Scalar derivations keep callbacks stable across progress-only book updates
   // (ReaderContext shallow-copies currentBook on every persisted progress tick).
@@ -39,6 +50,7 @@ export function useDocumentSearch({
     setSearchResults([]);
     setSearchTruncated(false);
     setSearchTotal(0);
+    setIsSearching(false);
   }
   const searchBook = useMemo<BookMetadata | null>(
     () =>
@@ -48,32 +60,64 @@ export function useDocumentSearch({
     [currentBookId, currentBookFormat],
   );
 
-  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
-  const navIdCounterRef = useRef<number>(0);
-  const pendingNavigationRef = useRef<{
-    targetChapter: number;
-    matchIndex: number;
-    navigationId: number;
-  } | null>(null);
+  const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
+    bookId: currentBookId,
+    chapterIndex: currentChapterIndex,
+    contentReady: chapterReady,
+  });
 
   // Clear cache and reset state on currentBook change
   useEffect(() => {
-    pendingNavigationRef.current = null;
-    cancelPendingScroll();
+    searchRequestRef.current++;
     clearChapterSearchCache();
-  }, [currentBookId, cancelPendingScroll]);
+  }, [currentBookId]);
+  useEffect(
+    () => () => {
+      searchRequestRef.current++;
+    },
+    [],
+  );
 
   const handleSearch = useCallback(
     (query: string): SearchMatch[] => {
-      // A new search invalidates any in-flight scroll poll or pending cross-chapter navigation
+      // A new query supersedes any navigation that has not reached its committed chapter.
       cancelPendingScroll();
-      pendingNavigationRef.current = null;
-      navIdCounterRef.current++;
+      const request = ++searchRequestRef.current;
+      setIsSearching(false);
 
       if (!searchBook || !query.trim()) {
         setSearchResults([]);
         setSearchTruncated(false);
         setSearchTotal(0);
+        return [];
+      }
+      if (epubSession && epubChapters) {
+        setIsSearching(true);
+        setSearchResults([]);
+        setSearchTruncated(false);
+        setSearchTotal(0);
+        void searchEpubSessionOutcome(
+          epubChapters,
+          epubSession,
+          query,
+          () => request !== searchRequestRef.current,
+        )
+          .then(outcome => {
+            if (request !== searchRequestRef.current) return;
+            setSearchResults(outcome.matches);
+            setSearchTruncated(outcome.truncated);
+            setSearchTotal(outcome.totalMatched);
+          })
+          .catch(error => {
+            if (
+              request === searchRequestRef.current &&
+              !(error instanceof Error && error.name === 'EpubBudgetExceededError')
+            )
+              showToast(`搜索失败：${error instanceof Error ? error.message : String(error)}`);
+          })
+          .finally(() => {
+            if (request === searchRequestRef.current) setIsSearching(false);
+          });
         return [];
       }
       const outcome = searchDocumentOutcome(
@@ -88,67 +132,33 @@ export function useDocumentSearch({
       setSearchTotal(outcome.totalMatched);
       return outcome.matches;
     },
-    [searchBook, mdPlainText, mdSearchText, epubChapters, cancelPendingScroll],
+    [searchBook, mdPlainText, mdSearchText, epubChapters, epubSession, cancelPendingScroll],
   );
 
   const handleSelectSearchResult = useCallback(
     (match: SearchMatch) => {
-      const navId = ++navIdCounterRef.current;
       cancelPendingScroll();
-      if (
-        match.chapterIndex !== undefined &&
-        epubChapters &&
-        setCurrentChapterIndex &&
-        match.chapterIndex !== currentChapterIndex
-      ) {
-        pendingNavigationRef.current = {
-          targetChapter: match.chapterIndex,
-          matchIndex: match.matchIndex,
-          navigationId: navId,
-        };
-        setCurrentChapterIndex(match.chapterIndex);
-      } else {
-        pendingNavigationRef.current = null;
-        setScrollCancel(
-          pollAndScrollToElement(() => querySearchHighlightElement(match.matchIndex), {
-            maxRetries: 5,
-            intervalMs: 150,
-            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
-          }),
-        );
-      }
+      const targetChapter =
+        match.chapterIndex !== undefined && epubChapters && setCurrentChapterIndex
+          ? match.chapterIndex
+          : currentChapterIndex;
+      navigate(() => {
+        scrollToReaderTarget(() => querySearchHighlightElement(match.matchIndex), {
+          onMissing: () => showToast('未找到目标位置，原文可能已变更'),
+        });
+      }, targetChapter);
+      if (targetChapter !== currentChapterIndex || !chapterReady)
+        setCurrentChapterIndex?.(targetChapter);
     },
     [
       epubChapters,
       currentChapterIndex,
+      chapterReady,
       setCurrentChapterIndex,
-      setScrollCancel,
+      navigate,
       cancelPendingScroll,
     ],
   );
-
-  // Execute pending navigation once chapter changes and renders, or cancel if superseded
-  useEffect(() => {
-    if (pendingNavigationRef.current) {
-      if (
-        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
-        pendingNavigationRef.current.navigationId === navIdCounterRef.current
-      ) {
-        const { matchIndex } = pendingNavigationRef.current;
-        pendingNavigationRef.current = null;
-        setScrollCancel(
-          pollAndScrollToElement(() => querySearchHighlightElement(matchIndex), {
-            maxRetries: 5,
-            intervalMs: 150,
-            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
-          }),
-        );
-      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
-        // User switched to a different chapter manually, cancel outdated pending navigation
-        pendingNavigationRef.current = null;
-      }
-    }
-  }, [currentChapterIndex, setScrollCancel]);
 
   return {
     searchQuery,
@@ -157,6 +167,7 @@ export function useDocumentSearch({
     setSearchResults,
     searchTruncated,
     searchTotal,
+    isSearching: searchBookId === currentBookId && isSearching,
     handleSearch,
     handleSelectSearchResult,
   };

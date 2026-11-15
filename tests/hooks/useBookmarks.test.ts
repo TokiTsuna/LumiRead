@@ -1,3 +1,4 @@
+import { createAnimationFrames } from '../helpers/animationFrames';
 import 'fake-indexeddb/auto';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,7 +65,7 @@ function makeBookmark(bookId: string, overrides: Partial<Bookmark> = {}): Bookma
 
 /**
  * 挂载真实的 #reader-scroll-container。jsdom 默认 scrollHeight/clientHeight 为 0，
- * pollAndScrollContainer 会判定容器不可用并重试到耗尽，因此必须先定义尺寸。
+ * 在正文提交前定义尺寸，才能验证真实的书签偏移。
  */
 function attachScrollContainer(scrollHeight = 1000, clientHeight = 500): HTMLElement {
   const container = document.createElement('div');
@@ -101,6 +102,7 @@ async function renderBookmarksHarness(
   switchChapter: (index: number) => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
+  const frames = createAnimationFrames();
   const { useBookmarks } = await import('../../src/hooks/useBookmarks.ts');
   const onChapterChange = (index: number): void => {
     options.onChapterChange?.(index);
@@ -118,7 +120,7 @@ async function renderBookmarksHarness(
         setCurrentChapterIndex: onChapterChange,
         setReadingProgress: options.setReadingProgress ? onProgress : undefined,
       }),
-    { initialProps: props },
+    { initialProps: props, overrides: frames.overrides },
   );
   await hook.act(flushAsyncWork);
   return {
@@ -126,12 +128,17 @@ async function renderBookmarksHarness(
     switchBook: async book => {
       props = { ...props, book };
       await hook.rerender(props);
+      await hook.act(frames.flush);
     },
     switchChapter: async chapter => {
       props = { ...props, chapter };
       await hook.rerender(props);
+      await hook.act(frames.flush);
     },
-    run: hook.act,
+    run: async fn => {
+      await hook.act(fn);
+      await hook.act(frames.flush);
+    },
     cleanup: hook.close,
   };
 }

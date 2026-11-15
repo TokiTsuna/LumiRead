@@ -1,3 +1,4 @@
+import { scrollReaderElement } from '@/utils/readerScroll';
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { BookMetadata } from '../types/reader';
@@ -217,7 +218,8 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
               ))
             : null;
           if (matchedEl) {
-            matchedEl.scrollIntoView({ behavior: 'smooth' });
+            revealFoldScope(matchedEl);
+            scrollReaderElement(matchedEl, { behavior: 'smooth' });
             matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
             safeSetTimeout(() => {
               matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
@@ -260,7 +262,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         const id = fnRef.getAttribute('data-footnote-ref');
         const targetEl = document.getElementById(`fn-${id}`);
         if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth' });
+          scrollReaderElement(targetEl, { behavior: 'smooth' });
           targetEl.classList.add('bg-swiss-red/15', 'rounded', 'px-1', 'transition-colors');
           safeSetTimeout(() => {
             targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'px-1');
@@ -276,7 +278,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         const id = fnBackref.getAttribute('data-footnote-backref');
         const targetEl = document.getElementById(`fnref-${id}`);
         if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth' });
+          scrollReaderElement(targetEl, { behavior: 'smooth' });
           targetEl.classList.add('bg-swiss-red/25', 'rounded', 'px-1', 'transition-colors');
           safeSetTimeout(() => {
             targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'px-1');
@@ -346,7 +348,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
           (content ? findMarkdownHeading(content, targetId) : null);
         if (targetEl) {
           revealFoldScope(targetEl);
-          targetEl.scrollIntoView({ behavior: 'smooth' });
+          scrollReaderElement(targetEl, { behavior: 'smooth' });
         }
         return;
       }

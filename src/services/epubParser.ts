@@ -3,6 +3,11 @@ import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss } from '@/utils/sanitizeConfig';
 import { decodeTextBuffer } from '../../shared/textEncoding';
+import {
+  createEpubResourceSession,
+  type EpubResourceSession,
+  type EpubChapterContent,
+} from '@/services/epubSession';
 
 export { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss };
 
@@ -87,6 +92,12 @@ export interface EpubParseResult {
   toc: TocItem[];
   coverBlobUrl?: string;
   blobUrls: string[]; // Keep track to revoke on unload
+  session?: EpubResourceSession;
+  activeChapter?: EpubChapter;
+}
+
+export interface EpubParseOptions extends EpubDecompressionLimits {
+  lazyChapters?: boolean;
 }
 
 // Utility: Safely decode URI components with fallback
@@ -613,9 +624,12 @@ function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): D
   // 只有完整成功读取的条目才提交到这里；失败条目（损坏、长度校验失败、
   // 预算中止）消耗的字节全部回滚，因此重复引用失败条目不会重复记账。
   let committedTotalBytes = 0;
+  const committedEntries = new Map<string, number>();
+  let exceeded: EpubBudgetExceededError | undefined;
 
   return {
     async readEntry(file, label) {
+      if (exceeded) throw exceeded;
       // 快速失败提示：声明值超限时连解压都不必开始。
       const declaredBytes = getDeclaredUncompressedSize(file);
       if (declaredBytes > limits.maxSingleEntryBytes) {
@@ -637,6 +651,7 @@ function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): D
         const fail = (err: unknown): void => {
           if (settled) return;
           settled = true;
+          if (err instanceof EpubBudgetExceededError) exceeded = err;
           chunks.length = 0; // 失败条目不保留任何已读 chunk（也不计入总量）
           reject(err);
         };
@@ -652,6 +667,11 @@ function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): D
         stream
           .on('data', chunk => {
             if (settled) return;
+            if (exceeded) {
+              stream.pause();
+              fail(exceeded);
+              return;
+            }
             entryBytes += chunk.length;
             if (entryBytes > limits.maxSingleEntryBytes) {
               abortWith({
@@ -663,7 +683,10 @@ function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): D
               });
               return;
             }
-            if (committedTotalBytes + entryBytes > limits.maxTotalUncompressedBytes) {
+            if (
+              committedTotalBytes - (committedEntries.get(file.name) ?? 0) + entryBytes >
+              limits.maxTotalUncompressedBytes
+            ) {
               abortWith({
                 scope: 'total',
                 entryLabel: label,
@@ -680,9 +703,21 @@ function createDecompressionBudget(limits: Required<EpubDecompressionLimits>): D
           })
           .on('end', () => {
             if (settled) return;
+            const total = committedTotalBytes - (committedEntries.get(file.name) ?? 0) + entryBytes;
+            if (total > limits.maxTotalUncompressedBytes) {
+              abortWith({
+                scope: 'total',
+                entryLabel: label,
+                bytes: total,
+                limitBytes: limits.maxTotalUncompressedBytes,
+                trigger: 'actual-bytes',
+              });
+              return;
+            }
             settled = true;
             // 只有完整成功读取的条目才计入总量；失败条目的字节全部回滚。
-            committedTotalBytes += entryBytes;
+            committedTotalBytes = total;
+            committedEntries.set(file.name, entryBytes);
             resolve(concatChunks(chunks, entryBytes));
           })
           .resume();
@@ -734,7 +769,7 @@ async function decodeZipText(
 
 export async function parseEpub(
   fileOrBlob: File | Blob | ArrayBuffer | Uint8Array,
-  decompressionLimits?: EpubDecompressionLimits,
+  decompressionLimits?: EpubParseOptions,
 ): Promise<EpubParseResult> {
   const blobUrls: string[] = [];
   try {
@@ -867,11 +902,10 @@ export async function parseEpub(
     // 章节可能指向不同文件，用它做失败键会误伤其他章节的有效图片。
     const failedImageRefs = new Set<string>();
 
-    const imageLookupKeys = (resolvedPath: string, rawRef: string): string[] => [
+    // The same relative filename may identify different assets in different chapters.
+    const imageLookupKeys = (resolvedPath: string): string[] => [
       resolvedPath,
-      rawRef,
       safeDecodeURI(resolvedPath),
-      safeDecodeURI(rawRef),
     ];
 
     const resolvedImageKeys = (resolvedPath: string): string[] => [
@@ -887,7 +921,7 @@ export async function parseEpub(
       resolvedPath: string,
       rawRef: string,
     ): Promise<string | null> => {
-      const keys = imageLookupKeys(resolvedPath, rawRef);
+      const keys = imageLookupKeys(resolvedPath);
       for (const key of keys) {
         const cached = imageMap.get(key);
         if (cached) return cached;
@@ -1156,60 +1190,49 @@ export async function parseEpub(
     const seenChapterIds = new Set<string>();
     let order = 0;
 
-    for (const itemref of spineEls) {
-      const idref = itemref.getAttribute('idref');
-      if (!idref || !manifestItems.has(idref)) continue;
-
-      const manifestItem = manifestItems.get(idref)!;
-      const fullChapterPath = resolvePath(opfDir, manifestItem.href);
+    const readChapterContent = async (
+      chapter: EpubChapter,
+      withResources: boolean,
+    ): Promise<EpubChapterContent> => {
+      const fullChapterPath = chapter.href;
       const chapterDir = getDir(fullChapterPath);
       const chapterFile = getZipFile(zip, fullChapterPath);
-
-      if (!chapterFile) continue;
-
-      let rawHtml: string;
-      try {
-        rawHtml = await decodeZipText(chapterFile, fullChapterPath, budget);
-      } catch (err) {
-        // S4：预算超限是整书级安全中止，不能被“损坏章节跳过”吞掉。
-        if (err instanceof EpubBudgetExceededError) throw err;
-        console.warn(`Skipping corrupt EPUB chapter "${fullChapterPath}":`, err);
-        continue;
-      }
+      if (!chapterFile) throw new Error(`EPUB 章节已缺失: ${fullChapterPath}`);
+      const rawHtml = await decodeZipText(chapterFile, fullChapterPath, budget);
       const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
 
       // Extract title from chapter body headings first; <title> (usually the book
       // name or file name) is only a last-resort fallback. Document order would
-      // otherwise always pick <head><title> over body headings (M4).
+      // otherwise always pick <head><title> over body headings.
       const chapterTitleEl =
         chapterDoc.querySelector('h1') ??
         chapterDoc.querySelector('h2') ??
         chapterDoc.querySelector('h3') ??
         chapterDoc.querySelector('title');
-      const chapterTitle = chapterTitleEl?.textContent?.trim() || `第 ${order + 1} 节`;
+      const chapterTitle = chapterTitleEl?.textContent?.trim() || chapter.title;
 
-      // C-02/B-26：统一收集本章 zip 内资源引用（按 resolvedPath 去重）→ 分批并发
+      // 统一收集本章 zip 内资源引用（按 resolvedPath 去重）→ 分批并发
       // 解码 → 同步重写 DOM。img/image/use 保持既有语义；srcset/poster/background
       // 等相对引用同样纳入解析，避免回退到应用源或本地文件。
       const resourcePlan = planChapterResources(chapterDoc, chapterDir);
-      // B-17：收集 head <style> 与 zip 内 <link rel="stylesheet"> 样式；其相对
-      // url() 与 DOM 资源引用共用同一批解码结果。
-      const styleSources = await collectChapterStyleSources(
-        chapterDoc,
-        chapterDir,
-        fullChapterPath,
-      );
+      // 收集 head <style> 与 zip 内 <link rel="stylesheet"> 样式；其相对
+      // url 与 DOM 资源引用共用同一批解码结果。
+      const styleSources = withResources
+        ? await collectChapterStyleSources(chapterDoc, chapterDir, fullChapterPath)
+        : [];
       const cleanedStyleSources = styleSources
         .map(source => ({ css: stripUnsafeCss(source.css), baseDir: source.baseDir }))
         .filter(source => source.css.trim().length > 0);
       const cssUrlRefs = cleanedStyleSources.flatMap(source =>
         collectCssUrlRefs(source.css, source.baseDir),
       );
-      const resolvedResourceUrls = await decodeResourceRefs([...resourcePlan.refs, ...cssUrlRefs]);
+      const resolvedResourceUrls = withResources
+        ? await decodeResourceRefs([...resourcePlan.refs, ...cssUrlRefs])
+        : new Map<string, string | null>();
       applyChapterResourcePlan(resourcePlan, resolvedResourceUrls);
 
-      // B-17：把样式选择器作用域限定到本章容器，避免跨章/跨应用样式泄漏。
-      const chapterScopeToken = `epub-chapter-${order}`;
+      // 把样式选择器作用域限定到本章容器，避免跨章/跨应用样式泄漏。
+      const chapterScopeToken = `epub-chapter-${chapter.order}`;
       const chapterScopeSelector = `.epub-content .${chapterScopeToken}`;
       const scopedCssText = cleanedStyleSources
         .map(source =>
@@ -1222,7 +1245,7 @@ export async function parseEpub(
         .join('\n');
 
       // DOMPurify can retain body/SVG <style> tags by default. Only the head
-      // sources above may supply CSS, through the B-02 stylesheet sanitizer.
+      // sources above may supply CSS, through the stylesheet sanitizer.
       for (const el of Array.from(chapterDoc.querySelectorAll('style, link'))) el.remove();
 
       // Clean inline stylesheets or keep scoped body with robust fallback
@@ -1258,20 +1281,84 @@ export async function parseEpub(
         ? `<div ${EPUB_CHAPTER_SCOPE_ATTR}="${chapterScopeToken}" class="${chapterClasses}">${sanitizedHtml}</div>`
         : sanitizedHtml;
 
-      // EPUB 允许同一 manifest item 在 spine 中出现多次（重排扉页、重复版权页）。
-      // 章节 id 必须唯一，否则搜索缓存键与 React key 冲突。
-      const chapterId = seenChapterIds.has(idref) ? `${idref}-spine-${order}` : idref;
-      seenChapterIds.add(chapterId);
+      return {
+        chapter: {
+          ...chapter,
+          title: chapterTitle,
+          htmlContent,
+          scopedCss: scopedCssText || undefined,
+        },
+        resources: [
+          ...new Set(
+            [...resolvedResourceUrls.values()].filter((url): url is string => url !== null),
+          ),
+        ],
+      };
+    };
 
-      chapters.push({
+    const tocTitles = new Map<string, string>();
+    const collectTocTitles = (items: TocItem[]): void => {
+      for (const item of items) {
+        if (item.href) tocTitles.set(normalizeEpubHref(item.href), item.title);
+        if (item.children) collectTocTitles(item.children);
+      }
+    };
+    collectTocTitles(toc);
+    for (const itemref of spineEls) {
+      const idref = itemref.getAttribute('idref');
+      if (!idref || !manifestItems.has(idref)) continue;
+      const manifestItem = manifestItems.get(idref)!;
+      const href = resolvePath(opfDir, manifestItem.href);
+      const chapterFile = getZipFile(zip, href);
+      if (!chapterFile) continue;
+      const chapterId = seenChapterIds.has(idref) ? `${idref}-spine-${order}` : idref;
+      const chapter: EpubChapter = {
         id: chapterId,
-        title: chapterTitle,
-        href: fullChapterPath,
-        htmlContent,
-        scopedCss: scopedCssText || undefined,
-        order: order++,
-      });
+        title: tocTitles.get(href) || `第 ${order + 1} 节`,
+        href,
+        htmlContent: '',
+        order,
+      };
+      if (decompressionLimits?.lazyChapters) {
+        chapter.estimatedBytes = Math.max(1, getDeclaredUncompressedSize(chapterFile));
+        chapters.push(chapter);
+      } else {
+        try {
+          chapters.push((await readChapterContent(chapter, true)).chapter);
+        } catch (error) {
+          if (error instanceof EpubBudgetExceededError) throw error;
+          console.warn(`Skipping corrupt EPUB chapter "${href}":`, error);
+          continue;
+        }
+      }
+      seenChapterIds.add(chapterId);
+      order++;
     }
+
+    const session = decompressionLimits?.lazyChapters
+      ? createEpubResourceSession(
+          async (index, resources) => {
+            if (!Number.isSafeInteger(index) || !chapters[index])
+              throw new Error('EPUB 章节索引无效');
+            return readChapterContent(chapters[index], resources);
+          },
+          retainedUrls => {
+            const released = new Set(
+              blobUrls.filter(url => url !== coverBlobUrl && !retainedUrls.has(url)),
+            );
+            cleanupEpubBlobUrls([...released]);
+            for (let i = blobUrls.length - 1; i >= 0; i--)
+              if (released.has(blobUrls[i])) blobUrls.splice(i, 1);
+            for (const [key, url] of imageMap) if (released.has(url)) imageMap.delete(key);
+          },
+          () => {
+            cleanupEpubBlobUrls(blobUrls);
+            blobUrls.length = 0;
+            imageMap.clear();
+            zip.files = {};
+          },
+        )
+      : undefined;
 
     // Every spine chapter was missing or corrupt — surface an explicit error
     // instead of silently rendering an empty book (L6).
@@ -1317,6 +1404,7 @@ export async function parseEpub(
       toc,
       coverBlobUrl,
       blobUrls,
+      ...(session ? { session } : {}),
     };
   } catch (err) {
     cleanupEpubBlobUrls(blobUrls);

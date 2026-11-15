@@ -114,6 +114,83 @@ function containsBlockTag(tags: string[]): boolean {
 const NON_CONTENT_BLOCK_PATTERN =
   /<(style|script)\b(?:"[^"]*"|'[^']*'|[^'">])*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+/** Preserve nested decorations as one unit, including elements added by viewer controls. */
+function replaceRenderDecorations(
+  html: string,
+  replacement: (block: string) => string,
+  format: 'markdown' | 'epub',
+): string {
+  const segments = html.split(HTML_TAG_SPLIT_REGEX);
+  const result: string[] = [];
+  let activeTag: string | null = null;
+  let depth = 0;
+  let decoration = '';
+  for (const segment of segments) {
+    const tagMatch = segment.match(/^<(\/?)\s*([a-z][\w:-]*)\b/i);
+    const tag = tagMatch?.[2].toLowerCase();
+    const closing = tagMatch?.[1] === '/';
+    const selfClosing = /\/\s*>$/.test(segment) || (tag !== undefined && VOID_TAGS.has(tag));
+    if (activeTag !== null) {
+      decoration += segment;
+      if (tag === activeTag) {
+        if (closing) depth--;
+        else if (!selfClosing) depth++;
+      }
+      if (depth === 0) {
+        result.push(replacement(decoration));
+        activeTag = null;
+        decoration = '';
+      }
+      continue;
+    }
+    if (!tagMatch || closing) {
+      result.push(segment);
+      continue;
+    }
+    const attributes = new Map<string, string>();
+    const attributeText = segment.slice(tagMatch[0].length);
+    const attributePattern = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    for (const attribute of attributeText.matchAll(attributePattern)) {
+      attributes.set(
+        attribute[1].toLowerCase(),
+        attribute[2] ?? attribute[3] ?? attribute[4] ?? '',
+      );
+    }
+    const classes = (attributes.get('class') ?? '').split(/\s+/);
+    const isDecoration =
+      attributes.get('data-lumi-decoration') === 'true' ||
+      (format === 'markdown' &&
+        ((tag === 'span' && classes.includes('heading-anchor')) ||
+          (tag === 'a' && classes.includes('footnote-backref'))));
+    if (!isDecoration) result.push(segment);
+    else if (selfClosing) result.push(replacement(segment));
+    else {
+      activeTag = tag ?? null;
+      depth = 1;
+      decoration = segment;
+    }
+  }
+  if (decoration) result.push(replacement(decoration));
+  return result.join('');
+}
+
 /**
  * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
  * while keeping inline tags contiguous, and stripping protected verbatim blocks.
@@ -129,13 +206,9 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
     () => SEARCH_BLOCK_SEPARATOR,
   );
 
-  // Rendered decorations never enter the corpus (markdown only — the
-  // decorations are emitted by the markdown renderer).
-  if (format === 'markdown') {
-    for (const pattern of RENDER_DECORATION_PATTERNS) {
-      protectedHtml = protectedHtml.replace(pattern, '');
-    }
-  }
+  // Explicit viewer decorations never enter the corpus. Renderer-specific
+  // class names are excluded only in Markdown so EPUB authors can use them.
+  protectedHtml = replaceRenderDecorations(protectedHtml, () => '', format);
 
   const segments = protectedHtml.split(HTML_TAG_SPLIT_REGEX);
   let corpus = '';
@@ -164,17 +237,32 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
 
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
+const COMMENT_NODE = 8;
 
 /**
  * DOM counterpart of RENDER_DECORATION_PATTERNS — rendered-only markdown
  * decorations must be skipped symmetrically when the corpus is built from the
  * live DOM (not from an HTML string).
  */
-function isRenderDecorationElement(element: Element): boolean {
+function isRenderDecorationElement(element: Element, format: 'markdown' | 'epub'): boolean {
+  if (element.getAttribute('data-lumi-decoration') === 'true') return true;
+  if (format !== 'markdown') return false;
   const tag = element.tagName.toLowerCase();
   if (tag === 'span' && element.classList.contains('heading-anchor')) return true;
   if (tag === 'a' && element.classList.contains('footnote-backref')) return true;
-  return tag === 'h4' && element.getAttribute('data-lumi-decoration') === 'true';
+  return false;
+}
+
+export interface TextNodeSegment {
+  node: Text;
+  /** UTF-16 offsets in the match corpus; separators have no associated TextNode. */
+  start: number;
+  end: number;
+}
+
+export interface TextNodeIndex {
+  corpus: string;
+  segments: TextNodeSegment[];
 }
 
 export interface RangeCorpusResult {
@@ -184,43 +272,77 @@ export interface RangeCorpusResult {
    * Corpus length at the optional prefix boundary. When the range extends past
    * the selection start this is the offset where the selection begins, so one
    * traversal yields both the prefix offset and the extended corpus needed to
-   * align occurrenceIndex with the injection-side global non-overlapping scan
-   * (C-06). Without a boundary it equals corpus.length.
+   * align occurrenceIndex with the global non-overlapping scan. Without a
+   * boundary it equals corpus.length.
    */
   prefixLength: number;
 }
 
 /**
- * B-25: Build the match corpus directly from a live DOM Range via an ordered
- * TreeWalker over text nodes, without cloneContents()/innerHTML serialization
- * and without re-parsing HTML. Semantics are kept byte-identical to
- * buildMatchCorpus(rangeHtml, format):
- * - block-level element boundaries insert '\n';
- * - protected blocks (single source: protectTokens selectors) collapse into
- *   SEARCH_BLOCK_SEPARATOR, exactly like replaceProtectedBlocks;
- * - markdown rendered decorations are dropped;
- * - entities were already decoded by the DOM parser.
- *
- * `prefixBoundary` lets the caller record the cumulative corpus length at an
- * interior point (the selection start) while walking up to the selection end.
+ * Index mounted body text once, using the same block and protection semantics
+ * as selection ranges. Inline mark wrappers do not change corpus coordinates.
  */
+export function buildTextNodeIndex(
+  root: HTMLElement,
+  format: 'markdown' | 'epub' = 'markdown',
+): TextNodeIndex {
+  const range = root.ownerDocument.createRange();
+  range.selectNodeContents(root);
+  const { corpus, segments } = scanDomCorpus(range, format, undefined, true);
+  return { corpus, segments };
+}
+
+/** Build selection offsets without cloning, serializing or reparsing body HTML. */
 export function buildCorpusFromRange(
   range: Range,
   format: 'markdown' | 'epub' = 'markdown',
   prefixBoundary?: { node: Node; offset: number },
 ): RangeCorpusResult {
+  const { corpus, prefixLength } = scanDomCorpus(range, format, prefixBoundary);
+  return { corpus, prefixLength };
+}
+
+interface ProtectionMarker {
+  kind: string;
+  closing: boolean;
+}
+
+function getProtectionMarker(node: Node): ProtectionMarker | null {
+  if (node.nodeType === COMMENT_NODE) {
+    const legacy = node.nodeValue?.match(/^LUMI_(MERMAID|CODE|KATEX)_(START|END)$/i);
+    return legacy
+      ? { kind: `comment-${legacy[1].toLowerCase()}`, closing: legacy[2].toUpperCase() === 'END' }
+      : null;
+  }
+  if (node.nodeType !== ELEMENT_NODE) return null;
+  const element = node as Element;
+  if (element.tagName.toLowerCase() !== 'span') return null;
+  const start = element.getAttribute('data-lumi-protect-start');
+  if (start !== null) return { kind: start, closing: false };
+  const end = element.getAttribute('data-lumi-protect-end');
+  return end !== null ? { kind: end, closing: true } : null;
+}
+
+function scanDomCorpus(
+  range: Range,
+  format: 'markdown' | 'epub',
+  prefixBoundary?: { node: Node; offset: number },
+  collectNodes = false,
+): RangeCorpusResult & { segments: TextNodeSegment[] } {
+  const segments: TextNodeSegment[] = [];
+  const empty = { corpus: '', prefixLength: 0, segments };
   if (range.collapsed) {
-    return { corpus: '', prefixLength: 0 };
+    return empty;
   }
 
   const root = range.commonAncestorContainer;
   const rootElement = root.nodeType === ELEMENT_NODE ? (root as Element) : root.parentElement;
   if (!rootElement) {
-    return { corpus: '', prefixLength: 0 };
+    return empty;
   }
-  if (rootElement.closest('style, script')) return { corpus: '', prefixLength: 0 };
-  if (format === 'markdown' && isRenderDecorationElement(rootElement)) {
-    return { corpus: '', prefixLength: 0 };
+  if (rootElement.closest('style, script')) return empty;
+  if (isRenderDecorationElement(rootElement, format)) {
+    return empty;
   }
 
   let corpus = '';
@@ -228,12 +350,12 @@ export function buildCorpusFromRange(
   let pendingBlock = false;
   let prefixLength = 0;
   let boundaryRecorded = prefixBoundary === undefined;
+  let activeProtection: string | null = null;
 
   const recordBoundary = (): void => {
     if (boundaryRecorded) return;
     // Materialize a pending block-boundary newline before recording: the
-    // injection corpus offsets the first selected character AFTER that newline,
-    // so a selection starting at a block start must get that offset (C-06).
+    // match corpus offsets the first selected character after that newline.
     if (hasText && pendingBlock) {
       corpus += '\n';
       pendingBlock = false;
@@ -279,6 +401,9 @@ export function buildCorpusFromRange(
       return;
     }
     writeText(data.slice(start, end));
+    if (collectNodes) {
+      segments.push({ node: text, start: corpus.length - (end - start), end: corpus.length });
+    }
   };
 
   const walk = (parent: Node): void => {
@@ -287,7 +412,16 @@ export function buildCorpusFromRange(
     }
     let index = 0;
     for (let child = parent.firstChild; child; child = child.nextSibling, index++) {
-      if (child.nodeType === TEXT_NODE) {
+      const marker = format === 'markdown' ? getProtectionMarker(child) : null;
+      if (activeProtection !== null) {
+        if (boundaryInside(child)) recordBoundary();
+        if (marker?.closing && marker.kind === activeProtection) activeProtection = null;
+        else if (child.nodeType === ELEMENT_NODE) walk(child);
+      } else if (marker && !marker.closing) {
+        activeProtection = marker.kind;
+        if (intersectsRange(child)) writeText(SEARCH_BLOCK_SEPARATOR);
+        if (boundaryInside(child)) recordBoundary();
+      } else if (child.nodeType === TEXT_NODE) {
         if (intersectsRange(child)) appendTextNode(child as Text);
       } else if (child.nodeType === ELEMENT_NODE) {
         const element = child as Element;
@@ -301,12 +435,12 @@ export function buildCorpusFromRange(
           corpus += SEARCH_BLOCK_SEPARATOR;
           hasText = true;
           pendingBlock = false;
-        } else if (format === 'markdown' && isRenderDecorationElement(element)) {
+        } else if (isRenderDecorationElement(element, format)) {
           if (boundaryInside(element)) recordBoundary();
         } else if (BLOCK_TAGS.has(element.tagName.toLowerCase())) {
           if (hasText) pendingBlock = true;
           walk(element);
-          if (hasText) pendingBlock = true;
+          if (hasText && activeProtection === null) pendingBlock = true;
         } else {
           walk(element);
         }
@@ -336,7 +470,7 @@ export function buildCorpusFromRange(
   if (!boundaryRecorded) {
     prefixLength = corpus.length;
   }
-  return { corpus, prefixLength };
+  return { corpus, prefixLength, segments };
 }
 
 /**
@@ -425,15 +559,14 @@ export function injectHighlightsSafely(
   // 1.6 L7: lift rendered decorations out of the corpus while keeping them in
   // the final output (symmetric to the protected blocks above).
   const decorationBlocks: string[] = [];
-  let corpusHtml = protectedHtml;
-  if (format === 'markdown') {
-    for (const pattern of RENDER_DECORATION_PATTERNS) {
-      corpusHtml = corpusHtml.replace(pattern, match => {
-        decorationBlocks.push(match);
-        return `<!--__LUMI_${tokenPrefix}_DECOR_${decorationBlocks.length - 1}__-->`;
-      });
-    }
-  }
+  const corpusHtml = replaceRenderDecorations(
+    protectedHtml,
+    match => {
+      decorationBlocks.push(match);
+      return `<!--__LUMI_${tokenPrefix}_DECOR_${decorationBlocks.length - 1}__-->`;
+    },
+    format,
+  );
 
   // 2. Split HTML by robust tags pattern
   const segments = corpusHtml.split(HTML_TAG_SPLIT_REGEX);

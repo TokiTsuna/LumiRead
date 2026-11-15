@@ -14,6 +14,7 @@ import { computeTextFingerprintForFile, computeBufferFingerprint } from '../util
 import { buildBookMetadata } from '../utils/bookMetadata';
 import { showToast } from '../utils/toastBus';
 import { WriteTimeoutError } from '../utils/writeQueue';
+import { LOCAL_BOOK_CACHE_LIMIT_BYTES, readStoredBookSource } from '@/services/bookSource';
 
 /**
  * M1：进度节流写（updateProgress）只更新轻量 bookMeta，books 大记录的进度字段
@@ -105,6 +106,8 @@ type ResolvedBookContent =
 interface BookFileInput {
   name: string;
   sourcePath?: string;
+  sourceToken?: string;
+  contentFingerprint?: string;
   isBinary?: boolean;
   /** Web File exposes its byte size before reading, enabling early size checks. */
   fileSize?: number;
@@ -287,9 +290,10 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         if (!resolved || seq !== loadSeqRef.current) return;
         content = resolved;
         fingerprint =
-          content.kind === 'epub'
+          input.contentFingerprint ??
+          (content.kind === 'epub'
             ? await computeBufferFingerprint(content.bytes)
-            : await computeTextFingerprintForFile(content.text, input.name, content.text.length);
+            : await computeTextFingerprintForFile(content.text, input.name, content.text.length));
       } catch (e) {
         console.error('Failed to read or fingerprint file:', e);
         showToast('文件内容读取失败，无法打开');
@@ -327,14 +331,27 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
           sourcePath: input.sourcePath,
         }),
         contentFingerprint: fingerprint,
+        sourceToken:
+          input.sourceToken ??
+          (input.sourcePath === existing?.sourcePath ? existing?.sourceToken : undefined),
       };
 
       let bookData: BookData;
       if (content.kind === 'epub') {
-        const blob = new Blob([new Uint8Array(content.bytes)], { type: 'application/epub+zip' });
-        const loadedMeta = await loadEpubBlob(blob, metadata, seq);
+        const loadedMeta = await loadEpubBlob(content.bytes, metadata, seq);
         if (!loadedMeta || seq !== loadSeqRef.current) return;
-        bookData = { ...loadedMeta, epubBlob: blob };
+        const cacheCopy =
+          !metadata.sourcePath ||
+          !metadata.sourceToken ||
+          metadata.fileSize <= LOCAL_BOOK_CACHE_LIMIT_BYTES;
+        bookData = cacheCopy
+          ? {
+              ...loadedMeta,
+              epubBlob: new Blob([content.bytes as unknown as BlobPart], {
+                type: 'application/epub+zip',
+              }),
+            }
+          : loadedMeta;
       } else {
         // The synchronous Markdown parser requires the KaTeX chunk to be ready.
         if (format === 'markdown') await preloadKatex();
@@ -374,6 +391,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
       ingestResolvedBook({
         name: payload.name,
         sourcePath: payload.path,
+        sourceToken: payload.sourceToken,
+        fileSize: payload.fileSize,
+        contentFingerprint: payload.contentFingerprint,
         isBinary: payload.isBinary,
         async readContent(isEpub) {
           if (!isEpub) {
@@ -394,8 +414,12 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
   );
 
   const handleFileLoaded = useCallback(
-    (file: File): Promise<void> =>
-      ingestResolvedBook({
+    async (file: File): Promise<void> => {
+      if (window.electronAPI?.openDroppedFile) {
+        const payload = await window.electronAPI.openDroppedFile(file);
+        if (payload) return openFilePayload(payload);
+      }
+      return ingestResolvedBook({
         name: file.name,
         fileSize: file.size,
         async readContent(isEpub) {
@@ -404,8 +428,9 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
             ? { kind: 'epub', bytes }
             : { kind: 'text', text: decodeTextBuffer(bytes).text };
         },
-      }),
-    [ingestResolvedBook],
+      });
+    },
+    [ingestResolvedBook, openFilePayload],
   );
 
   const handleOpenFilePicker = useCallback(async () => {
@@ -614,31 +639,34 @@ export function useBookFileActions(options: UseBookFileActionsOptions) {
         // M1：打开时以 bookMeta 的进度为准覆盖 books 旧值
         fullBook = applyBookMetaProgress(fullBook, latestMeta);
 
-        // 1. Load book content immediately so viewing is not blocked
-        if (
-          (fullBook.format === 'markdown' || fullBook.format === 'txt') &&
-          typeof fullBook.rawContent === 'string'
-        ) {
+        let source;
+        try {
+          source = await readStoredBookSource(fullBook);
+        } catch (error) {
+          if (seq === loadSeqRef.current)
+            showToast(error instanceof Error ? error.message : '读取书籍失败，请重新定位文件');
+          return;
+        }
+        if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
+        if (source.cachedFallback)
+          showToast('原文件无法访问，已使用离线缓存；可重新打开文件更新位置');
+        if (source.kind === 'text') {
           // B-20：KaTeX 动态 chunk 必须在同步 parseMarkdown 之前就绪。
           if (fullBook.format === 'markdown') {
             await preloadKatex();
             if (seq !== loadSeqRef.current || deletedBookIdsRef.current.has(bookId)) return;
           }
-          const mdLoaded = loadMarkdownContent(fullBook.rawContent, fullBook, seq, opts);
+          const mdLoaded = loadMarkdownContent(source.text, fullBook, seq, opts);
           // Markdown parse failure is surfaced by loadMarkdownContent; do not mark
           // a failed open as the most recently read book.
           if (!mdLoaded) return;
-        } else if (fullBook.format === 'epub' && fullBook.epubBlob) {
-          const loadedMeta = await loadEpubBlob(fullBook.epubBlob, fullBook, seq, opts);
+        } else {
+          const loadedMeta = await loadEpubBlob(source.data, fullBook, seq, opts);
           // EPUB parse failure is already surfaced by loadEpubBlob; do not mark a
           // failed open as the most recently read book.
           if (!loadedMeta) return;
           // Persist the normalized parser metadata, not the stale shelf record.
           fullBook = loadedMeta;
-        } else {
-          // Corrupt/legacy record: do not pretend it opened successfully.
-          showToast('书籍数据不完整，请重新打开该文件');
-          return;
         }
 
         // If a newer open/delete arrived during async parse, do not touch storage for the stale book

@@ -320,7 +320,11 @@ interface FileActionsState {
 
 interface FileActionsHarnessOptions {
   loadMarkdownContent?: (rawText: string, metadata: BookMetadata, seq?: number) => boolean;
-  loadEpubBlob?: (blob: Blob, metadata: BookMetadata, seq?: number) => Promise<BookMetadata | null>;
+  loadEpubBlob?: (
+    blob: Blob | ArrayBuffer | Uint8Array,
+    metadata: BookMetadata,
+    seq?: number,
+  ) => Promise<BookMetadata | null>;
   enqueueBookSave?: (save: () => Promise<void>) => Promise<void>;
   flushPendingProgress?: () => Promise<void>;
   /** B-18：模拟打开时当前书已有更新的实时进度。 */

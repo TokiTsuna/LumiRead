@@ -14,7 +14,7 @@ export interface UseMarkdownFoldingOptions {
 
 export interface UseMarkdownFoldingResult {
   applyFoldToHeading(headingEl: HTMLElement, isFolded: boolean): void;
-  restoreFoldAndTaskState(): void;
+  restoreFoldState(): void;
   toggleFold(headingEl: HTMLElement): void;
   unfoldHeadings(headingIds: string[]): void;
 }
@@ -111,21 +111,18 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     [getFoldedSections],
   );
 
-  // Restore folded heading states after content changes. Task checkbox
-  // restoration is owned by useMarkdownTaskList.
-  const restoreFoldAndTaskState = useCallback(() => {
+  // Initialize only when a base body mounts or its owning book changes.
+  const restoreFoldState = useCallback(() => {
     if (!contentRef.current) return;
 
     const foldedSections = getFoldedSections();
     const headings = Array.from(
       contentRef.current.querySelectorAll<HTMLElement>('.reader-heading'),
     );
-    // Clear DOM state from a previous book before applying this book's folds.
-    headings.forEach(headingEl => {
-      if (headingEl.dataset.sectionFolded === 'true') applyFoldToHeading(headingEl, false);
-    });
-    headings.forEach(headingEl => {
-      if (foldedSections.get(headingEl.id) === true) applyFoldToHeading(headingEl, true);
+    // Restore children first so a parent respects their current persisted state,
+    // including when identical body HTML is reused by a different book.
+    headings.reverse().forEach(headingEl => {
+      applyFoldToHeading(headingEl, foldedSections.get(headingEl.id) === true);
     });
   }, [applyFoldToHeading, contentRef, getFoldedSections]);
 
@@ -169,7 +166,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
 
   return {
     applyFoldToHeading,
-    restoreFoldAndTaskState,
+    restoreFoldState,
     toggleFold,
     unfoldHeadings,
   };

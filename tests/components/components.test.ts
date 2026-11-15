@@ -1,6 +1,6 @@
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { installTestClock } from '../helpers/async.ts';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { useMermaidHydration } from '../../src/hooks/useMermaidHydration.ts';
 import { clearMermaidCache, renderMermaidSvgSafe } from '../../src/services/mermaidService.ts';
@@ -14,6 +14,12 @@ import type { TTSContextType } from '../../src/contexts/TTSContext.tsx';
 import type { ReaderSettings, TextSelectionData } from '../../src/types/reader.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { selectReaderStyleRules } from '../helpers/readerStyles.ts';
+import { createPurifier } from '@/utils/sanitizeFactory';
+
+before(() => {
+  // Keep the sanitizer's document alive across independently closed harnesses.
+  createPurifier();
+});
 
 for (const format of ['markdown', 'epub'] as const) {
   test(`${format} Viewer 的解析结果与外部 HTML 覆盖均安全注入 Highlight 和搜索标记`, async () => {
@@ -1162,7 +1168,7 @@ test('[M13] useMermaidHydration 缓存命中注入的 wrapper 携带 data-lumi-d
   }
 });
 
-test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re-hydrate', async t => {
+test('useMermaidHydration 仅在正文版本变化时水合，叠层更新保留 SVG 实例', async t => {
   const clock = installTestClock(t);
   const { dom, restore } = await setupJSDomGlobals();
 
@@ -1170,7 +1176,7 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
     const { renderMermaidSvgSafe, clearMermaidCache } =
       await import('../../src/services/mermaidService.ts');
     clearMermaidCache();
-    const code = 'graph TD; DebounceScan-->Rehydrate;';
+    const code = 'graph TD; StableBody-->Hydration;';
     const warmed = await renderMermaidSvgSafe(code, 'light', {
       renderFn: async () => ({
         svg: '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect /></g></svg>',
@@ -1183,23 +1189,27 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
     const { act } = React;
     const { useMermaidHydration } = await import('../../src/hooks/useMermaidHydration.ts');
 
-    const html = `
+    const diagramHtml = `
       <div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(code)}">
         <div class="lumi-mermaid-body">placeholder</div>
       </div>
     `;
+    let baseHtml = `<p>稳定正文</p>${diagramHtml}`;
+    let contentVersion = 'chapter-one';
     const contentRef: { current: HTMLElement | null } = { current: null };
 
-    const Harness = () => {
+    const Harness = ({ html, version }: { html: string; version: string }) => {
+      const htmlObject = React.useMemo(() => ({ __html: html }), [html]);
       useMermaidHydration({
         contentRef,
         settings: { enableMermaid: true, theme: 'light' },
+        contentVersion: version,
       });
       return React.createElement('div', {
         ref: (el: HTMLElement | null) => {
           contentRef.current = el;
         },
-        dangerouslySetInnerHTML: { __html: html },
+        dangerouslySetInnerHTML: htmlObject,
       });
     };
 
@@ -1207,7 +1217,7 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
     dom.window.document.body.appendChild(container);
     const root = trackReactRoot(createRoot(container));
     await act(async () => {
-      root.render(React.createElement(Harness));
+      root.render(React.createElement(Harness, { html: baseHtml, version: contentVersion }));
     });
     await act(async () => {});
 
@@ -1219,36 +1229,35 @@ test('[L11] useMermaidHydration observer 去抖合并扫描且新容器仍被 re
       '初始 hydration 命中缓存',
     );
 
-    // 模拟后续内容更新：手动追加新容器（MutationObserver 应感知）
-    const newContainer = doc.createElement('div');
-    newContainer.className = 'lumi-mermaid-container';
-    newContainer.setAttribute('data-mermaid-code', encodeURIComponent(code));
-    newContainer.innerHTML = '<div class="lumi-mermaid-body">placeholder</div>';
-    contentRef.current!.appendChild(newContainer);
-
-    // 微任务 flush：MutationObserver 回调在此期间送达。
-    // 去抖实现：回调只调度 idle/timeout 扫描，容器尚未被渲染；
-    // 旧实现：回调同步全量扫描，容器此刻已被渲染。
-    await null;
-    await null;
-    await null;
-    assert.notEqual(
-      newContainer.getAttribute('data-mermaid-rendered'),
-      'rendered',
-      '去抖实现下扫描应推迟到 idle/timeout 周期，微任务阶段不应全量扫描',
-    );
-
-    // macrotask 之后：合并后的扫描执行，新容器被 re-hydrate
+    const svg = firstContainer.querySelector('svg');
+    const paragraph = contentRef.current!.querySelector('p')!;
+    const mark = doc.createElement('mark');
+    mark.textContent = '稳定';
+    const text = paragraph.firstChild as Text;
+    text.splitText(2);
+    text.replaceWith(mark);
+    mark.append(text);
+    await act(async () => {
+      root.render(React.createElement(Harness, { html: baseHtml, version: contentVersion }));
+    });
     await clock.advance(50);
+    assert.equal(firstContainer.querySelector('svg'), svg, '叠层变更保留同一个 SVG');
+    assert.equal(contentRef.current!.querySelector('p'), paragraph);
+
+    baseHtml = `<p>新章节正文</p>${diagramHtml}${diagramHtml}`;
+    contentVersion = 'chapter-two';
+    await act(async () => {
+      root.render(React.createElement(Harness, { html: baseHtml, version: contentVersion }));
+    });
     assert.equal(
-      newContainer.getAttribute('data-mermaid-rendered'),
-      'rendered',
-      '去抖后新容器仍必须被 re-hydrate',
+      doc.querySelectorAll('.lumi-mermaid-container[data-mermaid-rendered="rendered"]').length,
+      2,
+      '新正文版本的所有图表在提交中完成水合',
     );
     assert.equal(
       doc.querySelectorAll('.lumi-mermaid-container svg').length,
       2,
-      '两个容器各自渲染一次，无重复注入',
+      '新章节两个容器各自包含一个 SVG',
     );
 
     await act(async () => {
@@ -1326,7 +1335,7 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
     const html = '<div id="marker">stable</div>';
     const props = {
       contentRef: { current: null as HTMLDivElement | null },
-      processedHtml: html,
+      baseHtml: html,
       settings: DEFAULT_SETTINGS,
       pendingAnchor: null,
       safeSetTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
@@ -1340,7 +1349,7 @@ test('[回归] MarkdownViewerContent 同 HTML 重渲染不重置 innerHTML（dan
     const marker = container.querySelector('#marker');
     assert.ok(marker, '第一次渲染应生成内容节点');
 
-    // 同一 processedHtml 的父级重渲染：修复前每次都会生成新的
+    // 同一 baseHtml 的父级重渲染：修复前每次都会生成新的
     // dangerouslySetInnerHTML 对象，React 会重置 innerHTML 并替换节点；
     // 修复后节点引用应保持不变。
     await act(async () => {

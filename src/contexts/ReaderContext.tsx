@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useRef,
   useContext,
+  useLayoutEffect,
   ReactNode,
 } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
@@ -41,7 +42,7 @@ export interface ReaderContextType {
     opts?: { keepPendingAnchor?: boolean },
   ) => boolean;
   loadEpubBlob: (
-    blob: Blob,
+    blob: Blob | ArrayBuffer | Uint8Array,
     metadata: BookMetadata,
     explicitSeq?: number,
     opts?: { keepPendingAnchor?: boolean },
@@ -406,6 +407,42 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     setActiveTocId(null);
     setCurrentChapterIndex(0);
   }, []);
+
+  const epubSession = epubParseResult?.session;
+  useEffect(
+    () =>
+      epubSession?.onFatalError(error => {
+        resetReaderSession();
+        showToast(error.message);
+      }),
+    [epubSession, resetReaderSession],
+  );
+
+  useEffect(() => {
+    if (!epubSession || epubParseResult?.activeChapter?.order === currentChapterIndex) return;
+    let cancelled = false;
+    void epubSession
+      .readChapter(currentChapterIndex)
+      .then(chapter => {
+        if (cancelled) return;
+        setEpubParseResult(current =>
+          current?.session === epubSession ? { ...current, activeChapter: chapter } : current,
+        );
+      })
+      .catch(error => {
+        if (!cancelled && !(error instanceof Error && error.name === 'EpubBudgetExceededError'))
+          showToast(`章节读取失败：${error instanceof Error ? error.message : String(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [epubSession, epubParseResult?.activeChapter?.order, currentChapterIndex]);
+
+  // Revoke previous resources after the replacement chapter has actually committed to the DOM.
+  useLayoutEffect(() => {
+    const chapter = epubParseResult?.activeChapter;
+    if (chapter?.order === currentChapterIndex) epubSession?.retainChapter(currentChapterIndex);
+  }, [epubSession, epubParseResult?.activeChapter, currentChapterIndex]);
 
   const sessionRefs = {
     loadSeqRef,

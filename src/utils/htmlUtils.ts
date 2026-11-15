@@ -287,6 +287,7 @@ export interface EpubChapterPlainTextSource {
   id: string;
   href?: string;
   htmlContent: string;
+  estimatedBytes?: number;
 }
 
 /**
@@ -344,6 +345,7 @@ export function getEpubChapterPlainText(
  * keeping empty or SVG-only chapters positive without letting markup inflate weight.
  */
 export function getEpubChapterWeight(chapter: EpubChapterPlainTextSource, bookId?: string): number {
+  if (chapter.estimatedBytes !== undefined) return Math.max(1, chapter.estimatedBytes);
   return Math.max(1, getEpubChapterPlainText(chapter, bookId).length);
 }
 

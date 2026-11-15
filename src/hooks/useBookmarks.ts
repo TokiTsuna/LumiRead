@@ -5,11 +5,11 @@ import { EpubParseResult } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
 import {
   computeProgress,
-  pollAndScrollContainer,
+  scrollToReaderContainer,
   resolveWeightedProgress,
 } from '../utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
-import { usePollCleanup } from './usePollCleanup';
+import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 import { getEpubChapterWeight } from '../utils/htmlUtils';
 
@@ -59,13 +59,13 @@ export function useBookmarks({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
-  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
-  const navIdCounterRef = useRef<number>(0);
-  const pendingNavigationRef = useRef<{
-    targetChapter: number;
-    ratio: number;
-    navigationId: number;
-  } | null>(null);
+  const chapterReady =
+    !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
+  const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
+    bookId: currentBook?.id,
+    chapterIndex: currentChapterIndex,
+    contentReady: chapterReady,
+  });
 
   // Create the guard when a mutation runs so refs are only consumed outside render.
   const runBookmarkMutation = useCallback(
@@ -87,8 +87,6 @@ export function useBookmarks({
     setBookmarks([]);
   }
   useEffect(() => {
-    pendingNavigationRef.current = null;
-    cancelPendingScroll();
     if (!currentBookId) return;
 
     const bookId = currentBookId;
@@ -107,7 +105,7 @@ export function useBookmarks({
     return () => {
       isCancelled = true;
     };
-  }, [currentBookId, cancelPendingScroll]);
+  }, [currentBookId]);
 
   // In-flight duplicate guard: `bookmarks` state only refreshes after a save
   // completes, so a rapid double click could otherwise persist two identical rows.
@@ -221,7 +219,6 @@ export function useBookmarks({
 
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
-      const navId = ++navIdCounterRef.current;
       cancelPendingScroll();
       const percent = parseFloat(bm.location);
       if (currentBookFormat === 'epub' && epubParseResult) {
@@ -264,34 +261,17 @@ export function useBookmarks({
         }
 
         if (targetChapter !== -1) {
-          if (targetChapter !== currentChapterIndex) {
-            pendingNavigationRef.current = {
-              targetChapter,
-              ratio: localRatio,
-              navigationId: navId,
-            };
+          navigate(() => {
+            scrollToReaderContainer('reader-scroll-container', localRatio);
+          }, targetChapter);
+          if (targetChapter !== currentChapterIndex || !chapterReady)
             setCurrentChapterIndex(targetChapter);
-          } else {
-            pendingNavigationRef.current = null;
-            setScrollCancel(
-              pollAndScrollContainer('reader-scroll-container', localRatio, {
-                maxRetries: 5,
-                intervalMs: 50,
-              }),
-            );
-          }
         }
       } else if (!isNaN(percent)) {
-        pendingNavigationRef.current = null;
-        if (setReadingProgress) {
-          setReadingProgress(percent);
-        }
-        setScrollCancel(
-          pollAndScrollContainer('reader-scroll-container', percent / 100, {
-            maxRetries: 5,
-            intervalMs: 50,
-          }),
-        );
+        setReadingProgress?.(percent);
+        navigate(() => {
+          scrollToReaderContainer('reader-scroll-container', percent / 100);
+        });
       }
     },
     [
@@ -299,34 +279,13 @@ export function useBookmarks({
       currentBookFormat,
       epubParseResult,
       currentChapterIndex,
+      chapterReady,
       setCurrentChapterIndex,
       setReadingProgress,
-      setScrollCancel,
+      navigate,
       cancelPendingScroll,
     ],
   );
-
-  // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
-  useEffect(() => {
-    if (pendingNavigationRef.current) {
-      if (
-        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
-        pendingNavigationRef.current.navigationId === navIdCounterRef.current
-      ) {
-        const { ratio } = pendingNavigationRef.current;
-        pendingNavigationRef.current = null;
-        setScrollCancel(
-          pollAndScrollContainer('reader-scroll-container', ratio, {
-            maxRetries: 5,
-            intervalMs: 50,
-          }),
-        );
-      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
-        // User switched to another chapter manually, cancel outdated pending navigation
-        pendingNavigationRef.current = null;
-      }
-    }
-  }, [currentChapterIndex, setScrollCancel]);
 
   return {
     bookmarks,

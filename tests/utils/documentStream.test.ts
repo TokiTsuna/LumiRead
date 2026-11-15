@@ -4,6 +4,199 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BookMetadata, EpubChapter, Highlight } from '../../src/types/reader';
 
+test('真实正文文本索引与复杂 Markdown 语料、Range 选区和局部 mark 偏移一致', async () => {
+  const { buildTextNodeIndex, buildMatchCorpus, buildCorpusFromRange } =
+    await import('../../src/utils/documentStream.ts');
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { preloadKatex } = await import('../../src/services/markdown/math.ts');
+  await preloadKatex();
+  const parsed = parseMarkdown(
+    '# 标题 &amp; 中文\n\n前缀 **跨节点**与*斜体* &amp; &#x4e2d;文。\n\n' +
+      '公式 $a+b$ 后的 **再次跨节点**与*斜体*。\n\n' +
+      '- [ ] 任务正文\n\n```ts\nconst hidden = 1;\n```\n\n' +
+      '```mermaid\ngraph TD; A-->B\n```\n\n正文[^note]\n\n[^note]: 注释文本',
+  );
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    root.innerHTML = parsed.html;
+    const expected = buildMatchCorpus(parsed.html);
+    const before = buildTextNodeIndex(root);
+    assert.equal(before.corpus, expected);
+    assert.equal(before.corpus, parsed.searchText);
+    assert.ok(!before.segments.some(segment => segment.node.parentElement?.closest('.katex')));
+    assert.ok(!before.corpus.includes('hidden'));
+    const phrase = '再次跨节点与斜体';
+    const start = expected.indexOf(phrase);
+    assert.ok(start >= 0);
+    const first = before.segments.find(segment => segment.start <= start && segment.end > start);
+    const end = start + phrase.length;
+    const last = before.segments.find(segment => segment.start < end && segment.end >= end);
+    assert.ok(first && last);
+    const range = dom.window.document.createRange();
+    range.selectNodeContents(root);
+    range.setEnd(last.node, end - last.start);
+    assert.deepEqual(
+      buildCorpusFromRange(range, 'markdown', {
+        node: first.node,
+        offset: start - first.start,
+      }),
+      { corpus: expected.slice(0, end), prefixLength: start },
+    );
+    for (const segment of before.segments) {
+      assert.equal(expected.slice(segment.start, segment.end), segment.node.data);
+    }
+
+    const strong = root.querySelectorAll('strong')[1];
+    const text = strong.firstChild;
+    assert.ok(text);
+    const mark = dom.window.document.createElement('mark');
+    mark.dataset.highlightId = 'inline';
+    strong.replaceChild(mark, text);
+    mark.append(text);
+    const after = buildTextNodeIndex(root);
+    assert.equal(after.corpus, expected, '高亮包裹必须对语料透明');
+    assert.equal(buildCorpusFromRange(range).corpus, expected.slice(0, end));
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('文本索引跳过结构化保护块、历史保护注释和任意标记装饰', async () => {
+  const { buildTextNodeIndex, buildMatchCorpus, buildCorpusFromRange } =
+    await import('../../src/utils/documentStream.ts');
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const fixtures = [
+      '<p>前<span data-lumi-protect-start="katex" hidden></span><span class="katex">公式</span><span data-lumi-protect-end="katex" hidden></span>后</p>',
+      '<p>前<!--LUMI_KATEX_START--><span>公式</span><!--LUMI_KATEX_END-->后</p>',
+      '<p>前<style>p { color:red }</style><script>hidden()</script><span data-lumi-decoration="true"><em>装饰</em></span>后</p>',
+      '<p>前</p><span data-lumi-protect-start="code" hidden></span><div><pre>代码</pre></div><span data-lumi-protect-end="code" hidden></span><p>后</p>',
+    ];
+    for (const html of fixtures) {
+      root.innerHTML = html;
+      const index = buildTextNodeIndex(root);
+      assert.equal(index.corpus, buildMatchCorpus(html));
+      const range = dom.window.document.createRange();
+      range.selectNodeContents(root);
+      assert.equal(buildCorpusFromRange(range).corpus, index.corpus);
+      assert.equal(index.segments.map(segment => segment.node.data).join(''), '前后');
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('EPUB 文本索引保留跨行内元素实体偏移并跳过 code、pre 和 SVG', async () => {
+  const { buildTextNodeIndex, buildMatchCorpus, buildCorpusFromRange } =
+    await import('../../src/utils/documentStream.ts');
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const html =
+      '<style>p { color: red }</style><p>前<strong>中文 &amp; </strong><em>😀文字</em>后</p>' +
+      '<pre>隐藏代码</pre><p>第二<code>行内代码</code>段</p><svg><text>图中文字</text></svg>';
+    root.innerHTML = html;
+    const index = buildTextNodeIndex(root, 'epub');
+    assert.equal(index.corpus, buildMatchCorpus(html, 'epub'));
+    assert.equal(index.corpus, '前中文 & 😀文字后\n\uE000\n第二\uE000段\n\uE000');
+    for (const segment of index.segments) {
+      assert.equal(index.corpus.slice(segment.start, segment.end), segment.node.data);
+    }
+    const selected = root.querySelector('em')?.firstChild;
+    assert.ok(selected);
+    const range = dom.window.document.createRange();
+    range.selectNodeContents(root);
+    range.setEnd(selected, '😀文字'.length);
+    const { corpus, prefixLength } = buildCorpusFromRange(range, 'epub', {
+      node: selected,
+      offset: 0,
+    });
+    assert.equal(prefixLength, '前中文 & '.length);
+    assert.equal(corpus.slice(prefixLength), '😀文字');
+    assert.equal(index.corpus.slice(prefixLength, corpus.length), '😀文字');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('两种 Viewer 都跳过显式装饰标记，EPUB 自有 heading-anchor 类正文仍可搜索', async () => {
+  const { buildTextNodeIndex, buildMatchCorpus, buildCorpusFromRange, injectHighlightsSafely } =
+    await import('../../src/utils/documentStream.ts');
+  const { createTextDecorationLayer } = await import('@/utils/domHighlights');
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const html =
+      '<p>前<span data-lumi-decoration="true"><span>装饰</span></span>后</p>' +
+      '<p><span class="heading-anchor">作者正文</span><a class="footnote-backref">回链正文</a></p>';
+    for (const format of ['markdown', 'epub'] as const) {
+      root.innerHTML = html;
+      const expected = format === 'markdown' ? '前后' : '前后\n作者正文回链正文';
+      assert.equal(buildMatchCorpus(html, format), expected);
+      assert.equal(buildTextNodeIndex(root, format).corpus, expected);
+      const range = dom.window.document.createRange();
+      range.selectNodeContents(root);
+      assert.equal(buildCorpusFromRange(range, format).corpus, expected);
+      assert.equal(
+        injectHighlightsSafely(html, [], '装饰', format, 0).includes('data-search-index'),
+        false,
+      );
+      const layer = createTextDecorationLayer(root, format);
+      layer.update([], '装饰', 0);
+      assert.equal(root.querySelector('mark'), null);
+      layer.update([], '作者正文', format === 'markdown' ? 0 : 1);
+      assert.equal(
+        root.querySelector('mark')?.textContent ?? '',
+        format === 'markdown' ? '' : '作者正文',
+      );
+      layer.clear();
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('局部高亮与搜索包裹后，元素边界 Range 仍返回原始正文前缀、选区和后缀偏移', async () => {
+  const { buildCorpusFromRange, buildMatchCorpus } =
+    await import('../../src/utils/documentStream.ts');
+  const { createTextDecorationLayer } = await import('@/utils/domHighlights');
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const html = '<p>前缀 &amp; 中文</p><p><strong>跨节点</strong>与<em>斜体</em> 后缀</p>';
+    root.innerHTML = html;
+    const corpus = buildMatchCorpus(html);
+    const phrase = '跨节点与斜体';
+    const start = corpus.indexOf(phrase);
+    const end = start + phrase.length;
+    const layer = createTextDecorationLayer(root);
+    const strong = root.querySelector('strong');
+    const emphasis = root.querySelector('em');
+    assert.ok(strong && emphasis);
+    for (const query of ['节点', '斜体', '跨节点与斜体', '']) {
+      layer.update(
+        [{ id: 'cross-element', bookId: 'book', text: phrase, color: 'green', createdAt: 0 }],
+        query,
+      );
+      const extended = dom.window.document.createRange();
+      extended.selectNodeContents(root);
+      extended.setEnd(emphasis, emphasis.childNodes.length);
+      const result = buildCorpusFromRange(extended, 'markdown', { node: strong, offset: 0 });
+      assert.equal(result.prefixLength, start);
+      assert.equal(result.corpus.slice(result.prefixLength), phrase);
+      assert.equal(result.corpus.slice(0, result.prefixLength), corpus.slice(0, start));
+      assert.equal(layer.index.corpus.slice(result.corpus.length), corpus.slice(end));
+      assert.equal(root.querySelector('strong'), strong);
+      assert.equal(root.querySelector('em'), emphasis);
+    }
+    layer.clear();
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('Markdown 用户同名脚注标题可搜索和划词高亮，系统脚注标题不进入语料', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const { searchDocument } = await import('../../src/services/search.ts');

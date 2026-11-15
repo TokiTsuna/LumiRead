@@ -1,3 +1,4 @@
+import { createAnimationFrames } from '../helpers/animationFrames';
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { createClockedTest } from '../helpers/async.ts';
 const { test, clock } = createClockedTest();
@@ -34,7 +35,7 @@ interface SearchHarness {
   chapterChangeCalls: number[];
   /** 在 act 内执行会触发 React 状态更新的回调（如 handleSearch）。 */
   run: (fn: () => void) => Promise<void>;
-  /** 冲刷 microtask 与 setTimeout(0)，让同步轮询的 .then 滚动落地。 */
+  /** 执行对应正文提交后的单帧导航。 */
   flush: () => Promise<void>;
   switchBook: (book: BookMetadata | null) => Promise<void>;
   /** 模拟阅读器因章节切换而重渲染（同一个组件实例，仅 currentChapterIndex 变化）。 */
@@ -134,10 +135,8 @@ async function renderSearchHarness(
   initialBook: BookMetadata | null,
   options?: SearchHarnessOptions,
 ): Promise<SearchHarness> {
-  const dom = (await installDomGlobals({ html: `<!doctype html><html><body></body></html>` })).dom;
-
-  (globalThis as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 1;
-  (globalThis as { cancelAnimationFrame: unknown }).cancelAnimationFrame = () => {};
+  const frames = createAnimationFrames();
+  const dom = (await installDomGlobals({ overrides: frames.overrides })).dom;
 
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
@@ -187,7 +186,7 @@ async function renderSearchHarness(
 
   const flush = async () => {
     await act(async () => {
-      await clock.advance(0);
+      frames.flush();
     });
   };
 
@@ -563,7 +562,7 @@ test('useDocumentSearch 折叠区 SearchMatch 选择后批量展开并滚动', a
   }
 });
 
-test('useDocumentSearch 搜索目标轮询耗尽时触发 toast 且不滚动（B-04）', async () => {
+test('useDocumentSearch 搜索目标提交后缺失立即提示且不滚动', async () => {
   const harness = await renderSearchHarness(makeBook('select-poll-exhausted', 'markdown'), {
     mdPlainText: 'needle',
   });
@@ -576,19 +575,18 @@ test('useDocumentSearch 搜索目标轮询耗尽时触发 toast 且不滚动（B
   const debugMock = mock.method(console, 'debug', () => {});
   const warnMock = mock.method(console, 'warn', () => {});
   try {
-    // 同章选择，但 DOM 中不存在 data-search-index=7 的 mark → 轮询必然耗尽
+    // 匹配正文已经提交，目标缺失在下一帧一次性收尾。
     await harness.run(() => {
       harness.api().handleSelectSearchResult(makeMatch({ matchIndex: 7 }));
     });
-    // 5 次尝试 × 150ms 间隔 ≈ 750ms，留出余量后断言
-    await clock.advance(900);
+    await harness.flush();
 
     assert.deepEqual(
       toasts,
       ['未找到目标位置，原文可能已变更'],
-      '轮询耗尽必须只提示一次用户可见 toast',
+      '缺失目标必须只提示一次用户可见 toast',
     );
-    assert.equal(debugMock.mock.callCount(), 1, '轮询耗尽必须记录一次诊断日志');
+    assert.equal(debugMock.mock.callCount(), 0, '不再启动轮询或生成轮询耗尽日志');
     assert.equal(scroll.calls.length, 0, '目标缺失时不得滚动任何元素');
   } finally {
     unsubscribe();

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { createDomHarness } from '../helpers/jsdomHarness';
@@ -10,6 +10,9 @@ import { ProgressSetContext } from '../../src/contexts/ProgressContext';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
 import { EpubViewer } from '../../src/components/EpubViewer';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
+import { createPurifier } from '../../src/utils/sanitizeFactory';
+
+before(createPurifier);
 
 test('TTS 长文本窗口的伴读从全文偏移定位重复句，不把视图拉回书首', async () => {
   const env = await createDomHarness();
@@ -103,6 +106,88 @@ test('TTS 按句子索引定位重复正文，保留 Highlight 节点与选区�
     await env.render(React.createElement(Harness));
     await env.unmount();
     assert.equal(paragraphs[1].hasAttribute('data-tts-active'), false);
+  } finally {
+    await env.close();
+  }
+});
+
+test('TTS 在局部 Highlight 添加删除后重建句子 Range，伴读句离屏也不滚动', async () => {
+  const env = await createDomHarness();
+  const contentRef = React.createRef<HTMLDivElement>();
+  const containerRef = React.createRef<HTMLDivElement>();
+  let state: TtsState = {
+    isPlaying: true,
+    isPaused: false,
+    currentText: '开头。正在朗读。结尾。',
+    currentSentence: '正在朗读。',
+    currentSentenceIndex: 1,
+    totalSentences: 3,
+    progress: 0,
+  };
+  const html = { __html: '<p>开头。正在朗读。结尾。</p>' };
+  const measuredSentences: string[] = [];
+  let scrolls = 0;
+  let rect: DOMRect = new env.window.DOMRect(0, 200, 200, 30);
+  env.window.Range.prototype.getClientRects = function (this: Range): DOMRectList {
+    measuredSentences.push(this.toString());
+    return {
+      0: rect,
+      length: 1,
+      item: () => rect,
+      [Symbol.iterator]: () => [rect][Symbol.iterator](),
+    };
+  };
+  function Harness() {
+    useTtsSentenceHighlighter({
+      contentRef,
+      containerRef,
+      ttsState: state,
+      contentVersion: 'body',
+    });
+    return React.createElement(
+      'div',
+      { ref: containerRef },
+      React.createElement('article', { ref: contentRef, dangerouslySetInnerHTML: html }),
+    );
+  }
+  try {
+    await env.render(React.createElement(Harness));
+    const root = contentRef.current!;
+    const paragraph = root.querySelector('p')!;
+    containerRef.current!.getBoundingClientRect = () => new env.window.DOMRect(0, 0, 800, 600);
+    paragraph.scrollIntoView = () => {
+      scrolls++;
+    };
+    const text = paragraph.firstChild;
+    assert.ok(text instanceof env.window.Text);
+    const selected = text.splitText(3);
+    selected.splitText(5);
+    const mark = env.document.createElement('mark');
+    selected.replaceWith(mark);
+    mark.appendChild(selected);
+    root.dispatchEvent(new env.window.Event('lumi-text-decorations-change', { bubbles: true }));
+    assert.equal(measuredSentences.length, 1, '装饰更新只刷新 Range，不触发伴读跟随');
+    assert.equal(paragraph.dataset.ttsActive, 'true');
+    state = { ...state, isPaused: true };
+    await env.render(React.createElement(Harness));
+    state = { ...state, isPaused: false };
+    await env.render(React.createElement(Harness));
+    assert.equal(measuredSentences.at(-1), '正在朗读。');
+    assert.equal(scrolls, 0);
+
+    rect = new env.window.DOMRect(0, 800, 200, 30);
+    mark.replaceWith(...mark.childNodes);
+    paragraph.normalize();
+    root.dispatchEvent(new env.window.Event('lumi-text-decorations-change', { bubbles: true }));
+    assert.equal(scrolls, 0, '伴读句离屏时装饰更新也不改变滚动位置');
+    assert.equal(measuredSentences.length, 2);
+    state = { ...state, isPaused: true };
+    await env.render(React.createElement(Harness));
+    state = { ...state, isPaused: false };
+    await env.render(React.createElement(Harness));
+    assert.deepEqual(measuredSentences, ['正在朗读。', '正在朗读。', '正在朗读。']);
+    assert.equal(scrolls, 1, '恢复朗读后仍使用重建的精确 Range 正常跟随');
+    assert.equal(root.querySelector('p'), paragraph);
   } finally {
     await env.close();
   }

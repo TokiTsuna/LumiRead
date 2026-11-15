@@ -1,6 +1,6 @@
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { createClockedTest } from '../helpers/async.ts';
-const { test, clock } = createClockedTest();
+const { test } = createClockedTest();
 import 'fake-indexeddb/auto';
 import * as React from 'react';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
@@ -18,6 +18,15 @@ for (const format of ['markdown', 'txt'] as const) {
     const env = await installDomGlobals({
       overrides: {
         requestAnimationFrame: (cb: FrameRequestCallback) => frames.push(cb),
+      },
+    });
+    let finishFonts!: () => void;
+    Object.defineProperty(env.document, 'fonts', {
+      configurable: true,
+      value: {
+        ready: new Promise<void>(resolve => {
+          finishFonts = resolve;
+        }),
       },
     });
     const { createRoot } = await import('react-dom/client');
@@ -70,7 +79,9 @@ for (const format of ['markdown', 'txt'] as const) {
         scrollHeight: { value: 600 },
       });
       await React.act(async () => {
-        await clock.advance(150);
+        finishFonts();
+        await Promise.resolve();
+        await Promise.resolve();
         env.window.dispatchEvent(new env.window.Event('resize'));
         flush();
       });

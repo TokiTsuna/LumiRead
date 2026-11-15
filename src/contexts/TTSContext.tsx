@@ -293,7 +293,13 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             // 先让出一帧，让 TtsPlayer 能渲染「准备中」，再开始逐章构建。
             await yieldToMainThread();
             if (requestId !== preparationRequestRef.current) return;
-            const built = await buildRemainingBookTextChunked(chapters, startIndex, { bookId });
+            const built = await buildRemainingBookTextChunked(chapters, startIndex, {
+              bookId,
+              loadChapter: epubParseResult.session
+                ? index => epubParseResult.session!.readChapter(index, false)
+                : undefined,
+              isCancelled: () => requestId !== preparationRequestRef.current,
+            });
             if (requestId !== preparationRequestRef.current) return;
             if (!built.text.trim()) {
               showToast('未找到可朗读的文本');
@@ -319,9 +325,11 @@ export const TTSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 Math.min(1, ((startingProgress / 100) * total - before) / lengths[startIndex]),
               );
             const firstSection = sections[0];
-            const chapterText = chapters[startIndex]
-              ? getEpubChapterPlainText(chapters[startIndex], bookId)
-              : '';
+            const firstChapter = epubParseResult.session
+              ? await epubParseResult.session.readChapter(startIndex, false)
+              : chapters[startIndex];
+            if (requestId !== preparationRequestRef.current) return;
+            const chapterText = firstChapter ? getEpubChapterPlainText(firstChapter, bookId) : '';
             const anchor = findTtsAnchorOffset(chapterText, screen);
             const offset =
               firstSection?.chapterIndex === startIndex

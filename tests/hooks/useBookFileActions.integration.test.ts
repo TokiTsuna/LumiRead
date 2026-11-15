@@ -584,6 +584,62 @@ await describe('Book file actions integration', async () => {
   // 稳定行为：当前生产代码下必须全绿
   // ============================================================================
 
+  test('本地大 EPUB 按路径重开，不保存归档副本；文件丢失时提示重新定位且不删除书架', async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const bytes = await makeMinimalEpubBytes();
+      const payload: ElectronFilePayload = {
+        name: 'local.epub',
+        path: 'C:\\Books\\local.epub',
+        sourceToken: 'signed-local',
+        fileSize: 20 * 1024 * 1024,
+        data: bytes,
+        isBinary: true,
+      };
+      await actRun(() => harness.actions.openFilePayload(payload));
+      const id = harness.state().currentBook!.id;
+      assert.equal((await StorageService.getBook(id))?.epubBlob, undefined);
+      assert.equal(harness.state().epubParseResult?.chapters[0].htmlContent, '');
+      assert.match(harness.state().epubParseResult?.activeChapter?.htmlContent ?? '', /Hello from/);
+      const calls: string[] = [];
+      Object.defineProperty(dom.window, 'electronAPI', {
+        configurable: true,
+        value: {
+          readSourceFile: async (filePath: string, token: string) => {
+            calls.push(`${filePath}|${token}`);
+            return payload;
+          },
+        },
+      });
+      await actRun(() => harness.actions.handleSelectBook(id));
+      assert.deepEqual(calls, ['C:\\Books\\local.epub|signed-local']);
+      assert.equal(harness.state().currentBook?.id, id);
+      Object.defineProperty(dom.window, 'electronAPI', {
+        configurable: true,
+        value: { readSourceFile: async () => null },
+      });
+      await actRun(() => harness.actions.handleSelectBook(id));
+      assert.ok(toasts.some(message => /移动|删除|重新定位/.test(message)));
+      assert.ok(await StorageService.getBookMeta(id), '文件丢失不得删除书架、进度和批注身份');
+      await StorageService.saveHighlight({
+        id: 'local-source-highlight',
+        bookId: id,
+        text: 'Hello',
+        color: 'yellow',
+        createdAt: 1,
+      });
+      await actRun(() =>
+        harness.actions.openFilePayload({
+          ...payload,
+          path: 'C:\\Moved\\local.epub',
+          sourceToken: 'signed-moved',
+        }),
+      );
+      assert.equal(harness.state().currentBook?.id, id, '重新定位同一内容时保留书籍身份');
+      assert.equal((await StorageService.getBookMeta(id))?.sourcePath, 'C:\\Moved\\local.epub');
+      assert.equal((await StorageService.getHighlights(id))[0]?.id, 'local-source-highlight');
+    });
+  });
+
   test(
     '[稳定] openFilePayload Markdown：books/bookMeta 落库且解析状态正确，无错误 toast',
     { timeout: 10000 },

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { createOpenFileDispatcher } from './openFileDispatcher';
 import type { ElectronFilePayload } from './openFileDispatcher';
 
@@ -48,6 +48,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   openNativeFileDialog: () => {
     return ipcRenderer.invoke('dialog:openFile');
+  },
+
+  readSourceFile: (filePath: string, token: string) =>
+    ipcRenderer.invoke('file:readSource', filePath, token),
+
+  openDroppedFile: (file: File) => {
+    const filePath = webUtils.getPathForFile(file);
+    return filePath ? ipcRenderer.invoke('file:openDropped', filePath) : Promise.resolve(null);
   },
 
   openExternal: (url: string) => {

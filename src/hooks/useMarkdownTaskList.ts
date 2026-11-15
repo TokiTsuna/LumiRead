@@ -20,8 +20,8 @@ export interface UseMarkdownTaskListResult {
  * useMarkdownTaskList
  *
  * Owns the checked state of Markdown task-list checkboxes for the viewer.
- * State is keyed by the checkbox's DOM order index so it survives content
- * re-renders as long as the generated DOM order remains stable.
+ * Restore persisted checkbox state when a book's base body mounts. Annotation
+ * updates leave the input nodes and their live checked state untouched.
  */
 export function useMarkdownTaskList(
   options: UseMarkdownTaskListOptions,

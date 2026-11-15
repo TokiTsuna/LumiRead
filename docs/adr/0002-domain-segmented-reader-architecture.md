@@ -11,7 +11,7 @@ ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderView
 
 - **分域 Context**：`UIProvider`、`ReaderProvider`、`ProgressProvider`、`AnnotationsProvider`、`TTSProvider` 由 `AppProviders` 组合。
 - **双 Viewer**：`MarkdownViewer` 与 `EpubViewer` 分别承载格式特有的渲染与交互。
-- **共享纯函数管线**：搜索、高亮注入、安全净化、进度计算、滚动重试、存储、指纹等逻辑被抽到 `services` / `utils`，两个 Viewer 共同复用。
+- **共享纯函数管线**：搜索、高亮注入、安全净化、进度计算、滚动协调、存储、指纹等逻辑被抽到 `services` / `utils`，两个 Viewer 共同复用。
 
 强行合并成单一 `ReaderViewer` 的收益不足以覆盖其成本：Markdown 本质上是“单文档 + 富 HTML 特性（Frontmatter、Callout、脚注、任务列表、Mermaid、折叠）”，而 EPUB 是“多章节 + 资源 Blob 生命周期 + 分页/跨章节导航”。两者的渲染与状态模型差异较大，统一抽象会引入大量条件分支和间接层，反而降低可读性。
 
@@ -22,7 +22,7 @@ ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderView
 3. **统一发生在共享能力层，而不是 UI 层**：
    - 高亮/搜索注入：`injectHighlightsSafely` / `injectEpubHighlightsSafely` / `buildMatchCorpus`
    - 安全净化：`sanitizeFactory` / `sanitizeConfig` / `sanitizeEpubHtml`
-   - 导航与进度：`computeProgress` / `pollUntil` / `pollAndScrollToElement` / `pollAndScrollContainer`
+   - 导航与进度：`computeProgress` / `scrollToReaderTarget` / `scrollToReaderContainer` / `readerScroll`
    - 存储与身份：`StorageService` / `fileFingerprint`
    - 领域状态：`ReaderContext`、`AnnotationsContext`、`TTSContext` 等
 4. **继续演进分域 Context**，让 Viewer 只关注“当前格式的渲染与交互”，跨格式业务状态由 Context/Hooks 承担。
@@ -42,6 +42,20 @@ ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderView
 - `MarkdownViewer` 与 `EpubViewer` 仍有部分重复交互代码（滚动监听、划词选择、进度上报）。
 - 新格式接入时不能“免费”复用 UI，需要写新 Viewer。
 - 需要自律地持续把可复用逻辑下沉到 `services` / `utils`，避免 Viewer 之间复制粘贴。
+
+## 实现演进（2026-11-15）
+
+正文与高亮/搜索叠层已解耦：两个 Viewer 仅挂载净化后的稳定 `baseHtml`，
+共享能力改由 `buildTextNodeIndex` / `createTextDecorationLayer` 对已挂载 Text 节点局部处理。
+`buildMatchCorpus` 和 Aho-Corasick 匹配语义保留；旧字符串注入接口保留兼容，Viewer 不再调用。
+这一演进保持双 Viewer 与现有 Context、安全净化及 Electron 沙箱边界。
+设计及测试证据见 [稳定正文与文本叠层](../superpowers/plans/2026-11-15-stable-reader-body.md)。
+
+导航现以目标章节就绪状态和 Viewer 的 layout commit 为屏障，提交后只执行一帧查询。
+`useReaderNavigation` 使用请求令牌取消旧跳转；`readerScroll` 根据目标偏移、`scrollend`
+及用户输入管理滚动抑制，字体恢复使用真实 `document.fonts.ready`。
+正文 DOM 查询不再使用计时器或 `pollUntil`，保持两个 Viewer 独立。
+设计及测试证据见 [确定性阅读导航](../superpowers/plans/2026-11-15-reader-navigation-timing.md)。
 
 ## 后续建议
 

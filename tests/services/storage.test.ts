@@ -15,6 +15,53 @@ import {
 import { serializedWriteQueue } from '../../src/utils/writeQueue';
 import { BookData, Highlight, Bookmark } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
+import { LOCAL_BOOK_CACHE_LIMIT_BYTES } from '@/services/bookSource';
+
+test('v3 books 保存可信本地大文件引用，浏览器副本和书架进度保持兼容', async () => {
+  const blob = new Blob([new Uint8Array(LOCAL_BOOK_CACHE_LIMIT_BYTES + 1)]);
+  const book: BookData = {
+    id: 'local-source-storage',
+    title: 'Source',
+    format: 'epub',
+    fileSize: blob.size,
+    sourcePath: 'C:\\Books\\source.epub',
+    sourceToken: 'credential',
+    contentFingerprint: 'fingerprint',
+    epubBlob: blob,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 37,
+  };
+  await StorageService.saveBook(book);
+  const stored = await StorageService.getBook(book.id);
+  assert.ok(stored);
+  assert.equal(stored.epubBlob, undefined);
+  assert.equal(stored.sourcePath, book.sourcePath);
+  assert.equal(stored.sourceToken, book.sourceToken);
+  assert.equal(
+    (await StorageService.getBookMetaByPath(book.sourcePath!))?.contentFingerprint,
+    'fingerprint',
+  );
+  await StorageService.updateProgress(book.id, 51, '25', 2);
+  assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 51);
+  await StorageService.saveBook({
+    ...book,
+    id: 'browser-source-storage',
+    sourcePath: undefined,
+    sourceToken: undefined,
+  });
+  assert.equal((await StorageService.getBook('browser-source-storage'))?.epubBlob?.size, blob.size);
+  const version = await new Promise<number>((resolve, reject) => {
+    const request = indexedDB.open('lumiread_database');
+    request.onsuccess = () => {
+      const db = request.result;
+      resolve(db.version);
+      db.close();
+    };
+    request.onerror = () => reject(request.error);
+  });
+  assert.equal(version, 3);
+});
 
 test('ReaderSettings 同步暂存经过字段校验，旧写入确认不得清理较新的快照', async () => {
   const env = await installDomGlobals();

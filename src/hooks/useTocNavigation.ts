@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { BookMetadata, TocItem } from '../types/reader';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { revealFoldScope, shouldDeferTocActiveForFormat } from '@/utils/readerNavigation';
+import { scrollReaderElement } from '@/utils/readerScroll';
 import { safeDecodeURIComponent } from '../utils/linkUtils';
 
 export interface EpubTocJump {
@@ -91,7 +92,7 @@ export function useTocNavigation(options: UseTocNavigationOptions): {
         const el = document.getElementById(item.targetId);
         if (el) {
           revealFoldScope(el);
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          scrollReaderElement(el, { behavior: 'smooth', block: 'start' });
         }
       }
 

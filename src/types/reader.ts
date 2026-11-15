@@ -77,6 +77,8 @@ export interface BookMetadata {
   description?: string;
   /** Optional OS path for lookup; contentFingerprint must agree before reusing its book id. */
   sourcePath?: string;
+  /** Main-process credential bound to the OS-selected source path. */
+  sourceToken?: string;
   /** Content identity shared by Electron and Web imports; absent on legacy records. */
   contentFingerprint?: string;
   format: BookFormat;
@@ -104,6 +106,8 @@ export interface EpubChapter {
   /** B-02 filtered chapter CSS, kept outside the search/highlight HTML corpus. */
   scopedCss?: string;
   order: number;
+  /** Stable progress estimate for indexed chapters; never used for security budgets. */
+  estimatedBytes?: number;
 }
 
 export interface HighlightRange {

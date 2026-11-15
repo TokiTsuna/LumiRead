@@ -4,6 +4,9 @@ import { getFontFamilyClass } from '../utils/typography';
 import { matchEpubHref } from '../services/epubParser';
 import { injectHighlightsSafely } from '../utils/documentStream';
 import type { HighlightInjectionOptions } from '@/utils/documentStream';
+import { sanitizeSafe } from '@/utils/sanitizeFactory';
+import { EPUB_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
+import { useTextDecorations } from '@/hooks/useTextDecorations';
 
 export const injectEpubHighlightsSafely = (
   html: string,
@@ -64,9 +67,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   } = useReader();
   const setReadingProgress = useProgressSetter();
 
-  // 双轨取值约定（M4）：props 显式传入（!== undefined）优先，否则回退
-  // ReaderContext。该模式服务于测试注入与story级复用；新增 prop 时必须
-  // 走 resolveOverride，禁止散落的内联三目。
+  // Explicit props let embedded viewers keep their navigation independent of ReaderContext.
   const resolveOverride = <T,>(override: T | undefined, fallback: T): T =>
     override !== undefined ? override : fallback;
 
@@ -90,30 +91,37 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  const currentChapter = chapters[currentChapterIndex] || chapters[0];
+  const indexedChapter = chapters[currentChapterIndex] || chapters[0];
+  const activeChapter = props.chapters ? undefined : epubParseResult?.activeChapter;
+  const currentChapter =
+    activeChapter?.order === currentChapterIndex ? activeChapter : indexedChapter;
   const isPaginated = settings.readingMode === 'paginated';
 
-  // Inject Highlights & Search Highlights into HTML safely
-  const processedHtml = useMemo(() => {
-    if (!currentChapter) return '';
+  const chapterHtml = currentChapter?.htmlContent ?? '';
+  const baseHtml = useMemo(
+    () => (skipReSanitize ? chapterHtml : sanitizeSafe(chapterHtml, EPUB_DOMPURIFY_CONFIG)),
+    [chapterHtml, skipReSanitize],
+  );
+  const chapterHighlights = useMemo(
+    () =>
+      highlights.filter(
+        h =>
+          !h.chapterHref || (currentChapter && matchEpubHref(currentChapter.href, h.chapterHref)),
+      ),
+    [currentChapter, highlights],
+  );
+  useTextDecorations({
+    contentRef,
+    baseHtml,
+    highlights: chapterHighlights,
+    activeSearchQuery,
+    format: 'epub',
+    expectedMatchCount,
+    resetKey: `${bookId ?? ''}:${currentChapterIndex}:${settings.readingMode}`,
+  });
 
-    const chapterHighlights = highlights.filter(
-      h => !h.chapterHref || matchEpubHref(currentChapter.href, h.chapterHref),
-    );
-
-    return injectEpubHighlightsSafely(
-      currentChapter.htmlContent,
-      chapterHighlights,
-      activeSearchQuery,
-      expectedMatchCount,
-      { skipReSanitize },
-    );
-  }, [currentChapter, highlights, activeSearchQuery, expectedMatchCount, skipReSanitize]);
-
-  // Keep the dangerouslySetInnerHTML object referentially stable: a fresh object
-  // on every render makes React re-set innerHTML even for identical HTML, which
-  // would wipe highlights/Mermaid and cause scroll/layout jumps on progress saves.
-  const htmlObject = useMemo(() => ({ __html: processedHtml }), [processedHtml]);
+  // Only a new sanitized chapter may replace the DOM; annotations decorate it in place.
+  const htmlObject = useMemo(() => ({ __html: baseHtml }), [baseHtml]);
 
   // Extracted viewer concerns: scroll progress, in-content navigation, and text selection
   useEpubScrollProgress({
@@ -124,7 +132,10 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     persistProgress,
     initialLocation,
     pendingAnchor,
-    // B-14：分页模式滚动容器是横向翻列视口，进度/恢复按 scrollLeft 计算。
+    contentVersion: baseHtml,
+    contentReady:
+      !!props.chapters || !epubParseResult?.session || activeChapter?.order === currentChapterIndex,
+    // Paginated progress follows horizontal columns in the viewport.
     scrollAxis: isPaginated ? 'horizontal' : 'vertical',
     bookId,
   });
@@ -137,8 +148,10 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     onChapterChange,
     pendingAnchor,
     setPendingAnchor,
-    processedHtml,
+    baseHtml,
     readingMode: isPaginated ? 'paginated' : 'scroll',
+    contentReady:
+      !!props.chapters || !epubParseResult?.session || activeChapter?.order === currentChapterIndex,
   });
   useEpubTextSelection({
     contentRef,
@@ -146,18 +159,18 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     onTextSelected,
   });
 
-  // B-14：分页模式的页数/当前页与横向翻页。
+  // Paginated reading tracks the current page along horizontal columns.
   const pageNavigation = usePageNavigation({
     containerRef,
     contentRef,
     enabled: isPaginated,
-    contentVersion: processedHtml,
+    contentVersion: baseHtml,
     chapterIndex: currentChapterIndex,
   });
   useTtsSentenceHighlighter({
     contentRef,
     containerRef,
-    contentVersion: processedHtml,
+    contentVersion: baseHtml,
     chapterIndex: currentChapterIndex,
     isPaginated,
     goToPage: pageNavigation.goToPage,
@@ -181,7 +194,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     '--paragraph-spacing': `${settings.paragraphSpacing || 1.2}rem`,
   };
 
-  // B-14：分页模式改用一个高度确定的横向翻列视口：header/footer 固定在视口外，
+  // 分页模式使用一个高度确定的横向翻列视口：header/footer 固定在视口外，
   // 只有正文列参与横向滚动；连续滚动模式的 DOM 与行为保持原样。
   if (isPaginated) {
     return (

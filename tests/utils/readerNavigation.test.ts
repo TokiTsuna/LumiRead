@@ -1,4 +1,3 @@
-import { installTestClock } from '../helpers/async.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -198,8 +197,8 @@ test('computeProgress 按横向分页位置记录 Markdown 书签及 EPUB 章节
   });
 });
 
-test('pollAndScrollContainer 将书签比例应用到分页横轴，并保留连续滚动的纵轴行为', async () => {
-  const { pollAndScrollContainer } = await import('../../src/utils/readerNavigation.ts');
+test('scrollToReaderContainer 将书签比例应用到分页横轴，并保留连续滚动的纵轴行为', async () => {
+  const { scrollToReaderContainer } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     '<section data-reading-mode="paginated"><div id="reader"></div></section>',
     async ({ document }) => {
@@ -211,8 +210,7 @@ test('pollAndScrollContainer 将书签比例应用到分页横轴，并保留连
         clientHeight: { value: 0, configurable: true },
       });
       container.scrollTop = 75;
-      const cancel = pollAndScrollContainer('reader', 0.5, { maxRetries: 1 });
-      assert.equal(typeof cancel, 'function');
+      assert.equal(scrollToReaderContainer('reader', 0.5), true);
       await Promise.resolve();
       assert.equal(container.scrollLeft, 800, 'scrollHeight 为零时仍能恢复横向书签');
       assert.equal(container.scrollTop, 75, '横向恢复不改变纵轴');
@@ -222,7 +220,7 @@ test('pollAndScrollContainer 将书签比例应用到分页横轴，并保留连
         scrollHeight: { value: 1200 },
         clientHeight: { value: 400 },
       });
-      pollAndScrollContainer('reader', 0.25, { maxRetries: 1 });
+      scrollToReaderContainer('reader', 0.25);
       await Promise.resolve();
       assert.equal(container.scrollTop, 200, '连续滚动继续恢复纵向书签');
       assert.equal(container.scrollLeft, 800, '纵向恢复不改变横轴');
@@ -257,61 +255,6 @@ test('[B-50] computeProgress 加权进度边界：章节起点/中点/终点百�
   assert.equal(progressAt(1, 0.5), 25);
   assert.equal(progressAt(2, 0), 40);
   assert.equal(progressAt(2, 1), 100);
-});
-
-test('28. pollUntil 有界轮询原语 (成功 / 耗尽 / 取消)', async t => {
-  const clock = installTestClock(t);
-  const { pollUntil } = await import('../../src/utils/readerNavigation.ts');
-
-  // a. Target appears within 3 attempts → resolves with value, correct attempt count
-  let attemptsA = 0;
-  const handleA = pollUntil(
-    () => {
-      attemptsA++;
-      return attemptsA >= 3 ? 'found' : null;
-    },
-    { attempts: 5, intervalMs: 5 },
-  );
-  await clock.advance(10);
-  assert.equal(await handleA.promise, 'found');
-  assert.equal(attemptsA, 3);
-
-  // b. Target never appears → resolves null after exactly `attempts` tries
-  const debugMock = mock.method(console, 'debug', () => {});
-  const warnMock = mock.method(console, 'warn', () => {});
-  try {
-    let attemptsB = 0;
-    const handleB = pollUntil(
-      () => {
-        attemptsB++;
-        return null;
-      },
-      { attempts: 4, intervalMs: 5 },
-    );
-    await clock.advance(15);
-    assert.equal(await handleB.promise, null);
-    assert.equal(attemptsB, 4, 'must try exactly the attempt limit');
-    assert.equal(debugMock.mock.callCount(), 1, 'exhaustion must be logged via console.debug');
-  } finally {
-    debugMock.mock.restore();
-    warnMock.mock.restore();
-  }
-
-  // c. Cancel mid-poll → queryFn stops being called
-  let attemptsC = 0;
-  const handleC = pollUntil(
-    () => {
-      attemptsC++;
-      return null;
-    },
-    { attempts: 10, intervalMs: 5 },
-  );
-  await clock.advance(12); // a couple of attempts fire
-  handleC.cancel();
-  const attemptsAtCancel = attemptsC;
-  await clock.advance(25);
-  assert.equal(attemptsC, attemptsAtCancel, 'no further polling after cancel');
-  assert.ok(attemptsC < 10);
 });
 
 test('37. [C-61] 无 DOM 环境下 querySearchHighlightElement 提前返回 null（选择器分支不可执行）', async () => {
@@ -393,49 +336,35 @@ test('findActiveHeadingId 用缓存坐标定位当前标题（无 getBoundingCli
   assert.equal(findActiveHeadingId([], 100, 120), null);
 });
 
-test('pollAndScrollToElement 命中时只滚动，耗尽时调用 onExhausted（返回取消函数）', async t => {
-  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
-  const debugMock = mock.method(console, 'debug', () => {});
-  const warnMock = mock.method(console, 'warn', () => {});
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  try {
-    // 命中：scrollIntoView 一次，onExhausted 不触发
-    const scrollOptionsSeen: ScrollIntoViewOptions[] = [];
-    const fakeElement = {
-      scrollIntoView: (options: ScrollIntoViewOptions) => scrollOptionsSeen.push(options),
-    } as unknown as Element;
-    let exhaustedOnHit = 0;
-    const cancelHit = pollAndScrollToElement(() => fakeElement, {
-      maxRetries: 3,
-      intervalMs: 2,
-      onExhausted: () => exhaustedOnHit++,
-    });
-    assert.equal(typeof cancelHit, 'function', '必须继续返回取消函数（返回类型不变）');
-    await Promise.resolve();
-    assert.equal(scrollOptionsSeen.length, 1, '命中必须只滚动一次');
-    assert.equal(scrollOptionsSeen[0].behavior, 'smooth');
-    assert.equal(exhaustedOnHit, 0, '命中时不得调用 onExhausted');
-
-    // 耗尽：onExhausted 恰好一次，不滚动
-    let exhaustedOnMiss = 0;
-    pollAndScrollToElement(() => null, {
-      maxRetries: 3,
-      intervalMs: 2,
-      onExhausted: () => exhaustedOnMiss++,
-    });
-    t.mock.timers.tick(2);
-    t.mock.timers.tick(2);
-    await Promise.resolve();
-    assert.equal(exhaustedOnMiss, 1, '轮询耗尽必须恰好回调一次 onExhausted');
-  } finally {
-    t.mock.timers.reset();
-    debugMock.mock.restore();
-    warnMock.mock.restore();
-  }
+test('scrollToReaderTarget 在已提交的正文只查询一次，缺失立即通知且不滚动', async () => {
+  const { scrollToReaderTarget } = await import('../../src/utils/readerNavigation.ts');
+  const scroll = mock.fn();
+  const element = { scrollIntoView: scroll } as unknown as Element;
+  assert.equal(
+    scrollToReaderTarget(() => element),
+    true,
+  );
+  assert.equal(scroll.mock.callCount(), 1);
+  let queries = 0;
+  let missing = 0;
+  assert.equal(
+    scrollToReaderTarget(
+      () => {
+        queries++;
+        return null;
+      },
+      { onMissing: () => missing++ },
+    ),
+    false,
+  );
+  await Promise.resolve();
+  assert.equal(queries, 1);
+  assert.equal(missing, 1);
+  assert.equal(scroll.mock.callCount(), 1);
 });
 
-test('pollAndScrollToElement 首次轮询命中时也先展开闭合 details 再滚动', async () => {
-  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
+test('scrollToReaderTarget 首次轮询命中时也先展开闭合 details 再滚动', async () => {
+  const { scrollToReaderTarget } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
     '<div class="reader-content"><details><summary>提示</summary><mark>Highlight</mark></details></div>',
     async ({ window, document }) => {
@@ -444,7 +373,7 @@ test('pollAndScrollToElement 首次轮询命中时也先展开闭合 details 再
       const mark = document.querySelector('mark') as HTMLElement;
       const visibleAtScroll: boolean[] = [];
       mark.scrollIntoView = () => visibleAtScroll.push(mark.getClientRects().length > 0);
-      pollAndScrollToElement(() => mark);
+      scrollToReaderTarget(() => mark);
       await Promise.resolve();
       assert.equal(details.open, true);
       assert.deepEqual(visibleAtScroll, [true], '初始命中也必须先展开且只滚动一次');
@@ -452,17 +381,8 @@ test('pollAndScrollToElement 首次轮询命中时也先展开闭合 details 再
   );
 });
 
-test('pollAndScrollToElement 取消已命中但尚未处理的 Highlight 定位时不再滚动', async () => {
-  const { pollAndScrollToElement } = await import('../../src/utils/readerNavigation.ts');
-  const scroll = mock.fn();
-  const cancel = pollAndScrollToElement(() => ({ scrollIntoView: scroll }) as unknown as Element);
-  cancel();
-  await Promise.resolve();
-  assert.equal(scroll.mock.callCount(), 0, '取消操作必须阻止排队中的定位');
-});
-
-test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 details 与所属标题再滚动', async t => {
-  const { pollAndScrollToElement, queryHighlightElement } =
+test('scrollToReaderTarget 在章节提交后展开 Highlight 的 details 与所属标题再滚动', async () => {
+  const { scrollToReaderTarget, queryHighlightElement } =
     await import('../../src/utils/readerNavigation.ts');
   const { registerHeadingUnfolder } = await import('../../src/utils/readerNavigation.ts');
   await withJsdomDom(
@@ -485,20 +405,7 @@ test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 
           details.style.display = '';
         },
       );
-      t.mock.timers.enable({ apis: ['setTimeout'] });
-      let attempts = 0;
-      const cancel = pollAndScrollToElement(
-        () => {
-          attempts++;
-          return queryHighlightElement('delayed');
-        },
-        { maxRetries: 5, intervalMs: 150 },
-      );
       try {
-        assert.equal(attempts, 1, '初始 DOM 中没有目标');
-        t.mock.timers.tick(150);
-        assert.equal(attempts, 2, '前两次轮询均未命中');
-
         const mark = document.createElement('mark') as HTMLElement;
         mark.dataset.highlightId = 'delayed';
         details.appendChild(mark);
@@ -510,20 +417,17 @@ test('pollAndScrollToElement 两次未命中后展开延迟挂载 Highlight 的 
           scrolled.push(options);
         };
 
-        t.mock.timers.tick(150);
-        await Promise.resolve();
-        assert.equal(attempts, 3, '第三次轮询命中延迟挂载的 Highlight');
+        assert.equal(
+          scrollToReaderTarget(() => queryHighlightElement('delayed')),
+          true,
+        );
         assert.equal(details.open, true, '滚动前必须展开 details');
         assert.equal(heading.dataset.sectionFolded, 'false', '滚动前必须展开所属标题');
         assert.deepEqual(batches, [['delayed-heading']], '一次请求展开所属标题');
         assert.deepEqual(visibleAtScroll, [true], '滚动时目标必须已可见');
         assert.deepEqual(scrolled, [{ behavior: 'smooth', block: 'center' }]);
-        t.mock.timers.tick(1500);
-        assert.equal(attempts, 3, '命中后停止轮询');
       } finally {
         unregister();
-        cancel();
-        t.mock.timers.reset();
       }
     },
   );

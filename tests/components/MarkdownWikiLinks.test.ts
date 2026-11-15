@@ -1,5 +1,6 @@
+import { createAnimationFrames } from '../helpers/animationFrames';
 import { createClockedTest } from '../helpers/async.ts';
-const { test, clock } = createClockedTest();
+const { test } = createClockedTest();
 import * as React from 'react';
 import assert from 'node:assert/strict';
 import { MarkdownViewer } from '../../src/components/MarkdownViewer';
@@ -13,7 +14,8 @@ import type { BookMetadata } from '../../src/types/reader';
 import { createDomHarness } from '../helpers/jsdomHarness';
 
 test('MarkdownViewer [[Doc#Chapter 2]] 跨书后按 data-heading-slug 滚动定位并清除 pendingAnchor', async () => {
-  const dom = await createDomHarness();
+  const frames = createAnimationFrames();
+  const dom = await createDomHarness({ overrides: frames.overrides });
   const current: BookMetadata = {
     id: 'current',
     title: 'Current',
@@ -74,12 +76,12 @@ test('MarkdownViewer [[Doc#Chapter 2]] 跨书后按 data-heading-slug 滚动定�
     await dom.run(() =>
       dom.container.querySelector<HTMLAnchorElement>('.obsidian-wikilink')!.click(),
     );
-    await dom.run(() => clock.advance(200));
+    await dom.run(() => frames.flush());
     assert.deepEqual(pendingAnchors, [], '书籍加载完成前不能在旧正文中消费跨书锚点');
     assert.equal(scrolled.length, 0);
     assert.ok(finishOpen);
     await dom.run(finishOpen);
-    await dom.run(() => clock.advance(200));
+    await dom.run(() => frames.flush());
     assert.deepEqual(selected, ['doc']);
     assert.deepEqual(pendingAnchors, ['chapter-2', null]);
     assert.equal(scrolled.length, 1);
@@ -119,7 +121,8 @@ test('MarkdownViewer pendingAnchor 依次匹配本篇 ID、slug、标题纯文�
     },
     { html: '<p>No target</p>', anchor: 'missing', expected: undefined },
   ]) {
-    const dom = await createDomHarness();
+    const frames = createAnimationFrames();
+    const dom = await createDomHarness({ overrides: frames.overrides });
     const outside = dom.document.createElement('div');
     outside.id = anchor.replace(/^#/, '');
     dom.document.body.prepend(outside);
@@ -133,7 +136,7 @@ test('MarkdownViewer pendingAnchor 依次匹配本篇 ID、slug、标题纯文�
       const { safeSetTimeout } = useSafeTimeout();
       return React.createElement(MarkdownViewerContent, {
         contentRef,
-        processedHtml: html,
+        baseHtml: html,
         settings: DEFAULT_SETTINGS,
         pendingAnchor: anchor,
         safeSetTimeout,
@@ -144,7 +147,7 @@ test('MarkdownViewer pendingAnchor 依次匹配本篇 ID、slug、标题纯文�
     }
     try {
       await dom.render(React.createElement(Harness));
-      await dom.run(() => clock.advance(200));
+      await dom.run(() => frames.flush());
       assert.deepEqual(scrolled, expected ? [expected] : [], anchor);
       assert.deepEqual(cleared, [null]);
     } finally {

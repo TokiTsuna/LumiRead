@@ -4,9 +4,9 @@ import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
 import { createBookGuard } from '../utils/withBookGuard';
-import { queryHighlightElement, pollAndScrollToElement } from '@/utils/readerNavigation';
+import { queryHighlightElement, scrollToReaderTarget } from '@/utils/readerNavigation';
 import { serializedWriteQueue } from '../utils/writeQueue';
-import { usePollCleanup } from './usePollCleanup';
+import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 import { MAX_HIGHLIGHT_TEXT_LENGTH } from '../utils/documentStream';
 import { planHighlightUpdate } from '@/utils/highlightUpdates';
@@ -35,14 +35,13 @@ export function useHighlights({
     currentBookRef.current = currentBook;
   }, [currentBook]);
 
-  const { cancel: cancelPendingScroll, setHandle: setScrollCancel } = usePollCleanup();
-  const navIdCounterRef = useRef<number>(0);
-  const pendingNavigationRef = useRef<{
-    targetChapter: number;
-    highlightId: string;
-    targetId?: string;
-    navigationId: number;
-  } | null>(null);
+  const chapterReady =
+    !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
+  const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
+    bookId: currentBook?.id,
+    chapterIndex: currentChapterIndex,
+    contentReady: chapterReady,
+  });
 
   // Create the guard when a mutation runs so refs are only consumed outside render.
   const runHighlightMutation = useCallback(
@@ -68,8 +67,6 @@ export function useHighlights({
     setHighlights([]);
   }
   useEffect(() => {
-    pendingNavigationRef.current = null;
-    cancelPendingScroll();
     if (!currentBookId) return;
 
     const bookId = currentBookId;
@@ -88,7 +85,7 @@ export function useHighlights({
     return () => {
       isCancelled = true;
     };
-  }, [currentBookId, cancelPendingScroll]);
+  }, [currentBookId]);
 
   const handleAddHighlight = useCallback(
     async (
@@ -226,10 +223,7 @@ export function useHighlights({
 
   const handleSelectHighlight = useCallback(
     (hl: Highlight) => {
-      const navId = ++navIdCounterRef.current;
       cancelPendingScroll();
-      pendingNavigationRef.current = null;
-
       const chapterHref = hl.chapterHref;
       const targetChapter =
         chapterHref && epubParseResult
@@ -241,68 +235,26 @@ export function useHighlights({
         showToast('该标注所属章节已不存在');
         return;
       }
-      if (targetChapter !== currentChapterIndex) {
-        pendingNavigationRef.current = {
-          targetChapter,
-          highlightId: hl.id,
-          targetId: hl.targetId,
-          navigationId: navId,
-        };
-        setCurrentChapterIndex(targetChapter);
-        return;
-      }
-
-      // Poll even within the current chapter: highlight reinjection can mount
-      // the mark later. The shared navigation utility reveals before scrolling.
-      setScrollCancel(
-        pollAndScrollToElement(
+      navigate(() => {
+        scrollToReaderTarget(
           () =>
             queryHighlightElement(hl.id) ||
             (hl.targetId ? document.getElementById(hl.targetId) : null),
-          {
-            maxRetries: 5,
-            intervalMs: 150,
-            onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
-          },
-        ),
-      );
+          { onMissing: () => showToast('未找到目标位置，原文可能已变更') },
+        );
+      }, targetChapter);
+      if (targetChapter !== currentChapterIndex || !chapterReady)
+        setCurrentChapterIndex(targetChapter);
     },
     [
       epubParseResult,
-      setCurrentChapterIndex,
       currentChapterIndex,
-      setScrollCancel,
+      chapterReady,
+      setCurrentChapterIndex,
+      navigate,
       cancelPendingScroll,
     ],
   );
-
-  // Execute pending cross-chapter navigation once chapter index changes and renders, or cancel if superseded
-  useEffect(() => {
-    if (pendingNavigationRef.current) {
-      if (
-        pendingNavigationRef.current.targetChapter === currentChapterIndex &&
-        pendingNavigationRef.current.navigationId === navIdCounterRef.current
-      ) {
-        const { highlightId, targetId } = pendingNavigationRef.current;
-        pendingNavigationRef.current = null;
-        setScrollCancel(
-          pollAndScrollToElement(
-            () =>
-              queryHighlightElement(highlightId) ||
-              (targetId ? document.getElementById(targetId) : null),
-            {
-              maxRetries: 5,
-              intervalMs: 150,
-              onExhausted: () => showToast('未找到目标位置，原文可能已变更'),
-            },
-          ),
-        );
-      } else if (pendingNavigationRef.current.targetChapter !== currentChapterIndex) {
-        // User switched to a different chapter manually, cancel outdated pending navigation
-        pendingNavigationRef.current = null;
-      }
-    }
-  }, [currentChapterIndex, setScrollCancel]);
 
   const handleExportHighlights = useCallback(() => {
     if (!currentBook || highlights.length === 0) {

@@ -3,6 +3,7 @@ import { decodeHtmlEntities } from '../utils/htmlUtils';
 import { SEARCH_BLOCK_SEPARATOR } from '../utils/protectTokens';
 import { buildMatchCorpus } from '../utils/documentStream';
 import { forEachCorpusMatch } from '../utils/textMatches';
+import type { EpubResourceSession } from '@/services/epubSession';
 
 export { decodeHtmlEntities };
 
@@ -178,4 +179,38 @@ export function searchDocument(
   mdSearchText?: string,
 ): SearchMatch[] {
   return searchDocumentOutcome(book, plainText, chapters, query, mdSearchText).matches;
+}
+
+/** Scan one decompressed chapter at a time without retaining its HTML or materializing images. */
+export async function searchEpubSessionOutcome(
+  chapters: readonly EpubChapter[],
+  session: EpubResourceSession,
+  query: string,
+  isCancelled: () => boolean = () => false,
+): Promise<SearchDocumentOutcome> {
+  const cleanQuery = query.trim().replace(/\s+/g, ' ');
+  const matches: SearchMatch[] = [];
+  let totalMatched = 0;
+  if (!cleanQuery) return { matches, totalMatched, truncated: false };
+  for (let index = 0; index < chapters.length; index++) {
+    if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
+    const chapter = await session.readChapter(index, false);
+    const text = buildMatchCorpus(chapter.htmlContent, 'epub');
+    let matchIndex = 0;
+    forEachCorpusMatch(text, cleanQuery, (start, end) => {
+      totalMatched++;
+      if (matchIndex < MAX_EPUB_CHAPTER_RESULTS && matches.length < MAX_EPUB_RESULTS) {
+        matches.push({
+          id: `search-epub-${index}-${matchIndex}`,
+          chapterIndex: index,
+          chapterTitle: chapter.title,
+          snippet: buildSnippet(text, start, end),
+          matchIndex,
+          rawText: cleanQuery,
+        });
+      }
+      matchIndex++;
+    });
+  }
+  return { matches, totalMatched, truncated: totalMatched > matches.length };
 }

@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createSourceFileToken, verifySourceFileToken, loadSourceFileKey } from './sourceFiles';
 import { fileURLToPath } from 'node:url';
 import { decodeTextBuffer } from '../shared/textEncoding';
 import { buildBinaryPayload, buildTextPayload } from './filePayload';
@@ -11,6 +13,7 @@ import {
   createIpcHandlers,
   getErrorMessage,
   isAllowedExtension,
+  isAllowedSourcePath,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
   type IpcSenderEvent,
@@ -38,7 +41,20 @@ let mainWindow: BrowserWindow | null = null;
 const pendingFilesToOpen: string[] = [];
 
 // Convert a file on disk into payload for renderer
-async function readFilePayload(filePath: string) {
+let sourceFileKey: Buffer | undefined;
+function getSourceFileKey(): Buffer {
+  sourceFileKey ??= loadSourceFileKey(app.getPath('userData'));
+  return sourceFileKey;
+}
+
+async function readFilePayload(filePath: string, expectedToken?: string) {
+  if (!isAllowedSourcePath(filePath)) throw new Error('不允许读取此文件路径');
+  filePath = await fs.promises.realpath(filePath);
+  if (
+    !isAllowedSourcePath(filePath) ||
+    (expectedToken && !verifySourceFileToken(filePath, expectedToken, getSourceFileKey()))
+  )
+    throw new Error('本地文件凭证不匹配，请重新定位文件');
   const ext = path.extname(filePath).toLowerCase();
   const isBinary = ext === '.epub';
 
@@ -47,8 +63,16 @@ async function readFilePayload(filePath: string) {
   checkFileSizeLimit(stat.size, isBinary);
   const buffer = await fs.promises.readFile(filePath);
 
+  const source = {
+    sourceToken: createSourceFileToken(filePath, getSourceFileKey()),
+    fileSize: buffer.byteLength,
+  };
   if (isBinary) {
-    return buildBinaryPayload(filePath, buffer);
+    return {
+      ...buildBinaryPayload(filePath, buffer),
+      ...source,
+      contentFingerprint: createHash('sha256').update(buffer).digest('hex'),
+    };
   }
 
   // Decode with the same strict-validation pipeline as the renderer
@@ -58,7 +82,7 @@ async function readFilePayload(filePath: string) {
   // and avoids feeding the full buffer to charset detection.
   const { text: content } = decodeTextBuffer(buffer);
 
-  return buildTextPayload(filePath, content);
+  return { ...buildTextPayload(filePath, content), ...source };
 }
 
 // Ensure single application instance
@@ -205,6 +229,10 @@ const ipcHandlers = createIpcHandlers({
   isTrustedSender: isMainWindowSender,
   getWindow: () => mainWindow,
   readFilePayload,
+  readSourcePayload: async (filePath, token) => {
+    if (!verifySourceFileToken(filePath, token, getSourceFileKey())) return null;
+    return readFilePayload(filePath, token);
+  },
   showErrorBox: (title, content) => dialog.showErrorBox(title, content),
   showOpenDialog: (window, options) =>
     dialog.showOpenDialog(window as BrowserWindow, options as Electron.OpenDialogOptions),

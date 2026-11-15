@@ -1,184 +1,69 @@
+import React from 'react';
+import { createDomHarness } from '../helpers/jsdomHarness';
+import { createAnimationFrames } from '../helpers/animationFrames';
+import { scrollReaderElement } from '@/utils/readerScroll';
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { installTestClock } from '../helpers/async.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
-test('[M28] 用户在恢复定时器触发前主动滚动时恢复被取消，不被拽回保存位置', async t => {
-  const clock = installTestClock(t);
-  const domHandle = await installDomGlobals();
-  const dom = domHandle.dom;
-
-  try {
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
-
-    const chapters = [
-      {
-        id: 'a1',
-        title: 'A1',
-        href: 'a1.xhtml',
-        htmlContent: '<p>' + 'a'.repeat(1000) + '</p>',
-        order: 0,
+test('EPUB 恢复等待字体，真实滚轮输入使旧恢复失效，换书仍恢复新位置', async () => {
+  const frames = createAnimationFrames();
+  const dom = await createDomHarness({ overrides: frames.overrides });
+  let finishFonts!: () => void;
+  let ready = new Promise<void>(resolve => {
+    finishFonts = resolve;
+  });
+  Object.defineProperty(dom.document, 'fonts', { configurable: true, get: () => ({ ready }) });
+  const { useEpubScrollProgress } = await import('@/hooks/useEpubScrollProgress');
+  let chapters = makeEpubChapters([1000]);
+  let location = '50';
+  let height = 600;
+  const containerRef: { current: HTMLElement | null } = { current: null };
+  function Harness() {
+    useEpubScrollProgress({
+      containerRef,
+      chapters,
+      currentChapterIndex: 0,
+      initialLocation: location,
+      onScrollProgress: () => {},
+      persistProgress: () => {},
+    });
+    return React.createElement('div', {
+      ref: (element: HTMLElement | null) => {
+        containerRef.current = element;
+        if (element)
+          Object.defineProperties(element, {
+            scrollHeight: { value: height, configurable: true },
+            clientHeight: { value: 100, configurable: true },
+          });
       },
-    ];
-
-    const Harness = ({ initialLocation }: { initialLocation?: string }) => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
-      useEpubScrollProgress({
-        containerRef,
-        chapters,
-        currentChapterIndex: 0,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
-        initialLocation,
-      });
-      return React.createElement('div', { ref: containerRef });
-    };
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = trackReactRoot(createRoot(container));
-
-    await act(async () => {
-      root.render(React.createElement(Harness, { initialLocation: '50' }));
     });
-    const el = container.firstElementChild as HTMLElement;
-    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
-
-    // 用户在 120ms 恢复定时器触发前主动滚动到 80%
-    el.scrollTop = 400;
-    await act(async () => {
-      el.dispatchEvent(new dom.window.Event('scroll'));
-    });
-
-    await act(async () => clock.advance(200));
-    assert.equal(
-      el.scrollTop,
-      400,
-      '用户已在恢复前主动滚动：恢复必须取消，不得把视图拽回保存位置 50%',
-    );
-
-    // 对照：换一本"无用户滚动"的书，恢复应正常执行。
-    // 注意：组件类型不同会触发 React 重建 DOM，须重新查询新节点并重设尺寸属性。
-    const chaptersB = [
-      {
-        id: 'b1',
-        title: 'B1',
-        href: 'b1.xhtml',
-        htmlContent: '<p>' + 'b'.repeat(2000) + '</p>',
-        order: 0,
-      },
-    ];
-    const HarnessB = () => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
-      useEpubScrollProgress({
-        containerRef,
-        chapters: chaptersB,
-        currentChapterIndex: 0,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
-        initialLocation: '80',
-      });
-      return React.createElement('div', { ref: containerRef });
-    };
-    await act(async () => {
-      root.render(React.createElement(HarnessB));
-    });
-    const elB = container.firstElementChild as HTMLElement;
-    Object.defineProperty(elB, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(elB, 'scrollHeight', { value: 1100, configurable: true });
-    await act(async () => clock.advance(200));
-    assert.equal(elB.scrollTop, 800, '无用户滚动时恢复必须照常执行到 80%');
-
-    await act(async () => {
-      root.unmount();
-    });
-  } finally {
-    domHandle.restore();
   }
-});
-
-test('useEpubScrollProgress resets initial-scroll state when switching to a new book with the same chapter index', async t => {
-  const clock = installTestClock(t);
-  const domHandle = await installDomGlobals();
-  const dom = domHandle.dom;
-
   try {
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
-
-    const chaptersA = [
-      {
-        id: 'a1',
-        title: 'A1',
-        href: 'a1.xhtml',
-        htmlContent: '<p>' + 'a'.repeat(1000) + '</p>',
-        order: 0,
-      },
-    ];
-    const chaptersB = [
-      {
-        id: 'b1',
-        title: 'B1',
-        href: 'b1.xhtml',
-        htmlContent: '<p>' + 'b'.repeat(2000) + '</p>',
-        order: 0,
-      },
-    ];
-
-    let currentInitialLocation = '50';
-
-    const Harness = () => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
-      useEpubScrollProgress({
-        containerRef,
-        chapters: currentInitialLocation === '50' ? chaptersA : chaptersB,
-        currentChapterIndex: 0,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
-        initialLocation: currentInitialLocation,
-      });
-      return React.createElement('div', { ref: containerRef });
-    };
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = trackReactRoot(createRoot(container));
-
-    await act(async () => {
-      root.render(React.createElement(Harness));
+    await dom.render(React.createElement(Harness));
+    const element = containerRef.current!;
+    await dom.run(() => {
+      element.dispatchEvent(new dom.window.Event('wheel'));
+      element.scrollTop = 400;
+      element.dispatchEvent(new dom.window.Event('scroll'));
+      frames.flush();
+      finishFonts();
     });
-    const el = container.firstElementChild as HTMLElement;
-    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
-
-    await act(async () => clock.advance(150));
-    assert.equal(el.scrollTop, 250, 'first book should restore to 50% scroll');
-
-    // Simulate user scrolling in the old book before opening a new book.
-    el.scrollTop = 500;
-
-    // Switch to a new book (new chapters array) but keep currentChapterIndex 0.
-    currentInitialLocation = '80';
-    Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
-    await act(async () => {
-      root.render(React.createElement(Harness));
+    assert.equal(element.scrollTop, 400);
+    chapters = makeEpubChapters([2000]);
+    location = '80';
+    height = 1100;
+    ready = Promise.resolve();
+    await dom.render(React.createElement(Harness));
+    assert.equal(element.scrollTop, 800, '相同章节索引换书后立即恢复新书百分比');
+    await dom.run(() => {
+      frames.flush();
     });
-
-    await act(async () => clock.advance(150));
-    assert.equal(el.scrollTop, 800, 'new book must restore to its own 80% scroll position');
-
-    await act(async () => {
-      root.unmount();
-    });
+    assert.equal(element.scrollTop, 800, '进度上报不重复恢复');
   } finally {
-    domHandle.restore();
+    await dom.close();
   }
 });
 
@@ -302,141 +187,99 @@ test('B-47 EPUB 加权总进度：0/50/100% 与章节切换写入 (progress, "0"
   }
 });
 
-test('B-47 EPUB pendingAnchor 存在时切章不归零 scrollTop；卸载取消 rAF 与恢复定时器', async () => {
-  const domHandle = await installDomGlobals();
-  const dom = domHandle.dom;
-
-  interface RafEntry {
-    id: number;
-    callback: (time: number) => void;
+test('EPUB 章节就绪后跳转，立即滚轮仍跟踪进度；卸载取消恢复与排队帧', async () => {
+  const frames = createAnimationFrames();
+  const dom = await createDomHarness({ overrides: frames.overrides });
+  const { useEpubScrollProgress } = await import('@/hooks/useEpubScrollProgress');
+  const chapters = makeEpubChapters([1000, 1000, 1000]);
+  const containerRef: { current: HTMLElement | null } = { current: null };
+  let chapter = 0;
+  let contentReady = true;
+  let pendingAnchor: string | null = 'target';
+  const persisted: Array<[number, string?, number?]> = [];
+  function Harness() {
+    useEpubScrollProgress({
+      containerRef,
+      chapters,
+      currentChapterIndex: chapter,
+      contentReady,
+      pendingAnchor,
+      onScrollProgress: () => {},
+      persistProgress: (...args) => persisted.push(args),
+    });
+    return React.createElement(
+      'div',
+      { ref: containerRef, id: 'reader-scroll-container' },
+      React.createElement('p', null, '正文'),
+    );
   }
-  const rafQueue: RafEntry[] = [];
-  let nextRafId = 0;
-  (globalThis as any).requestAnimationFrame = (callback: (time: number) => void) => {
-    const id = ++nextRafId;
-    rafQueue.push({ id, callback });
-    return id;
-  };
-  (globalThis as any).cancelAnimationFrame = (id: number) => {
-    const index = rafQueue.findIndex(entry => entry.id === id);
-    if (index >= 0) rafQueue.splice(index, 1);
-  };
-
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  interface RecordedTimer {
-    id: number;
-    cleared: boolean;
-  }
-  const recordedTimers: RecordedTimer[] = [];
-  (globalThis as any).setTimeout = (
-    fn: (...args: any[]) => void,
-    _ms?: number,
-    ...args: any[]
-  ): number => {
-    const id = recordedTimers.length + 1;
-    recordedTimers.push({ id, cleared: false });
-    void fn;
-    void args;
-    return id;
-  };
-  (globalThis as any).clearTimeout = (id: unknown) => {
-    const record = recordedTimers.find(timer => timer.id === id);
-    if (record) record.cleared = true;
-  };
-
-  let cleanupRoot: (() => Promise<void>) | null = null;
   try {
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { useEpubScrollProgress } = await import('../../src/hooks/useEpubScrollProgress.ts');
-
-    const chapters = makeEpubChapters([1000, 1000, 1000]);
-    const progressCalls: number[] = [];
-    let pendingAnchor: string | null = 'hl-anchor-1';
-
-    const Harness = ({ chapterIndex }: { chapterIndex: number }) => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
+    await dom.render(React.createElement(Harness));
+    const container = containerRef.current!;
+    Object.defineProperties(container, {
+      scrollHeight: { value: 1100 },
+      clientHeight: { value: 100 },
+    });
+    container.scrollTop = 123;
+    chapter = 1;
+    contentReady = false;
+    await dom.render(React.createElement(Harness));
+    assert.equal(persisted.length, 0, '按需章节未提交时不得写入旧正文位置');
+    contentReady = true;
+    await dom.render(React.createElement(Harness));
+    assert.equal(container.scrollTop, 123, '锚点跳转不先归零');
+    const target = container.firstElementChild!;
+    target.scrollIntoView = () => {};
+    target.getBoundingClientRect = () => new dom.window.DOMRect(0, 700, 100, 20);
+    await dom.run(() => {
+      scrollReaderElement(target, { behavior: 'smooth', block: 'start' }, container);
+      container.dispatchEvent(new dom.window.Event('wheel'));
+      container.scrollTop = 500;
+      container.dispatchEvent(new dom.window.Event('scroll'));
+      frames.flush();
+    });
+    assert.deepEqual(persisted.at(-1), [50, '50.00', 1], '零额外延迟下记录用户的新章节位置');
+    pendingAnchor = null;
+    chapter = 2;
+    await dom.render(React.createElement(Harness));
+    assert.equal(container.scrollTop, 0);
+    let finishFonts!: () => void;
+    Object.defineProperty(dom.document, 'fonts', {
+      configurable: true,
+      value: {
+        ready: new Promise<void>(resolve => {
+          finishFonts = resolve;
+        }),
+      },
+    });
+    function Restoring() {
       useEpubScrollProgress({
         containerRef,
         chapters,
-        currentChapterIndex: chapterIndex,
-        onScrollProgress: progress => progressCalls.push(progress),
-        persistProgress: () => {},
-        pendingAnchor,
-      });
-      return React.createElement('div', { ref: containerRef });
-    };
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = trackReactRoot(createRoot(container));
-    cleanupRoot = async () => {
-      await act(async () => {
-        root.unmount();
-      });
-    };
-    await act(async () => {
-      root.render(React.createElement(Harness, { chapterIndex: 0 }));
-    });
-
-    const el = container.firstElementChild as HTMLElement;
-    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
-
-    // 模拟 pendingAnchor 已把视图滚到锚点：切章时不得先归零再跳锚点。
-    el.scrollTop = 123;
-    await act(async () => {
-      root.render(React.createElement(Harness, { chapterIndex: 1 }));
-    });
-    assert.equal(el.scrollTop, 123, 'pendingAnchor 存在时切章不得把 scrollTop 归零');
-
-    // 对照：pendingAnchor 清空后切章恢复归零行为。
-    pendingAnchor = null;
-    await act(async () => {
-      root.render(React.createElement(Harness, { chapterIndex: 2 }));
-    });
-    assert.equal(el.scrollTop, 0, 'pendingAnchor 为空时切章必须归零 scrollTop');
-
-    // 带 initialLocation 的新挂载：调度 120ms 恢复定时器；卸载必须取消它与待执行 rAF。
-    const restoreChapters = makeEpubChapters([1000]);
-    const HarnessWithRestore = () => {
-      const containerRef = React.useRef<HTMLElement | null>(null);
-      useEpubScrollProgress({
-        containerRef,
-        chapters: restoreChapters,
         currentChapterIndex: 0,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
         initialLocation: '50',
+        onScrollProgress: () => {},
+        persistProgress: (...args) => persisted.push(args),
       });
       return React.createElement('div', { ref: containerRef });
-    };
-    const timersBeforeRestoreMount = recordedTimers.length;
-    await act(async () => {
-      root.render(React.createElement(HarnessWithRestore));
+    }
+    await dom.render(React.createElement(Restoring));
+    const detached = containerRef.current!;
+    Object.defineProperties(detached, {
+      scrollHeight: { value: 1100 },
+      clientHeight: { value: 100 },
     });
-    const restoreTimers = recordedTimers.slice(timersBeforeRestoreMount);
-    assert.ok(restoreTimers.length >= 1, 'initialLocation 必须调度初始恢复定时器');
-
-    const restoreEl = container.firstElementChild as HTMLElement;
-    restoreEl.dispatchEvent(new dom.window.Event('scroll'));
-    assert.equal(rafQueue.length, 1, '滚动事件必须调度一个待执行 rAF');
-    await act(async () => {
-      root.unmount();
+    detached.dispatchEvent(new dom.window.Event('scroll'));
+    const count = persisted.length;
+    await dom.unmount();
+    await dom.run(() => {
+      finishFonts();
+      frames.flush();
     });
-    cleanupRoot = null;
-    assert.equal(rafQueue.length, 0, '卸载必须取消待执行的滚动 rAF');
-    assert.ok(
-      restoreTimers.some(timer => timer.cleared),
-      '卸载必须清除待执行的初始恢复定时器',
-    );
+    assert.equal(detached.scrollTop, 0);
+    assert.equal(persisted.length, count, '卸载后的恢复和进度帧不得执行');
   } finally {
-    if (cleanupRoot) await cleanupRoot();
-    (globalThis as any).setTimeout = originalSetTimeout;
-    (globalThis as any).clearTimeout = originalClearTimeout;
-    domHandle.restore();
+    await dom.close();
   }
 });
 

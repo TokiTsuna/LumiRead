@@ -73,6 +73,28 @@ export function isAllowedExtension(extensionOrPath: string): boolean {
   return ALLOWED_EXTENSIONS.includes(candidate);
 }
 
+/** Source IPC accepts absolute supported files, never URL schemes, shares or traversal segments. */
+export function isAllowedSourcePath(filePath: string): boolean {
+  if (!filePath || filePath.length > 32767 || filePath.includes('\0') || !path.isAbsolute(filePath))
+    return false;
+  if (/^[\\/]{2}/.test(filePath) || filePath.slice(2).includes(':')) return false;
+  let decoded = filePath;
+  for (let pass = 0; pass < 3; pass++) {
+    if (decoded.split(/[\\/]/).includes('..')) return false;
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
+  }
+  if (decoded.split(/[\\/]/).includes('..')) return false;
+  return (
+    !/^[a-z][\w+.-]*:/i.test(filePath.replace(/^[a-z]:[\\/]/i, '')) && isAllowedExtension(filePath)
+  );
+}
+
 /** Only these schemes may be handed to the OS default browser / mail client. */
 export function isAllowedExternalUrl(url: string): boolean {
   try {
@@ -169,6 +191,7 @@ export interface IpcHandlerDependencies {
   isTrustedSender(event: IpcSenderEvent): boolean;
   getWindow(): IpcWindow | null;
   readFilePayload(filePath: string): Promise<FilePayloadResult>;
+  readSourcePayload?(filePath: string, token: string): Promise<FilePayloadResult | null>;
   showErrorBox(title: string, content: string): void;
   showOpenDialog(window: IpcWindow, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
   openExternal(url: string): Promise<void>;
@@ -283,6 +306,35 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlers {
       registerWindowChannels(ipc, deps);
       registerExternalUrlChannel(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
+      ipc.handle('file:readSource', async (event, filePath, token) => {
+        if (
+          !deps.isTrustedSender(event) ||
+          typeof filePath !== 'string' ||
+          typeof token !== 'string' ||
+          !isAllowedSourcePath(filePath)
+        )
+          return null;
+        try {
+          return (await deps.readSourcePayload?.(filePath, token)) ?? null;
+        } catch (error) {
+          deps.logError?.('Failed to reopen local source:', error);
+          return null;
+        }
+      });
+      ipc.handle('file:openDropped', async (event, filePath) => {
+        if (
+          !deps.isTrustedSender(event) ||
+          typeof filePath !== 'string' ||
+          !isAllowedSourcePath(filePath)
+        )
+          return null;
+        try {
+          return await deps.readFilePayload(filePath);
+        } catch (error) {
+          deps.logError?.('Failed to open dropped source:', error);
+          return null;
+        }
+      });
     },
   };
 }

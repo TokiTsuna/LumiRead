@@ -1,5 +1,6 @@
 import test, { before, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 
 import {
   searchDocument,
@@ -11,6 +12,7 @@ import {
 import { parseMarkdown } from '../../src/services/markdownParser.ts';
 import { injectHighlightsSafely } from '../../src/utils/documentStream.ts';
 import { findMatchesInCorpus } from '../../src/utils/textMatches.ts';
+import { createTextDecorationLayer } from '@/utils/domHighlights';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
 
 // B-20：KaTeX 动态 chunk 必须在 parseMarkdown 前加载（本文件含公式文档）。
@@ -47,6 +49,105 @@ test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容�
     getCachedChapterPlainText({ ...first, htmlContent: '<p>changed</p>' }, 'a:b'),
     'changed',
   );
+});
+
+test('Markdown 搜索输入在真实 DOM 上与跨节点、公式、代码和中文实体语料逐项对齐', () => {
+  const book = makeSearchBook('mounted-markdown-search', 'markdown');
+  const parsed = parseMarkdown(
+    '# 标题\n\n前**跨节点**与*斜体* &amp; 中文 😀。\n\n' +
+      '公式 $hidden+x$ 后是跨节点与斜体 &amp; 中文。\n\n' +
+      '```ts\nhidden = "跨节点与斜体"\n```\n\n' +
+      '```mermaid\ngraph TD; hidden-->node\n```\n\n正文[^note]\n\n[^note]: 脚注',
+  );
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    root.innerHTML = parsed.html;
+    const formula = root.querySelector('.katex');
+    const mermaid = root.querySelector('.lumi-mermaid-container');
+    assert.ok(formula && mermaid);
+    const layer = createTextDecorationLayer(root);
+    const index = layer.index;
+    for (const [query, count] of [
+      ['跨节点与斜体', 2],
+      ['& 中文', 2],
+      ['😀', 1],
+      ['hidden', 0],
+      ['#', 0],
+      ['↩', 0],
+      ['脚注 / Footnotes', 0],
+      ['', 0],
+      ['跨节点', 2],
+    ] as const) {
+      const results = searchDocument(book, parsed.plainText, undefined, query, parsed.searchText);
+      assert.equal(results.length, count, query);
+      layer.update([], query, results.length);
+      assert.equal(layer.index, index, '输入变化必须复用正文文本索引');
+      const marks = Array.from(root.querySelectorAll<HTMLElement>('mark[data-search-index]'));
+      const indexes = [...new Set(marks.map(mark => Number(mark.dataset.searchIndex)))];
+      assert.deepEqual(
+        indexes,
+        results.map(result => result.matchIndex),
+        query,
+      );
+      for (const result of results) {
+        const text = marks
+          .filter(mark => Number(mark.dataset.searchIndex) === result.matchIndex)
+          .map(mark => mark.textContent)
+          .join('');
+        assert.equal(text, query, '同一搜索结果的所有跨节点片段必须拼回准确文本');
+      }
+      assert.equal(root.querySelector('.katex'), formula);
+      assert.equal(root.querySelector('.lumi-mermaid-container'), mermaid);
+      assert.equal(root.querySelector('.katex mark, pre mark, .lumi-mermaid-container mark'), null);
+    }
+    layer.clear();
+    assert.equal(root.querySelector('mark[data-search-index]'), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('EPUB 活跃章真实 DOM 搜索不受侧边栏摘要截断影响并与索引连续对应', () => {
+  const book = makeSearchBook('mounted-epub-search');
+  const chapters: EpubChapter[] = [25, 25, 25, 75].map((count, index) => ({
+    id: `chapter-${index}`,
+    href: `${index}.xhtml`,
+    title: `Chapter ${index}`,
+    order: index,
+    htmlContent:
+      '<p><strong>目标</strong>&amp;<em>中文</em></p>'.repeat(count) +
+      '<pre>目标&amp;中文</pre><code>目标&amp;中文</code><svg><text>目标&amp;中文</text></svg>',
+  }));
+  const query = '目标&中文';
+  const outcome = searchDocumentOutcome(book, undefined, chapters, query);
+  assert.equal(outcome.totalMatched, 150);
+  assert.equal(outcome.matches.length, 60);
+  const chapterMatches = outcome.matches.filter(match => match.chapterIndex === 3);
+  assert.equal(chapterMatches.length, 0);
+  const dom = new JSDOM('<!doctype html><body><article></article></body>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    root.innerHTML = chapters[3].htmlContent;
+    const layer = createTextDecorationLayer(root, 'epub');
+    const count = countChapterSearchMatches(chapters[3], book.id, query);
+    assert.equal(count, 75);
+    for (const expectedCount of [chapterMatches.length, count]) {
+      layer.update([], query, expectedCount);
+      const marks = Array.from(root.querySelectorAll<HTMLElement>('mark[data-search-index]'));
+      const indexes = [...new Set(marks.map(mark => Number(mark.dataset.searchIndex)))];
+      assert.deepEqual(
+        indexes,
+        Array.from({ length: 75 }, (_, index) => index),
+      );
+      assert.equal(marks.length, 225, '跨 strong、文本和 em 的每条结果必须保留三个片段');
+      assert.equal(root.querySelector('pre mark, code mark, svg mark'), null);
+    }
+    layer.update([], '不存在', 0);
+    assert.equal(root.querySelector('mark[data-search-index]'), null);
+  } finally {
+    dom.window.close();
+  }
 });
 
 test('4. 全文搜索匹配 (searchDocument) 实体与 Markdown/EPUB 支持', () => {

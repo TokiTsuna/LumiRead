@@ -5,6 +5,9 @@ export interface BinaryPayloadResult {
   path: string;
   data: ArrayBuffer;
   isBinary: true;
+  sourceToken?: string;
+  fileSize?: number;
+  contentFingerprint?: string;
 }
 
 export interface TextPayloadResult {
@@ -12,6 +15,8 @@ export interface TextPayloadResult {
   path: string;
   content: string;
   isBinary: false;
+  sourceToken?: string;
+  fileSize?: number;
 }
 
 export type FilePayloadResult = BinaryPayloadResult | TextPayloadResult;

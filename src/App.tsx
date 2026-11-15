@@ -168,7 +168,11 @@ const ReaderLayout: React.FC = () => {
     ? annotations.searchResults.length
     : undefined;
   const activeEpubChapter =
-    epubParseResult?.chapters[currentChapterIndex] ?? epubParseResult?.chapters[0];
+    (epubParseResult?.activeChapter?.order === currentChapterIndex
+      ? epubParseResult.activeChapter
+      : undefined) ??
+    epubParseResult?.chapters[currentChapterIndex] ??
+    epubParseResult?.chapters[0];
   const currentBookId = currentBook?.id;
   // Count only the displayed chapter; capped Sidebar summaries cannot validate
   // its corpus. Memoization avoids rescanning on progress-only renders.

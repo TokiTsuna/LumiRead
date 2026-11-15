@@ -404,11 +404,20 @@
   font-weight: 500;
 }
 
+.reader-content mark[data-highlight-id],
+.reader-content mark.search-highlight {
+  /* Decorations must not change line breaks or paginated reading positions. */
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
 .reader-content mark.search-highlight {
   background-color: var(--search-highlight-bg, #fef08a);
   color: var(--search-highlight-text, #1c1917);
-  padding: 0.1em 0.3em;
-  font-weight: 600;
 }
 
 .reader-content code:not(pre code) {

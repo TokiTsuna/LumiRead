@@ -1,4 +1,5 @@
 import { unrefTimer } from '@/utils/timers';
+import { prepareBookForStorage } from '@/services/bookSource';
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import { parseBookmark, parseBookMetadata, parseHighlight, parseSettings } from '../schemas/reader';
@@ -278,6 +279,7 @@ function getDB(): Promise<IDBPDatabase<LumiReadDB>> {
 
 export const StorageService = {
   async saveBook(book: BookData): Promise<void> {
+    book = prepareBookForStorage(book);
     const db = await getDB();
     // Do not persist transient blob: URLs across application restarts
     const { coverUrl, rawContent, epubBlob, ...meta } = book;

@@ -435,6 +435,10 @@ function createHandlerHarness(): HandlerHarness {
       if (readPayloadError !== null) throw readPayloadError.error;
       return readPayload;
     },
+    readSourcePayload: async (filePath, token) => {
+      calls.readPaths.push(filePath);
+      return token === 'signed' ? readPayload : null;
+    },
     showErrorBox: (title, content) => {
       calls.errorBoxes.push({ title, content });
     },
@@ -482,15 +486,48 @@ function createHandlerHarness(): HandlerHarness {
   };
 }
 
-test('[B-41] createIpcHandlers 注册全部六个 IPC 通道（通道名契约不变）', () => {
+test('createIpcHandlers 注册窗口、对话框和受控本地源读取通道', () => {
   const harness = createHandlerHarness();
 
   for (const channel of ['window:minimize', 'window:maximize', 'window:close']) {
     assert.ok(harness.ipc.onHandlers.has(channel), `必须注册 on 通道 ${channel}`);
   }
-  for (const channel of ['window:isMaximized', 'shell:openExternal', 'dialog:openFile']) {
+  for (const channel of [
+    'window:isMaximized',
+    'shell:openExternal',
+    'dialog:openFile',
+    'file:readSource',
+    'file:openDropped',
+  ]) {
     assert.ok(harness.ipc.handleHandlers.has(channel), `必须注册 handle 通道 ${channel}`);
   }
+});
+
+test('本地源读取 IPC 拒绝其他窗口、路径穿越和无效参数，可信凭证才可重开', async () => {
+  const harness = createHandlerHarness();
+  for (const channel of ['file:readSource', 'file:openDropped']) {
+    assert.equal(
+      await harness.invoke(channel, harness.untrustedEvent, 'C:/Books/read.md', 'signed'),
+      null,
+    );
+    for (const filePath of [
+      'file:///C:/private.txt',
+      'C:/Books/../private.txt',
+      '../private.txt',
+      'C:/private.exe',
+      123,
+    ]) {
+      assert.equal(await harness.invoke(channel, harness.trustedEvent, filePath, 'signed'), null);
+    }
+  }
+  assert.deepEqual(harness.calls.readPaths, []);
+  assert.equal(
+    await harness.invoke('file:readSource', harness.trustedEvent, 'C:/Books/read.md', 'forged'),
+    null,
+  );
+  assert.ok(
+    await harness.invoke('file:readSource', harness.trustedEvent, 'C:/Books/read.md', 'signed'),
+  );
 });
 
 test('[B-41] createIpcHandlers：非主窗口 sender 的六个通道全部被拒绝', async () => {

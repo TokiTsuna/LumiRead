@@ -1,79 +1,10 @@
-/**
- * readerNavigation.ts - Navigation, progress math, and retry-scroll utilities.
- *
- * Replaces fixed one-shot setTimeout with bounded polling retries to handle
- * heavy chapter rendering latency without silent jump failures.
- */
+import {
+  isHorizontalScrollContainer,
+  scrollReaderElement,
+  scrollReaderToRatio,
+} from '@/utils/readerScroll';
 
-export interface ScrollRetryOptions {
-  maxRetries?: number;
-  intervalMs?: number;
-  scrollOptions?: ScrollIntoViewOptions;
-  /** Called when polling exhausts without finding the target. */
-  onExhausted?: () => void;
-}
-
-export interface PollUntilOptions {
-  attempts?: number;
-  intervalMs?: number;
-}
-
-export interface PollHandle<T> {
-  promise: Promise<T | null>;
-  cancel: () => void;
-}
-
-function reportPollExhaustion(attempts: number, intervalMs: number): void {
-  const msg = `[LumiRead poll] target not found after ${attempts} attempts (${intervalMs}ms interval)`;
-  console.debug(msg);
-  if (import.meta.env.DEV) {
-    console.warn(msg);
-  }
-}
-
-/**
- * Bounded polling primitive: resolves with the first non-null queryFn result,
- * or null when attempts are exhausted. Timer management and cancellation built in.
- */
-export function pollUntil<T>(
-  queryFn: () => T | null | undefined,
-  opts: PollUntilOptions = {},
-): PollHandle<T> {
-  const { attempts = 5, intervalMs = 200 } = opts;
-
-  let cancelled = false;
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-
-  const promise = new Promise<T | null>(resolve => {
-    let tried = 0;
-
-    const attempt = () => {
-      if (cancelled) return;
-      const found = queryFn();
-      tried++;
-      if (found != null) {
-        resolve(found);
-        return;
-      }
-      if (tried >= attempts) {
-        reportPollExhaustion(tried, intervalMs);
-        resolve(null);
-        return;
-      }
-      timerId = setTimeout(attempt, intervalMs);
-    };
-
-    attempt();
-  });
-
-  return {
-    promise,
-    cancel: () => {
-      cancelled = true;
-      if (timerId) clearTimeout(timerId);
-    },
-  };
-}
+export { isHorizontalScrollContainer } from '@/utils/readerScroll';
 
 /**
  * Safely finds a highlight mark element by ID.
@@ -100,41 +31,19 @@ export function querySearchHighlightElement(searchIndex: number): Element | null
   return document.querySelector(`mark.search-highlight[data-search-index="${searchIndex}"]`);
 }
 
-/**
- * Polls for an element with bounded retries, reveals its folded scope, then scrolls it into view.
- * Returns a cancel handle; cancellation stops polling and any queued scroll.
- * `onExhausted` fires when the attempts run out without finding the element,
- * so callers can surface a user-visible message instead of failing silently.
- */
-export function pollAndScrollToElement(
-  queryFn: () => Element | null,
-  options: ScrollRetryOptions = {},
-): () => void {
-  const {
-    maxRetries = 5,
-    intervalMs = 200,
-    scrollOptions = { behavior: 'smooth', block: 'center' },
-    onExhausted,
-  } = options;
-
-  let cancelled = false;
-  const handle = pollUntil(queryFn, { attempts: maxRetries, intervalMs });
-  void handle.promise.then(el => {
-    if (cancelled) return;
-    if (el) {
-      // Reveal after the poll hits: chapter rendering/highlight injection may
-      // mount the target after navigation starts. This synchronously opens its
-      // details/heading ancestors and measures layout before scrolling.
-      revealFoldScope(el);
-      el.scrollIntoView(scrollOptions);
-    } else if (onExhausted) {
-      onExhausted();
-    }
-  });
-  return () => {
-    cancelled = true;
-    handle.cancel();
-  };
+/** Query exactly once after the caller's matching Viewer commit. */
+export function scrollToReaderTarget(
+  query: () => Element | null,
+  options: { scrollOptions?: ScrollIntoViewOptions; onMissing?: () => void } = {},
+): boolean {
+  const element = query();
+  if (!element) {
+    options.onMissing?.();
+    return false;
+  }
+  revealFoldScope(element);
+  scrollReaderElement(element, options.scrollOptions);
+  return true;
 }
 
 function headingLevel(element: Element): number {
@@ -209,47 +118,12 @@ export function revealFoldScope(target: Element): boolean {
   return target.getClientRects().length > 0;
 }
 
-/** Detect the paginated axis without depending on global DOM state. */
-export function isHorizontalScrollContainer(container: HTMLElement | null): boolean {
+/** The owning Viewer must have committed its body before applying the ratio. */
+export function scrollToReaderContainer(containerId: string, ratio: number): boolean {
+  const container = typeof document === 'undefined' ? null : document.getElementById(containerId);
   if (!container) return false;
-  return (
-    container.dataset?.readingMode === 'paginated' ||
-    Boolean(container.closest?.('[data-reading-mode="paginated"]')) ||
-    (container.scrollWidth > container.clientWidth &&
-      container.scrollHeight <= container.clientHeight)
-  );
-}
-
-/**
- * Polls for a scroll container and applies a scroll ratio with bounded retries.
- * Returns a cancel handle; cancellation stops polling without scrolling.
- */
-export function pollAndScrollContainer(
-  containerId: string,
-  ratio: number,
-  options: { maxRetries?: number; intervalMs?: number } = {},
-): () => void {
-  const { maxRetries = 5, intervalMs = 200 } = options;
-
-  const queryContainer = () => {
-    if (typeof document === 'undefined') return null;
-    const container = document.getElementById(containerId);
-    return container && (container.scrollWidth > 0 || container.scrollHeight > 0)
-      ? container
-      : null;
-  };
-
-  const handle = pollUntil(queryContainer, { attempts: maxRetries, intervalMs });
-  void handle.promise.then(container => {
-    if (container) {
-      if (isHorizontalScrollContainer(container)) {
-        container.scrollLeft = (container.scrollWidth - container.clientWidth) * ratio;
-      } else {
-        container.scrollTop = (container.scrollHeight - container.clientHeight) * ratio;
-      }
-    }
-  });
-  return handle.cancel;
+  scrollReaderToRatio(container, ratio);
+  return true;
 }
 
 /**

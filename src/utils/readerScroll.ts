@@ -1,0 +1,211 @@
+import { waitForFontsReady } from '@/utils/fonts';
+import { unrefTimer } from '@/utils/timers';
+
+type ScrollAxis = 'vertical' | 'horizontal';
+interface ScrollState {
+  version: number;
+  active?: { finish(notify: boolean): void };
+}
+
+const states = new WeakMap<HTMLElement, ScrollState>();
+const USER_SCROLL_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
+const SETTLED_EVENT = 'lumi-reader-scroll-settled';
+/** A quiet-period watchdog for engines that omit scrollend; never a DOM-readiness delay. */
+export const SCROLL_IDLE_FALLBACK_MS = 180;
+
+function scrollState(container: HTMLElement): ScrollState {
+  let state = states.get(container);
+  if (!state) {
+    state = { version: 0 };
+    states.set(container, state);
+  }
+  return state;
+}
+
+export function isHorizontalScrollContainer(container: HTMLElement | null): boolean {
+  return (
+    !!container &&
+    (container.dataset?.readingMode === 'paginated' ||
+      !!container.closest?.('[data-reading-mode="paginated"]') ||
+      (container.scrollWidth > container.clientWidth &&
+        container.scrollHeight <= container.clientHeight))
+  );
+}
+
+export function isReaderScrollPending(container: HTMLElement): boolean {
+  return !!states.get(container)?.active;
+}
+
+function notifySettled(container: HTMLElement): void {
+  const EventConstructor = container.ownerDocument?.defaultView?.Event;
+  if (EventConstructor) container.dispatchEvent(new EventConstructor(SETTLED_EVENT));
+}
+
+function interrupt(container: HTMLElement): void {
+  const state = scrollState(container);
+  state.version++;
+  state.active?.finish(true);
+}
+
+/** User input cancels both smooth-scroll suppression and a pending font-dependent restoration. */
+export function observeReaderScroll(
+  container: HTMLElement,
+  onScroll: () => void,
+  onUserInput: () => void = () => {},
+): () => void {
+  const handleScroll = (): void => {
+    if (!isReaderScrollPending(container)) onScroll();
+  };
+  const handleInput = (): void => {
+    interrupt(container);
+    onUserInput();
+  };
+  container.addEventListener('scroll', handleScroll);
+  container.addEventListener(SETTLED_EVENT, handleScroll);
+  for (const event of USER_SCROLL_EVENTS)
+    container.addEventListener(event, handleInput, { passive: true });
+  return () => {
+    container.removeEventListener('scroll', handleScroll);
+    container.removeEventListener(SETTLED_EVENT, handleScroll);
+    for (const event of USER_SCROLL_EVENTS) container.removeEventListener(event, handleInput);
+    scrollState(container).active?.finish(false);
+  };
+}
+
+function programmaticScroll(
+  container: HTMLElement,
+  axis: ScrollAxis,
+  target: number,
+  perform: () => void,
+  smooth: boolean,
+): void {
+  const state = scrollState(container);
+  state.active?.finish(false);
+  state.version++;
+  if (!smooth) {
+    perform();
+    notifySettled(container);
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const transaction = {
+    finish(notify: boolean): void {
+      if (state.active !== transaction) return;
+      if (timer !== undefined) clearTimeout(timer);
+      container.removeEventListener('scroll', onScroll);
+      container.removeEventListener('scrollend', onEnd);
+      for (const event of USER_SCROLL_EVENTS) container.removeEventListener(event, onInput);
+      state.active = undefined;
+      if (notify) notifySettled(container);
+    },
+  };
+  const onEnd = (event?: Event): void => {
+    if (!event || event.target === container) transaction.finish(true);
+  };
+  const onInput = (): void => {
+    if (state.active === transaction) interrupt(container);
+  };
+  const armWatchdog = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(onEnd, SCROLL_IDLE_FALLBACK_MS);
+    unrefTimer(timer);
+  };
+  const onScroll = (): void => {
+    const offset = axis === 'horizontal' ? container.scrollLeft : container.scrollTop;
+    if (Math.abs(offset - target) <= 1) onEnd();
+    else armWatchdog();
+  };
+  state.active = transaction;
+  container.addEventListener('scroll', onScroll);
+  container.addEventListener('scrollend', onEnd);
+  for (const event of USER_SCROLL_EVENTS)
+    container.addEventListener(event, onInput, { passive: true });
+  armWatchdog();
+  try {
+    perform();
+    if (state.active === transaction) onScroll();
+  } catch (error) {
+    transaction.finish(false);
+    throw error;
+  }
+}
+
+export function scrollReaderToRatio(
+  container: HTMLElement,
+  ratio: number,
+  axis?: ScrollAxis,
+): void {
+  const horizontal = axis ? axis === 'horizontal' : isHorizontalScrollContainer(container);
+  const extent = Math.max(
+    0,
+    horizontal
+      ? container.scrollWidth - container.clientWidth
+      : container.scrollHeight - container.clientHeight,
+  );
+  const target = extent * Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  programmaticScroll(
+    container,
+    horizontal ? 'horizontal' : 'vertical',
+    target,
+    () => {
+      container[horizontal ? 'scrollLeft' : 'scrollTop'] = target;
+    },
+    false,
+  );
+}
+
+/** Call only after the owning Viewer has committed the matching body version. */
+export function scrollReaderElement(
+  element: Element,
+  options: ScrollIntoViewOptions = { behavior: 'smooth', block: 'center' },
+  scrollContainer?: HTMLElement | null,
+): void {
+  const container = scrollContainer ?? element.closest?.<HTMLElement>('#reader-scroll-container');
+  if (!container) {
+    element.scrollIntoView(options);
+    return;
+  }
+  const horizontal = isHorizontalScrollContainer(container);
+  const rect = element.getBoundingClientRect();
+  const viewport = container.getBoundingClientRect();
+  const offset = horizontal ? container.scrollLeft : container.scrollTop;
+  const extent = Math.max(
+    0,
+    horizontal
+      ? container.scrollWidth - container.clientWidth
+      : container.scrollHeight - container.clientHeight,
+  );
+  let target = offset + (horizontal ? rect.left - viewport.left : rect.top - viewport.top);
+  if (horizontal) {
+    if (rect.left >= viewport.left && rect.right <= viewport.right) target = offset;
+    else if (rect.right > viewport.right) target = offset + rect.right - viewport.right;
+  } else if (options.block === 'center') target -= (container.clientHeight - rect.height) / 2;
+  target = Math.max(0, Math.min(extent, target));
+  programmaticScroll(
+    container,
+    horizontal ? 'horizontal' : 'vertical',
+    target,
+    () => element.scrollIntoView(options),
+    options.behavior === 'smooth',
+  );
+}
+
+/** Font readiness is a real layout barrier; an epoch prevents late restoration from undoing newer intent. */
+export function restoreReaderScroll(
+  container: HTMLElement,
+  ratio: number,
+  axis: ScrollAxis,
+  onComplete: () => void,
+): () => void {
+  const state = scrollState(container);
+  const version = state.version;
+  let cancelled = false;
+  void waitForFontsReady().then(() => {
+    if (cancelled) return;
+    if (state.version === version) scrollReaderToRatio(container, ratio, axis);
+    onComplete();
+  });
+  return () => {
+    cancelled = true;
+  };
+}

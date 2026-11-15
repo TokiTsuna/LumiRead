@@ -1,125 +1,59 @@
+import React from 'react';
+import { createDomHarness } from '../helpers/jsdomHarness';
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
-import { createClockedTest, flushAsyncWork } from '../helpers/async.ts';
+import { createClockedTest } from '../helpers/async.ts';
 const { test, clock } = createClockedTest();
 import assert from 'node:assert/strict';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 
-interface RecordedTimer {
-  id: number;
-  callback: () => void;
-  cleared: boolean;
-}
-
-test('C-57 内容变化会重新调度初始恢复：旧恢复定时器被取消，新恢复使用最新滚动高度', async () => {
-  const domHandle = await installDomGlobals();
-  const dom = domHandle.dom;
-
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  // 记录器只截获调度、不自动执行：由用例手动触发恢复回调，等待仍用原 setTimeout。
-  // 不按延时值识别恢复定时器（C-57：硬编码 100ms 的断言无法证明旧定时器被取消）。
-  const recordedTimers: RecordedTimer[] = [];
-  (globalThis as any).setTimeout = (
-    fn: (...args: any[]) => void,
-    _ms?: number,
-    ...args: any[]
-  ): number => {
-    const id = recordedTimers.length + 1;
-    recordedTimers.push({ id, callback: () => fn(...args), cleared: false });
-    return id;
-  };
-  (globalThis as any).clearTimeout = (id: unknown) => {
-    const record = recordedTimers.find(timer => timer.id === id);
-    if (record) record.cleared = true;
-  };
-
-  let cleanupRoot: (() => Promise<void>) | null = null;
+test('正文版本改变会取消旧恢复，字体就绪后按已提交正文的最新高度恢复', async () => {
+  const dom = await createDomHarness();
+  let finishFonts!: () => void;
+  Object.defineProperty(dom.document, 'fonts', {
+    configurable: true,
+    value: {
+      ready: new Promise<void>(resolve => {
+        finishFonts = resolve;
+      }),
+    },
+  });
+  let version = 'first';
+  let height = 600;
+  const containerRef: { current: HTMLElement | null } = { current: null };
+  const contentRef: { current: HTMLElement | null } = { current: null };
+  const { useMarkdownScrollProgress } = await import('@/hooks/useMarkdownScrollProgress');
+  function Harness() {
+    useMarkdownScrollProgress({
+      containerRef,
+      contentRef,
+      initialScrollPosition: '50',
+      contentVersion: version,
+      onScrollProgress: () => {},
+      persistProgress: () => {},
+      onActiveHeadingChange: () => {},
+    });
+    return React.createElement('div', {
+      ref: (element: HTMLElement | null) => {
+        containerRef.current = element;
+        if (element)
+          Object.defineProperties(element, {
+            scrollHeight: { value: height, configurable: true },
+            clientHeight: { value: 100, configurable: true },
+          });
+      },
+    });
+  }
   try {
-    const React = (await import('react')).default;
-    const { createRoot } = await import('react-dom/client');
-    const { act } = React;
-    const { useMarkdownScrollProgress } =
-      await import('../../src/hooks/useMarkdownScrollProgress.ts');
-
-    const containerRef: { current: HTMLElement | null } = { current: null };
-    const contentRef: { current: HTMLElement | null } = { current: null };
-    let contentVersion = 'initial-html';
-
-    const Harness = () => {
-      useMarkdownScrollProgress({
-        containerRef,
-        contentRef,
-        onScrollProgress: () => {},
-        persistProgress: () => {},
-        onActiveHeadingChange: () => {},
-        initialScrollPosition: '50',
-        contentVersion,
-      });
-      return React.createElement('div', {
-        ref: (el: HTMLElement | null) => {
-          containerRef.current = el;
-        },
-      });
-    };
-
-    const container = dom.window.document.createElement('div');
-    dom.window.document.body.appendChild(container);
-    const root = trackReactRoot(createRoot(container));
-    cleanupRoot = async () => {
-      await act(async () => {
-        root.unmount();
-      });
-    };
-
-    await act(async () => {
-      root.render(React.createElement(Harness));
-    });
-
-    const el = containerRef.current!;
-    Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
-    Object.defineProperty(el, 'scrollHeight', { value: 600, configurable: true });
-    const timersAfterInitialRender = recordedTimers.slice();
-    assert.ok(timersAfterInitialRender.length >= 1, '初始渲染必须调度一个恢复定时器');
-
-    // Simulate highlight/search injection changing the rendered content before
-    // the first restore timer fires.
-    contentVersion = 'after-highlight-injection';
-    Object.defineProperty(el, 'scrollHeight', { value: 1000, configurable: true });
-
-    await act(async () => {
-      root.render(React.createElement(Harness));
-    });
-
-    const timersScheduledByContentChange = recordedTimers.filter(
-      timer => !timersAfterInitialRender.includes(timer),
-    );
-    assert.ok(
-      timersScheduledByContentChange.length >= 1,
-      '内容变化必须重新调度恢复回调（不依赖具体延时值）',
-    );
-    assert.ok(
-      timersAfterInitialRender.some(timer => timer.cleared),
-      '重新调度前必须 clearTimeout 掉旧恢复定时器',
-    );
-
-    // 旧回调已被 clearTimeout，真实运行时不会执行；只执行重新调度后的新回调。
-    // 新回调必须使用内容变化后的 scrollHeight：(1000 - 100) * 50% = 450。
-    // React/Vite may also schedule timers while act() flushes. Drive all live
-    // callbacks from this update instead of assuming the last timer belongs to
-    // the progress hook (that ordering is nondeterministic).
-    const freshTimers = timersScheduledByContentChange.filter(timer => !timer.cleared);
-    await act(async () => {
-      freshTimers.forEach(timer => timer.callback());
-      await Promise.resolve();
-    });
-    await flushAsyncWork();
-
-    assert.equal(el.scrollTop, 450, '恢复必须使用内容变化后的 scrollHeight');
+    await dom.render(React.createElement(Harness));
+    const element = containerRef.current!;
+    version = 'reparsed';
+    height = 1000;
+    await dom.render(React.createElement(Harness));
+    assert.equal(element.scrollTop, 0, '真实字体屏障尚未完成');
+    await dom.run(finishFonts);
+    assert.equal(element.scrollTop, 450, '恢复使用新正文高度，旧恢复不得覆盖');
   } finally {
-    if (cleanupRoot) await cleanupRoot();
-    (globalThis as any).setTimeout = originalSetTimeout;
-    (globalThis as any).clearTimeout = originalClearTimeout;
-    domHandle.restore();
+    await dom.close();
   }
 });
 
@@ -244,6 +178,11 @@ test('[B-06] 有初始位置的书仍恢复到对应百分比', async () => {
       return React.createElement('div', {
         ref: (el: HTMLElement | null) => {
           containerRef.current = el;
+          if (el)
+            Object.defineProperties(el, {
+              clientHeight: { value: 100, configurable: true },
+              scrollHeight: { value: 1100, configurable: true },
+            });
         },
       });
     };
@@ -259,7 +198,6 @@ test('[B-06] 有初始位置的书仍恢复到对应百分比', async () => {
     Object.defineProperty(el, 'clientHeight', { value: 100, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { value: 1100, configurable: true });
 
-    await env.advanceTime(180);
     assert.equal(el.scrollTop, 800, '有保存位置时必须恢复到对应百分比');
 
     await act(async () => {
@@ -353,7 +291,7 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
     observer.callback([{ contentRect: { width: 500, height: 100 } }]);
     observer.callback([{ contentRect: { width: 500, height: 160 } }]);
     observer.callback([{ contentRect: { width: 500, height: 220 } }]);
-    await env.advanceTime(220);
+    await env.advanceTime(0);
     assert.equal(
       headingCacheBuilds,
       buildsAfterMount + 1,
@@ -362,7 +300,7 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
 
     // 尺寸与上一次相同的通知直接跳过
     observer.callback([{ contentRect: { width: 500, height: 220 } }]);
-    await env.advanceTime(220);
+    await env.advanceTime(0);
     assert.equal(
       headingCacheBuilds,
       buildsAfterMount + 1,

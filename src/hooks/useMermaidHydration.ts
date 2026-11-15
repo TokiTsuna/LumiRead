@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { getCachedMermaidSvg, renderMermaidSvgSafe } from '../services/mermaidService';
 import { escapeHtml } from '../utils/htmlUtils';
@@ -6,7 +6,7 @@ import { escapeHtml } from '../utils/htmlUtils';
 export interface UseMermaidHydrationOptions {
   contentRef: RefObject<HTMLElement | null>;
   settings: { enableMermaid: boolean; theme: string };
-  /** Changes whenever React replaces the viewer's innerHTML. */
+  /** Changes only when the sanitized base body is replaced. */
   contentVersion?: string;
 }
 
@@ -15,7 +15,7 @@ export interface UseMermaidHydrationResult {
 }
 
 /**
- * Stale-render guard (B-19): a render result may only be painted while its
+ * A render result may only be painted while its
  * container is still mounted and waiting on this exact render and theme.
  * A caller timeout leaves the same render in error state; its late success
  * may recover that fallback, but never supersede a retry or disabled state.
@@ -39,8 +39,8 @@ function isStillCurrentRender(
  *
  * Owns the native DOM hydration pipeline for Mermaid diagrams rendered by the
  * Markdown viewer: cache/theme checks, async rendering through the sequential
- * Mermaid mutex queue, graceful error fallback, and a MutationObserver that
- * re-hydrates containers added by later content updates.
+ * Mermaid mutex queue and graceful error fallback. New body versions and
+ * settings changes hydrate before paint; retry remains an explicit action.
  */
 export function useMermaidHydration(
   options: UseMermaidHydrationOptions,
@@ -106,7 +106,11 @@ export function useMermaidHydration(
       const renderedTheme = container.getAttribute('data-mermaid-theme');
       const hasSvg = !!bodyEl.querySelector('svg');
 
-      // 1. Instant Cache Check (0ms restore)
+      // Keep a hydrated diagram intact even if its cache entry has been evicted.
+      if (currentThemeState === 'rendered' && renderedTheme === settings.theme && hasSvg) {
+        continue;
+      }
+
       const cachedSvg = getCachedMermaidSvg(rawCode, settings.theme);
       if (cachedSvg) {
         if (renderedTheme !== settings.theme || !hasSvg) {
@@ -114,11 +118,6 @@ export function useMermaidHydration(
         }
         container.setAttribute('data-mermaid-rendered', 'rendered');
         container.setAttribute('data-mermaid-theme', settings.theme);
-        continue;
-      }
-
-      // If already rendered with current theme and has SVG, skip
-      if (currentThemeState === 'rendered' && renderedTheme === settings.theme && hasSvg) {
         continue;
       }
 
@@ -159,7 +158,7 @@ export function useMermaidHydration(
         isStillCurrentRender(container, themeAtRender, renderId) &&
         contentRef.current?.contains(bodyEl) === true;
       renderMermaidSvgSafe(rawCode, settings.theme, {
-        // Late settlement (M12): the render outlived the caller timeout but may
+        // The render outlived the caller timeout but may
         // still finish. It shares the unified stale-render guard below, so a
         // newer render, theme or disabled state is never overridden.
         onLateSettled: lateResult => {
@@ -232,80 +231,11 @@ export function useMermaidHydration(
     };
   }, [hydrateMermaidContainers]);
 
-  // Cache hits are restored synchronously before paint, including innerHTML
-  // replacements caused by search/Highlight updates. Cache misses still use
-  // the existing async queue and stale-render guards.
+  // Only body replacement or Mermaid settings can require hydration.
+  // Search and Highlight updates retain the same diagrams and pending renders.
   useLayoutEffect(() => {
     hydrateMermaidContainers();
   }, [hydrateMermaidContainers, contentVersion]);
-
-  // Guardian for containers inserted outside React commits.
-  useEffect(() => {
-    if (!contentRef.current) return;
-
-    // Debounced scan scheduling (L11): the observer fires on EVERY subtree
-    // mutation — including our own innerHTML writes (loading placeholders,
-    // SVG wrappers, error fallbacks). Coalesce mutation bursts into a single
-    // idle-time scan instead of re-scanning synchronously on each mutation.
-    let scanScheduled = false;
-    let scanTimerId: ReturnType<typeof setTimeout> | null = null;
-    let idleHandle: number | null = null;
-
-    const runScheduledScan = () => {
-      scanScheduled = false;
-      scanTimerId = null;
-      idleHandle = null;
-      hydrateMermaidContainers();
-    };
-
-    const scheduleScan = () => {
-      if (scanScheduled) return;
-      scanScheduled = true;
-      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-        // timeout: 300 guarantees the scan still runs when rIC never fires
-        // (hidden/minimized windows, 0×0 viewports, saturated main thread) —
-        // this observer path is the only hydration channel after content
-        // updates, so diagrams must not be stranded on "RENDERING DIAGRAM...".
-        idleHandle = window.requestIdleCallback(runScheduledScan, { timeout: 300 });
-      } else {
-        scanTimerId = setTimeout(runScheduledScan, 0);
-      }
-    };
-
-    const observer = new MutationObserver(mutations => {
-      // Cheap pre-filter: only additions that could contain a mermaid
-      // container justify a scan; self-triggered writes contain none.
-      const relevant = mutations.some(m =>
-        Array.from(m.addedNodes).some(node => {
-          if (node.nodeType !== 1 /* Node.ELEMENT_NODE */) return false;
-          const el = node as HTMLElement;
-          return (
-            el.classList.contains('lumi-mermaid-container') ||
-            !!el.querySelector('.lumi-mermaid-container')
-          );
-        }),
-      );
-      if (!relevant) return;
-      scheduleScan();
-    });
-
-    observer.observe(contentRef.current, {
-      childList: true,
-      subtree: true,
-    });
-
-    return () => {
-      observer.disconnect();
-      if (scanTimerId !== null) clearTimeout(scanTimerId);
-      if (
-        idleHandle !== null &&
-        typeof window !== 'undefined' &&
-        typeof window.cancelIdleCallback === 'function'
-      ) {
-        window.cancelIdleCallback(idleHandle);
-      }
-    };
-  }, [hydrateMermaidContainers, contentRef]);
 
   return { hydrateMermaidContainers };
 }

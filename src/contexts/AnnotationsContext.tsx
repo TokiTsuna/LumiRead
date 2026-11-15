@@ -18,6 +18,7 @@ export interface AnnotationsContextType {
   searchTruncated: boolean;
   /** Real total match count, independent of the rendered result cap. */
   searchTotal: number;
+  isSearching?: boolean;
   handleAddHighlight: (
     color: Highlight['color'],
     note?: string,
@@ -60,6 +61,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     setSearchResults,
     searchTruncated,
     searchTotal,
+    isSearching,
     handleSearch,
     handleSelectSearchResult,
   } = useDocumentSearch({
@@ -67,6 +69,9 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     mdPlainText: mdParseResult?.plainText,
     mdSearchText: mdParseResult?.searchText,
     epubChapters: epubParseResult?.chapters,
+    epubSession: epubParseResult?.session,
+    chapterReady:
+      !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex,
     currentChapterIndex,
     setCurrentChapterIndex,
   });
@@ -108,6 +113,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       setSearchResults,
       searchTruncated,
       searchTotal,
+      isSearching,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,
@@ -127,6 +133,7 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
       setSearchResults,
       searchTruncated,
       searchTotal,
+      isSearching,
       handleAddHighlight,
       handleDeleteHighlight,
       handleSelectHighlight,

@@ -12,6 +12,8 @@ import { clearChapterSearchCache } from '../services/search';
 import { clearMermaidCache } from '../services/mermaidService';
 import { clearEpubPlainTextCache } from '../utils/htmlUtils';
 import { showToast } from '../utils/toastBus';
+import type { EpubResourceSession } from '@/services/epubSession';
+import { withoutBookContent } from '@/utils/bookMetadata';
 
 /** B-18：解析期间由滚动/点击产生的最新进度（bookMeta 已落库的更新值）。 */
 export interface LatestBookProgress {
@@ -110,7 +112,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
     opts?: { keepPendingAnchor?: boolean },
   ): boolean;
   loadEpubBlob(
-    blob: Blob,
+    blob: Blob | ArrayBuffer | Uint8Array,
     metadata: BookMetadata,
     explicitSeq?: number,
     opts?: { keepPendingAnchor?: boolean },
@@ -125,6 +127,21 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
   const heuristicUnwrap = options.readerState?.settings?.txtHeuristicUnwrap ?? true;
   const cjkCornerQuotes = options.readerState?.settings?.cjkCornerQuotes ?? false;
   const loadedPlainTextRef = useRef<LoadedPlainText | null>(null);
+  const activeSessionRef = useRef<EpubResourceSession | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeSessionRef.current?.dispose();
+    };
+  }, []);
+  useEffect(() => {
+    if (currentBookId === null) {
+      activeSessionRef.current?.dispose();
+      activeSessionRef.current = null;
+    }
+  }, [currentBookId]);
 
   useEffect(() => {
     if (currentBookId === null) {
@@ -149,6 +166,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
       explicitSeq?: number,
       opts?: { keepPendingAnchor?: boolean },
     ): boolean => {
+      metadata = withoutBookContent(metadata);
       const seq = explicitSeq ?? ++loadSeqRef.current;
       beginContentLoad(opts?.keepPendingAnchor ?? false);
       try {
@@ -161,6 +179,8 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
             : parseMarkdown(rawText);
         if (seq !== loadSeqRef.current) return false;
 
+        activeSessionRef.current?.dispose();
+        activeSessionRef.current = null;
         cleanupEpubBlobUrls(activeBlobUrlsRef.current);
         activeBlobUrlsRef.current = [];
 
@@ -228,26 +248,26 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
 
   const loadEpubBlob = useCallback(
     async (
-      blob: Blob,
+      blob: Blob | ArrayBuffer | Uint8Array,
       metadata: BookMetadata,
       explicitSeq?: number,
       opts?: { keepPendingAnchor?: boolean },
     ): Promise<BookMetadata | null> => {
+      metadata = withoutBookContent(metadata);
       const seq = explicitSeq ?? ++loadSeqRef.current;
       beginContentLoad(opts?.keepPendingAnchor ?? false);
+      let pendingResult: EpubParseResult | undefined;
       try {
         // 1. Parse first so failure doesn't destroy existing active reader assets
-        const result = await parseEpub(blob);
+        const result = await parseEpub(blob, { lazyChapters: true });
+        pendingResult = result;
 
         // Check if a newer load request arrived during async parsing
-        if (seq !== loadSeqRef.current) {
+        if (seq !== loadSeqRef.current || !mountedRef.current) {
+          result.session?.dispose();
           cleanupEpubBlobUrls(result.blobUrls || []);
           return null;
         }
-
-        // 2. Clean up previous EPUB Blob URLs only if this request is still current
-        cleanupEpubBlobUrls(activeBlobUrlsRef.current);
-        activeBlobUrlsRef.current = result.blobUrls || [];
 
         // B-18：解析是异步的，期间用户可能刷新了 bookMeta 中的进度；提交前用最新值
         // 覆盖点击时快照，currentChapterIndex 随后按实际章节数 clamp。
@@ -261,6 +281,19 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
           0,
           Math.min(rawChapter, Math.max(0, result.chapters.length - 1)),
         );
+
+        if (result.session) {
+          result.activeChapter = await result.session.readChapter(initialChapter);
+          result.session.retainChapter(initialChapter);
+        }
+        if (seq !== loadSeqRef.current || !mountedRef.current) {
+          result.session?.dispose();
+          return null;
+        }
+        activeSessionRef.current?.dispose();
+        cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+        activeSessionRef.current = result.session ?? null;
+        activeBlobUrlsRef.current = result.blobUrls;
 
         // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
         const mergedMetadata: BookMetadata = {
@@ -292,6 +325,7 @@ export function useBookContentLoader(options: UseBookContentLoaderOptions): {
 
         return mergedMetadata;
       } catch (err) {
+        pendingResult?.session?.dispose();
         if (seq === loadSeqRef.current) {
           if (err instanceof EpubBudgetExceededError) {
             // S4：解压预算超限是安全中止（疑似解压炸弹），不能伪装成普通解析失败。

@@ -54,6 +54,8 @@ export interface ChunkedBuildOptions extends RemainingBookTextOptions {
   chaptersPerSlice?: number;
   /** 测试/特殊环境可注入的让出实现；默认 requestIdleCallback / setTimeout(0)。 */
   yieldBetweenSlices?: () => Promise<void>;
+  loadChapter?: (index: number) => Promise<TtsChapterSource>;
+  isCancelled?: () => boolean;
 }
 
 /** 与 fix prompt 一致的默认预算：约 200 万字符（远低于 50MB 整书上限）。 */
@@ -250,7 +252,7 @@ export async function buildRemainingBookTextChunked(
     };
   }
 
-  const sliceSize = Math.max(1, Math.floor(chaptersPerSlice));
+  const sliceSize = options.loadChapter ? 1 : Math.max(1, Math.floor(chaptersPerSlice));
   const parts: string[] = [];
   const sentences: string[] = [];
   const chapterRanges: TtsChapterRange[] = [];
@@ -260,8 +262,11 @@ export async function buildRemainingBookTextChunked(
   let truncated = false;
 
   while (cursor < chapters.length && used < budgetChars) {
+    if (options.isCancelled?.()) throw new Error('朗读文本准备已取消');
     const sliceEnd = Math.min(cursor + sliceSize, chapters.length);
-    const slice = chapters.slice(cursor, sliceEnd);
+    const slice = options.loadChapter
+      ? [await options.loadChapter(cursor)]
+      : chapters.slice(cursor, sliceEnd);
     const result = buildRemainingBookText(slice, 0, budgetChars - used, { bookId });
     // 预算只计章节正文；片内新增的章间分隔符不占正文预算。
     const resultChars = result.text.length - Math.max(0, result.chaptersIncluded - 1) * 2;

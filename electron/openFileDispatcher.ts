@@ -14,8 +14,11 @@ export interface ElectronFilePayload {
   name: string;
   /** Optional absolute file path from the OS (Electron only). Used for stable shelf identity. */
   path?: string;
+  sourceToken?: string;
+  fileSize?: number;
+  contentFingerprint?: string;
   content?: string;
-  /** Primary zero-copy binary buffer for Electron IPC */
+  /** Binary payload; Electron copies it once when crossing the process boundary. */
   data?: ArrayBuffer;
   /** Optional fallback base64 string (web fallback) */
   dataBase64?: string;

@@ -65,7 +65,7 @@ test('revealFoldScope 一次展开十二层折叠与 details，重渲染及重�
       headings.map(heading => [heading.id, false]),
     );
     await first.reRenderContent();
-    first.api.restoreFoldAndTaskState();
+    first.api.restoreFoldState();
     target.style.display = 'none';
     headings[headings.length - 1].dataset.sectionFolded = 'true';
     assert.equal(revealFoldScope(target), false, '旧根节点的协调器必须随重渲染注销');
@@ -153,7 +153,7 @@ test('unfoldHeadings 一次展开 H1 到 H4 并持久化，重建内容仍可见
     );
 
     await harness.reRenderContent();
-    harness.api.restoreFoldAndTaskState();
+    harness.api.restoreFoldState();
     assert.equal(target().style.display, '', 'restore 不能将已展开的目标折回隐藏');
     assert.equal(harness.container.querySelector<HTMLElement>('#old-body')!.style.display, 'none');
     assert.equal(
@@ -279,10 +279,10 @@ async function renderFoldingHarness(
     const [bookId, updateBookId] = React.useState(options.bookId ?? 'book-1');
     setBookId = updateBookId;
     api = useMarkdownFolding({ contentRef, resetKey: bookId });
-    const { restoreFoldAndTaskState } = api;
+    const { restoreFoldState } = api;
     React.useLayoutEffect(() => {
-      if (options.restoreInLayout) restoreFoldAndTaskState();
-    }, [restoreFoldAndTaskState]);
+      if (options.restoreInLayout) restoreFoldState();
+    }, [restoreFoldState]);
     return React.createElement('div', {
       key: renderKey,
       className: 'reader-content',
@@ -371,7 +371,7 @@ test('99. [M7] 折叠时折叠图标旋转与标题高亮反馈作用于真实 .
   }
 });
 
-test('100. [M7] 内容重渲染后 restoreFoldAndTaskState 恢复折叠与视觉反馈', async () => {
+test('100. [M7] 内容重渲染后 restoreFoldState 恢复折叠与视觉反馈', async () => {
   const harness = await renderFoldingHarness();
   try {
     const heading = harness.container.querySelector<HTMLElement>('h2#heading-0')!;
@@ -386,7 +386,7 @@ test('100. [M7] 内容重渲染后 restoreFoldAndTaskState 恢复折叠与视觉
     assert.equal(freshIcon.classList.contains('-rotate-90'), false);
 
     // restore 恢复折叠状态（含视觉反馈）
-    harness.api.restoreFoldAndTaskState();
+    harness.api.restoreFoldState();
     assert.equal(freshHeading.getAttribute('data-section-folded'), 'true');
     assert.equal(
       freshIcon.classList.contains('-rotate-90'),
@@ -456,7 +456,7 @@ test('102. [F-D04-N02] 内容重建后 restore 恢复折叠时 aria-expanded 同
     assert.notEqual(freshHeading, heading, 'sanity: fresh DOM node after re-render');
     assert.equal(freshButton.getAttribute('aria-expanded'), 'true');
 
-    harness.api.restoreFoldAndTaskState();
+    harness.api.restoreFoldState();
     assert.equal(freshHeading.getAttribute('data-section-folded'), 'true');
     assert.equal(
       freshButton.getAttribute('aria-expanded'),
