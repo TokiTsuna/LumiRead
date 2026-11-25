@@ -1,132 +1,161 @@
 import { z } from 'zod';
-import { Bookmark, BookMetadata, Highlight, ReaderSettings } from '../types/reader';
 
 // settings 字段各自独立校验：parseSettings 据此按字段回退，避免单字段
 // 损坏就丢弃全部用户设置（C-68）。settingsSchema 继续由同一份字段定义构建。
 const settingsFieldSchemas = {
-  theme: z.enum(['paper', 'sepia', 'dark', 'forest', 'amber']).optional(),
-  fontFamily: z.enum(['sans', 'serif', 'mono', 'kaiti']).optional(),
-  fontSize: z.number().min(12).max(36).optional(),
-  lineHeight: z.number().min(1.2).max(2.5).optional(),
-  letterSpacing: z.number().min(0).max(4).optional(),
-  paragraphSpacing: z.number().min(0.5).max(2.5).optional(),
-  maxWidth: z.number().min(600).max(1400).optional(),
-  textAlign: z.enum(['left', 'justify']).optional(),
-  readingMode: z.enum(['scroll', 'paginated']).optional(),
-  enableMermaid: z.boolean().optional(),
+  theme: z.enum(['paper', 'sepia', 'dark', 'forest', 'amber']),
+  fontFamily: z.enum(['sans', 'serif', 'mono', 'kaiti']),
+  fontSize: z.number().min(12).max(36),
+  lineHeight: z.number().min(1.2).max(2.5),
+  letterSpacing: z.number().min(0).max(4),
+  paragraphSpacing: z.number().min(0.5).max(2.5),
+  maxWidth: z.number().min(600).max(1400),
+  textAlign: z.enum(['left', 'justify']),
+  readingMode: z.enum(['scroll', 'paginated']),
+  enableMermaid: z.boolean(),
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
   spoilerFreeToc: z.boolean().optional(),
-  ttsRate: z.number().min(0.5).max(2.5).optional(),
-  ttsPitch: z.number().min(0.5).max(1.5).optional(),
+  ttsRate: z.number().min(0.5).max(2.5),
+  ttsPitch: z.number().min(0.5).max(1.5),
   ttsVoice: z.string().optional(),
 };
 
-export const settingsSchema = z.object(settingsFieldSchemas).passthrough();
+export const readerSettingsSchema = z.object(settingsFieldSchemas);
+export const settingsSchema = readerSettingsSchema.partial();
+export type ReaderSettings = z.infer<typeof readerSettingsSchema>;
+export type ThemeMode = ReaderSettings['theme'];
+export type FontFamily = ReaderSettings['fontFamily'];
+export type ReadingMode = ReaderSettings['readingMode'];
 
-export const bookMetadataSchema = z
-  .object({
-    id: z.string(),
-    title: z.string(),
-    author: z.string().optional(),
-    description: z.string().optional(),
-    sourcePath: z.string().optional(),
-    sourceToken: z.string().optional(),
-    contentFingerprint: z.string().optional(),
-    format: z.enum(['markdown', 'epub', 'txt']),
-    fileSize: z.number(),
-    coverUrl: z.string().optional(),
-    addedAt: z.number(),
-    lastReadAt: z.number(),
-    readingProgress: z.number().min(0).max(100),
-    totalChapters: z.number().optional(),
-    currentChapterIndex: z.number().optional(),
-    currentLocation: z.string().optional(),
-    wordCount: z.number().optional(),
-  })
-  .passthrough();
+export const bookMetadataSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  author: z.string().optional(),
+  description: z.string().optional(),
+  sourcePath: z.string().optional(),
+  sourceToken: z.string().optional(),
+  contentFingerprint: z.string().optional(),
+  format: z.enum(['markdown', 'epub', 'txt']),
+  fileSize: z.number(),
+  coverUrl: z.string().optional(),
+  addedAt: z.number(),
+  lastReadAt: z.number(),
+  readingProgress: z.number().min(0).max(100),
+  totalChapters: z.number().optional(),
+  currentChapterIndex: z.number().optional(),
+  currentLocation: z.string().optional(),
+  wordCount: z.number().optional(),
+});
 
-export const highlightSchema = z
-  .object({
-    id: z.string(),
-    bookId: z.string(),
-    // B-28：高亮文本上限 10000 字符，与划词入口的预算一致；note 不设上限。
-    text: z.string().max(10000),
-    color: z.enum(['yellow', 'green', 'blue', 'pink', 'purple']),
-    note: z.string().optional(),
-    chapterHref: z.string().optional(),
-    targetId: z.string().optional(),
-    occurrenceIndex: z.number().optional(),
-    range: z
-      .object({
-        startOffset: z.number().optional(),
-        endOffset: z.number().optional(),
-        occurrenceIndex: z.number().optional(),
-        containerId: z.string().optional(),
-      })
-      .optional(),
-    createdAt: z.number(),
-  })
-  .passthrough();
+export const highlightSchema = z.object({
+  id: z.string(),
+  bookId: z.string(),
+  // B-28：高亮文本上限 10000 字符，与划词入口的预算一致；note 不设上限。
+  text: z.string().max(10000),
+  color: z.enum(['yellow', 'green', 'blue', 'pink', 'purple']),
+  note: z.string().optional(),
+  chapterHref: z.string().optional(),
+  targetId: z.string().optional(),
+  occurrenceIndex: z.number().optional(),
+  range: z
+    .object({
+      startOffset: z.number().optional(),
+      endOffset: z.number().optional(),
+      occurrenceIndex: z.number().optional(),
+      containerId: z.string().optional(),
+    })
+    .optional(),
+  createdAt: z.number(),
+});
 
-export const bookmarkSchema = z
-  .object({
-    id: z.string(),
-    bookId: z.string(),
-    title: z.string(),
-    chapterTitle: z.string().optional(),
-    location: z.string(),
-    chapterIndex: z.number().optional(),
-    chapterLocalPercent: z.number().optional(),
-    createdAt: z.number(),
-  })
-  .passthrough();
+export const bookmarkSchema = z.object({
+  id: z.string(),
+  bookId: z.string(),
+  title: z.string(),
+  chapterTitle: z.string().optional(),
+  location: z.string(),
+  chapterIndex: z.number().optional(),
+  chapterLocalPercent: z.number().optional(),
+  createdAt: z.number(),
+});
+
+export type BookMetadata = z.infer<typeof bookMetadataSchema>;
+export const bookDataSchema = bookMetadataSchema.extend({
+  rawContent: z.string().optional(),
+  epubBlob: z.instanceof(Blob).optional(),
+});
+export type BookData = z.infer<typeof bookDataSchema>;
+export type BookFormat = BookMetadata['format'];
+export type Highlight = z.infer<typeof highlightSchema>;
+export type HighlightRange = NonNullable<Highlight['range']>;
+export type Bookmark = z.infer<typeof bookmarkSchema>;
+
+export const stagedBookProgressSchema = z.object({
+  bookId: z.string(),
+  progress: z.number().min(0).max(100),
+  updatedAt: z.number().nonnegative(),
+  currentLocation: z.string().optional().catch(undefined),
+  chapterIndex: z.int().nonnegative().optional().catch(undefined),
+});
+export type StagedBookProgress = z.infer<typeof stagedBookProgressSchema>;
+export type PendingProgressSnapshot = Omit<StagedBookProgress, 'updatedAt'>;
+
+export const bookSourceRefSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local'), path: z.string().min(1), token: z.string().min(1) }),
+  z.object({ kind: z.literal('cached') }),
+]);
+export type BookSourceRef = z.infer<typeof bookSourceRefSchema>;
 
 type SettingsFieldKey = keyof typeof settingsFieldSchemas;
 
 function isSettingsFieldKey(key: string): key is SettingsFieldKey {
-  return Object.prototype.hasOwnProperty.call(settingsFieldSchemas, key);
+  return Object.hasOwn(settingsFieldSchemas, key);
 }
 
-/**
- * 按字段校验 settings（C-68）：输入不是对象时返回 {}；仅校验输入对象自身存在且
- * 属于 ReaderSettings 的键，非法字段丢弃并逐个告警，合法字段保留。未知键忽略。
- */
+const settingsKeys = Object.keys(settingsFieldSchemas).filter(isSettingsFieldKey);
+const settingsComparisonDefaults: Partial<ReaderSettings> = {
+  txtHeuristicUnwrap: true,
+  cjkCornerQuotes: false,
+  spoilerFreeToc: false,
+};
+
+export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {
+  return settingsKeys.every(
+    key =>
+      (a[key] ?? settingsComparisonDefaults[key]) === (b[key] ?? settingsComparisonDefaults[key]),
+  );
+}
+
 export function parseSettings(value: unknown): Partial<ReaderSettings> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return {};
-  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
 
-  const input = value as Record<string, unknown>;
-  const parsedSettings: Record<string, unknown> = {};
-
-  for (const key of Object.keys(input)) {
-    if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
-    if (!isSettingsFieldKey(key)) continue;
-
-    const parsedField = settingsFieldSchemas[key].safeParse(input[key]);
-    if (!parsedField.success) {
+  const validFields = Object.fromEntries(
+    Object.entries(value).filter(([key, field]) => {
+      if (!isSettingsFieldKey(key)) return false;
+      if (settingsFieldSchemas[key].safeParse(field).success) return true;
       console.warn('settings: dropped invalid field', key);
-      continue;
-    }
-
-    parsedSettings[key] = parsedField.data;
-  }
-
-  return parsedSettings as Partial<ReaderSettings>;
+      return false;
+    }),
+  );
+  return settingsSchema.parse(validFields);
 }
 
 export function parseBookMetadata(value: unknown): BookMetadata | null {
   const result = bookMetadataSchema.safeParse(value);
-  return result.success ? (result.data as BookMetadata) : null;
+  if (!result.success) return null;
+
+  // The schema strips runtime payloads (rawContent and epubBlob) from bookMeta.
+  const { coverUrl, ...metadata } = result.data;
+  return coverUrl !== undefined && !/^blob:/i.test(coverUrl) ? { ...metadata, coverUrl } : metadata;
 }
 
 export function parseHighlight(value: unknown): Highlight | null {
   const result = highlightSchema.safeParse(value);
-  return result.success ? (result.data as Highlight) : null;
+  return result.success ? result.data : null;
 }
 
 export function parseBookmark(value: unknown): Bookmark | null {
   const result = bookmarkSchema.safeParse(value);
-  return result.success ? (result.data as Bookmark) : null;
+  return result.success ? result.data : null;
 }

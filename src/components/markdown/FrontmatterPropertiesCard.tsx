@@ -70,7 +70,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
             />
           </svg>
           <span>PROPERTIES / 文档属性</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-current/10 font-mono opacity-70">
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-current/10 font-mono opacity-70">
             {keys.length}
           </span>
         </div>

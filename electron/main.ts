@@ -37,7 +37,6 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
 const navigationPolicy = { devServerUrl, appIndexPath: path.join(__dirname, '../dist/index.html') };
-if (devServerUrl) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
 
 let mainWindow: BrowserWindow | null = null;
 let canCreateWindow = false;

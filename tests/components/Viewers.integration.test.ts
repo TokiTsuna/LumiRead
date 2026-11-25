@@ -136,7 +136,7 @@ describe('双 Viewer 完整挂载', () => {
         }),
       });
       assert.equal(rendered.success, true);
-      const parsed = parseMarkdown(source);
+      const parsed = await parseMarkdown(source);
       await app.render(
         React.createElement(MarkdownViewer, {
           htmlContent: parsed.html,
@@ -196,13 +196,13 @@ describe('双 Viewer 完整挂载', () => {
       const zoom = content.querySelector<HTMLButtonElement>('.lumi-mermaid-zoom-btn');
       assert.ok(zoom);
       await app.run(() => zoom.click());
-      assert.ok(app.container.querySelector('[data-modal="mermaid"] [role="dialog"]'));
+      assert.ok(app.document.querySelector('[data-modal="mermaid"] [role="dialog"]'));
       assert.equal(
-        app.container.querySelector('[data-modal="mermaid"] [data-lumi-diagram] svg')?.textContent,
+        app.document.querySelector('[data-modal="mermaid"] [data-lumi-diagram] svg')?.textContent,
         'Viewer diagram',
       );
       await app.run(() =>
-        app.container.querySelector<HTMLButtonElement>('[title="复制 Mermaid 原始代码"]')!.click(),
+        app.document.querySelector<HTMLButtonElement>('[title="复制 Mermaid 原始代码"]')!.click(),
       );
       assert.deepEqual(writeText.mock.calls[0].arguments, [code]);
       await app.run(() =>
@@ -210,7 +210,14 @@ describe('双 Viewer 完整挂载', () => {
           new app.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }),
         ),
       );
-      assert.equal(app.container.querySelector('[data-modal="mermaid"]'), null);
+      const overlay = app.document.querySelector('[data-modal="mermaid"]');
+      assert.equal(overlay?.getAttribute('data-exiting'), 'true');
+      assert.equal(
+        overlay?.querySelector('[data-lumi-diagram] svg')?.textContent,
+        'Viewer diagram',
+      );
+      await app.run(() => clock.advance(120));
+      assert.equal(app.document.querySelector('[data-modal="mermaid"]'), null);
       assert.ok(content.querySelector('[data-highlight-id="markdown-highlight"]'));
     } finally {
       await app.close();

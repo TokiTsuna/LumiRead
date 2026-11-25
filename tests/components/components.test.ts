@@ -38,7 +38,7 @@ for (const format of ['markdown', 'epub'] as const) {
         '<p onclick="alert(1)">Hello <em>World</em></p>' +
         '<script>alert(1)</script><img src="https://attacker.example/beacon" onerror="alert(1)">' +
         '<pre><code>World</code></pre>';
-      const parsed = parseMarkdown(dirty);
+      const parsed = await parseMarkdown(dirty);
       const chapter = {
         id: 'one',
         title: 'Chapter',
@@ -107,7 +107,7 @@ for (const format of ['markdown', 'epub'] as const) {
   });
 }
 
-test('BottomBar 回到顶部同时复位横纵轴，eink 主题不使用平滑滚动', async () => {
+test('BottomBar 回到顶部时平滑复位横纵轴', async () => {
   const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
   const harness = await createDomHarness();
   try {
@@ -133,7 +133,7 @@ test('BottomBar 回到顶部同时复位横纵轴，eink 主题不使用平滑�
       },
     });
 
-    for (const theme of ['paper', 'eink'] as const) {
+    for (const theme of ['paper', 'dark'] as const) {
       const uiValue = { settings: { ...DEFAULT_SETTINGS, theme } } as UIContextType;
       await harness.render(
         React.createElement(
@@ -156,7 +156,7 @@ test('BottomBar 回到顶部同时复位横纵轴，eink 主题不使用平滑�
       await harness.run(() => button.click());
       assert.equal(container.scrollTop, 0);
       assert.equal(container.scrollLeft, 0, `${theme} 主题必须返回横向第一页`);
-      assert.equal(scrollCalls.at(-1)?.behavior, theme === 'eink' ? 'auto' : 'smooth');
+      assert.equal(scrollCalls.at(-1)?.behavior, 'smooth');
     }
   } finally {
     await harness.close();
@@ -259,9 +259,14 @@ test('EpubViewer 搜索、切章和切换阅读模式时保留当前章节样式
   }
 });
 
-test('EPUB 与 Markdown 分页内容防止整块跨列截断，并限制媒体尺寸', async () => {
+test('分页限制正文媒体尺寸和 Callout 跨列，保留 Markdown 按钮图标尺寸', async () => {
   const rules = await selectReaderStyleRules(rule =>
-    rule.selectors.some(selector => selector.startsWith('.epub-content--paginated')),
+    rule.selectors.some(
+      selector =>
+        selector.startsWith('.epub-content--paginated') ||
+        selector === '.w-3\\.5' ||
+        selector === '.h-3\\.5',
+    ),
   );
   const domEnvironment = await installDomGlobals({
     globals: false,
@@ -274,23 +279,33 @@ test('EPUB 与 Markdown 分页内容防止整块跨列截断，并限制媒体�
         const article = dom.window.document.createElement('article');
         article.className = `reader-content ${formatClass} epub-content--paginated`;
         article.innerHTML =
-          '<img><svg></svg><figure></figure><table></table><pre></pre>' +
-          '<blockquote></blockquote><div class="lumi-mermaid-container"></div><aside class="callout"></aside><video></video>';
+          '<img data-media><button><svg class="w-3.5 h-3.5" data-icon></svg></button><figure><svg data-media></svg></figure>' +
+          '<table></table><pre></pre><blockquote></blockquote><div class="lumi-mermaid-container">' +
+          '<div class="mermaid-svg-container"><svg data-media></svg></div></div>' +
+          '<aside class="obsidian-callout"></aside><video data-media></video>';
         dom.window.document.body.append(article);
         for (const el of article.querySelectorAll(
-          'img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout',
+          'img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .obsidian-callout',
         )) {
           const style = dom.window.getComputedStyle(el);
           assert.equal(style.breakInside, 'avoid', `${formatClass}: ${el.tagName}`);
           assert.equal(style.pageBreakInside, 'avoid');
         }
-        for (const el of article.querySelectorAll('img, svg, video')) {
+        const mediaSelector = formatClass === 'epub-content' ? '[data-media], svg' : '[data-media]';
+        for (const el of article.querySelectorAll(mediaSelector)) {
           const style = dom.window.getComputedStyle(el);
           // JSDOM resolves 768px viewport - 14 * 16px reserved reader space.
           assert.equal(style.maxHeight, '544px');
           assert.equal(style.width, 'auto');
           assert.equal(style.maxWidth, '100%');
           assert.equal(style.objectFit, 'contain');
+        }
+        if (formatClass === 'markdown-content') {
+          const icon = article.querySelector('[data-icon]')!;
+          const style = dom.window.getComputedStyle(icon);
+          assert.equal(style.maxHeight, 'none', 'Markdown 工具图标不受分页媒体约束');
+          assert.equal(style.width, '14px');
+          assert.equal(style.height, '14px');
         }
       }
     } finally {
@@ -1036,7 +1051,7 @@ test('85. MermaidModal 在 dangerouslySetInnerHTML 之前净化 SVG 防 XSS', as
       );
     });
 
-    const html = container.innerHTML;
+    const html = dom.window.document.body.innerHTML;
     assert.ok(!html.includes('onload'), 'event handler attributes must be stripped');
     assert.ok(!html.includes('<script>'), 'script tags must be stripped');
     assert.ok(html.includes('<text'), 'safe SVG content should remain');
@@ -1083,7 +1098,7 @@ test('[M13] MermaidModal 渲染容器携带 data-lumi-diagram 作用域属性', 
       );
     });
 
-    const scopeEl = container.querySelector('[data-lumi-diagram]');
+    const scopeEl = dom.window.document.querySelector('[data-lumi-diagram]');
     assert.ok(scopeEl, 'MermaidModal 的 innerHTML 容器必须携带 data-lumi-diagram');
     assert.ok(scopeEl.querySelector('svg'), '作用域容器内必须渲染 SVG');
     assert.ok(

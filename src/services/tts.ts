@@ -166,20 +166,7 @@ export class TtsService {
       (typeof window !== 'undefined' && 'speechSynthesis' in window
         ? (window.speechSynthesis as unknown as TtsSynthesisEngine)
         : null);
-    if (engine) {
-      this.synth = engine;
-
-      // Listen to asynchronous voice loading with addEventListener to prevent overwriting
-      if (engine.addEventListener) {
-        engine.addEventListener('voiceschanged', () => {
-          this.getVoices();
-        });
-      } else if (engine.onvoiceschanged !== undefined) {
-        engine.onvoiceschanged = () => {
-          this.getVoices();
-        };
-      }
-    }
+    if (engine) this.synth = engine;
   }
 
   // Keep-alive heartbeat: prevents Chromium browsers from cutting off long TTS playback after ~15s.
@@ -307,6 +294,8 @@ export class TtsService {
   private getPreferredVoiceForText(text: string): SpeechSynthesisVoice | null {
     if (this.voice) return this.voice;
     const voices = this.getVoices();
+    const loadedVoice = this.getCurrentVoice();
+    if (loadedVoice) return loadedVoice;
     if (voices.length === 0) return null;
 
     const hasChinese = /[\u4e00-\u9fa5]/.test(text);

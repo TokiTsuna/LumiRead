@@ -220,12 +220,12 @@ keepAlive/看门狗（`:182`）每 10s tick、仅 playing 且未暂停生效；`
 
 **CI**（261 行，4 job）：
 
-| job | 触发 | 要点 |
-| --- | --- | --- |
-| quality | push/PR | 图标资产断言（B-54）→ lint → audit high → type-check(4) → test → build → 首屏预算 → preload CJS（B-56） |
-| package-smoke | 仅 push | build → `--linux --dir` → 断言 asar 无 production node_modules（B-57） |
-| windows-dir | push+PR | `--win --dir` → 断言 win-unpacked exe + asar 无 node_modules |
-| windows-installer | push main/dev/tag | `--win nsis portable` → 断言两个 exe → 上传 artifact |
+| job               | 触发              | 要点                                                                                                    |
+| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------- |
+| quality           | push/PR           | 图标资产断言（B-54）→ lint → audit high → type-check(4) → test → build → 首屏预算 → preload CJS（B-56） |
+| package-smoke     | 仅 push           | build → `--linux --dir` → 断言 asar 无 production node_modules（B-57）                                  |
+| windows-dir       | push+PR           | `--win --dir` → 断言 win-unpacked exe + asar 无 node_modules                                            |
+| windows-installer | push main/dev/tag | `--win nsis portable` → 断言两个 exe → 上传 artifact                                                    |
 
 首屏预算（scripts/assert-first-screen-budget.mjs 119 行）：读 dist/index.html，把入口与所有 modulepreload 视作首屏、逐个 gzip 求和，默认 800kB，并断言首屏不得出现 diagram|math|mermaid|katex 形态的 chunk。electron-builder（package.json:90）输出 release/，files 仅 dist 与 dist-electron，Windows nsis/portable + 4 个文件关联。
 
@@ -247,26 +247,26 @@ keepAlive/看门狗（`:182`）每 10s tick、仅 playing 且未暂停生效；`
 
 ## 17. 跨模块契约与不变量总表
 
-| # | 契约 / 不变量 | 位置 | 违反后果 |
-| --- | --- | --- | --- |
-| 1 | 只有主窗口能触发 IPC，六通道只经工厂 | `policy.ts:243` | 任意上下文可开对话框 |
-| 2 | 导航只到 dev 同源或 dist/index.html | `policy.ts:73` | 跳转后仍带 preload |
-| 3 | 扩展名白名单唯一；app:openFile 不丢 | `policy.ts:17`、`preload.ts:13` | 冷启动失效 |
-| 4 | 所有 HTML 过 sanitizeSafe（失败返空串） | `sanitizeFactory.ts:191` | XSS / UI redressing |
-| 5 | 样式声明级白名单；远程资源（含 srcset）剥离 | `sanitizeConfig.ts:245` | 恶意 EPUB 覆盖 UI |
-| 6 | 语料同源（buildMatchCorpus） | `markdownParser.ts:321` | 命中数与注入数漂移 |
-| 7 | 注入不改正文、mark 不跨保护块 | `documentStream.ts:432` | 高亮错位 |
-| 8 | 占位符随机前缀 + 单次回填 | `documentStream.ts:669` | 字面占位符被替换 |
-| 9 | protectCodeBlocks 唯一代码保护实现 | `protectCodeBlocks.ts:172` | 围栏内语法被改写 |
-| 10 | 有公式时 KaTeX 已预加载 | `math.ts:22` | 公式降级纯文本 |
-| 11 | 全局只有一个写队列 | `writeQueue.ts:116` | 并发写互相覆盖 |
-| 12 | 标注写入同事务验证 bookMeta；进度以 meta 为准 | `storage.ts:450,416` | 孤儿标注复活 / 重开回退 |
-| 13 | 只有一个 loadSeq 有效；墓碑拦截在途 select | `ReaderContext.tsx:111`、`useBookFileActions.ts:787` | 过期解析覆盖新书 |
-| 14 | Blob URL 单一拥有；openSequence 作为 key | `ReaderContext.tsx:268`、`useBookContentLoader.ts:172` | 图片裂 / 不重挂载 |
-| 15 | innerHTML 对象必须 memo | `MarkdownViewerContent.tsx:28` | 重置 DOM |
-| 16 | 解压预算按实际字节；未解析资源置空 | `epubParser.ts:666,505` | OOM / 读本地文件 |
-| 17 | 章节 id 与 TOC id 唯一 | `epubParser.ts:1306` | 缓存串章 |
-| 18 | Mermaid 同时至多一个渲染、只画当前主题 | `mermaidService.ts:474`、`useMermaidHydration.ts:22` | 渲染破坏 / 旧主题覆盖 |
-| 19 | 模态必须 registerModal；Toast 双 live region 常驻 | `UIContext.tsx:120`、`ToastHost.tsx:44` | 快捷键穿透 / 不播报 |
-| 20 | 设置读取失败不写库 | `UIContext.tsx:181` | 被默认值覆盖 |
-| 21 | 测试必须登记；preload 必须 CJS；首屏不引重型 chunk | `tests/index.test.ts:101`、`vite.config.ts:69,114` | CI 失败 / 能力缺失 |
+| #   | 契约 / 不变量                                      | 位置                                                   | 违反后果                |
+| --- | -------------------------------------------------- | ------------------------------------------------------ | ----------------------- |
+| 1   | 只有主窗口能触发 IPC，六通道只经工厂               | `policy.ts:243`                                        | 任意上下文可开对话框    |
+| 2   | 导航只到 dev 同源或 dist/index.html                | `policy.ts:73`                                         | 跳转后仍带 preload      |
+| 3   | 扩展名白名单唯一；app:openFile 不丢                | `policy.ts:17`、`preload.ts:13`                        | 冷启动失效              |
+| 4   | 所有 HTML 过 sanitizeSafe（失败返空串）            | `sanitizeFactory.ts:191`                               | XSS / UI redressing     |
+| 5   | 样式声明级白名单；远程资源（含 srcset）剥离        | `sanitizeConfig.ts:245`                                | 恶意 EPUB 覆盖 UI       |
+| 6   | 语料同源（buildMatchCorpus）                       | `markdownParser.ts:321`                                | 命中数与注入数漂移      |
+| 7   | 注入不改正文、mark 不跨保护块                      | `documentStream.ts:432`                                | 高亮错位                |
+| 8   | 占位符随机前缀 + 单次回填                          | `documentStream.ts:669`                                | 字面占位符被替换        |
+| 9   | protectCodeBlocks 唯一代码保护实现                 | `protectCodeBlocks.ts:172`                             | 围栏内语法被改写        |
+| 10  | 有公式时 KaTeX 已预加载                            | `math.ts:22`                                           | 公式降级纯文本          |
+| 11  | 全局只有一个写队列                                 | `writeQueue.ts:116`                                    | 并发写互相覆盖          |
+| 12  | 标注写入同事务验证 bookMeta；进度以 meta 为准      | `storage.ts:450,416`                                   | 孤儿标注复活 / 重开回退 |
+| 13  | 只有一个 loadSeq 有效；墓碑拦截在途 select         | `ReaderContext.tsx:111`、`useBookFileActions.ts:787`   | 过期解析覆盖新书        |
+| 14  | Blob URL 单一拥有；openSequence 作为 key           | `ReaderContext.tsx:268`、`useBookContentLoader.ts:172` | 图片裂 / 不重挂载       |
+| 15  | innerHTML 对象必须 memo                            | `MarkdownViewerContent.tsx:28`                         | 重置 DOM                |
+| 16  | 解压预算按实际字节；未解析资源置空                 | `epubParser.ts:666,505`                                | OOM / 读本地文件        |
+| 17  | 章节 id 与 TOC id 唯一                             | `epubParser.ts:1306`                                   | 缓存串章                |
+| 18  | Mermaid 同时至多一个渲染、只画当前主题             | `mermaidService.ts:474`、`useMermaidHydration.ts:22`   | 渲染破坏 / 旧主题覆盖   |
+| 19  | 模态必须 registerModal；Toast 双 live region 常驻  | `UIContext.tsx:120`、`ToastHost.tsx:44`                | 快捷键穿透 / 不播报     |
+| 20  | 设置读取失败不写库                                 | `UIContext.tsx:181`                                    | 被默认值覆盖            |
+| 21  | 测试必须登记；preload 必须 CJS；首屏不引重型 chunk | `tests/index.test.ts:101`、`vite.config.ts:69,114`     | CI 失败 / 能力缺失      |

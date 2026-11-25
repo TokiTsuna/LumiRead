@@ -592,7 +592,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
   const origUpdateProgress = StorageService.updateProgress;
   try {
     await actWrap(async () => {
-      harness.api().loadMarkdownContent(book.rawContent, book);
+      await harness.api().loadMarkdownContent(book.rawContent, book);
     });
 
     // 模拟 IDB 故障：updateProgress 永久 reject
@@ -662,7 +662,7 @@ test('persistProgress 节流保留两位小数：立即写入、合并待定值�
     }
     assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
     await actWrap(async () => {
-      const loaded = harness.api().loadMarkdownContent(book.rawContent, book);
+      const loaded = await harness.api().loadMarkdownContent(book.rawContent, book);
       assert.equal(loaded, true, 'sanity：Markdown 加载必须成功');
     });
     assert.equal(harness.api().currentBook?.id, book.id);
@@ -740,7 +740,7 @@ test('flushPendingProgress：卸载（页面关闭语义）时待定进度立即
   const harness = await renderReaderHarness();
   try {
     await actWrap(async () => {
-      harness.api().loadMarkdownContent(book.rawContent, book);
+      await harness.api().loadMarkdownContent(book.rawContent, book);
     });
 
     // 首次立即落库，让后续调用进入 200ms 节流定时器分支
@@ -943,7 +943,7 @@ test('删除当前书丢弃已入队和暂存的进度，不让迟到写入越�
   let deletion: Promise<boolean> | undefined;
   try {
     await actWrap(async () => {
-      harness.api().loadMarkdownContent('content', book);
+      await harness.api().loadMarkdownContent('content', book);
       harness.api().persistProgress(42, '42', 0);
       window.dispatchEvent(new window.Event('pagehide'));
       assert.equal(StorageService.getPendingProgress(book.id).length, 1);
@@ -992,7 +992,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     assert.ok(harness.api().books.length > 0, 'sanity：初始书架必须已装载');
 
     await actWrap(async () => {
-      harness.api().loadMarkdownContent(book.rawContent, book);
+      await harness.api().loadMarkdownContent(book.rawContent, book);
     });
 
     const persistProgressBefore = harness.api().persistProgress;
@@ -1090,7 +1090,7 @@ test('libraryWriteQueue 阻塞期间连续 persistProgress 只排队一笔合并
   queueRun.mock.resetCalls();
   try {
     await actWrap(async () => {
-      harness.api().loadMarkdownContent(book.rawContent, book);
+      await harness.api().loadMarkdownContent(book.rawContent, book);
       // 模拟 >1500ms 后连续滚动 10 帧：写队列阻塞期间应合并为单次排空任务。
       for (let i = 1; i <= 10; i++) {
         harness.api().persistProgress(i * 5, String(i * 5), 0);
@@ -1193,7 +1193,7 @@ test('删除无关书籍保留当前书 Mermaid 缓存，resetReaderSession（�
   const code = 'graph TD; Active-->Cached;';
   try {
     await actWrap(async () => {
-      harness.api().loadMarkdownContent(bookA.rawContent, bookA);
+      await harness.api().loadMarkdownContent(bookA.rawContent, bookA);
     });
     const rendered = await renderMermaidSvgSafe(code, 'light', {
       renderFn: async () => ({ svg: '<svg id="active-book"><g/></svg>' }),

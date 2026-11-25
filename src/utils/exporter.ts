@@ -1,6 +1,6 @@
 import { unrefTimer } from '@/utils/timers';
 import type { BookMetadata, EpubChapter, Highlight } from '@/types/reader';
-import { matchEpubHref } from '@/services/epubParser';
+import { matchEpubHref } from '@/utils/epubPaths';
 import { sanitizeFilename } from '@/utils/htmlUtils';
 
 const REVOKE_URL_DELAY_MS = 120000;

@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import { ArrowUp } from 'lucide-react';
-import { useReader } from '@/hooks/useReader';
+import { useReaderSelector } from '@/hooks/useReader';
+import { shallowEqual } from '@/state/createStore';
 import { useProgress } from '@/hooks/useProgress';
-import { useUI } from '@/hooks/useUI';
 import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
 import { getEpubChapterPlainText, getEpubChapterWeight } from '@/utils/htmlUtils';
@@ -25,33 +25,42 @@ function estimateEpubReadingMinutes(bookId: string | undefined, chapters: EpubCh
 export const BottomBar: React.FC = () => {
   const {
     currentBook,
-    mdParseResult,
-    epubParseResult,
-    toc = EMPTY_TOC,
+    mdWordCount,
+    mdReadingTimeMinutes,
+    chapters,
+    toc,
     activeTocId,
-    currentChapterIndex = 0,
-  } = useReader();
+    currentChapterIndex,
+  } = useReaderSelector(
+    state => ({
+      currentBook: state.currentBook,
+      mdWordCount: state.mdParseResult?.wordCount,
+      mdReadingTimeMinutes: state.mdParseResult?.readingTimeMinutes,
+      chapters: state.epubParseResult?.chapters,
+      toc: state.toc ?? EMPTY_TOC,
+      activeTocId: state.activeTocId,
+      currentChapterIndex: state.currentChapterIndex ?? 0,
+    }),
+    shallowEqual,
+  );
   const { readingProgress } = useProgress();
-  const { settings } = useUI();
 
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
   const { chapterTicks, epubReadingTimeMinutes } = useMemo(() => {
-    if (currentBook?.format === 'epub' && epubParseResult) {
+    if (currentBook?.format === 'epub' && chapters) {
       const bookId = currentBook.id;
-      const chapterWeights = epubParseResult.chapters.map(chapter =>
-        getEpubChapterWeight(chapter, bookId),
-      );
+      const chapterWeights = chapters.map(chapter => getEpubChapterWeight(chapter, bookId));
       const totalLength = chapterWeights.reduce((sum, weight) => sum + weight, 0);
       return {
-        chapterTicks: computeChapterTicks(epubParseResult.chapters, totalLength, {
+        chapterTicks: computeChapterTicks(chapters, totalLength, {
           bookId,
           getChapterWeight: (_chapter, index) => chapterWeights[index] ?? 1,
         }),
-        epubReadingTimeMinutes: estimateEpubReadingMinutes(bookId, epubParseResult.chapters),
+        epubReadingTimeMinutes: estimateEpubReadingMinutes(bookId, chapters),
       };
     }
     return { chapterTicks: computeChapterTicks(toc, 0), epubReadingTimeMinutes: undefined };
-  }, [currentBook?.format, currentBook?.id, epubParseResult, toc]);
+  }, [currentBook?.format, currentBook?.id, chapters, toc]);
 
   const tocChapterIndex = useMemo(() => {
     const activeMap = buildTocActiveMap(toc, activeTocId ?? null);
@@ -64,16 +73,14 @@ export const BottomBar: React.FC = () => {
   if (!currentBook) return null;
 
   const roundedProgress = Math.min(100, Math.max(0, Math.round(readingProgress)));
-  const wordCount = mdParseResult?.wordCount ?? currentBook.wordCount;
+  const wordCount = mdWordCount ?? currentBook.wordCount;
   const readingTimeMinutes =
-    mdParseResult?.readingTimeMinutes ??
-    (wordCount ? Math.ceil(wordCount / 300) : epubReadingTimeMinutes);
+    mdReadingTimeMinutes ?? (wordCount ? Math.ceil(wordCount / 300) : epubReadingTimeMinutes);
   const remainingMinutes =
     readingTimeMinutes === undefined
       ? undefined
       : Math.ceil(((100 - roundedProgress) / 100) * readingTimeMinutes);
-  const chapterCount =
-    currentBook.format === 'epub' ? (epubParseResult?.chapters.length ?? 0) : toc.length;
+  const chapterCount = currentBook.format === 'epub' ? (chapters?.length ?? 0) : toc.length;
   const chapterNumber = Math.min(
     chapterCount,
     Math.max(1, currentBook.format === 'epub' ? currentChapterIndex + 1 : tocChapterIndex + 1),
@@ -85,8 +92,7 @@ export const BottomBar: React.FC = () => {
       container.scrollTo({
         top: 0,
         left: 0,
-        // Also handle eink from runtime settings; it is not in the current theme picker.
-        behavior: String(settings.theme) === 'eink' ? 'auto' : 'smooth',
+        behavior: 'smooth',
       });
     }
   };

@@ -191,7 +191,7 @@ test('C-07 跨文档 WikiLink 正常跳转到其他书并设置 pendingAnchor', 
 test('WikiLink [[#第三章 总结]] 跳转到 Markdown 中文标题且不重载书籍', async () => {
   const currentBook = makeBook('chinese', '中文笔记');
   const harness = await renderWikiLinkHarness({
-    contentHtml: parseMarkdown('# 前言\n\n## 第三章   总结\n\n[[#第三章 总结]]').html,
+    contentHtml: (await parseMarkdown('# 前言\n\n## 第三章   总结\n\n[[#第三章 总结]]')).html,
     books: [currentBook],
     currentBook,
   });
@@ -340,7 +340,7 @@ for (const { name, headings, fragment, expectedId } of [
   },
   {
     name: '中文标题 slug 命中解析器的 heading-N',
-    headings: parseMarkdown('# 前言\n\n## 第三章 总结').html,
+    headings: (await parseMarkdown('# 前言\n\n## 第三章 总结')).html,
     fragment: encodeURIComponent('第三章 总结'),
     expectedId: 'heading-1',
   },

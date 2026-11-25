@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { BookMetadata, Highlight, SidebarTab } from '../types/reader';
-import { useUI } from '../hooks/useUI';
+import { useUIActions, useUISelector } from '@/hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
-import { useReader } from '../hooks/useReader';
-import { useAnnotations } from '../hooks/useAnnotations';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { shallowEqual } from '@/state/createStore';
+import { useAnnotationsActions, useAnnotationsSelector } from '@/hooks/useAnnotations';
 import { showToast } from '../utils/toastBus';
 import { TocTab } from './sidebar/TocTab';
 import { LibraryTab } from './sidebar/LibraryTab';
@@ -32,45 +33,49 @@ type PendingDelete =
   | { kind: 'bookmark'; id: string };
 
 const SidebarComponent: React.FC = () => {
-  const {
-    isSidebarOpen,
-    setIsSidebarOpen,
-    sidebarTab,
-    setSidebarTab,
-    searchFocusRequest,
-    settings,
-    updateSettings,
-  } = useUI();
+  const { isSidebarOpen, sidebarTab, searchFocusRequest, spoilerFreeToc } = useUISelector(
+    state => ({
+      isSidebarOpen: state.isSidebarOpen,
+      sidebarTab: state.sidebarTab,
+      searchFocusRequest: state.searchFocusRequest,
+      spoilerFreeToc: state.settings.spoilerFreeToc,
+    }),
+    shallowEqual,
+  );
+  const { setIsSidebarOpen, setSidebarTab, updateSettings } = useUIActions();
   const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
-  const {
-    toc,
-    activeTocId,
-    selectTocItem,
-    books,
-    currentBook,
-    handleSelectBook,
-    handleDeleteBook,
-  } = useReader();
+  const { toc, activeTocId, books, currentBook } = useReaderSelector(
+    state => ({
+      toc: state.toc,
+      activeTocId: state.activeTocId,
+      books: state.books,
+      currentBook: state.currentBook,
+    }),
+    shallowEqual,
+  );
+  const { selectTocItem, handleSelectBook, handleDeleteBook } = useReaderActions();
 
   const {
     highlights,
+    bookmarks,
+    searchQuery,
+    searchResults,
+    searchTruncated,
+    searchTotal,
+    isSearching,
+  } = useAnnotationsSelector(state => state);
+  const {
     handleSelectHighlight,
     handleDeleteHighlight,
     handleExportHighlights,
-    bookmarks,
     handleSelectBookmark,
     handleDeleteBookmark,
     handleSearch,
     handleSelectSearchResult,
-    searchQuery,
     setSearchQuery,
-    searchResults,
     setSearchResults,
-    searchTruncated,
-    searchTotal,
-    isSearching,
-  } = useAnnotations();
+  } = useAnnotationsActions();
 
   const [searchInputVal, setSearchInputVal] = useState('');
   const [tocFilter, setTocFilter] = useState('');
@@ -103,8 +108,8 @@ const SidebarComponent: React.FC = () => {
   }, []);
 
   const toggleSpoilerFreeToc = useCallback(() => {
-    updateSettings({ spoilerFreeToc: !settings.spoilerFreeToc });
-  }, [settings.spoilerFreeToc, updateSettings]);
+    updateSettings({ spoilerFreeToc: !spoilerFreeToc });
+  }, [spoilerFreeToc, updateSettings]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -225,7 +230,7 @@ const SidebarComponent: React.FC = () => {
             toc={toc}
             filteredToc={filteredToc}
             activeFlags={tocActiveMap}
-            spoilerFreeToc={settings.spoilerFreeToc ?? false}
+            spoilerFreeToc={spoilerFreeToc ?? false}
             unreadTocIds={unreadTocIds}
             onToggleSpoilerFreeToc={toggleSpoilerFreeToc}
             collapsedItems={collapsedItems}
@@ -295,9 +300,9 @@ const SidebarComponent: React.FC = () => {
 };
 
 function BookSidebar(): React.ReactElement {
-  const { currentBook } = useReader();
+  const bookId = useReaderSelector(state => state.currentBook?.id);
   // Filters, collapsed rows and pending confirmations belong to one book's sidebar session.
-  return <SidebarComponent key={currentBook?.id ?? 'library'} />;
+  return <SidebarComponent key={bookId ?? 'library'} />;
 }
 
 export const Sidebar = React.memo(BookSidebar);

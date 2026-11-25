@@ -11,7 +11,7 @@ const code = 'graph TD; A-->B';
 const noop = (): void => {};
 
 function diagramIn(dom: DomHarness): HTMLElement {
-  const diagram = dom.container.querySelector<HTMLElement>('[data-lumi-diagram]');
+  const diagram = dom.document.querySelector<HTMLElement>('[data-lumi-diagram]');
   assert.ok(diagram);
   return diagram;
 }
@@ -81,10 +81,10 @@ describe('MermaidModal 交互', () => {
       assert.equal(diagram.style.transform, 'translate(0px, 0px) scale(1.15)');
       for (let i = 0; i < 30; i++) await wheel(-1);
       assert.equal(diagram.style.transform, 'translate(0px, 0px) scale(5)');
-      assert.match(dom.container.textContent ?? '', /500%/);
+      assert.match(dom.document.body.textContent ?? '', /500%/);
       for (let i = 0; i < 40; i++) await wheel(1);
       assert.equal(diagram.style.transform, 'translate(0px, 0px) scale(0.3)');
-      assert.match(dom.container.textContent ?? '', /30%/);
+      assert.match(dom.document.body.textContent ?? '', /30%/);
       await dom.unmount();
       assert.equal((await wheel(-1)).defaultPrevented, false);
     } finally {
@@ -134,7 +134,7 @@ describe('MermaidModal 交互', () => {
       await mouse(dom.window, 'mouseup', 60, 50);
       assert.equal(diagram.style.transform, 'translate(50px, 30px) scale(1)');
       await dom.run(() =>
-        dom.container.querySelector<HTMLButtonElement>('[title="放大 (+)"]')!.click(),
+        dom.document.querySelector<HTMLButtonElement>('[title="放大 (+)"]')!.click(),
       );
       await dom.run(() =>
         dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '0' })),
@@ -159,7 +159,7 @@ describe('MermaidModal 交互', () => {
       await dom.render(
         React.createElement(MermaidModal, { isOpen: true, onClose: noop, svgHtml, code }),
       );
-      const button = dom.container.querySelector<HTMLButtonElement>(
+      const button = dom.document.querySelector<HTMLButtonElement>(
         '[title="复制 Mermaid 原始代码"]',
       );
       assert.ok(button);

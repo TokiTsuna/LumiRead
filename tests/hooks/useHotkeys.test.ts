@@ -272,7 +272,9 @@ test('阅读快捷键接受 document 目标并在输入框和注册模态打开�
     // B-33：模态隔离改由 UIContext 的注册表驱动，不再依赖 [data-modal] DOM 查询。
     let unregister = () => {};
     await harness.React.act(async () => {
-      unregister = harness.ui().registerModal('settings-test');
+      unregister = harness
+        .ui()
+        .registerModal('settings-test', () => harness.ui().setIsSettingsOpen(false));
     });
     await harness.press('t');
     assert.equal(harness.ui().settings.theme, afterToggle, '模态注册期间普通快捷键必须被隔离');
@@ -336,7 +338,7 @@ test('C-31：UI 设置变化不重建 keydown 监听，t 仍能循环主题', as
   }
 });
 
-test('Escape 关闭 Settings/Help、清空选区并让聚焦的输入框失焦', async () => {
+test('没有弹窗时 Escape 清空选区并让聚焦的输入框失焦', async () => {
   const harness = await mountHotkeysHarness();
   try {
     const selection = {
@@ -346,23 +348,18 @@ test('Escape 关闭 Settings/Help、清空选区并让聚焦的输入框失焦',
 
     await harness.React.act(async () => {
       harness.ui().setTextSelection(selection);
-      harness.ui().setIsSettingsOpen(true);
-      harness.ui().setIsHelpOpen(true);
     });
     const textarea = harness.dom.window.document.querySelector('textarea')!;
     textarea.focus();
     assert.equal(harness.dom.window.document.activeElement, textarea);
 
-    const escapeEvent = await harness.press('Escape', {}, textarea);
-    assert.equal(harness.ui().isSettingsOpen, false, 'Escape 必须关闭 Settings');
-    assert.equal(harness.ui().isHelpOpen, false, 'Escape 必须关闭 Help');
+    await harness.press('Escape', {}, textarea);
     assert.equal(harness.ui().textSelection, null, 'Escape 必须清空文字选区');
     assert.notEqual(
       harness.dom.window.document.activeElement,
       textarea,
       '输入框内按 Escape 必须先失焦',
     );
-    assert.equal(escapeEvent.defaultPrevented, true, '有模态需要关闭时 Escape 必须 preventDefault');
     assert.deepEqual(harness.errors, []);
   } finally {
     await harness.cleanup();

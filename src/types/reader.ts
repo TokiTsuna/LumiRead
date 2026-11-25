@@ -1,10 +1,20 @@
-export type BookFormat = 'markdown' | 'epub' | 'txt';
+import type { BookMetadata, HighlightRange, ThemeMode } from '@/schemas/reader';
+import type { EpubParseResult } from '@/services/epubParser';
+import type { MarkdownParseResult } from '@/services/markdownParser';
 
-export type ThemeMode = 'paper' | 'sepia' | 'dark' | 'forest' | 'amber';
-
-export type FontFamily = 'sans' | 'serif' | 'mono' | 'kaiti';
-
-export type ReadingMode = 'scroll' | 'paginated';
+export type {
+  BookData,
+  BookFormat,
+  Bookmark,
+  BookMetadata,
+  BookSourceRef,
+  FontFamily,
+  Highlight,
+  HighlightRange,
+  ReaderSettings,
+  ReadingMode,
+  ThemeMode,
+} from '@/schemas/reader';
 
 export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
 
@@ -70,33 +80,24 @@ export interface TocItem {
   children?: TocItem[];
 }
 
-export interface BookMetadata {
-  id: string;
-  title: string;
-  author?: string;
-  description?: string;
-  /** Optional OS path for lookup; contentFingerprint must agree before reusing its book id. */
-  sourcePath?: string;
-  /** Main-process credential bound to the OS-selected source path. */
-  sourceToken?: string;
-  /** Content identity shared by Electron and Web imports; absent on legacy records. */
-  contentFingerprint?: string;
-  format: BookFormat;
-  fileSize: number;
-  coverUrl?: string;
-  addedAt: number;
-  lastReadAt: number;
-  readingProgress: number; // 0 to 100
-  totalChapters?: number;
-  currentChapterIndex?: number;
-  currentLocation?: string; // scroll percent or chapter href/id
-  wordCount?: number;
-}
+export type ChapterChangeSource = 'user' | 'tts';
+export type TextBookMetadata = BookMetadata & { format: 'markdown' | 'txt' };
+export type EpubBookMetadata = BookMetadata & { format: 'epub' };
 
-export interface BookData extends BookMetadata {
-  rawContent?: string; // for markdown/txt
-  epubBlob?: Blob; // for epub
-}
+export type ActiveDocument =
+  | { kind: 'unavailable'; book: BookMetadata }
+  | { kind: 'text'; book: TextBookMetadata; result: MarkdownParseResult; chapterIndex: number }
+  | ({
+      kind: 'epub';
+      book: EpubBookMetadata;
+      result: EpubParseResult;
+      chapterIndex: number;
+      chapterChangeSource: ChapterChangeSource;
+    } & (
+      | { chapterState: 'loading' }
+      | { chapterState: 'ready' }
+      | { chapterState: 'error'; error: unknown }
+    ));
 
 export interface EpubChapter {
   id: string;
@@ -110,37 +111,6 @@ export interface EpubChapter {
   estimatedBytes?: number;
 }
 
-export interface HighlightRange {
-  startOffset?: number;
-  endOffset?: number;
-  occurrenceIndex?: number;
-  containerId?: string;
-}
-
-export interface Highlight {
-  id: string;
-  bookId: string;
-  text: string;
-  color: 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
-  note?: string;
-  chapterHref?: string;
-  targetId?: string;
-  occurrenceIndex?: number;
-  range?: HighlightRange;
-  createdAt: number;
-}
-
-export interface Bookmark {
-  id: string;
-  bookId: string;
-  title: string;
-  chapterTitle?: string;
-  location: string; // scroll position percentage or chapter href
-  chapterIndex?: number;
-  chapterLocalPercent?: number;
-  createdAt: number;
-}
-
 export interface TextSelectionData {
   text: string;
   rect: DOMRect;
@@ -148,25 +118,6 @@ export interface TextSelectionData {
   chapterHref?: string;
   occurrenceIndex?: number;
   range?: HighlightRange;
-}
-
-export interface ReaderSettings {
-  theme: ThemeMode;
-  fontFamily: FontFamily;
-  fontSize: number; // px
-  lineHeight: number; // multiplier e.g. 1.75
-  letterSpacing: number; // px e.g. 0 to 4
-  paragraphSpacing: number; // rem
-  maxWidth: number; // px e.g. 800
-  textAlign: 'left' | 'justify';
-  readingMode: ReadingMode;
-  enableMermaid: boolean;
-  txtHeuristicUnwrap?: boolean;
-  cjkCornerQuotes?: boolean;
-  spoilerFreeToc?: boolean;
-  ttsRate: number;
-  ttsPitch: number;
-  ttsVoice?: string;
 }
 
 export interface SearchMatch {

@@ -1,6 +1,55 @@
 import test, { before, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 
+test('Markdown 按围栏语言加载高亮，保留常用别名与未知语言的文本兜底', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const examples = [
+    ['JS', 'const value = 123;'],
+    ['ts', 'interface Example { value: string }'],
+    ['tsx', 'const element = <div>Hi</div>;'],
+    ['jsx', 'const element = <div>Hi</div>;'],
+    ['py', 'def hello(): return 123'],
+    ['rs', 'fn main() { let value = 123; }'],
+    ['go', 'package main'],
+    ['java', 'public class Demo {}'],
+    ['c', 'int main(void) { return 0; }'],
+    ['c++', 'int main() { return 0; }'],
+    ['cs', 'public class Demo {}'],
+    ['sql', 'SELECT id FROM books;'],
+    ['sh', 'echo "${HOME}"'],
+    ['json', '{"hello": true}'],
+    ['yml', 'hello: true'],
+    ['html', '<p>Hello</p>'],
+    ['css', 'p { color: red; }'],
+    ['md', '# Hello'],
+    ['diff', '+a new line'],
+  ];
+  const fence = '~'.repeat(3);
+  const markdown = examples.map(([language, code]) => `${fence}${language}\n${code}\n${fence}`);
+  markdown.push(`${fence}unknown-language\n<x>&\n${fence}`);
+  const { html } = await parseMarkdown(markdown.join('\n\n'));
+  const codes = Array.from(
+    html.matchAll(/<code class="hljs(?: language-([^"]+))?">([\s\S]*?)<\/code>/g),
+  );
+  assert.equal(codes.length, examples.length + 1);
+  for (const [index, [language]] of examples.entries()) {
+    assert.equal(codes[index][1], language.toLowerCase());
+    assert.match(codes[index][2], /class="hljs-/, language);
+  }
+  assert.equal(codes.at(-1)?.[1], undefined);
+  assert.equal(codes.at(-1)?.[2], '&lt;x&gt;&amp;');
+});
+
+test('Markdown 在代码围栏内保留美元符号，遇到正文公式才加载 KaTeX', async () => {
+  const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
+  const { isKatexReady, resetKatexForTests } = await import('../../src/services/markdown/math.ts');
+  resetKatexForTests();
+  await parseMarkdown('~~~text\n$x$\n~~~');
+  assert.equal(isKatexReady(), false);
+  assert.match((await parseMarkdown('公式 $x$')).html, /class="katex"/);
+  assert.equal(isKatexReady(), true);
+});
+
 import { isExternalHref } from '../../src/utils/linkUtils.ts';
 
 // B-20：KaTeX 是动态 chunk；解析管线同步，测试必须先显式预加载。
@@ -57,13 +106,13 @@ test('Markdown 全特性文档只保护主文档一次', async context => {
   const scanner = context.mock.fn(protection.protectCodeBlocks);
   replaceModuleExport(context, protection, 'protectCodeBlocks', scanner);
 
-  const result = parseMarkdown(PREPROCESSING_DOCUMENT);
+  const result = await parseMarkdown(PREPROCESSING_DOCUMENT);
 
   assert.ok(result.html.includes('obsidian-footnotes'));
   assert.ok(result.html.includes('katex-inline-wrapper'));
   assert.equal(scanner.mock.callCount(), 1, 'Math、Highlight、WikiLink、Footnote 共用一次代码保护');
   assert.deepEqual(scanner.mock.calls[0].arguments, [
-    extractFrontmatter(PREPROCESSING_DOCUMENT).content,
+    (await extractFrontmatter(PREPROCESSING_DOCUMENT)).content,
     'MD_CODE',
   ]);
 });
@@ -83,7 +132,7 @@ test('Markdown 单次保护的完整解析结果与独立预处理器分步执�
     '正文 ==高亮==\n\n````\n==原样== [[原样]] $x$ [^note]',
     '行内 `%%LUMI_MD_CODE_literal_0%%` 与 %%LUMI_MD_CODE_literal_99%%、%%KATEX_INLINE_literal%%。',
   ].flatMap(document => [document, document.replace(/\n/g, '\r\n')]);
-  const sharedResults = documents.map(parseMarkdown);
+  const sharedResults = await Promise.all(documents.map(document => parseMarkdown(document)));
   const standaloneScanner = context.mock.fn(protection.protectCodeBlocks);
 
   // Reuse the same renderer with the original four self-protecting preprocessors as the oracle.
@@ -93,7 +142,12 @@ test('Markdown 单次保护的完整解析结果与独立预处理器分步执�
     'protectCodeBlocks',
     (text: string, namespace: string) =>
       namespace === 'MD_CODE'
-        ? { processed: text, codeBlocks: [], restore: (value: string) => value }
+        ? {
+            processed: text,
+            codeBlocks: [],
+            fenceLanguages: new Set(),
+            restore: (value: string) => value,
+          }
         : standaloneScanner(text, namespace),
   );
   replaceModuleExport(context, math, 'transformMathInProtected', math.processMath);
@@ -116,16 +170,16 @@ test('Markdown 单次保护的完整解析结果与独立预处理器分步执�
     footnotes.processFootnotes,
   );
 
-  documents.forEach((document, index) => {
-    assert.deepEqual(sharedResults[index], parseMarkdown(document), document);
-  });
+  for (const [index, document] of documents.entries()) {
+    assert.deepEqual(sharedResults[index], await parseMarkdown(document), document);
+  }
   assert.equal(standaloneScanner.mock.callCount(), documents.length * 4);
 });
 
 test('Markdown 共享保护在高亮和脚注中还原代码并保留代码内的扩展语法', async () => {
   const { JSDOM } = await import('jsdom');
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
-  const result = parseMarkdown(PREPROCESSING_DOCUMENT);
+  const result = await parseMarkdown(PREPROCESSING_DOCUMENT);
   const fragment = JSDOM.fragment(result.html);
 
   assert.deepEqual(
@@ -157,7 +211,7 @@ test('Markdown 标题保留目录 ID，并生成净化和 Highlight 注入后稳
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
   const { MARKDOWN_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig.ts');
-  const result = parseMarkdown(
+  const result = await parseMarkdown(
     '# 第三章   总结\n\n## Chapter\t 2\n\n### **A & "B"**\n\n#### Four\n\n##### Five\n\n###### Six',
   );
   const expectedSlugs = ['第三章-总结', 'chapter-2', 'a-&-"b"', 'four', 'five', 'six'];
@@ -207,14 +261,14 @@ rating: 5
 [^1]: 这是第一条尾注的详细说明。
 `;
 
-  const { frontmatter } = extractFrontmatter(testDoc);
+  const { frontmatter } = await extractFrontmatter(testDoc);
   assert.notEqual(frontmatter, null);
   assert.equal(frontmatter?.title, '测试 Obsidian 笔记');
   assert.deepEqual(frontmatter?.tags, ['Obsidian', '阅读器', '技术']);
   assert.equal(frontmatter?.author, 'LumiRead');
   assert.equal(frontmatter?.rating, 5);
 
-  const result = parseMarkdown(testDoc);
+  const result = await parseMarkdown(testDoc);
   assert.notEqual(result.frontmatter, null);
   assert.equal(result.frontmatter?.title, '测试 Obsidian 笔记');
 
@@ -261,12 +315,12 @@ test('11. Markdown 行内公式非跨段落与 Mermaid 扩展 (Inline Math & Mer
 
   // Inline math should render on single line
   const mathDoc = '这里是 $E=mc^2$ 公式。\n\n这里是普通文本 $100 每件。\n\n下个段落 $200 每件。';
-  const parsed = parseMarkdown(mathDoc);
+  const parsed = await parseMarkdown(mathDoc);
   assert.equal(parsed.html.includes('katex-inline-wrapper'), true);
 
   // Mermaid diagram with options
   const mermaidDoc = '```mermaid init={"theme":"dark"}\ngraph TD;\nA-->B;\n```';
-  const parsedMermaid = parseMarkdown(mermaidDoc);
+  const parsedMermaid = await parseMarkdown(mermaidDoc);
   assert.equal(parsedMermaid.html.includes('lumi-mermaid-container'), true);
   // plainText must not contain Mermaid diagram placeholder text
   assert.equal(parsedMermaid.plainText.includes('MERMAID DIAGRAM'), false);
@@ -303,7 +357,7 @@ test('Markdown 数学公式在解析和搜索高亮后保留 KaTeX 上下标、�
       expectedStyles.some(style => /\btop:/.test(style)),
       '公式必须包含上下标或分式定位',
     );
-    const result = parseMarkdown(`前言\n\n${delimiter}${equation}${delimiter}\n\n后文`);
+    const result = await parseMarkdown(`前言\n\n${delimiter}${equation}${delimiter}\n\n后文`);
     assert.deepEqual(layoutStyles(result.html), expectedStyles, `解析保留公式布局：${equation}`);
     const highlighted = injectHighlightsSafely(result.html, [], '前言', 'markdown');
     assert.deepEqual(
@@ -326,7 +380,7 @@ $$
 后文总结与公式 $E=mc^2$ 解析。
   `;
 
-  const parsed = parseMarkdown(docWithMath);
+  const parsed = await parseMarkdown(docWithMath);
   // plainText must not contain raw MathML or KaTeX rendering markers
   assert.equal(parsed.plainText.includes('katex-display-wrapper'), false);
   assert.equal(parsed.plainText.includes('<!--LUMI_KATEX_START-->'), false);
@@ -359,7 +413,7 @@ const ref = "[^3]";
 [^1]: 正确的外部正文脚注定义。
 `;
 
-  const parsed = parseMarkdown(docWithCodeFootnotes);
+  const parsed = await parseMarkdown(docWithCodeFootnotes);
 
   // 1. Footnote 1 should be parsed
   assert.equal(parsed.html.includes('data-footnote-ref="1"'), true);
@@ -379,8 +433,8 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
 
   // Case 1: Nested list in task item
   const nestedTaskMd = '- [ ] 父任务\n  - 子步骤';
-  assert.doesNotThrow(() => {
-    const res = parseMarkdown(nestedTaskMd);
+  assert.doesNotThrow(async () => {
+    const res = await parseMarkdown(nestedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
     assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('父任务'));
@@ -389,8 +443,8 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
 
   // Case 2: Loose list separated by blank line
   const looseTaskMd = '- [ ] a\n\n- [ ] b';
-  assert.doesNotThrow(() => {
-    const res = parseMarkdown(looseTaskMd);
+  assert.doesNotThrow(async () => {
+    const res = await parseMarkdown(looseTaskMd);
     assert.ok(res.html.includes('task-list-item'));
     assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('a'));
@@ -399,8 +453,8 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
 
   // Case 3: Regular task item
   const normalTaskMd = '- [ ] 普通';
-  assert.doesNotThrow(() => {
-    const res = parseMarkdown(normalTaskMd);
+  assert.doesNotThrow(async () => {
+    const res = await parseMarkdown(normalTaskMd);
     assert.ok(res.html.includes('task-list-item'));
     assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('普通'));
@@ -408,8 +462,8 @@ test('30. 嵌套列表、松散任务列表与普通任务列表解析 (marked v
 
   // Case 4: Checked task item with line-through
   const checkedTaskMd = '- [x] 已完成';
-  assert.doesNotThrow(() => {
-    const res = parseMarkdown(checkedTaskMd);
+  assert.doesNotThrow(async () => {
+    const res = await parseMarkdown(checkedTaskMd);
     assert.ok(res.html.includes('task-list-item'));
     assert.ok(!res.html.includes('disabled'), 'checkbox should not be disabled');
     assert.ok(res.html.includes('checked'));
@@ -424,7 +478,7 @@ test('Markdown 无语言或未知语言代码块安全转义为纯文本并保�
   const source = 'const html = \'<img src="x" onerror="alert(1)">\';\nif (a < b && b > 0) {}';
 
   for (const language of ['', 'lumi-unregistered-language']) {
-    const result = parseMarkdown(`\`\`\`${language}\n${source}\n\`\`\``);
+    const result = await parseMarkdown(`\`\`\`${language}\n${source}\n\`\`\``);
     const fragment = JSDOM.fragment(result.html);
     const code = fragment.querySelector('pre > code');
     assert.ok(code, '保留 pre/code 结构');
@@ -444,7 +498,7 @@ test('31. 代码块单次高亮与 Mermaid 原始文本保留 (Code block single
 
   // Case 1: JavaScript code block single highlight
   const jsDoc = '```js\nconst x = 1;\n```';
-  const jsParsed = parseMarkdown(jsDoc);
+  const jsParsed = await parseMarkdown(jsDoc);
 
   // <code> should contain actual <span class="..."> tags, NOT literal &lt;span
   assert.ok(
@@ -460,7 +514,7 @@ test('31. 代码块单次高亮与 Mermaid 原始文本保留 (Code block single
 
   // Case 2: Mermaid diagram code preservation
   const mermaidDoc = '```mermaid\ngraph TD;\nA-->B;\n```';
-  const mermaidParsed = parseMarkdown(mermaidDoc);
+  const mermaidParsed = await parseMarkdown(mermaidDoc);
   assert.ok(mermaidParsed.html.includes('lumi-mermaid-container'));
   const encodedMatch = mermaidParsed.html.match(/data-mermaid-code="([^"]+)"/);
   assert.ok(encodedMatch, 'should have data-mermaid-code attribute');
@@ -473,7 +527,7 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
 
   // M1: Currency amounts should NOT be rendered as math
   const currencyText = '价格是 $5,成本 $3,净利润 $2。';
-  const parsedCurrency = parseMarkdown(currencyText);
+  const parsedCurrency = await parseMarkdown(currencyText);
   assert.ok(
     !parsedCurrency.html.includes('katex'),
     'Currency text should not contain katex elements',
@@ -483,7 +537,7 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
 
   // M1: Real math equations should be rendered as math
   const mathText = '质能方程为 $E=mc^2$。加法公式为 $a+b=c$。';
-  const parsedMath = parseMarkdown(mathText);
+  const parsedMath = await parseMarkdown(mathText);
   assert.ok(
     parsedMath.html.includes('katex-inline-wrapper'),
     'Math text should contain katex-inline-wrapper',
@@ -491,13 +545,13 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
 
   // LOW 3: Footnote definitions without in-text reference should get sequential indices
   const footnoteText = '正文内容\n\n[^first]: 第一个未引用脚注\n[^second]: 第二个未引用脚注';
-  const parsedFn = parseMarkdown(footnoteText);
+  const parsedFn = await parseMarkdown(footnoteText);
   assert.ok(parsedFn.html.includes('1.</span><div class="flex-1">第一个未引用脚注'));
   assert.ok(parsedFn.html.includes('2.</span><div class="flex-1">第二个未引用脚注'));
 
   // LOW 4: WikiLink & Footnote attribute escaping
   const xssWikiLink = '[[Doc" onmouseover="alert(1)|Title<script>]]';
-  const parsedWl = parseMarkdown(xssWikiLink);
+  const parsedWl = await parseMarkdown(xssWikiLink);
   assert.ok(!parsedWl.html.includes('<script>'), 'WikiLink label should escape HTML tags');
   assert.ok(parsedWl.html.includes('&lt;script&gt;'), 'WikiLink label should be escaped');
   assert.ok(
@@ -506,7 +560,7 @@ test('33. [M1 & LOW 3 & LOW 4] 行内公式紧贴约束、未引用脚注序号�
   );
 
   const safeFootnote = '正文 [^safe_id]\n\n[^safe_id]: 脚注内容';
-  const parsedSafeFn = parseMarkdown(safeFootnote);
+  const parsedSafeFn = await parseMarkdown(safeFootnote);
   assert.ok(parsedSafeFn.html.includes('data-footnote-ref="safe_id"'));
   assert.ok(parsedSafeFn.html.includes('data-footnote-backref="safe_id"'));
   assert.ok(parsedSafeFn.html.includes('id="fn-safe_id"'));
@@ -518,7 +572,7 @@ test('94. 行内数学闭合 $ 后紧跟数字不渲染为公式（CJK 无空格
   // Pandoc 规则：闭合 $ 不能紧跟数字。无空格 CJK 文本中 成本$5，售价$10
   // 的第二个 $ 前是非空白（售价）且后是数字（1），不能作为公式闭合定界符。
   const priceText = '成本$5，售价$10，均为人民币。';
-  const parsedPrice = parseMarkdown(priceText);
+  const parsedPrice = await parseMarkdown(priceText);
   assert.ok(
     !parsedPrice.html.includes('katex'),
     'CJK price text without spaces should not be rendered as math',
@@ -528,7 +582,7 @@ test('94. 行内数学闭合 $ 后紧跟数字不渲染为公式（CJK 无空格
 
   // 真实公式不受影响（闭合 $ 后不是数字）
   const mathText = '质能方程为$E=mc^2$，动量为$p=mv$。';
-  const parsedMath = parseMarkdown(mathText);
+  const parsedMath = await parseMarkdown(mathText);
   assert.ok(
     parsedMath.html.includes('katex-inline-wrapper'),
     'Real math with CJK surroundings should still render',
@@ -558,7 +612,7 @@ const x = 1;
 [^1]: 真实脚注内容。
 `;
 
-  const parsed = parseMarkdown(textWithLiteralTokens);
+  const parsed = await parseMarkdown(textWithLiteralTokens);
 
   // Literal placeholder strings in user content must NOT be overwritten or corrupted
   assert.ok(
@@ -602,7 +656,7 @@ test('42. Markdown 协议白名单安全净化防护 (Item 1)', async () => {
 <img src="data:image/png;base64,abc" alt="data" />
 `;
 
-  const parsed = parseMarkdown(dangerousMarkdown);
+  const parsed = await parseMarkdown(dangerousMarkdown);
 
   // Whitelisted URLs must be kept
   assert.ok(parsed.html.includes('href="https://example.com"'));
@@ -652,7 +706,7 @@ test('56. 脚注中的 Markdown 语法解析渲染 (New Bug 4.4)', async () => {
 [^fn1]: 这是包含 **加粗文本**、[链接](https://example.com) 与 \`inline_code\` 的脚注定义。
 `;
 
-  const parsed = parseMarkdown(mdWithRichFootnotes);
+  const parsed = await parseMarkdown(mdWithRichFootnotes);
   assert.ok(
     parsed.html.includes('<strong>加粗文本</strong>'),
     'Footnote bold text must be parsed into <strong>',
@@ -681,7 +735,7 @@ test('59. data: / blob: 链接协议与安全拦截 (New Bug 4.9)', async () => 
 test('68. Markdown 任务清单保留 checkbox type 标记 (选中/未选中不消失)', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
-  const res = parseMarkdown('- [x] 已完成\n- [ ] 未完成');
+  const res = await parseMarkdown('- [x] 已完成\n- [ ] 未完成');
   assert.ok(res.html.includes('type="checkbox"'), 'task checkbox must keep type="checkbox"');
   assert.ok(res.html.includes('checked'), 'checked task must keep checked state');
 });
@@ -693,7 +747,7 @@ test('73. 嵌套 Obsidian Callout 能完整解析并保留内部内容', async (
 >
 > > [!WARNING] Inner
 > > inner content`;
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.ok(res.html.includes('obsidian-callout'), 'should render callout');
   assert.equal(
     (res.html.match(/obsidian-callout/g) || []).length,
@@ -714,7 +768,7 @@ test('[M34] 超限嵌套 Callout 不再栈溢出，整篇文档降级可读', as
   }
   const md = lines.join('\n');
 
-  const res = parseMarkdown(md); // 必须不抛异常
+  const res = await parseMarkdown(md); // 必须不抛异常
   assert.ok(res.html.length > 0, '超限嵌套的文档仍必须可打开');
 
   const calloutCount = (res.html.match(/obsidian-callout/g) || []).length;
@@ -735,7 +789,7 @@ tags: [a, b] # tags
 count: 3
 ---
 正文`;
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.equal(res.frontmatter?.title, 'Hello');
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
   assert.equal(res.frontmatter?.count, 3);
@@ -753,7 +807,7 @@ tags:
   - b
 ---
 正文`;
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.deepEqual(res.frontmatter?.author, { name: 'Lumi', role: 'reader' });
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
 });
@@ -767,7 +821,7 @@ note: '保留 a # b'
 url: https://example.com/path#fragment
 ---
 正文`;
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.equal(res.frontmatter?.title, '使用 # 标签');
   assert.equal(res.frontmatter?.note, '保留 a # b');
   assert.equal(res.frontmatter?.url, 'https://example.com/path#fragment');
@@ -791,7 +845,7 @@ meta:
 ---
 正文`;
 
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.equal(res.frontmatter?.title, '复杂文档');
   assert.equal(res.frontmatter?.description, '第一行\n第二行\n');
   assert.deepEqual(res.frontmatter?.tags, ['a', 'b']);
@@ -804,12 +858,12 @@ meta:
 test('82. Obsidian 高亮中的 HTML 标签应按文本转义而不是破坏 mark 结构', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
-  const res = parseMarkdown('==<b>bold==');
+  const res = await parseMarkdown('==<b>bold==');
   assert.ok(res.html.includes('&lt;b&gt;bold'), 'HTML-like highlight text must be escaped');
   const markCount = (res.html.match(/<mark class="obsidian-highlight/g) || []).length;
   assert.equal(markCount, 1, 'highlight should remain a single mark element');
 
-  const scriptRes = parseMarkdown('==<script>alert(1)</script>==');
+  const scriptRes = await parseMarkdown('==<script>alert(1)</script>==');
   assert.ok(!scriptRes.html.includes('<script>'), 'script content must not survive as a tag');
   assert.ok(
     scriptRes.html.includes('alert(1)'),
@@ -823,29 +877,29 @@ test('83. [M6] Frontmatter 解析失败或非 mapping 时原文整体保留（�
 
   // 1. 非 YAML 内容（解析结果非 object）→ 原文整体保留
   const broken = '---\njust a line\n---\n正文';
-  const r1 = extractFrontmatter(broken);
+  const r1 = await extractFrontmatter(broken);
   assert.equal(r1.frontmatter, null);
   assert.equal(r1.content, broken, 'unparseable frontmatter block must be preserved verbatim');
 
   // 2. YAML 合法但为数组（非 mapping）→ 原文整体保留
   const arr = '---\n- a\n- b\n---\n正文';
-  const r2 = extractFrontmatter(arr);
+  const r2 = await extractFrontmatter(arr);
   assert.equal(r2.frontmatter, null);
   assert.equal(r2.content, arr, 'non-mapping frontmatter must be preserved verbatim');
 
   // 3. YAML 解析抛错 → 原文整体保留
   const throwing = '---\na: [unclosed\n---\n正文';
-  const r3 = extractFrontmatter(throwing);
+  const r3 = await extractFrontmatter(throwing);
   assert.equal(r3.frontmatter, null);
   assert.equal(r3.content, throwing, 'YAML-error frontmatter must be preserved verbatim');
 
   // 4. parseMarkdown 层面：区块文本不被吞
-  const res = parseMarkdown(broken);
+  const res = await parseMarkdown(broken);
   assert.ok(res.html.includes('just a line'), 'frontmatter-block text must still render');
 
   // 5. 正常 frontmatter 行为不回归
   const ok = '---\ntitle: t\n---\n正文';
-  const r5 = extractFrontmatter(ok);
+  const r5 = await extractFrontmatter(ok);
   assert.equal(r5.frontmatter?.title, 't');
   assert.equal(r5.content.trim(), '正文');
 });
@@ -855,7 +909,7 @@ test('84. [M5] 引用正文段中的 [!XXX] 不触发 Callout 且无文本丢失
 
   // 反向：标记出现在段中 → 保持普通 blockquote，前文不丢
   const md = '> 普通引用文本提到 [!NOTE] 语法示例';
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
   assert.ok(
     !res.html.includes('obsidian-callout'),
     'mid-paragraph marker must not create a callout',
@@ -866,7 +920,7 @@ test('84. [M5] 引用正文段中的 [!XXX] 不触发 Callout 且无文本丢失
 
   // 反向变体：段中标记 + 引用多行
   const multi = '> 引用首行\n> 段中说明 [!warning] 不是标记';
-  const multiRes = parseMarkdown(multi);
+  const multiRes = await parseMarkdown(multi);
   assert.ok(
     !multiRes.html.includes('obsidian-callout'),
     'mid-paragraph marker in multi-line quote must not create a callout',
@@ -875,7 +929,7 @@ test('84. [M5] 引用正文段中的 [!XXX] 不触发 Callout 且无文本丢失
 
   // 正向：段首标记仍生成 callout（防回归）
   const positive = '> [!TIP]+ 提示标题\n> 展开内容';
-  const pos = parseMarkdown(positive);
+  const pos = await parseMarkdown(positive);
   assert.ok(pos.html.includes('obsidian-callout'), 'anchored marker must still create a callout');
   assert.ok(pos.html.includes('提示标题'), 'custom title preserved');
   assert.ok(pos.html.includes('展开内容'), 'callout body preserved');
@@ -887,7 +941,7 @@ test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 
   // 复现输入：第一个引用块只含代码栅栏（无 <p>），紧邻一个正常 callout。
   // 修复前第一个块会越过自身闭合边界抓取下一个块的首段，导致误判 + 内容重复。
   const md = '> ```\n> code line\n> ```\n\n> [!NOTE]\n> hello world';
-  const res = parseMarkdown(md);
+  const res = await parseMarkdown(md);
 
   assert.equal(
     (res.html.match(/hello world/g) || []).length,
@@ -907,7 +961,7 @@ test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 
 
   // 回归：连续两个正常 callout 均正常渲染，互不串扰
   const consecutive = '> [!NOTE]\n> first note\n\n> [!WARNING]\n> second warning';
-  const con = parseMarkdown(consecutive);
+  const con = await parseMarkdown(consecutive);
   assert.equal(
     (con.html.match(/obsidian-callout/g) || []).length,
     2,
@@ -918,7 +972,7 @@ test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 
 
   // 回归：嵌套 callout 不回归（既有行为）
   const nested = '> [!NOTE] Outer\n>\n> > [!WARNING] Inner\n> > inner body';
-  const nes = parseMarkdown(nested);
+  const nes = await parseMarkdown(nested);
   assert.equal((nes.html.match(/obsidian-callout/g) || []).length, 2, '嵌套 callout 必须双层渲染');
   assert.ok(nes.html.includes('inner body'));
 });
@@ -950,7 +1004,7 @@ const NESTED_TOC_DOC = '# 甲\n\n## 甲1\n\n### 甲1a\n\n## 甲2\n\n# 乙';
 test('[F-D11-04] Markdown toc 嵌套层级与 targetId 契约（完整树 deepEqual）', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
-  const result = parseMarkdown(NESTED_TOC_DOC);
+  const result = await parseMarkdown(NESTED_TOC_DOC);
 
   // 完整树：level、targetId、children 层级与叶子 children: [] 全部锁定。
   assert.deepEqual(result.toc, [
@@ -1031,14 +1085,14 @@ test('[F-D11-04] Markdown toc 边界：跳级标题不产生幻影父节点', as
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
   // 首个标题即 h3，随后直接回到 h1：两者都必须是根，丙不能被挂到不存在的 h2 下。
-  const skipped = parseMarkdown('### 丙\n\n# 丁');
+  const skipped = await parseMarkdown('### 丙\n\n# 丁');
   assert.deepEqual(skipped.toc, [
     { id: 'heading-0', title: '丙', level: 3, targetId: 'heading-0', children: [] },
     { id: 'heading-1', title: '丁', level: 1, targetId: 'heading-1', children: [] },
   ]);
 
   // 反向跳级：h1 后直接 h3。孙必须以父为父节点，而不是被提升为根。
-  const down = parseMarkdown('# 父\n\n### 孙');
+  const down = await parseMarkdown('# 父\n\n### 孙');
   assert.deepEqual(down.toc, [
     {
       id: 'heading-0',
@@ -1053,7 +1107,7 @@ test('[F-D11-04] Markdown toc 边界：跳级标题不产生幻影父节点', as
 test('[F-D11-04] Markdown toc 边界：连续同级标题保持兄弟关系', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
-  const result = parseMarkdown('# 父\n\n## 一\n\n## 二\n\n## 三');
+  const result = await parseMarkdown('# 父\n\n## 一\n\n## 二\n\n## 三');
   assert.equal(result.toc.length, 1, '只应有一个根节点');
   const parent = result.toc[0];
   assert.ok(parent, '根节点必须存在');
@@ -1078,7 +1132,7 @@ test('[F-D11-04] Markdown toc 边界：连续同级标题保持兄弟关系', as
 test('[F-D11-04] Markdown toc targetId 全部出现在 html data-heading-id 中（防 id 漂移）', async () => {
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
 
-  const result = parseMarkdown(NESTED_TOC_DOC);
+  const result = await parseMarkdown(NESTED_TOC_DOC);
   const tocTargetIds = flattenToc(result.toc).map(node => {
     assert.ok(node.targetId, `toc 节点 ${node.id} 缺少 targetId`);
     return node.targetId;
@@ -1115,7 +1169,7 @@ test('[F-D06-05] Markdown toc 标题解码实体并回填数学占位符（Q&A /
     '',
     '## <em>强调</em>标题',
   ].join('\n');
-  const result = parseMarkdown(doc);
+  const result = await parseMarkdown(doc);
 
   // 目录标题必须是可读纯文本：实体解码、数学占位符回填为原始公式文本。
   assert.equal(result.toc[0].title, 'Q&A 与 x < y');

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { EpubChapter } from '@/types/reader';
-import { resolvePath, getDir, matchEpubHref } from '@/services/epubParser';
+import { resolvePath, getDir, matchEpubHref } from '@/utils/epubPaths';
 import {
   getHrefScheme,
   isExternalHref,

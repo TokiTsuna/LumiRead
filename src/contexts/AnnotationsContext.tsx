@@ -1,54 +1,55 @@
-import React, { createContext, useEffect, useMemo, ReactNode } from 'react';
-import { Highlight, Bookmark, SearchMatch, TextSelectionData } from '../types/reader';
-import { useReader } from '../hooks/useReader';
-import { useUI } from '../hooks/useUI';
-import { useProgressSetter } from '../hooks/useProgress';
-import { useDocumentSearch } from '../hooks/useDocumentSearch';
-import { useHighlights } from '../hooks/useHighlights';
-import { useBookmarks } from '../hooks/useBookmarks';
+import { useProviderScope } from '@/hooks/useProviderScope';
+import {
+  createContext,
+  use,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  type ReactNode,
+} from 'react';
+import { ReaderStoreContext } from '@/contexts/ReaderContext';
+import { UIContext, UIStoreContext } from '@/contexts/UIContext';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { useUIActions } from '@/hooks/useUI';
+import { useProgressSetter } from '@/hooks/useProgress';
+import { useDocumentSearch } from '@/hooks/useDocumentSearch';
+import { useHighlights } from '@/hooks/useHighlights';
+import { useBookmarks } from '@/hooks/useBookmarks';
+import { shallowEqual, useStoreSelector } from '@/state/createStore';
+import {
+  createAnnotationsController,
+  type AnnotationsContextType,
+} from '@/controllers/annotationsController';
 
-export interface AnnotationsContextType {
-  highlights: Highlight[];
-  bookmarks: Bookmark[];
-  searchQuery: string;
-  setSearchQuery: (query: string) => void;
-  searchResults: SearchMatch[];
-  setSearchResults: React.Dispatch<React.SetStateAction<SearchMatch[]>>;
-  /** True when the rendered search results are capped (real total is larger). */
-  searchTruncated: boolean;
-  /** Real total match count, independent of the rendered result cap. */
-  searchTotal: number;
-  isSearching?: boolean;
-  handleAddHighlight: (
-    color: Highlight['color'],
-    note?: string,
-    selectionOverride?: TextSelectionData | null,
-  ) => Promise<boolean>;
-  handleDeleteHighlight: (id: string) => Promise<void>;
-  handleSelectHighlight: (hl: Highlight) => void;
-  handleAddBookmark: () => Promise<void>;
-  handleDeleteBookmark: (id: string) => Promise<void>;
-  handleSelectBookmark: (bm: Bookmark) => void;
-  handleSearch: (query: string) => SearchMatch[];
-  handleSelectSearchResult: (match: SearchMatch) => void;
-  handleExportHighlights: () => boolean | void;
-}
+export type {
+  AnnotationsActions,
+  AnnotationsContextType,
+  AnnotationsState,
+} from '@/controllers/annotationsController';
 
+type AnnotationsScope = ReturnType<typeof createAnnotationsController>;
 export const AnnotationsContext = createContext<AnnotationsContextType | undefined>(undefined);
+export const AnnotationsStoreContext = createContext<AnnotationsScope | undefined>(undefined);
 
-export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const {
-    currentBook,
-    mdParseResult,
-    epubParseResult,
-    currentChapterIndex,
-    setCurrentChapterIndex,
-  } = useReader();
+function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
+  const reader = useContext(ReaderStoreContext);
+  const ui = useContext(UIStoreContext);
+  const legacyUI = ui ? undefined : use(UIContext);
+  const { currentBook, mdParseResult, epubParseResult, currentChapterIndex } = useReaderSelector(
+    state => ({
+      currentBook: state.currentBook,
+      mdParseResult: state.mdParseResult,
+      epubParseResult: state.epubParseResult,
+      currentChapterIndex: state.currentChapterIndex,
+    }),
+    shallowEqual,
+  );
+  const { setCurrentChapterIndex } = useReaderActions();
+  const { setTextSelection } = useUIActions();
   const setReadingProgress = useProgressSetter();
-  const { textSelection, setTextSelection } = useUI();
+  const getSelection = useMemo(() => (ui ? () => ui.store.getState().selection : undefined), [ui]);
 
-  // Clear stale text selection whenever the active book changes, preventing
-  // selections from a previous book being saved against the newly opened book.
   useEffect(() => {
     setTextSelection(null);
   }, [currentBook?.id, setTextSelection]);
@@ -88,7 +89,9 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     epubParseResult,
     currentChapterIndex,
     setCurrentChapterIndex,
-    textSelection,
+    getReader: reader?.getState,
+    getSelection,
+    textSelection: legacyUI?.textSelection,
     setTextSelection,
   });
 
@@ -103,48 +106,53 @@ export const AnnotationsProvider: React.FC<{ children: ReactNode }> = ({ childre
     },
   );
 
-  const contextValue = useMemo<AnnotationsContextType>(
-    () => ({
-      highlights,
-      bookmarks,
-      searchQuery,
-      setSearchQuery,
-      searchResults,
-      setSearchResults,
-      searchTruncated,
-      searchTotal,
-      isSearching,
-      handleAddHighlight,
-      handleDeleteHighlight,
-      handleSelectHighlight,
-      handleAddBookmark,
-      handleDeleteBookmark,
-      handleSelectBookmark,
-      handleSearch,
-      handleSelectSearchResult,
-      handleExportHighlights,
-    }),
-    [
-      highlights,
-      bookmarks,
-      searchQuery,
-      setSearchQuery,
-      searchResults,
-      setSearchResults,
-      searchTruncated,
-      searchTotal,
-      isSearching,
-      handleAddHighlight,
-      handleDeleteHighlight,
-      handleSelectHighlight,
-      handleAddBookmark,
-      handleDeleteBookmark,
-      handleSelectBookmark,
-      handleSearch,
-      handleSelectSearchResult,
-      handleExportHighlights,
-    ],
-  );
+  useLayoutEffect(() => {
+    scope.publish(
+      {
+        highlights,
+        bookmarks,
+        searchQuery,
+        searchResults,
+        searchTruncated,
+        searchTotal,
+        isSearching,
+      },
+      {
+        setSearchQuery,
+        setSearchResults,
+        handleAddHighlight,
+        handleDeleteHighlight,
+        handleSelectHighlight,
+        handleAddBookmark,
+        handleDeleteBookmark,
+        handleSelectBookmark,
+        handleSearch,
+        handleSelectSearchResult,
+        handleExportHighlights,
+      },
+    );
+  });
+  return null;
+}
 
-  return <AnnotationsContext.Provider value={contextValue}>{children}</AnnotationsContext.Provider>;
-};
+function AnnotationsCompatibility({
+  scope,
+  children,
+}: {
+  scope: AnnotationsScope;
+  children: ReactNode;
+}) {
+  const state = useStoreSelector(scope.store, current => current);
+  const value = useMemo(() => ({ ...state, ...scope.actions }), [scope, state]);
+  return <AnnotationsContext.Provider value={value}>{children}</AnnotationsContext.Provider>;
+}
+
+export function AnnotationsProvider({ children }: { children: ReactNode }): ReactNode {
+  const scope = useProviderScope(createAnnotationsController);
+  return (
+    <AnnotationsStoreContext.Provider value={scope}>
+      <AnnotationsBindings scope={scope} />
+      <AnnotationsCompatibility scope={scope}>{children}</AnnotationsCompatibility>
+    </AnnotationsStoreContext.Provider>
+  );
+}

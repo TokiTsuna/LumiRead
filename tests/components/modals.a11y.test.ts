@@ -6,7 +6,7 @@ const { test, clock } = createClockedTest();
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { createDomHarness } from '../helpers/jsdomHarness';
+import { createDomHarness, mockFocusableLayout } from '../helpers/jsdomHarness';
 import { HelpModal } from '@/components/HelpModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { MermaidModal } from '@/components/MermaidModal';
@@ -18,7 +18,9 @@ interface JsdomHarness {
 }
 
 async function setupJsdom(): Promise<JsdomHarness> {
-  return installDomGlobals();
+  const harness = await installDomGlobals();
+  mockFocusableLayout(harness.document);
+  return harness;
 }
 
 /** 只填 SettingsModal 用得到的字段；其余字段保持形状齐全以满足 context 类型。 */
@@ -32,13 +34,10 @@ function makeMockUi(settings: ReaderSettings): UIContextType {
     setSidebarTab: () => {},
     isSidebarOpen: true,
     setIsSidebarOpen: () => {},
-    setSidebarOpen: () => {},
     isSettingsOpen: true,
     setIsSettingsOpen: () => {},
-    setSettingsOpen: () => {},
     isHelpOpen: false,
     setIsHelpOpen: () => {},
-    setHelpOpen: () => {},
     isFullscreen: false,
     setIsFullscreen: () => {},
     toggleFullscreen: () => {},
@@ -47,6 +46,7 @@ function makeMockUi(settings: ReaderSettings): UIContextType {
     searchFocusRequest: 0,
     requestSearchFocus: () => {},
     registerModal: () => () => {},
+    isTopModal: () => true,
     isAnyModalOpen: true,
     registerPageNavigator: () => () => {},
     navigatePage: () => {},
@@ -101,6 +101,7 @@ function assertSameElement(
 
 test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出后焦点归还', async t => {
   const harness = await createDomHarness();
+  mockFocusableLayout(harness.document);
   try {
     const React = await import('react');
     const { UIContext } = await import('@/contexts/UIContext');
@@ -129,7 +130,7 @@ test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出�
       );
 
     await renderModal(true);
-    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+    const panel = harness.document.querySelector<HTMLElement>('[role="dialog"]');
     assert.ok(panel, '帮助面板必须声明 dialog 语义');
     assert.equal(panel.getAttribute('aria-modal'), 'true');
     assert.equal(panel.tabIndex, -1);
@@ -158,7 +159,7 @@ test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出�
     await harness.run(() => first.click());
     await harness.run(() => last.click());
     assert.equal(closeCalls, 2, '两个关闭按钮均可关闭');
-    const backdrop = harness.container.querySelector<HTMLElement>('[data-modal="help"]')!;
+    const backdrop = harness.document.querySelector<HTMLElement>('[data-modal="help"]')!;
     await harness.run(() => backdrop.click());
     assert.equal(closeCalls, 3, '点击遮罩暗区关闭帮助');
     try {
@@ -169,7 +170,7 @@ test('HelpModal 具备 dialog 语义、Tab 焦点陷阱、遮罩关闭与退出�
     } finally {
       await clock.advance(0);
     }
-    assert.equal(harness.container.querySelector('[role="dialog"]'), null);
+    assert.equal(harness.document.querySelector('[role="dialog"]'), null);
     assertSameElement(harness.document.activeElement, trigger, '关闭后归还来源焦点');
     await renderModal(true);
     await harness.unmount();
@@ -209,7 +210,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
       );
     });
 
-    const panel = container.querySelector('[role="dialog"]');
+    const panel = dom.window.document.querySelector('[role="dialog"]');
     assert.ok(panel, 'SettingsModal 内层面板必须带 role="dialog"');
     assert.equal(panel.getAttribute('aria-modal'), 'true', '必须声明 aria-modal="true"');
     assert.equal(panel.getAttribute('tabindex'), '-1', '面板需可编程聚焦（tabIndex=-1）');
@@ -312,7 +313,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
       renderModal(true);
     });
 
-    const panel = container.querySelector('[role="dialog"]');
+    const panel = dom.window.document.querySelector('[role="dialog"]');
     assert.ok(panel, 'MermaidModal 内层面板必须带 role="dialog"');
     assert.equal(panel.getAttribute('aria-modal'), 'true');
     const labelledby = panel.getAttribute('aria-labelledby');
@@ -343,11 +344,11 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     await act(async () => {
       title.click();
       panel.querySelector<HTMLElement>('[data-lumi-diagram]')!.click();
-      container.querySelector<HTMLButtonElement>('button[title="放大 (+)"]')!.click();
+      dom.window.document.querySelector<HTMLButtonElement>('button[title="放大 (+)"]')!.click();
     });
     assert.equal(closeCalls, 0, '点击面板内容、图表及工具按钮不得关闭');
     await act(async () => {
-      container.querySelector<HTMLElement>('[data-modal="mermaid"]')!.click();
+      dom.window.document.querySelector<HTMLElement>('[data-modal="mermaid"]')!.click();
     });
     assert.equal(closeCalls, 1, '点击遮罩暗区必须关闭 MermaidModal');
 
@@ -364,7 +365,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
     assert.equal(closeCalls, 2, 'Escape 必须调用既有 onClose');
 
     // 保留 dialog 打开前的既有标记：data-modal 供 useHotkeys 隔离阅读器快捷键。
-    const wrapper = container.firstElementChild;
+    const wrapper = dom.window.document.querySelector('[data-modal="mermaid"]');
     assert.equal(wrapper?.getAttribute('data-modal'), 'mermaid', 'data-modal 标记必须保留');
 
     // 真实关闭路径：isOpen=false 先提交退出态，退出计时器到期后才卸载并归还焦点。
@@ -378,7 +379,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
         renderModal(false);
       });
       assert.equal(
-        container.firstElementChild?.getAttribute('data-exiting'),
+        dom.window.document.querySelector('[data-modal="mermaid"]')?.getAttribute('data-exiting'),
         'true',
         '关闭后应先进入退出态并保留挂载，供退出动画播放',
       );
@@ -390,7 +391,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
       await clock.advance(0);
     }
 
-    const dialogAfterClose = container.querySelector('[role="dialog"]');
+    const dialogAfterClose = dom.window.document.querySelector('[role="dialog"]');
     assert.equal(
       dialogAfterClose === null,
       true,
@@ -413,6 +414,7 @@ test('[B-36] MermaidModal 具备 dialog 语义、Tab 首尾循环、Escape 关�
 /** 为需要 useHotkeys（依赖全局 Element）的集成测试补充 Element 全局并自动清理。 */
 async function createProviderDomHarness() {
   const harness = await createDomHarness();
+  mockFocusableLayout(harness.document);
   const previousElement = Object.getOwnPropertyDescriptor(globalThis, 'Element');
   Object.defineProperty(globalThis, 'Element', {
     value: harness.window.Element,
@@ -560,8 +562,12 @@ test('DeleteConfirmDialog 打开时注册模态隔离全局热键（t/m），关
       true,
       '打开 DeleteConfirmDialog 必须置 isAnyModalOpen 为 true',
     );
-    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+    const panel = harness.document.querySelector<HTMLElement>('[role="dialog"]');
     assert.ok(panel, 'DeleteConfirmDialog 必须渲染 dialog');
+    assert.equal(panel.parentElement?.parentElement === harness.document.body, true);
+    assert.equal(panel.classList.contains('theme-surface'), true);
+    assert.equal(panel.classList.contains('bg-theme-paper-bg'), false);
+    assert.equal(panel.parentElement?.classList.contains('theme-overlay'), true);
     assert.equal(panel.tabIndex, -1, 'dialog 容器必须设置 tabIndex=-1');
 
     const cancelButton = Array.from(panel.querySelectorAll('button')).find(
@@ -603,8 +609,45 @@ test('DeleteConfirmDialog 打开时注册模态隔离全局热键（t/m），关
   }
 });
 
+test('叠加 SettingsModal 与 HelpModal 时 Escape 按打开顺序逆序关闭', async () => {
+  const harness = await createProviderDomHarness();
+  try {
+    const React = await import('react');
+    const { UIContext, UIProvider } = await import('@/contexts/UIContext');
+    let ui!: UIContextType;
+    function Dialogs() {
+      ui = React.useContext(UIContext)!;
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(HelpModal),
+        React.createElement(SettingsModal),
+      );
+    }
+    await harness.render(React.createElement(UIProvider, null, React.createElement(Dialogs)));
+    await harness.run(() => ui.setIsSettingsOpen(true));
+    const settingsPanel = harness.document.querySelector('[data-modal="settings"] [role="dialog"]');
+    await harness.run(() => ui.setIsHelpOpen(true));
+    assert.equal(ui.isTopModal('help'), true);
+    const escape = () => dispatchWindowKey(harness.dom, 'Escape');
+    assert.equal((await harness.run(escape)).defaultPrevented, true);
+    assert.equal(ui.isHelpOpen, false);
+    assert.equal(ui.isSettingsOpen, true);
+    await harness.run(escape);
+    assert.equal(ui.isSettingsOpen, true, '顶层退场期间 Escape 不得关闭下层');
+    await harness.run(() => clock.advance(120));
+    assertSameElement(harness.document.activeElement, settingsPanel, '焦点回到下一层弹窗');
+    assert.equal(ui.isTopModal('settings'), true);
+    assert.equal((await harness.run(escape)).defaultPrevented, true);
+    assert.equal(ui.isSettingsOpen, false);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('DeleteConfirmDialog 内连续按 Tab / Shift+Tab 焦点仅在「取消」和「删除」按钮之间循环', async () => {
   const harness = await createDomHarness();
+  mockFocusableLayout(harness.document);
   try {
     const React = await import('react');
     const outsideBefore = harness.document.createElement('button');
@@ -626,7 +669,7 @@ test('DeleteConfirmDialog 内连续按 Tab / Shift+Tab 焦点仅在「取消」�
       }),
     );
 
-    const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]')!;
+    const panel = harness.document.querySelector<HTMLElement>('[role="dialog"]')!;
     assert.ok(panel);
     const buttons = focusables(panel);
     assert.equal(buttons.length, 2, 'DeleteConfirmDialog 内只有「取消」与「删除」两个可聚焦按钮');
@@ -788,7 +831,7 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
           assert.equal(uiApi!.isAnyModalOpen, true, `${kind} 在 UIProvider 下必须注册模态`);
         }
 
-        const panel = harness.container.querySelector<HTMLElement>('[role="dialog"]');
+        const panel = harness.document.querySelector<HTMLElement>('[role="dialog"]');
         assert.ok(panel, `${kind}(provider=${withProvider}) 必须渲染 dialog`);
         const elements = focusables(panel);
         assert.ok(elements.length >= 2, `${kind} 应包含至少两个可聚焦按钮`);
@@ -831,7 +874,7 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
           }
 
           if (hasPresenceExit) {
-            const wrapper = harness.container.querySelector<HTMLElement>(`[data-modal="${kind}"]`);
+            const wrapper = harness.document.querySelector<HTMLElement>(`[data-modal="${kind}"]`);
             assert.equal(
               wrapper?.getAttribute('data-exiting'),
               'true',
@@ -853,7 +896,7 @@ test('4 个模态框在有无 UIProvider 包裹下均具备完整焦点陷阱、
         }
 
         assert.equal(
-          harness.container.querySelector('[role="dialog"]'),
+          harness.document.querySelector('[role="dialog"]'),
           null,
           `${kind}(provider=${withProvider}) 关闭后 dialog 必须卸载`,
         );

@@ -26,6 +26,16 @@ export interface UseEpubScrollProgressOptions {
   contentVersion?: string;
 }
 
+function readChapterRatio(container: HTMLElement, axis: EpubScrollAxis): number | undefined {
+  const horizontal = axis === 'horizontal';
+  const extent = horizontal
+    ? container.scrollWidth - container.clientWidth
+    : container.scrollHeight - container.clientHeight;
+  if (extent <= 0) return undefined;
+  const offset = horizontal ? container.scrollLeft : container.scrollTop;
+  return Math.max(0, Math.min(1, offset / extent));
+}
+
 /** EPUB progress uses stable chapter weights and the active, committed chapter's scroll axis. */
 export function useEpubScrollProgress({
   containerRef,
@@ -43,32 +53,55 @@ export function useEpubScrollProgress({
   chapterLengths: number[];
   totalBookLength: number;
   restoreInitialScroll(): void;
+  captureReadingRatio(): void;
 } {
   const chapterLengths = useMemo(
     () => chapters.map(chapter => getEpubChapterWeight(chapter, bookId)),
     [chapters, bookId],
   );
-  const totalBookLength = useMemo(
-    () => chapterLengths.reduce((sum, length) => sum + length, 0),
-    [chapterLengths],
-  );
+  const chapterPrefixSums = useMemo(() => {
+    const sums = [0];
+    let total = 0;
+    for (const length of chapterLengths) {
+      total += length;
+      sums.push(total);
+    }
+    return sums;
+  }, [chapterLengths]);
+  const totalBookLength = chapterPrefixSums[chapterLengths.length];
   const appliedRef = useRef(false);
   const previousBookRef = useRef({ chapters, bookId });
   const previousChapterRef = useRef(currentChapterIndex);
+  const previousAxisRef = useRef(scrollAxis);
+  const readingRatioRef = useRef(0);
+  const lastProgressIntRef = useRef(-1);
   const initialLocationRef = useRef(initialLocation);
   const cancelRestoreRef = useRef<(() => void) | null>(null);
   const frameRef = useRef<number | null>(null);
   const callbacksRef = useRef({ onScrollProgress, persistProgress });
-  const layoutRef = useRef({ currentChapterIndex, chapterLengths, totalBookLength, contentReady });
+  const layoutRef = useRef({
+    currentChapterIndex,
+    chapterLengths,
+    chapterPrefixSums,
+    totalBookLength,
+    contentReady,
+  });
 
   useLayoutEffect(() => {
     callbacksRef.current = { onScrollProgress, persistProgress };
-    layoutRef.current = { currentChapterIndex, chapterLengths, totalBookLength, contentReady };
+    layoutRef.current = {
+      currentChapterIndex,
+      chapterLengths,
+      chapterPrefixSums,
+      totalBookLength,
+      contentReady,
+    };
   }, [
     onScrollProgress,
     persistProgress,
     currentChapterIndex,
     chapterLengths,
+    chapterPrefixSums,
     totalBookLength,
     contentReady,
   ]);
@@ -76,6 +109,21 @@ export function useEpubScrollProgress({
   const cancelRestore = useCallback(() => {
     cancelRestoreRef.current?.();
     cancelRestoreRef.current = null;
+  }, []);
+
+  const captureReadingRatio = useCallback(() => {
+    const container = containerRef.current;
+    if (!container || !contentReady) return;
+    readingRatioRef.current = readChapterRatio(container, scrollAxis) ?? readingRatioRef.current;
+  }, [containerRef, contentReady, scrollAxis]);
+
+  const reportProgress = useCallback((progress: number, location: string, chapterIndex: number) => {
+    const progressInt = Math.round(progress);
+    if (progressInt !== lastProgressIntRef.current) {
+      lastProgressIntRef.current = progressInt;
+      callbacksRef.current.onScrollProgress(progress);
+    }
+    callbacksRef.current.persistProgress(progress, location, chapterIndex);
   }, []);
 
   const handleScroll = useCallback(() => {
@@ -100,15 +148,9 @@ export function useEpubScrollProgress({
         isReaderScrollPending(current)
       )
         return;
-      const horizontal = scrollAxis === 'horizontal';
-      const extent = horizontal
-        ? current.scrollWidth - current.clientWidth
-        : current.scrollHeight - current.clientHeight;
-      const offset = horizontal ? current.scrollLeft : current.scrollTop;
-      const ratio = Math.max(0, Math.min(1, extent > 0 ? offset / extent : 0));
-      const preceding = layout.chapterLengths
-        .slice(0, layout.currentChapterIndex)
-        .reduce((sum, length) => sum + length, 0);
+      const ratio = readChapterRatio(current, scrollAxis) ?? readingRatioRef.current;
+      readingRatioRef.current = ratio;
+      const preceding = layout.chapterPrefixSums[layout.currentChapterIndex] ?? 0;
       const progress =
         layout.totalBookLength > 0
           ? ((preceding + ratio * (layout.chapterLengths[layout.currentChapterIndex] || 1)) /
@@ -116,14 +158,9 @@ export function useEpubScrollProgress({
             100
           : ((layout.currentChapterIndex + ratio) / layout.chapterLengths.length) * 100;
       const clamped = Math.max(0, Math.min(100, progress));
-      callbacksRef.current.onScrollProgress(clamped);
-      callbacksRef.current.persistProgress(
-        clamped,
-        (ratio * 100).toFixed(2),
-        layout.currentChapterIndex,
-      );
+      reportProgress(clamped, (ratio * 100).toFixed(2), layout.currentChapterIndex);
     });
-  }, [containerRef, scrollAxis, cancelRestore]);
+  }, [containerRef, scrollAxis, cancelRestore, reportProgress]);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -141,7 +178,7 @@ export function useEpubScrollProgress({
       frameRef.current = null;
       cancelRestore();
     },
-    [currentChapterIndex, scrollAxis, contentReady, cancelRestore],
+    [chapters, bookId, currentChapterIndex, scrollAxis, contentReady, cancelRestore],
   );
 
   const restoreInitialScroll = useCallback(() => {
@@ -154,13 +191,17 @@ export function useEpubScrollProgress({
     const container = containerRef.current;
     if (!container) return;
     cancelRestore();
-    cancelRestoreRef.current = restoreReaderScroll(container, percent / 100, scrollAxis, () => {
+    const ratio = Math.max(0, Math.min(1, percent / 100));
+    cancelRestoreRef.current = restoreReaderScroll(container, ratio, scrollAxis, () => {
       cancelRestoreRef.current = null;
       appliedRef.current = true;
+      readingRatioRef.current = readChapterRatio(container, scrollAxis) ?? ratio;
     });
   }, [containerRef, contentReady, scrollAxis, pendingAnchor, cancelRestore]);
 
   useLayoutEffect(() => {
+    const changedAxis = previousAxisRef.current !== scrollAxis;
+    previousAxisRef.current = scrollAxis;
     const changedBook =
       previousBookRef.current.chapters !== chapters || previousBookRef.current.bookId !== bookId;
     if (changedBook) {
@@ -168,6 +209,8 @@ export function useEpubScrollProgress({
       previousChapterRef.current = currentChapterIndex;
       initialLocationRef.current = initialLocation;
       appliedRef.current = false;
+      readingRatioRef.current = 0;
+      lastProgressIntRef.current = -1;
       cancelRestore();
       const container = containerRef.current;
       if (container) scrollReaderToRatio(container, 0, scrollAxis);
@@ -177,14 +220,19 @@ export function useEpubScrollProgress({
       previousChapterRef.current = currentChapterIndex;
       cancelRestore();
       appliedRef.current = true;
+      readingRatioRef.current = 0;
       const container = containerRef.current;
       if (container && !pendingAnchor) scrollReaderToRatio(container, 0, scrollAxis);
-      const preceding = chapterLengths
-        .slice(0, currentChapterIndex)
-        .reduce((sum, length) => sum + length, 0);
+      const preceding = chapterPrefixSums[currentChapterIndex] ?? 0;
       const progress = totalBookLength > 0 ? (preceding / totalBookLength) * 100 : 0;
-      callbacksRef.current.onScrollProgress(progress);
-      callbacksRef.current.persistProgress(progress, '0', currentChapterIndex);
+      reportProgress(progress, '0', currentChapterIndex);
+    } else if (changedAxis && appliedRef.current && !pendingAnchor) {
+      const container = containerRef.current;
+      if (container) {
+        if (scrollAxis === 'horizontal') container.scrollTop = 0;
+        else container.scrollLeft = 0;
+        scrollReaderToRatio(container, readingRatioRef.current, scrollAxis);
+      }
     }
     restoreInitialScroll();
     return cancelRestore;
@@ -198,11 +246,12 @@ export function useEpubScrollProgress({
     pendingAnchor,
     containerRef,
     scrollAxis,
-    chapterLengths,
+    chapterPrefixSums,
     totalBookLength,
     restoreInitialScroll,
     cancelRestore,
+    reportProgress,
   ]);
 
-  return { chapterLengths, totalBookLength, restoreInitialScroll };
+  return { chapterLengths, totalBookLength, restoreInitialScroll, captureReadingRatio };
 }

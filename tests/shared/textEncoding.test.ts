@@ -1,8 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('Web 解码只在 UTF-8 校验失败后加载字符集探测器，并保留中文', async () => {
+  const { decodeTextBufferAsync } = await import('../../src/utils/textEncoding.ts');
+  const text = '你好，世界！这是一段 GBK 编码的中文。';
+  let loads = 0;
+  const loadDetector = async () => {
+    loads++;
+    return (await import('jschardet')).default.detect;
+  };
+
+  const utf8 = await decodeTextBufferAsync(new TextEncoder().encode(text), loadDetector);
+  assert.equal(utf8.text, text);
+  assert.equal(loads, 0);
+
+  const { default: iconv } = await import('iconv-lite');
+  const gbk = iconv.encode(text, 'gbk');
+  assert.equal((await decodeTextBufferAsync(gbk, loadDetector)).text, text);
+  assert.equal(loads, 1);
+  assert.equal((await decodeTextBufferAsync(gbk)).text, text);
+});
+
 test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解码', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   // 1. GBK 编码测试（无 BOM，纯 GBK 字节）
@@ -35,7 +55,7 @@ test('61. Web 回退模式 GBK 与 BOM (UTF-8 / UTF-16) 编码精准探测与解
 });
 
 test('85. [M8] 渲染进程（无 Buffer）下编码探测仍生效：Shift-JIS / Big5 / GBK 正确解码', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   // 足够长的样本保证探测置信度可靠
@@ -70,7 +90,7 @@ test('85. [M8] 渲染进程（无 Buffer）下编码探测仍生效：Shift-JIS 
 });
 
 test('95. jschardet 只采样前 64KB，大缓冲区不整段送入探测', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   // 200KB 的 GBK 文本（> 64KB 采样上限）：正确解码且不因全量探测而失控。
@@ -113,7 +133,8 @@ for (const [label, detectImpl] of [
   ['检测返回空', () => null],
 ] as const) {
   test(`96. [B-51] ${label}时 GBK「hello 中文」仍解码为原文`, async t => {
-    const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+    const { decodeLocalTextBuffer: decodeTextBuffer } =
+      await import('../../electron/filePayload.ts');
     const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
     const owner = await getJschardetDetectOwner();
     const spy = t.mock.method(owner, 'detect', detectImpl);
@@ -137,7 +158,7 @@ for (const [label, detectImpl] of [
 }
 
 test('99. [B-03] 两字 GBK 在真实检测（错误单字节）下解码为原文', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const decoded = decodeTextBuffer(iconv.encode('中文', 'gbk'));
@@ -147,7 +168,7 @@ test('99. [B-03] 两字 GBK 在真实检测（错误单字节）下解码为原�
 });
 
 test('107. [B-03] 短 GBK「hello 中文」在真实检测下仍解码为原文', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const decoded = decodeTextBuffer(iconv.encode('hello 中文', 'gbk'));
@@ -156,7 +177,7 @@ test('107. [B-03] 短 GBK「hello 中文」在真实检测下仍解码为原文'
 });
 
 test('100. [B-03] 57KB ASCII + 中文两字（GBK）解码为原文', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const text = 'a'.repeat(57 * 1024) + '中文';
@@ -166,7 +187,7 @@ test('100. [B-03] 57KB ASCII + 中文两字（GBK）解码为原文', async () =
 });
 
 test('101. [B-03] 前 64KB 纯 ASCII + GBK 正文仍解码为原文', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const text = 'a'.repeat(70 * 1024) + '这是GBK正文';
@@ -179,7 +200,7 @@ test('101. [B-03] 前 64KB 纯 ASCII + GBK 正文仍解码为原文', async () =
 });
 
 test('102. [B-03] 真实 windows-1252 法文不误判为中文编码', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const decoded = decodeTextBuffer(iconv.encode(FRENCH_SAMPLE, 'windows-1252'));
@@ -192,7 +213,7 @@ test('102. [B-03] 真实 windows-1252 法文不误判为中文编码', async () 
 });
 
 test('103. [B-03] 真实 windows-1252 德文不误判为中文编码', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const decoded = decodeTextBuffer(iconv.encode(GERMAN_SAMPLE, 'windows-1252'));
@@ -205,7 +226,7 @@ test('103. [B-03] 真实 windows-1252 德文不误判为中文编码', async () 
 });
 
 test('104. [B-51] jschardet detect 实参长度不超过 64KB（200KB 输入）', async t => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
   const owner = await getJschardetDetectOwner();
   const spy = t.mock.method(owner, 'detect', () => ({ encoding: 'GB2312', confidence: 0.99 }));
@@ -226,7 +247,7 @@ test('104. [B-51] jschardet detect 实参长度不超过 64KB（200KB 输入）'
 });
 
 test('105. [B-51] UTF-16BE BOM 解码并上报编码', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
   const iconv = (await import('iconv-lite')).default || (await import('iconv-lite'));
 
   const text = 'UTF-16BE 编码的中文文本';
@@ -240,7 +261,7 @@ test('105. [B-51] UTF-16BE BOM 解码并上报编码', async () => {
 });
 
 test('106. [B-51] 非法二进制边界不抛错且返回完整结构', async () => {
-  const { decodeTextBuffer } = await import('../../shared/textEncoding.ts');
+  const { decodeLocalTextBuffer: decodeTextBuffer } = await import('../../electron/filePayload.ts');
 
   const bytes = Uint8Array.from({ length: 4096 }, (_, index) => (index * 131 + 17) % 256);
   const decoded = decodeTextBuffer(bytes);

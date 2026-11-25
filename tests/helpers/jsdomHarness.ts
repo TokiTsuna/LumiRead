@@ -18,6 +18,16 @@ export interface DomHarnessOptions extends InstallDomGlobalsOptions {
   containerTag?: 'div' | 'section';
 }
 
+/** jsdom has no layout boxes, so focus tests supply the expected offset parent. */
+export function mockFocusableLayout(document: Document): void {
+  Object.defineProperty(document.defaultView!.HTMLElement.prototype, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.closest('[hidden], [data-test-no-layout]') ? null : this.parentElement;
+    },
+  });
+}
+
 interface RootLike {
   render(node: ReactNode): void;
   unmount(): void;

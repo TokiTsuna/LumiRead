@@ -1,3 +1,4 @@
+import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
@@ -6,17 +7,21 @@ export default tseslint.config(
   {
     // .audit/ holds local probe scripts and logs (gitignored); ESLint does not
     // read .gitignore, so it must be ignored explicitly to keep lint green.
-    ignores: [
-      'dist/**',
-      'dist-electron/**',
-      'release/**',
-      'node_modules/**',
-      'build/**',
-      '.audit/**',
-      '*.log',
-    ],
+    ignores: ['dist/**', 'dist-electron/**', 'release/**', 'node_modules/**', '.audit/**', '*.log'],
   },
   ...tseslint.configs.recommended,
+  {
+    ...js.configs.recommended,
+    files: ['scripts/*.mjs', 'build/*.js', 'tests/**/*.js'],
+    languageOptions: {
+      globals: Object.fromEntries(
+        ['Buffer', 'console', 'process', 'URL', 'setTimeout', 'clearTimeout'].map(name => [
+          name,
+          'readonly',
+        ]),
+      ),
+    },
+  },
   {
     files: ['**/*.{ts,tsx}'],
     plugins: {

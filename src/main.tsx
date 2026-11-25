@@ -8,20 +8,17 @@ import './index.css';
 // B-31：Playfair Display 在应用内没有任何 font-family 消费（死资源），已删除
 // 其导入；衬线族改走 tailwind.config.js 的系统 CJK 衬线栈，不再加载 83MB OTF。
 // 仍随包提供的是拉丁正文/等宽字体与 Source Serif 4，均以 font-display:swap 加载。
-import '@fontsource/inter/300.css';
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/inter/700.css';
-import '@fontsource/jetbrains-mono/400.css';
-import '@fontsource/jetbrains-mono/500.css';
-import '@fontsource/jetbrains-mono/600.css';
-import '@fontsource/source-serif-4/400.css';
-import '@fontsource/source-serif-4/400-italic.css';
-import '@fontsource/source-serif-4/600.css';
-
-// Local KaTeX stylesheet（Highlight.js 代码主题改为按阅读主题动态切换，见 codeTheme.ts）
-import 'katex/dist/katex.min.css';
+import '@fontsource/inter/latin-300.css';
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-500.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/inter/latin-700.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import '@fontsource/source-serif-4/latin-400.css';
+import '@fontsource/source-serif-4/latin-400-italic.css';
+import '@fontsource/source-serif-4/latin-600.css';
 import githubLightUrl from 'highlight.js/styles/github.min.css?url';
 import githubDarkUrl from 'highlight.js/styles/github-dark.min.css?url';
 import { registerCodeThemeUrls, applyCodeTheme } from './utils/codeTheme';

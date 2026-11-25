@@ -39,7 +39,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm">{t.name}</span>
                     {isSelected && (
-                      <span className="px-1.5 py-0.2 bg-swiss-red text-white font-mono text-[9px] font-bold rounded-none">
+                      <span className="px-1.5 py-0.5 bg-swiss-red text-white font-mono text-[9px] font-bold rounded-none">
                         ACTIVE
                       </span>
                     )}

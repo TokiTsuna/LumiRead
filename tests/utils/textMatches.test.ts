@@ -88,4 +88,3 @@ test('[B-28] 200 条常规高亮全部命中，超长模式不干扰其 occurren
   }
   assert.deepEqual(matchStarts[tokens.length], [], 'oversized pattern never matches');
 });
-

@@ -1,5 +1,5 @@
-import { useContext, useEffect, useMemo, useRef, type RefObject } from 'react';
-import { TTSContext } from '@/contexts/TTSContext';
+import { use, useContext, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { TTSContext, TTSStoreContext } from '@/contexts/TTSContext';
 import { splitTextIntoSentences, type TtsState } from '@/services/tts';
 import { getProtectedSelectors } from '@/utils/protectTokens';
 
@@ -124,15 +124,12 @@ export function useTtsSentenceHighlighter({
   goToPage,
   ttsState: suppliedState,
 }: UseTtsSentenceHighlighterOptions): void {
-  const context = useContext(TTSContext);
-  const state = suppliedState ?? context?.ttsState;
-  const position = suppliedState ? undefined : context?.readingPosition;
+  const scope = useContext(TTSStoreContext);
+  const legacy = scope || suppliedState ? undefined : use(TTSContext);
+  const legacyState = suppliedState ?? legacy?.ttsState;
+  const legacyPosition = legacy?.readingPosition;
   const fallbackText = suppliedState?.currentText ?? '';
   const fallbackSentences = useMemo(() => splitTextIntoSentences(fallbackText), [fallbackText]);
-  const sentences = position?.sentences ?? fallbackSentences;
-  const sentenceIndex = position?.sentenceIndex ?? state?.currentSentenceIndex ?? 0;
-  const textStartOffset = position?.textStartOffset ?? 0;
-  const canHighlight = !!suppliedState || !!position;
   const cache = useRef<{
     root: HTMLElement;
     version?: string;
@@ -149,10 +146,16 @@ export function useTtsSentenceHighlighter({
     const updateSentence = (follow = true): void => {
       activeTarget?.element.removeAttribute('data-tts-active');
       activeTarget = null;
+      const playback = suppliedState ? undefined : scope?.store.getState();
+      const state = playback?.ttsState ?? legacyState;
+      const position = playback?.readingPosition ?? legacyPosition;
       if (!state?.isPlaying || !state.currentSentence) return;
       // Samples have no document position. A different EPUB chapter must not match repeated text.
-      if (!canHighlight) return;
+      if (!suppliedState && !position) return;
       if (position?.chapterIndex != null && position.chapterIndex !== chapterIndex) return;
+      const sentences = position?.sentences ?? fallbackSentences;
+      const sentenceIndex = position?.sentenceIndex ?? state.currentSentenceIndex;
+      const textStartOffset = position?.textStartOffset ?? 0;
       if (
         !cache.current ||
         cache.current.root !== root ||
@@ -181,7 +184,21 @@ export function useTtsSentenceHighlighter({
     };
     root.addEventListener('lumi-text-decorations-change', refreshTextNodes);
     updateSentence();
+    let previous = scope?.store.getState();
+    const unsubscribe = suppliedState
+      ? undefined
+      : scope?.store.subscribe(() => {
+          const next = scope.store.getState();
+          if (
+            next.ttsState === previous?.ttsState &&
+            next.readingPosition === previous.readingPosition
+          )
+            return;
+          previous = next;
+          updateSentence();
+        });
     return () => {
+      unsubscribe?.();
       root.removeEventListener('lumi-text-decorations-change', refreshTextNodes);
       activeTarget?.element.removeAttribute('data-tts-active');
     };
@@ -192,13 +209,10 @@ export function useTtsSentenceHighlighter({
     chapterIndex,
     isPaginated,
     goToPage,
-    state?.isPlaying,
-    state?.isPaused,
-    state?.currentSentence,
-    sentenceIndex,
-    textStartOffset,
-    sentences,
-    canHighlight,
-    position?.chapterIndex,
+    scope,
+    suppliedState,
+    legacyState,
+    legacyPosition,
+    fallbackSentences,
   ]);
 }

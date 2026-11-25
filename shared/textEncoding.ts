@@ -15,7 +15,7 @@
  * 依赖：jschardet + WHATWG TextDecoder（Electron 主进程的 Node 与渲染进程
  * 均原生支持所需编码标签，无需 iconv-lite）。
  */
-import jschardet from 'jschardet';
+type CharsetDetector = typeof import('jschardet').detect;
 
 export interface DecodedTextResult {
   text: string;
@@ -72,12 +72,9 @@ interface DetectedEncoding {
   confidence: number;
 }
 
-function detectEncoding(sample: Uint8Array): DetectedEncoding | null {
+function detectEncoding(sample: Uint8Array, detect: CharsetDetector): DetectedEncoding | null {
   try {
-    if (typeof jschardet === 'undefined' || !jschardet.detect) {
-      return null;
-    }
-    const detected = jschardet.detect(toBinaryString(sample));
+    const detected = detect(toBinaryString(sample));
     if (!detected || !detected.encoding) {
       return null;
     }
@@ -311,8 +308,7 @@ function pickCjkCandidate(bytes: Uint8Array, detectionSample: Uint8Array): strin
  * 4. CJK heuristic when detection is unreliable, then strict CJK fallbacks and
  *    single-byte windows-1252 only at the end of the chain.
  */
-export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextResult {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+function decodeUnicode(bytes: Uint8Array): DecodedTextResult | undefined {
   const len = bytes.length;
 
   if (len === 0) {
@@ -355,12 +351,14 @@ export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextR
   if (utf8Text !== null) {
     return { text: utf8Text, encoding: 'utf-8', isNonUtf8: false, hasBom: false };
   }
+}
 
+function decodeLegacyText(bytes: Uint8Array, detect: CharsetDetector): DecodedTextResult {
   // 3. Charset detection with jschardet (binary string input — works in the
   //    renderer process where global Buffer is unavailable, M8). Sample at
   //    most 64KB so large text files do not stall charset detection.
-  const detectionSample = bytes.subarray(0, Math.min(len, DETECTION_SAMPLE_MAX_BYTES));
-  const detection = detectEncoding(detectionSample);
+  const detectionSample = bytes.subarray(0, DETECTION_SAMPLE_MAX_BYTES);
+  const detection = detectEncoding(detectionSample, detect);
   const detectionReliable = isReliableDetection(detection);
 
   // 4. Unreliable detection (empty / low confidence / single-byte legacy): let the
@@ -411,4 +409,20 @@ export function decodeTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextR
     const text = new TextDecoder('utf-8').decode(bytes);
     return { text, encoding: 'utf-8', isNonUtf8: true, hasBom: false };
   }
+}
+
+export function decodeTextBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  detect: CharsetDetector,
+): DecodedTextResult {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return decodeUnicode(bytes) ?? decodeLegacyText(bytes, detect);
+}
+
+export async function decodeTextBufferWithLazyDetector(
+  buffer: ArrayBuffer | Uint8Array,
+  loadDetector: () => Promise<CharsetDetector>,
+): Promise<DecodedTextResult> {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return decodeUnicode(bytes) ?? decodeLegacyText(bytes, await loadDetector());
 }

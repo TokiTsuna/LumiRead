@@ -3,12 +3,14 @@ import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import React, { useLayoutEffect, useRef, useMemo } from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { MermaidModal } from './MermaidModal';
+import { PageNavigationBar } from './PageNavigationBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
 import { useTextDecorations } from '@/hooks/useTextDecorations';
 
-import { useReader } from '../hooks/useReader';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { shallowEqual } from '@/state/createStore';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useSafeTimeout } from '../hooks/useSafeTimeout';
 import { showToast } from '../utils/toastBus';
@@ -37,44 +39,22 @@ interface MarkdownViewerProps {
 
 const EMPTY_HIGHLIGHTS: Highlight[] = [];
 
-const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
-  const {
-    books,
-    currentBook,
-    mdParseResult,
-    handleSelectBook,
-    pendingAnchor,
-    setPendingAnchor,
-    setActiveTocId,
-    persistProgress,
-  } = useReader();
-  const setReadingProgress = useProgressSetter();
+interface MarkdownEnhancementsProps {
+  contentRef: React.RefObject<HTMLElement | null>;
+  baseHtml: string;
+  settings: ReaderSettings;
+}
 
-  const htmlContent =
-    props.htmlContent !== undefined ? props.htmlContent : mdParseResult?.html || '';
-  const settings = props.settings || DEFAULT_SETTINGS;
-  const isPaginated = settings.readingMode === 'paginated';
-  const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
-  const onScrollProgress = props.onScrollProgress || setReadingProgress;
-  const onTextSelected = props.onTextSelected || (() => {});
-  const highlights = props.highlights ?? EMPTY_HIGHLIGHTS;
-  const activeSearchQuery = props.activeSearchQuery;
-  const expectedMatchCount = props.expectedMatchCount;
-  // Only parser output is trusted; arbitrary htmlContent overrides still re-sanitize.
-  const skipReSanitize = htmlContent === mdParseResult?.html;
-  const initialScrollPosition = props.initialScrollPosition;
-  const containerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const baseHtml = useMemo(
-    () => (skipReSanitize ? htmlContent : sanitizeSafe(htmlContent, MARKDOWN_DOMPURIFY_CONFIG)),
-    [htmlContent, skipReSanitize],
+function MarkdownEnhancements({ contentRef, baseHtml, settings }: MarkdownEnhancementsProps) {
+  const { books, currentBook } = useReaderSelector(
+    state => ({ books: state.books, currentBook: state.currentBook }),
+    shallowEqual,
   );
-
-  const { safeSetTimeout } = useSafeTimeout();
-
+  const { handleSelectBook, setPendingAnchor } = useReaderActions();
   const { restoreFoldState, toggleFold } = useMarkdownFolding({
     contentRef,
     resetKey: currentBook?.id,
+    contentVersion: baseHtml,
   });
 
   const { restoreTaskState, handleTaskChange } = useMarkdownTaskList({
@@ -87,21 +67,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     restoreTaskState();
   }, [baseHtml, restoreFoldState, restoreTaskState]);
 
-  // Toast 反馈走全局 toastBus（ToastHost 统一渲染）；WikiLink 跳转、
-  // Mermaid 渲染失败等就地提示复用同一出口。
-
-  // Fullscreen Mermaid modal state is owned by useMermaidModal.
   const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal();
-
-  useTextDecorations({
-    contentRef,
-    baseHtml,
-    highlights,
-    activeSearchQuery,
-    format: 'markdown',
-    expectedMatchCount,
-    resetKey: currentBook?.id,
-  });
 
   const { hydrateMermaidContainers } = useMermaidHydration({
     contentRef,
@@ -110,6 +76,74 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
       enableMermaid: settings.enableMermaid,
       theme: settings.theme,
     },
+  });
+
+  useMarkdownContentEvents({
+    contentRef,
+    books,
+    currentBook,
+    onSelectBook: handleSelectBook,
+    setPendingAnchor,
+    settings: {
+      theme: settings.theme,
+      enableMermaid: settings.enableMermaid,
+    },
+    hydrateMermaidContainers,
+    openMermaidModal,
+    showToast,
+    toggleFold,
+    handleTaskChange,
+  });
+
+  return (
+    <ErrorBoundary>
+      <MermaidModal
+        isOpen={modalDiagram?.isOpen ?? false}
+        onClose={closeMermaidModal}
+        svgHtml={modalDiagram?.svgHtml ?? ''}
+        code={modalDiagram?.code ?? ''}
+      />
+    </ErrorBoundary>
+  );
+}
+
+const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
+  const { currentBook, mdParseResult, pendingAnchor } = useReaderSelector(
+    state => ({
+      currentBook: state.currentBook,
+      mdParseResult: state.mdParseResult,
+      pendingAnchor: state.pendingAnchor,
+    }),
+    shallowEqual,
+  );
+  const { setPendingAnchor, setActiveTocId, persistProgress } = useReaderActions();
+  const setReadingProgress = useProgressSetter();
+
+  const htmlContent =
+    props.htmlContent !== undefined ? props.htmlContent : mdParseResult?.html || '';
+  const settings = props.settings || DEFAULT_SETTINGS;
+  const isPaginated = settings.readingMode === 'paginated';
+  const onActiveHeadingChange = props.onActiveHeadingChange || setActiveTocId;
+  const onScrollProgress = props.onScrollProgress || setReadingProgress;
+  const onTextSelected = props.onTextSelected || (() => {});
+  // Only parser output is trusted; arbitrary htmlContent overrides still re-sanitize.
+  const skipReSanitize = htmlContent === mdParseResult?.html;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const baseHtml = useMemo(
+    () => (skipReSanitize ? htmlContent : sanitizeSafe(htmlContent, MARKDOWN_DOMPURIFY_CONFIG)),
+    [htmlContent, skipReSanitize],
+  );
+  const { safeSetTimeout } = useSafeTimeout();
+
+  useTextDecorations({
+    contentRef,
+    baseHtml,
+    highlights: props.highlights ?? EMPTY_HIGHLIGHTS,
+    activeSearchQuery: props.activeSearchQuery,
+    format: 'markdown',
+    expectedMatchCount: props.expectedMatchCount,
+    resetKey: currentBook?.id,
   });
 
   const pageNavigation = usePageNavigation({
@@ -133,27 +167,9 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     onScrollProgress,
     persistProgress,
     onActiveHeadingChange,
-    initialScrollPosition,
+    initialScrollPosition: props.initialScrollPosition,
     scrollAxis: isPaginated ? 'horizontal' : 'vertical',
     contentVersion: baseHtml,
-  });
-
-  // Delegate click/change event handling to the extracted hook.
-  useMarkdownContentEvents({
-    contentRef,
-    books,
-    currentBook,
-    onSelectBook: handleSelectBook,
-    setPendingAnchor,
-    settings: {
-      theme: settings.theme,
-      enableMermaid: settings.enableMermaid,
-    },
-    hydrateMermaidContainers,
-    openMermaidModal,
-    showToast,
-    toggleFold,
-    handleTaskChange,
   });
 
   // Text selection for highlights is owned by the extracted hook.
@@ -201,39 +217,17 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
             setPendingAnchor={setPendingAnchor}
           />
         </div>
-
-        {/* Fullscreen Interactive Mermaid Modal */}
-        {modalDiagram && (
-          <ErrorBoundary>
-            <MermaidModal
-              isOpen={modalDiagram.isOpen}
-              onClose={closeMermaidModal}
-              svgHtml={modalDiagram.svgHtml}
-              code={modalDiagram.code}
-            />
-          </ErrorBoundary>
-        )}
       </div>
+      {currentBook?.format !== 'txt' ? (
+        <MarkdownEnhancements contentRef={contentRef} baseHtml={baseHtml} settings={settings} />
+      ) : null}
       {isPaginated ? (
-        <nav aria-label="分页导航" className="shrink-0 flex items-center justify-center gap-4 py-3">
-          <button
-            aria-label="上一页"
-            disabled={pageNavigation.currentPage === 0}
-            onClick={goPrevPage}
-          >
-            上一页
-          </button>
-          <span aria-live="polite">
-            第 {pageNavigation.currentPage + 1} / {pageNavigation.pageCount} 页
-          </span>
-          <button
-            aria-label="下一页"
-            disabled={pageNavigation.currentPage >= pageNavigation.pageCount - 1}
-            onClick={goNextPage}
-          >
-            下一页
-          </button>
-        </nav>
+        <PageNavigationBar
+          currentPage={pageNavigation.currentPage}
+          pageCount={pageNavigation.pageCount}
+          onPrevPage={goPrevPage}
+          onNextPage={goNextPage}
+        />
       ) : null}
     </div>
   );

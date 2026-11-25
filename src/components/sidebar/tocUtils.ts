@@ -5,7 +5,7 @@
  * re-export 其中原有的公共函数，保持对外 API 不变。
  */
 import { TocItem } from '../../types/reader';
-import { matchEpubHref, safeDecodeURI } from '@/services/epubParser';
+import { matchEpubHref, safeDecodeURI } from '@/utils/epubPaths';
 
 export interface TocActiveState {
   /** 该项自身是否命中 activeTocId（id / targetId / 章节级 href 路径）。 */

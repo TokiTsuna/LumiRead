@@ -1,5 +1,65 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import type { BookData, BookSourceRef, ReaderSettings } from '@/types/reader';
+
+test('持久化类型与 Schema 一致，BookSourceRef 要求本地来源凭证', async () => {
+  const { bookDataSchema, bookSourceRefSchema, readerSettingsSchema, isEqualSettings } =
+    await import('@/schemas/reader');
+  const { DEFAULT_SETTINGS } = await import('@/services/storage');
+  const settings: ReaderSettings = readerSettingsSchema.parse(DEFAULT_SETTINGS);
+  assert.ok(isEqualSettings(settings, { ...settings, cjkCornerQuotes: undefined }));
+  assert.equal(isEqualSettings(settings, { ...settings, cjkCornerQuotes: true }), false);
+  assert.equal(readerSettingsSchema.safeParse({ theme: 'paper' }).success, false);
+
+  const raw: BookData = bookDataSchema.parse({
+    id: 'text',
+    title: 'Text',
+    format: 'txt',
+    readingProgress: 0,
+    fileSize: 4,
+    addedAt: 1,
+    lastReadAt: 1,
+    rawContent: 'text',
+  });
+  assert.equal(raw.rawContent, 'text');
+  const local: BookSourceRef = bookSourceRefSchema.parse({
+    kind: 'local',
+    path: '/novel.epub',
+    token: 'token',
+  });
+  assert.equal(local.kind, 'local');
+  assert.equal(
+    bookSourceRefSchema.safeParse({ kind: 'local', path: '/novel.epub' }).success,
+    false,
+  );
+  assert.deepEqual(bookSourceRefSchema.parse({ kind: 'cached' }), { kind: 'cached' });
+});
+
+test('bookMeta 解析移除正文载荷与临时封面，同时保留离线封面', async () => {
+  const { parseBookMetadata } = await import('../../src/schemas/reader.ts');
+  const metadata = {
+    id: 'epub',
+    title: 'EPUB',
+    format: 'epub',
+    fileSize: 1,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  assert.deepEqual(
+    parseBookMetadata({
+      ...metadata,
+      rawContent: 'legacy',
+      epubBlob: new Blob(),
+      coverUrl: 'blob:temporary',
+    }),
+    metadata,
+  );
+  assert.equal(
+    parseBookMetadata({ ...metadata, coverUrl: 'data:image/png;base64,AA==' })?.coverUrl,
+    'data:image/png;base64,AA==',
+  );
+});
 
 test('ReaderSettings 防剧透目录选项兼容旧设置并按布尔字段校验', async () => {
   const { parseSettings, settingsSchema } = await import('../../src/schemas/reader.ts');

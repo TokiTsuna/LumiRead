@@ -1,0 +1,647 @@
+import {
+  StorageService,
+  StorageUnavailableError,
+  computeBookWriteTimeoutMs,
+  type StagedBookProgress,
+} from '@/services/storage';
+import {
+  createBookContentLoader,
+  type BookOpenCommit,
+  type LatestBookProgress,
+} from '@/controllers/bookContentLoader';
+import { createBookFileActions } from '@/controllers/bookFileActions';
+import { cleanupEpubBlobUrls } from '@/services/epubSession';
+import { clearChapterSearchCache } from '@/services/search';
+import { clearMermaidCache } from '@/services/mermaidService';
+import { createStore } from '@/state/createStore';
+import { createProgressStore, mergePersistedProgress } from '@/state/progressStore';
+import type {
+  ActiveDocument,
+  BookData,
+  BookMetadata,
+  ChapterChangeSource,
+  ReaderSettings,
+  TocItem,
+} from '@/types/reader';
+import type { EpubChapter } from '@/types/reader';
+import type { BookSession } from '@/utils/withBookGuard';
+import { isEpubBook, isTextBook } from '@/utils/bookMetadata';
+import { selectReaderTocItem } from '@/utils/tocNavigation';
+import { showToast } from '@/utils/toastBus';
+import { libraryWriteQueue } from '@/utils/writeQueue';
+
+export const MAX_WEB_EPUB_SIZE_BYTES = 500 * 1024 * 1024;
+export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024;
+
+export interface BookSessionState {
+  document: ActiveDocument | null;
+  epoch: number;
+  openSequence: number;
+}
+
+type LoadingChapter = Extract<ActiveDocument, { kind: 'epub' }> & { chapterState: 'loading' };
+
+export type BookSessionEvent =
+  | { type: 'open'; commit: BookOpenCommit }
+  | { type: 'close' }
+  | { type: 'metadata'; book: BookMetadata }
+  | { type: 'reparse'; result: Extract<BookOpenCommit, { format: 'text' }>['result'] }
+  | { type: 'selectChapter'; index: number; source: ChapterChangeSource }
+  | { type: 'chapterReady'; target: LoadingChapter; chapter: EpubChapter }
+  | { type: 'chapterFailed'; target: LoadingChapter; error: unknown };
+
+export function transitionBookSession(
+  state: BookSessionState,
+  event: BookSessionEvent,
+): BookSessionState {
+  const active = state.document;
+  switch (event.type) {
+    case 'open': {
+      const { commit } = event;
+      const document: ActiveDocument =
+        commit.format === 'epub'
+          ? {
+              kind: 'epub',
+              book: commit.book,
+              result: commit.result,
+              chapterIndex: commit.chapterIndex,
+              chapterState: 'ready',
+              chapterChangeSource: 'user',
+            }
+          : {
+              kind: 'text',
+              book: commit.book,
+              result: commit.result,
+              chapterIndex: commit.chapterIndex,
+            };
+      return { document, epoch: state.epoch + 1, openSequence: commit.sequence };
+    }
+    case 'close':
+      return { ...state, document: null, epoch: state.epoch + 1 };
+    case 'metadata': {
+      const book = event.book;
+      if (active?.book === book) return state;
+      if (active?.book.id === book.id && active.book.format === book.format) {
+        if (active.kind === 'epub' && isEpubBook(book)) {
+          return { ...state, document: { ...active, book } };
+        }
+        if (active.kind === 'text' && isTextBook(book)) {
+          return { ...state, document: { ...active, book } };
+        }
+        return { ...state, document: { kind: 'unavailable', book } };
+      }
+      return { ...state, document: { kind: 'unavailable', book }, epoch: state.epoch + 1 };
+    }
+    case 'reparse':
+      return active?.kind === 'text'
+        ? { ...state, document: { ...active, result: event.result } }
+        : state;
+    case 'selectChapter': {
+      if (!active || active.kind === 'unavailable' || !Number.isFinite(event.index)) return state;
+      if (active.kind === 'text') {
+        return active.chapterIndex === event.index
+          ? state
+          : { ...state, document: { ...active, chapterIndex: event.index } };
+      }
+      const index = Math.max(
+        0,
+        Math.min(Math.trunc(event.index), active.result.chapters.length - 1),
+      );
+      if (active.chapterIndex === index && active.chapterState !== 'error') return state;
+      const ready = !active.result.session || active.result.activeChapter?.order === index;
+      return {
+        ...state,
+        document: {
+          kind: 'epub',
+          book: active.book,
+          result: active.result,
+          chapterIndex: index,
+          chapterState: ready ? 'ready' : 'loading',
+          chapterChangeSource: event.source,
+        },
+      };
+    }
+    case 'chapterReady':
+    case 'chapterFailed':
+      if (active !== event.target) return state;
+      if (event.type === 'chapterReady' && event.chapter.order !== active.chapterIndex)
+        return state;
+      return event.type === 'chapterReady'
+        ? {
+            ...state,
+            document: {
+              ...active,
+              chapterState: 'ready',
+              result: { ...active.result, activeChapter: event.chapter },
+            },
+          }
+        : { ...state, document: { ...active, chapterState: 'error', error: event.error } };
+  }
+}
+
+interface ReaderState {
+  session: BookSessionState;
+  books: BookMetadata[];
+  activeTocId: string | null;
+  pendingAnchor: string | null;
+  isLoading: boolean;
+}
+
+const EMPTY_TOC: TocItem[] = [];
+
+export function readReaderState({ session, ...state }: ReaderState) {
+  const activeDocument = session.document;
+  const chapterChangeSource: ChapterChangeSource =
+    activeDocument?.kind === 'epub' ? activeDocument.chapterChangeSource : 'user';
+  return {
+    ...state,
+    activeDocument,
+    currentBook: activeDocument?.book ?? null,
+    mdParseResult: activeDocument?.kind === 'text' ? activeDocument.result : null,
+    epubParseResult: activeDocument?.kind === 'epub' ? activeDocument.result : null,
+    currentChapterIndex:
+      activeDocument && activeDocument.kind !== 'unavailable' ? activeDocument.chapterIndex : 0,
+    toc:
+      activeDocument && activeDocument.kind !== 'unavailable'
+        ? activeDocument.result.toc
+        : EMPTY_TOC,
+    chapterChangeSource,
+    sessionEpoch: session.epoch,
+    openSequence: session.openSequence,
+  };
+}
+
+type Update<T> = T | ((prev: T) => T);
+type TextSettings = Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+
+export function createBookSessionController(progressStore = createProgressStore()) {
+  const store = createStore<ReaderState>({
+    session: { document: null, epoch: 0, openSequence: 0 },
+    books: [],
+    activeTocId: null,
+    pendingAnchor: null,
+    isLoading: false,
+  });
+  const getState = () => readReaderState(store.getState());
+  const persistedProgress = (bookId: string) => progressStore.getState().persistedByBookId[bookId];
+  let shelfRevision = 0;
+  function set<K extends keyof ReaderState>(key: K, value: ReaderState[K]): void {
+    store.setState(state => (Object.is(state[key], value) ? state : { ...state, [key]: value }));
+  }
+  function updateBookList(next: Update<BookMetadata[]>): void {
+    shelfRevision++;
+    const current = store.getState().books;
+    const books = typeof next === 'function' ? next(current) : next;
+    set('books', books);
+  }
+  function send(event: BookSessionEvent, resetToc = false): void {
+    store.setState(state => {
+      const session = transitionBookSession(state.session, event);
+      return session === state.session
+        ? state
+        : {
+            ...state,
+            session,
+            activeTocId: resetToc ? null : state.activeTocId,
+          };
+    });
+  }
+
+  const hiddenFileInputRef: { current: HTMLInputElement | null } = { current: null };
+  const activeBlobUrlsRef: { current: string[] } = { current: [] };
+  const loadSeqRef = { current: 0 };
+  const currentBookRef = {
+    get current() {
+      const book = getState().currentBook;
+      return book ? mergePersistedProgress(book, persistedProgress(book.id)) : null;
+    },
+  };
+  const deletedBookIdsRef = { current: new Set<string>() };
+  let mounted = true;
+  const getBookSession = (): BookSession | undefined => {
+    const { currentBook, sessionEpoch } = getState();
+    return currentBook ? { bookId: currentBook.id, sessionEpoch } : undefined;
+  };
+
+  let lastActualSaveAt = 0;
+  const pendingProgressRef: { current: StagedBookProgress | null } = { current: null };
+  // 已入队不等于已提交；关闭页面时也要暂存被慢写阻塞的进度。
+  const progressWrites = new Map<string, StagedBookProgress>();
+  // 每本书至多保持一个在途排空任务，执行时读取最新快照，避免高频滚动灌满写队列。
+  const inFlightProgressBooks = new Set<string>();
+  const recoveringProgressIds = new Set<string>();
+  let lastProgressIntentAt = 0;
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastProgressFailToastAt = 0;
+
+  const reportWriteFailure = (err: unknown) => {
+    console.error('Failed to persist reading data:', err);
+    const now = Date.now();
+    if (now - lastProgressFailToastAt > 10000) {
+      lastProgressFailToastAt = now;
+      showToast('部分阅读数据保存失败，请稍后重试');
+    }
+  };
+
+  const writePendingProgress = async (bookId: string, signal: AbortSignal): Promise<void> => {
+    const snapshot = progressWrites.get(bookId);
+    if (!snapshot || deletedBookIdsRef.current.has(bookId)) return;
+    const { progress, currentLocation, chapterIndex, updatedAt } = snapshot;
+
+    try {
+      await StorageService.updateProgress(bookId, progress, currentLocation, chapterIndex, {
+        updatedAt,
+        signal,
+      });
+      signal.throwIfAborted();
+      if (deletedBookIdsRef.current.has(bookId)) return;
+      StorageService.clearPendingProgress(bookId, snapshot);
+      lastActualSaveAt = Date.now();
+      if (progressWrites.get(bookId) === snapshot) {
+        progressWrites.delete(bookId);
+        if (pendingProgressRef.current === snapshot) pendingProgressRef.current = null;
+        if (progressWrites.size === 0 && persistTimer !== null) {
+          clearTimeout(persistTimer);
+          persistTimer = null;
+        }
+      }
+
+      progressStore.setState(state => {
+        const previous = state.persistedByBookId[bookId];
+        if (
+          previous?.progress === progress &&
+          previous.currentLocation === currentLocation &&
+          previous.chapterIndex === chapterIndex
+        )
+          return state;
+        return { ...state, persistedByBookId: { ...state.persistedByBookId, [bookId]: snapshot } };
+      });
+    } catch (error) {
+      if (progressWrites.get(bookId) === snapshot && !deletedBookIdsRef.current.has(bookId)) {
+        StorageService.stagePendingProgress(snapshot);
+      }
+      throw error;
+    }
+  };
+
+  const submitPendingProgress = () => {
+    const submit = () => {
+      if (persistTimer !== null) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      const inFlight = inFlightProgressBooks;
+      for (const [bookId] of progressWrites) {
+        if (inFlight.has(bookId) || deletedBookIdsRef.current.has(bookId)) continue;
+        inFlight.add(bookId);
+        const snapshotAtEnqueue = progressWrites.get(bookId);
+        let attempted: StagedBookProgress | undefined;
+        void libraryWriteQueue
+          .run(async signal => {
+            attempted = progressWrites.get(bookId);
+            await writePendingProgress(bookId, signal);
+          })
+          .catch(reportWriteFailure)
+          .finally(() => {
+            inFlight.delete(bookId);
+            const latest = progressWrites.get(bookId);
+            const baseline = attempted ?? snapshotAtEnqueue;
+            // 写入期间 200ms 防抖已到期且有更新快照时立即补写一次，未到期则等待现有定时器。
+            if (
+              mounted &&
+              latest &&
+              latest !== baseline &&
+              !deletedBookIdsRef.current.has(bookId) &&
+              persistTimer === null
+            ) {
+              submit();
+            }
+          });
+      }
+    };
+    submit();
+  };
+
+  const flushPendingProgress = async (): Promise<void> => {
+    const before = new Map(progressWrites);
+    submitPendingProgress();
+    await libraryWriteQueue.flushBarrier();
+    // 若首轮写入期间有新快照到达，再排空一轮，确保换书/退出前全部落库而不重跑失败项。
+    const hasNewerWrite = Array.from(progressWrites.entries()).some(
+      ([bookId, write]) => !deletedBookIdsRef.current.has(bookId) && before.get(bookId) !== write,
+    );
+    if (hasNewerWrite) {
+      submitPendingProgress();
+      await libraryWriteQueue.flushBarrier();
+    }
+  };
+
+  const discardPendingProgress = (bookId: string) => {
+    if (pendingProgressRef.current?.bookId === bookId) pendingProgressRef.current = null;
+    progressWrites.delete(bookId);
+    StorageService.clearPendingProgress(bookId);
+  };
+
+  const recoverPendingProgress = (targetBookId?: string) => {
+    for (const snapshot of StorageService.getPendingProgress(targetBookId)) {
+      const { bookId } = snapshot;
+      const recovering = recoveringProgressIds;
+      if (
+        recovering.has(bookId) ||
+        deletedBookIdsRef.current.has(bookId) ||
+        progressWrites.has(bookId)
+      )
+        continue;
+      recovering.add(bookId);
+      void libraryWriteQueue
+        .run(async signal => {
+          if (!deletedBookIdsRef.current.has(bookId) && !progressWrites.has(bookId)) {
+            await StorageService.consumePendingProgress(snapshot, signal);
+          }
+        })
+        .catch(reportWriteFailure)
+        .finally(() => recovering.delete(bookId));
+    }
+  };
+
+  const prepareBookOpen = (bookId?: string) => {
+    if (bookId) recoverPendingProgress(bookId);
+    return flushPendingProgress();
+  };
+
+  // 整书与进度、标注、删除共用 libraryWriteQueue；事务期限先到才可安全释放顺序锁。
+  const enqueueBookSave = (
+    save: (signal?: AbortSignal) => Promise<void>,
+    book?: BookData,
+  ): Promise<void> => {
+    return libraryWriteQueue.run(
+      save,
+      book ? { timeoutMs: computeBookWriteTimeoutMs(book) + 5_000 } : undefined,
+    );
+  };
+
+  /**
+   * Resolve the latest queued or saved progress before a reopened Viewer mounts.
+   */
+  const resolveLatestProgress = (bookId: string): LatestBookProgress | null => {
+    const pending = progressWrites.get(bookId);
+    if (pending && !deletedBookIdsRef.current.has(bookId)) {
+      return {
+        readingProgress: pending.progress,
+        currentLocation: pending.currentLocation,
+        currentChapterIndex: pending.chapterIndex,
+      };
+    }
+    const live = currentBookRef.current;
+    if (live && live.id === bookId) {
+      return {
+        readingProgress: live.readingProgress,
+        currentLocation: live.currentLocation,
+        currentChapterIndex: live.currentChapterIndex,
+      };
+    }
+    return null;
+  };
+
+  // Read the latest owned URLs at cleanup time: the loader replaces this array
+  // whenever a different book opens, so an effect-time snapshot would leak URLs.
+  const releaseActiveBlobUrls = () => {
+    cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+    activeBlobUrlsRef.current = [];
+  };
+
+  const persistProgress = (progress: number, currentLocation?: string, chapterIndex?: number) => {
+    const activeBook = currentBookRef.current;
+    if (!activeBook || deletedBookIdsRef.current.has(activeBook.id)) return;
+    const bookId = activeBook.id;
+    const roundedProgress = Number.isFinite(progress)
+      ? Math.max(0, Math.min(100, Math.round(progress * 100) / 100))
+      : 0;
+    const now = Date.now();
+    const updatedAt = Math.max(now, activeBook.lastReadAt + 1, lastProgressIntentAt + 1);
+    lastProgressIntentAt = updatedAt;
+    const previous = progressWrites.get(bookId);
+    const snapshot = {
+      bookId,
+      progress: roundedProgress,
+      currentLocation: currentLocation ?? previous?.currentLocation ?? activeBook.currentLocation,
+      chapterIndex: chapterIndex ?? previous?.chapterIndex ?? activeBook.currentChapterIndex,
+      updatedAt,
+    };
+    pendingProgressRef.current = snapshot;
+    progressWrites.set(bookId, snapshot);
+
+    if (!inFlightProgressBooks.has(bookId) && now - lastActualSaveAt >= 1500) {
+      submitPendingProgress();
+    } else {
+      if (persistTimer !== null) clearTimeout(persistTimer);
+      persistTimer = setTimeout(submitPendingProgress, 200);
+    }
+  };
+
+  function flushOnUnload(): void {
+    for (const [bookId, snapshot] of progressWrites) {
+      if (!deletedBookIdsRef.current.has(bookId)) StorageService.stagePendingProgress(snapshot);
+    }
+    void flushPendingProgress();
+  }
+
+  function loadShelf(signal: AbortSignal): Promise<void> {
+    const initialRevision = shelfRevision;
+    return (async () => {
+      try {
+        recoverPendingProgress();
+        await libraryWriteQueue.flushBarrier();
+        const allBooks = await StorageService.getAllBooks();
+        if (!signal.aborted && initialRevision === shelfRevision) set('books', allBooks);
+      } catch (err) {
+        // B-09：存储不可用（开库超时等）与普通读取失败区分提示，避免书架永远空白而
+        // 用户不知道原因；StorageService 其余方法的行为不变。
+        // StrictMode（开发模式）双挂载：首次挂载的 cleanup 已把 cancelled 置 true，
+        // 失败提示只能由仍存活的那次加载发出，否则会弹两次「本地存储不可用」。
+        if (signal.aborted) return;
+        if (err instanceof StorageUnavailableError) {
+          showToast('本地存储不可用，无法读取书架，请重启应用后重试');
+        }
+        console.error('Failed to load initial books:', err);
+      }
+    })();
+  }
+
+  const setActiveTocId = (id: string | null) => set('activeTocId', id);
+  const setPendingAnchor = (anchor: string | null) => set('pendingAnchor', anchor);
+  const setCurrentChapterIndex = (next: Update<number>, source: ChapterChangeSource = 'user') => {
+    const index = typeof next === 'function' ? next(getState().currentChapterIndex) : next;
+    send({ type: 'selectChapter', index, source });
+  };
+  const clearPendingAnchor = () => setPendingAnchor(null);
+  const finishContentLoad = () => set('isLoading', false);
+  const cancelBookLoad = () => {
+    finishContentLoad();
+    clearPendingAnchor();
+  };
+
+  let textSettings: TextSettings | undefined;
+  const loader = createBookContentLoader({
+    sessionRefs: { loadSeqRef, activeBlobUrlsRef },
+    progress: { resolveLatestProgress },
+    stateActions: {
+      beginContentLoad(keepPendingAnchor) {
+        if (!keepPendingAnchor) clearPendingAnchor();
+        set('isLoading', true);
+      },
+      finishContentLoad,
+      commitBookOpen: commit => send({ type: 'open', commit }, true),
+      replaceTextContent: result => send({ type: 'reparse', result }),
+    },
+  });
+
+  function clearReaderSession(): void {
+    send({ type: 'close' }, true);
+    loader.syncReaderState({ currentBookId: null, settings: textSettings });
+    releaseActiveBlobUrls();
+    clearChapterSearchCache();
+    clearMermaidCache();
+  }
+
+  function resetReaderSession(): void {
+    loadSeqRef.current++;
+    cancelBookLoad();
+    void flushPendingProgress();
+    clearReaderSession();
+  }
+
+  function setCurrentBook(update: Update<BookMetadata | null>): void {
+    const book = typeof update === 'function' ? update(currentBookRef.current) : update;
+    if (!book) resetReaderSession();
+    else send({ type: 'metadata', book });
+  }
+
+  const { dispose: disposeFiles, ...fileActions } = createBookFileActions({
+    sessionRefs: {
+      loadSeqRef,
+      deletedBookIdsRef,
+      currentBookRef,
+      activeBlobUrlsRef,
+      pendingProgressRef,
+      hiddenFileInputRef,
+    },
+    getShelfBooks: () => store.getState().books,
+    persistence: { flushPendingProgress: prepareBookOpen, enqueueBookSave, discardPendingProgress },
+    loaderActions: loader,
+    stateActions: {
+      updateBookList,
+      clearPendingAnchor,
+      cancelBookLoad,
+      finishContentLoad,
+      resetReaderSession: clearReaderSession,
+    },
+    limits: {
+      maxWebEpubSizeBytes: MAX_WEB_EPUB_SIZE_BYTES,
+      maxWebTextSizeBytes: MAX_WEB_TEXT_SIZE_BYTES,
+    },
+  });
+
+  function syncTextSettings(settings: TextSettings | undefined): void {
+    if (
+      textSettings?.txtHeuristicUnwrap === settings?.txtHeuristicUnwrap &&
+      textSettings?.cjkCornerQuotes === settings?.cjkCornerQuotes
+    )
+      return;
+    textSettings = settings;
+    loader.syncReaderState({ currentBookId: getState().currentBook?.id ?? null, settings });
+  }
+
+  function start(): () => void {
+    mounted = true;
+    loader.start();
+    let disposed = false;
+    let previous: ActiveDocument | null = null;
+    let unsubscribeFatal: (() => void) | undefined;
+    const syncChapter = () => {
+      const target = store.getState().session.document;
+      if (target === previous) return;
+      const oldSession = previous?.kind === 'epub' ? previous.result.session : undefined;
+      const session = target?.kind === 'epub' ? target.result.session : undefined;
+      previous = target;
+      if (oldSession !== session) {
+        unsubscribeFatal?.();
+        unsubscribeFatal = session?.onFatalError(error => {
+          resetReaderSession();
+          showToast(error.message);
+        });
+      }
+      if (target?.kind !== 'epub' || target.chapterState !== 'loading' || !session) return;
+      void session.readChapter(target.chapterIndex).then(
+        chapter => {
+          if (!disposed) send({ type: 'chapterReady', target, chapter });
+        },
+        error => {
+          if (disposed || store.getState().session.document !== target) return;
+          send({ type: 'chapterFailed', target, error });
+          if (!(error instanceof Error && error.name === 'EpubBudgetExceededError')) {
+            showToast(`章节读取失败：${error instanceof Error ? error.message : String(error)}`);
+          }
+        },
+      );
+    };
+    const unsubscribe = store.subscribe(syncChapter);
+    syncChapter();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushOnUnload();
+    };
+    window.addEventListener('pagehide', flushOnUnload);
+    window.addEventListener('beforeunload', flushOnUnload);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      mounted = false;
+      disposed = true;
+      unsubscribe();
+      unsubscribeFatal?.();
+      window.removeEventListener('pagehide', flushOnUnload);
+      window.removeEventListener('beforeunload', flushOnUnload);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      disposeFiles();
+      loader.dispose();
+      flushOnUnload();
+      if (persistTimer !== null) clearTimeout(persistTimer);
+      persistTimer = null;
+      releaseActiveBlobUrls();
+    };
+  }
+
+  const actions = {
+    ...fileActions,
+    handleDeleteBook: async (bookId: string) => {
+      const deleted = await fileActions.handleDeleteBook(bookId);
+      if (deleted)
+        progressStore.setState(state => {
+          if (!Object.hasOwn(state.persistedByBookId, bookId)) return state;
+          const { [bookId]: _, ...persistedByBookId } = state.persistedByBookId;
+          return { ...state, persistedByBookId };
+        });
+      return deleted;
+    },
+    hiddenFileInputRef,
+    loadMarkdownContent: loader.loadMarkdownContent,
+    loadEpubBlob: loader.loadEpubBlob,
+    setPendingAnchor,
+    setActiveTocId,
+    setCurrentChapterIndex,
+    setCurrentBook,
+    resetReaderSession,
+    getBookSession,
+    persistProgress,
+    selectTocItem: (item: TocItem) =>
+      selectReaderTocItem(
+        {
+          ...getState(),
+          setCurrentChapterIndex,
+          setPendingAnchor,
+          setActiveTocId,
+        },
+        item,
+      ),
+  };
+  return { store, progressStore, getState, actions, loadShelf, start, syncTextSettings };
+}

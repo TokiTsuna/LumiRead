@@ -1,5 +1,7 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
+import { useProgressSelector } from '@/hooks/useProgress';
+import { mergePersistedProgress } from '@/state/progressStore';
 import type { BookMetadata } from '../../types/reader';
 
 export interface LibraryTabProps {
@@ -16,6 +18,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onOpenBook,
   onRequestDeleteBook,
 }) => {
+  const persisted = useProgressSelector(state => state.persistedByBookId);
   if (books.length === 0) {
     return (
       <div className="py-12 text-center text-xs opacity-40">书架空空如也，拖入文件即可阅读</div>
@@ -42,7 +45,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               <span className="px-1 border border-current/30 font-bold uppercase">
                 {book.format}
               </span>
-              <span className="opacity-50">{book.readingProgress || 0}%</span>
+              <span className="opacity-50">
+                {mergePersistedProgress(book, persisted[book.id]).readingProgress || 0}%
+              </span>
             </span>
             <span
               className="block text-xs font-bold truncate tracking-tight mb-0.5"

@@ -255,6 +255,53 @@ function flattenToc(items: TocItem[]): TocItem[] {
   return items.flatMap(item => [item, ...(item.children ? flattenToc(item.children) : [])]);
 }
 
+test('loadMarkdownContent 先发布加载状态，取消等待中的解析后不提交正文', async () => {
+  const { dom } = await installDomGlobals({ globals: false, pretendToBeVisual: true });
+  const restoreDom = installLoaderDomGlobals(dom);
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  dom.window.requestAnimationFrame = callback => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  dom.window.cancelAnimationFrame = id => frames.delete(id);
+  const flushFrame = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    for (const callback of pending) callback(0);
+  };
+  const { harness } = await createLoaderHarness({});
+  const controller = new AbortController();
+  const toasts: string[] = [];
+  const unsubscribe = subscribeToast(message => toasts.push(message));
+  try {
+    const pending = harness.api().loadMarkdownContent('# 过期正文', makeMetadata(), undefined, {
+      signal: controller.signal,
+    });
+    assert.deepEqual(harness.recorder.loadStates, [true]);
+    await Promise.resolve();
+    assert.equal(harness.recorder.commits.length, 0, '微任务完成后仍须给界面绘制机会');
+    flushFrame();
+    await Promise.resolve();
+    assert.equal(harness.recorder.commits.length, 0, '首个动画帧仍保留加载状态');
+    controller.abort();
+    assert.equal(await pending, false);
+    assert.deepEqual(harness.recorder.loadStates, [true, false]);
+    assert.equal(harness.recorder.commits.length, 0);
+    assert.equal(frames.size, 0);
+    assert.deepEqual(toasts, []);
+    const retry = harness.api().loadMarkdownContent('# 新正文', makeMetadata());
+    flushFrame();
+    flushFrame();
+    assert.equal(await retry, true);
+    assert.equal(harness.recorder.commits[0]?.result.toc[0].title, '新正文');
+  } finally {
+    unsubscribe();
+    await harness.unmount();
+    restoreDom();
+  }
+});
+
 test('useBookContentLoader 分组动作只提交成功且未过期的完整阅读会话', async () => {
   const dom = (
     await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
@@ -265,7 +312,7 @@ test('useBookContentLoader 分组动作只提交成功且未过期的完整阅�
     harness = (await createLoaderHarness({})).harness;
     const book = makeMetadata();
     assert.equal(
-      harness.api().loadMarkdownContent('# 当前书籍', book, undefined, {
+      await harness.api().loadMarkdownContent('# 当前书籍', book, undefined, {
         keepPendingAnchor: true,
       }),
       true,
@@ -281,7 +328,7 @@ test('useBookContentLoader 分组动作只提交成功且未过期的完整阅�
     assert.deepEqual(recorder.preservedAnchors, [true]);
 
     harness.loadSeqRef.current = 2;
-    assert.equal(harness.api().loadMarkdownContent('# 过期请求', makeMetadata(), 1), false);
+    assert.equal(await harness.api().loadMarkdownContent('# 过期请求', makeMetadata(), 1), false);
     assert.equal(recorder.commits.length, 1, '过期请求不能提交阅读会话');
     await act(async () => {
       assert.equal(
@@ -323,7 +370,7 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
       currentLocation: '42',
     });
     const rawText = `第一卷\n第一章 “起点”\n${'春'.repeat(35)}\n夏天“到了”。`;
-    assert.equal(harness.api().loadMarkdownContent(rawText, metadata), true);
+    assert.equal(await harness.api().loadMarkdownContent(rawText, metadata), true);
     assert.ok(
       harness.recorder.mdParseResult?.html.includes(
         `<p>${'春'.repeat(35)}</p>\n<p>夏天「到了」。</p>`,
@@ -348,7 +395,7 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
     await harness.rerender();
     assert.equal(harness.recorder.mdParseResult, updatedResult, '关闭书籍后不重排旧 TXT');
 
-    harness.api().loadMarkdownContent('# 普通 Markdown “标题”', makeMetadata());
+    await harness.api().loadMarkdownContent('# 普通 Markdown “标题”', makeMetadata());
     const markdownResult = harness.recorder.mdParseResult;
     assert.ok(markdownResult?.html.includes('“标题”'), markdownResult?.html);
     options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
@@ -509,7 +556,7 @@ test('[B-18] loadMarkdownContent 用最新进度覆盖快照并 clamp 到 TOC �
     const metadata = makeMetadata({ id: 'book-md-latest-progress' });
 
     await act(async () => {
-      harness!.api().loadMarkdownContent(content, metadata);
+      await harness!.api().loadMarkdownContent(content, metadata);
     });
 
     assert.equal(flattenToc(harness.recorder.toc).length, 3, '前置条件：展开 TOC 应有 3 个标题');
@@ -533,7 +580,7 @@ test('[B-18] loadMarkdownContent 用最新进度覆盖快照并 clamp 到 TOC �
       currentLocation: '5',
     });
     await act(async () => {
-      harnessWithoutLatest!.api().loadMarkdownContent(content, staleMetadata);
+      await harnessWithoutLatest!.api().loadMarkdownContent(content, staleMetadata);
     });
     assert.equal(
       harnessWithoutLatest.recorder.currentBook?.readingProgress,

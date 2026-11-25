@@ -1,27 +1,26 @@
-import { useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
-import { ReaderContext } from '@/contexts/ReaderContext';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useOptionalReaderActions, useOptionalReaderSelector } from '@/hooks/useReader';
+import {
+  createHighlightActions,
+  type HighlightReaderState,
+} from '@/controllers/annotationsController';
 import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
-import { exportHighlightsToMarkdown } from '../utils/exporter';
-import { EpubParseResult, matchEpubHref } from '../services/epubParser';
-import {
-  createBookGuard,
-  isSameBookSession,
-  type BookMutation,
-  type BookSession,
-} from '@/utils/withBookGuard';
+import type { EpubParseResult } from '../services/epubParser';
+import { matchEpubHref } from '@/utils/epubPaths';
+import { createBookGuard, type BookMutation, type BookSession } from '@/utils/withBookGuard';
 import { queryHighlightElement, scrollToReaderTarget } from '@/utils/readerNavigation';
 import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
-import { MAX_HIGHLIGHT_TEXT_LENGTH } from '../utils/documentStream';
-import { planHighlightUpdate } from '@/utils/highlightUpdates';
 
 export interface UseHighlightsOptions {
   currentBook: BookMetadata | null;
   epubParseResult: EpubParseResult | null;
   currentChapterIndex: number;
   setCurrentChapterIndex: (index: number) => void;
-  textSelection: TextSelectionData | null;
+  textSelection?: TextSelectionData | null;
+  getSelection?: () => TextSelectionData | null;
+  getReader?: () => HighlightReaderState;
   setTextSelection: (sel: TextSelectionData | null) => void;
 }
 
@@ -30,16 +29,16 @@ export function useHighlights({
   epubParseResult,
   currentChapterIndex,
   setCurrentChapterIndex,
-  textSelection,
+  textSelection = null,
+  getSelection,
+  getReader,
   setTextSelection,
 }: UseHighlightsOptions) {
   const [highlights, setHighlights] = useState<Highlight[]>([]);
 
   const currentBookId = currentBook?.id;
-  const currentBookFormat = currentBook?.format;
-  const reader = useContext(ReaderContext);
-  const readerEpoch = reader?.sessionEpoch;
-  const readSession = reader?.getBookSession;
+  const readerEpoch = useOptionalReaderSelector(state => state.sessionEpoch);
+  const readSession = useOptionalReaderActions()?.getBookSession;
   const [scope, setScope] = useState({ bookId: currentBookId, sessionEpoch: readerEpoch ?? 0 });
   if (
     scope.bookId !== currentBookId ||
@@ -84,91 +83,57 @@ export function useHighlights({
     if (currentBookId) void runHighlightMutation(async () => {});
   }, [currentBookId, runHighlightMutation]);
 
-  const handleAddHighlight = useCallback(
-    async (
-      color: Highlight['color'],
-      note?: string,
-      selectionOverride?: TextSelectionData | null,
-    ): Promise<boolean> => {
-      if (!currentBookId) return false;
-      const effectiveSelection =
-        selectionOverride !== undefined ? selectionOverride : textSelection;
-      if (!effectiveSelection) return false;
-
-      const bookId = currentBookId;
-      const textToHighlight = effectiveSelection.text.trim();
-      if (!textToHighlight) return false;
-
-      // B-28: hard cap on persisted highlight text (Aho-Corasick trie is built
-      // per character on every injection; oversized selections are rejected).
-      if (textToHighlight.length > MAX_HIGHLIGHT_TEXT_LENGTH) {
-        showToast(`所选文字过长（超过 ${MAX_HIGHLIGHT_TEXT_LENGTH} 字符），暂不支持高亮`);
-        return false;
-      }
-
-      const currentChapterHref =
-        currentBookFormat === 'epub' && epubParseResult
-          ? epubParseResult.chapters[currentChapterIndex]?.href
-          : undefined;
-      let newHighlight: Highlight = {
-        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        bookId,
-        text: textToHighlight,
-        color,
-        note: note?.trim(),
-        targetId: effectiveSelection.targetId,
-        chapterHref: effectiveSelection.chapterHref || currentChapterHref,
-        occurrenceIndex: effectiveSelection.occurrenceIndex,
-        range: effectiveSelection.range,
-        createdAt: Date.now(),
-      };
-
-      let saved = false;
-      let duplicate = false;
-      let replacedIds: string[] = [];
-      const res = await runHighlightMutation(
-        async signal => {
-          const existing = await StorageService.getHighlights(bookId);
-          signal.throwIfAborted();
-          const update = planHighlightUpdate(newHighlight, existing);
-          duplicate = update.duplicate;
-          if (duplicate) return;
-          newHighlight = update.highlight;
-          replacedIds = update.replacedIds;
-          saved = await StorageService.saveHighlight(newHighlight, replacedIds, signal);
-        },
-        () => {
-          if (saved)
-            setHighlights(prev => [...prev.filter(h => !replacedIds.includes(h.id)), newHighlight]);
-        },
-      );
-      if (res.status === 'book_switched' || res.status === 'no_book') return saved;
-      if (res.status === 'mutate_error') {
-        showToast('保存划线失败，请稍后重试');
-        return false;
-      }
-      if (duplicate) {
-        showToast('该段文字已存在相同颜色的高亮');
-        return false;
-      }
-      if (!saved) {
-        showToast('书籍不存在，高亮未保存');
-        return false;
-      }
-      if (isSameBookSession({ bookId, sessionEpoch }, getBookSession())) setTextSelection(null);
-      return true;
-    },
-    [
-      currentBookId,
-      currentBookFormat,
-      textSelection,
+  const latest = useRef({
+    currentBook,
+    epubParseResult,
+    currentChapterIndex,
+    textSelection,
+    highlights,
+  });
+  useLayoutEffect(() => {
+    latest.current = {
+      currentBook,
       epubParseResult,
       currentChapterIndex,
-      setTextSelection,
-      runHighlightMutation,
+      textSelection,
+      highlights,
+    };
+  }, [currentBook, epubParseResult, currentChapterIndex, textSelection, highlights]);
+
+  const getLatestReader = useCallback(() => latest.current, []);
+  const getLatestSelection = useCallback(() => latest.current.textSelection, []);
+  const getHighlights = useCallback(() => latest.current.highlights, []);
+  const highlightActions = useCallback(
+    () =>
+      createHighlightActions({
+        session: currentBookId ? { bookId: currentBookId, sessionEpoch } : undefined,
+        getReader: getReader ?? getLatestReader,
+        getBookSession,
+        getSelection: getSelection ?? getLatestSelection,
+        setTextSelection,
+        getHighlights,
+        setHighlights,
+      }),
+    [
+      currentBookId,
       sessionEpoch,
+      getReader,
+      getLatestReader,
       getBookSession,
+      getSelection,
+      getLatestSelection,
+      setTextSelection,
+      getHighlights,
     ],
+  );
+  const handleAddHighlight = useCallback(
+    (...args: Parameters<ReturnType<typeof createHighlightActions>['handleAddHighlight']>) =>
+      highlightActions().handleAddHighlight(...args),
+    [highlightActions],
+  );
+  const handleExportHighlights = useCallback(
+    () => highlightActions().handleExportHighlights(),
+    [highlightActions],
   );
 
   const handleDeleteHighlight = useCallback(
@@ -223,19 +188,6 @@ export function useHighlights({
       cancelPendingScroll,
     ],
   );
-
-  const handleExportHighlights = useCallback(() => {
-    if (!currentBook || highlights.length === 0) {
-      showToast('暂无可导出的划线与批注');
-      return false;
-    }
-    const success = exportHighlightsToMarkdown(currentBook, highlights, epubParseResult?.chapters);
-    if (!success) {
-      showToast('暂无可导出的划线与批注');
-      return false;
-    }
-    return true;
-  }, [currentBook, highlights, epubParseResult]);
 
   return {
     highlights,

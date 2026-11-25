@@ -2,7 +2,9 @@ import React, { useState, useRef } from 'react';
 import { UploadCloud, ArrowRight } from 'lucide-react';
 import { BookMetadata } from '../types/reader';
 
-import { useReader } from '../hooks/useReader';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { useProgressSelector } from '@/hooks/useProgress';
+import { mergePersistedProgress } from '@/state/progressStore';
 import { showToast } from '../utils/toastBus';
 
 interface DropZoneProps {
@@ -15,11 +17,14 @@ interface DropZoneProps {
 }
 
 export const DropZone: React.FC<DropZoneProps> = props => {
-  const reader = useReader();
+  const reader = useReaderActions();
+  const books = useReaderSelector(state => state.books);
+  const persisted = useProgressSelector(state => state.persistedByBookId);
   const onOpenFilePicker = props.onOpenFilePicker || reader.handleOpenFilePicker;
   const onOpenSampleMd = props.onOpenSampleMd || reader.handleOpenSampleMd;
   const onOpenSampleEpub = props.onOpenSampleEpub || reader.handleOpenSampleEpub;
-  const recentBooks = props.recentBooks || reader.books;
+  const recentBooks =
+    props.recentBooks || books?.map(book => mergePersistedProgress(book, persisted[book.id]));
   const onSelectBook = props.onSelectBook || reader.handleSelectBook;
 
   const [isDragOver, setIsDragOver] = useState(false);

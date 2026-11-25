@@ -1,17 +1,9 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EpubChapter } from '../../types/reader';
+import { PageNavigationBar, type PageNavigationControls } from '@/components/PageNavigationBar';
 
-/**
- * B-14：分页模式下的页级翻页状态（由 useEpubPageNavigation 提供）。
- * 连续滚动模式不传该 prop，组件行为与历史完全一致（只切章节）。
- */
-export interface EpubPageNavigationControls {
-  currentPage: number;
-  pageCount: number;
-  onPrevPage(): void;
-  onNextPage(): void;
-}
+export type EpubPageNavigationControls = PageNavigationControls;
 
 export interface EpubChapterPaginationProps {
   chapters: EpubChapter[];
@@ -41,62 +33,12 @@ export const EpubChapterPagination: React.FC<EpubChapterPaginationProps> = ({
 }) => {
   const hasPrev = currentChapterIndex > 0;
   const hasNext = currentChapterIndex < chapters.length - 1;
-  const hasPrevPage = pageNavigation ? pageNavigation.currentPage > 0 : false;
-  const hasNextPage = pageNavigation
-    ? pageNavigation.currentPage < pageNavigation.pageCount - 1
-    : false;
-
   return (
     <div
       className={`mx-auto ${compact ? 'mt-2 pt-3' : 'mt-16 pt-8'} border-t border-current/10 select-none w-full`}
       style={{ maxWidth: maxWidth >= 1400 ? '100%' : `${maxWidth}px` }}
     >
-      {pageNavigation && (
-        <div
-          className="flex items-center justify-center gap-3 py-3"
-          data-testid="epub-page-controls"
-        >
-          <button
-            type="button"
-            aria-label="上一页"
-            data-testid="epub-page-prev"
-            disabled={!hasPrevPage}
-            onClick={() => hasPrevPage && pageNavigation.onPrevPage()}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-current/15 text-[11px] font-medium transition-all ${
-              hasPrevPage
-                ? 'hover:border-current/60 hover:bg-current/10 cursor-pointer'
-                : 'opacity-30 cursor-not-allowed'
-            }`}
-          >
-            <ChevronsLeft className="w-3.5 h-3.5" />
-            <span>上一页</span>
-          </button>
-
-          <span
-            className="font-mono text-[11px] tabular-nums opacity-70"
-            data-testid="epub-page-indicator"
-            aria-live="polite"
-          >
-            第 {pageNavigation.currentPage + 1} / {pageNavigation.pageCount} 页
-          </span>
-
-          <button
-            type="button"
-            aria-label="下一页"
-            data-testid="epub-page-next"
-            disabled={!hasNextPage}
-            onClick={() => hasNextPage && pageNavigation.onNextPage()}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-current/15 text-[11px] font-medium transition-all ${
-              hasNextPage
-                ? 'hover:border-current/60 hover:bg-current/10 cursor-pointer'
-                : 'opacity-30 cursor-not-allowed'
-            }`}
-          >
-            <span>下一页</span>
-            <ChevronsRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {pageNavigation ? <PageNavigationBar {...pageNavigation} testIdPrefix="epub-page" /> : null}
 
       <div className="flex items-center justify-between gap-4">
         <button

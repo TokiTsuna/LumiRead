@@ -84,7 +84,7 @@ test('[M26] 原生对话框选中文件但加载失败时不再弹出第二个�
                   },
             enqueueBookSave: async () => {},
           },
-          loaderActions: { loadMarkdownContent: () => true, loadEpubBlob: async () => null },
+          loaderActions: { loadMarkdownContent: async () => true, loadEpubBlob: async () => null },
           sessionRefs: {
             loadSeqRef: { current: 0 },
             deletedBookIdsRef: { current: new Set<string>() },
@@ -378,7 +378,7 @@ async function renderFileActionsHarness(dom: JSDOMType, options: FileActionsHarn
           }),
       },
       loaderActions: {
-        loadMarkdownContent: (rawText, metadata, seq) => {
+        loadMarkdownContent: async (rawText, metadata, seq) => {
           state.loadMarkdownCalls.push(metadata);
           const loaded = options.loadMarkdownContent
             ? options.loadMarkdownContent(rawText, metadata, seq)

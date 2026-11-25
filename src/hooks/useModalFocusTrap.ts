@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useRef, type KeyboardEvent } from 'react';
-import { UIContext } from '../contexts/UIContext';
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useOptionalUIActions } from '@/hooks/useUI';
 
 export const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -15,7 +15,11 @@ export const FOCUSABLE_SELECTOR = [
  */
 export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    element => !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true',
+    element =>
+      !element.matches(':disabled, [disabled], input[type="hidden"]') &&
+      !element.closest('[hidden], [aria-hidden="true"], [inert]') &&
+      (element.offsetParent !== null || element.getClientRects().length > 0) &&
+      getComputedStyle(element).visibility === 'visible',
   );
 }
 
@@ -24,6 +28,7 @@ export interface UseModalFocusTrapOptions {
   modalId: string;
   panelRef: { readonly current: HTMLElement | null };
   initialFocusRef?: { readonly current: HTMLElement | null };
+  onEscape?: () => void;
 }
 
 export interface UseModalFocusTrapResult {
@@ -43,30 +48,32 @@ export function useModalFocusTrap({
   modalId,
   panelRef,
   initialFocusRef,
+  onEscape,
 }: UseModalFocusTrapOptions): UseModalFocusTrapResult {
-  const registerModal = useContext(UIContext)?.registerModal;
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const registerModal = useOptionalUIActions()?.registerModal;
+  const onEscapeRef = useRef(onEscape);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onEscapeRef.current = onEscape;
+  }, [onEscape]);
+
+  useLayoutEffect(() => {
     if (!isOpen || !registerModal) return;
-    return registerModal(modalId);
+    return registerModal(modalId, () => onEscapeRef.current?.());
   }, [isOpen, modalId, registerModal]);
 
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement;
-    previouslyFocusedRef.current =
-      previous instanceof HTMLElement && typeof previous.focus === 'function' ? previous : null;
+    const panel = panelRef.current;
 
-    const initialTarget = initialFocusRef?.current ?? panelRef.current;
+    const initialTarget = initialFocusRef?.current ?? panel;
     initialTarget?.focus();
 
     return () => {
-      const previousElement = previouslyFocusedRef.current;
-      previouslyFocusedRef.current = null;
-      if (previousElement && previousElement.isConnected) {
-        previousElement.focus();
-      }
+      const focused = document.activeElement;
+      if (focused?.closest('[data-modal]') && !panel?.contains(focused)) return;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, [isOpen, panelRef, initialFocusRef]);
 
@@ -86,17 +93,17 @@ export function useModalFocusTrap({
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const active = document.activeElement;
-      const isInside = active instanceof Node && panel.contains(active);
+      const isOnControl = active instanceof HTMLElement && focusable.includes(active);
 
       if (event.shiftKey) {
-        if (!isInside || active === first || active === panel) {
+        if (!isOnControl || active === first) {
           event.preventDefault();
           last.focus();
         }
         return;
       }
 
-      if (!isInside || active === last || active === panel) {
+      if (!isOnControl || active === last) {
         event.preventDefault();
         first.focus();
       }

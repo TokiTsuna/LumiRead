@@ -1,7 +1,5 @@
 import { Marked, type Tokens } from 'marked';
-import hljs from 'highlight.js';
 import type { Config } from 'dompurify';
-import { parse as parseYaml } from 'yaml';
 import { TocItem } from '../types/reader';
 import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '../utils/htmlUtils';
 import { normalizeHeadingSlug } from '@/utils/wikiLinks';
@@ -9,7 +7,8 @@ import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '../utils/sanitizeConfig';
 import { RENDER_DECORATION_PATTERNS, buildMatchCorpus } from '../utils/documentStream';
 import { makeProtectStart, makeProtectEnd, replaceProtectedBlocks } from '../utils/protectTokens';
-import { transformMathInProtected } from './markdown/math';
+import { KatexNotReadyError, preloadKatex, transformMathInProtected } from './markdown/math';
+import { highlightCode, preloadCodeLanguages, readCodeLanguage } from './markdown/codeHighlight';
 import { transformObsidianHighlightsInProtected } from './markdown/highlights';
 import { transformWikiLinksInProtected } from './markdown/wikilinks';
 import { transformFootnotesInProtected } from './markdown/footnotes';
@@ -71,10 +70,10 @@ function buildHeadingTree(flatHeadings: { id: string; title: string; level: numb
  * 1. YAML Frontmatter parser & cleaner
  * Extracts metadata block from top of document (--- ... ---)
  */
-export function extractFrontmatter(markdown: string): {
+export async function extractFrontmatter(markdown: string): Promise<{
   content: string;
   frontmatter: Record<string, unknown> | null;
-} {
+}> {
   const frontmatterRegex = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
   const match = markdown.match(frontmatterRegex);
 
@@ -82,11 +81,11 @@ export function extractFrontmatter(markdown: string): {
     return { content: markdown, frontmatter: null };
   }
 
-  const rawYaml = match[1];
+  const { parse } = await import('yaml');
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(rawYaml);
+    parsed = parse(match[1]);
   } catch {
     // YAML 解析失败：不剥离区块，原文整体保留（M6）
     return { content: markdown, frontmatter: null };
@@ -107,18 +106,32 @@ export function extractFrontmatter(markdown: string): {
 /**
  * Main Markdown Parser Pipeline
  */
-export function parseMarkdown(markdownText: string): MarkdownParseResult {
+export async function parseMarkdown(
+  markdownText: string,
+  signal?: AbortSignal,
+): Promise<MarkdownParseResult> {
+  signal?.throwIfAborted();
   const flatHeadings: { id: string; title: string; level: number }[] = [];
   let headingCounter = 0;
 
   // 1. Extract YAML Frontmatter
-  const { content: cleanMarkdown, frontmatter } = extractFrontmatter(markdownText);
+  const { content: cleanMarkdown, frontmatter } = await extractFrontmatter(markdownText);
+  signal?.throwIfAborted();
 
   // Share code protection across the ordered transforms; footnotes restore their own definitions.
-  const { processed, restore } = protectCodeBlocks(cleanMarkdown, 'MD_CODE');
+  const { processed, restore, fenceLanguages } = protectCodeBlocks(cleanMarkdown, 'MD_CODE');
 
   // 2. Preprocess Math (Katex)
-  const { processed: withMath, mathMap, mathTextMap } = transformMathInProtected(processed);
+  let math: ReturnType<typeof transformMathInProtected>;
+  try {
+    math = transformMathInProtected(processed);
+  } catch (error) {
+    if (!(error instanceof KatexNotReadyError)) throw error;
+    await preloadKatex();
+    signal?.throwIfAborted();
+    math = transformMathInProtected(processed);
+  }
+  const { processed: withMath, mathMap, mathTextMap } = math;
 
   // 3. Preprocess Obsidian Highlights (==...==)
   const withHighlights = transformObsidianHighlightsInProtected(withMath);
@@ -180,7 +193,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
       code(token) {
         const text = 'text' in token ? token.text : '';
         const lang = 'lang' in token ? token.lang : '';
-        const baseLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
+        const baseLang = readCodeLanguage(lang || '');
 
         if (baseLang === 'mermaid') {
           const cleanCode = text.trim();
@@ -213,10 +226,7 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
           `;
         }
 
-        const validLang = baseLang && hljs.getLanguage(baseLang) ? baseLang : '';
-        const highlighted = validLang
-          ? hljs.highlight(text, { language: validLang }).value
-          : escapeHtml(text);
+        const { language: validLang, html: highlighted } = highlightCode(text, baseLang);
 
         const encodedCode = encodeURIComponent(text);
 
@@ -263,7 +273,15 @@ export function parseMarkdown(markdownText: string): MarkdownParseResult {
     },
   });
 
-  let rawHtml = marked.parse(restore(withFootnotes)) as string;
+  const tokens = marked.lexer(restore(withFootnotes));
+  const languages = new Set(fenceLanguages);
+  // Marked also recognizes fences starting on the same line as a list marker.
+  marked.walkTokens(tokens, token => {
+    if (token.type === 'code' && typeof token.lang === 'string') languages.add(token.lang);
+  });
+  await preloadCodeLanguages(languages);
+  signal?.throwIfAborted();
+  let rawHtml = marked.parser(tokens);
 
   // Restore Math placeholders
   rawHtml = rawHtml.replace(

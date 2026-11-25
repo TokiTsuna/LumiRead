@@ -8,8 +8,7 @@ import type { JSDOM } from 'jsdom';
 import type { Root } from 'react-dom/client';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 import { ttsService } from '../../src/services/tts';
-import { useSettingsTts } from '../../src/hooks/useSettingsTts';
-import type { UseSettingsTtsResult } from '../../src/hooks/useSettingsTts';
+import { useTtsVoices } from '@/hooks/useTTS';
 import { UIContext } from '../../src/contexts/UIContext';
 import type { UIContextType } from '../../src/contexts/UIContext';
 import { ReaderContext } from '../../src/contexts/ReaderContext';
@@ -107,13 +106,13 @@ function attachSynth(dom: JSDOM, synth: object): void {
 }
 
 interface HookHarness extends DomEnvironment {
-  latest: () => UseSettingsTtsResult;
+  latest: () => SpeechSynthesisVoice[];
   setOpen: (open: boolean) => Promise<void>;
   unmount: () => Promise<void>;
 }
 
 /**
- * C-38 harness：直接渲染 useSettingsTts（不依赖 UIProvider —— 旧的
+ * C-38 harness：直接渲染 useTtsVoices（不依赖 UIProvider —— 旧的
  * useContext(UIContext) 兜底必须不存在），用真实 open/close prop 驱动。
  */
 async function mountHookHarness(
@@ -124,18 +123,18 @@ async function mountHookHarness(
   prepareWindow?.(env.dom);
   const { createRoot } = await import('react-dom/client');
 
-  let latest!: UseSettingsTtsResult;
+  let latest!: SpeechSynthesisVoice[];
   let setOpenState!: (open: boolean) => void;
   const Harness = () => {
     const [isOpen, setIsOpen] = React.useState(initialOpen);
     setOpenState = setIsOpen;
-    latest = useSettingsTts({ settings: DEFAULT_SETTINGS, isOpen });
+    latest = useTtsVoices(isOpen);
     return null;
   };
 
   const root: Root = trackReactRoot(createRoot(env.dom.window.document.getElementById('root')!));
   await React.act(async () => {
-    root.render(React.createElement(Harness));
+    root.render(React.createElement(TTSProvider, null, React.createElement(Harness)));
   });
 
   return {
@@ -153,10 +152,12 @@ async function mountHookHarness(
 test('C-38：打开时从 ttsService 加载 voices，关闭/重开对称注册 voiceschanged', async () => {
   const { synth, counts, active } = createToggleListenerSynth();
   const getVoicesMock = mock.method(ttsService, 'getVoices', () => [TEST_VOICE]);
-  const harness = await mountHookHarness(true, dom => attachSynth(dom, synth));
+  const harness = await mountHookHarness(false, dom => attachSynth(dom, synth));
   try {
+    assert.equal(counts.added, 0);
+    await harness.setOpen(true);
     assert.deepEqual(
-      harness.latest().voices,
+      harness.latest(),
       [TEST_VOICE],
       '打开时 loadVoices 必须把 ttsService 的语音列表写入 state',
     );
@@ -168,7 +169,7 @@ test('C-38：打开时从 ttsService 加载 voices，关闭/重开对称注册 v
     await React.act(async () => {
       for (const listener of active) listener();
     });
-    assert.equal(harness.latest().voices.length, 1, 'voiceschanged 后语音列表保持可用');
+    assert.equal(harness.latest().length, 1, 'voiceschanged 后语音列表保持可用');
 
     await harness.setOpen(false);
     assert.equal(counts.removed, 1, '关闭时必须移除 voiceschanged 监听');
@@ -231,7 +232,7 @@ test('C-38：删除同步 effect 后语速改动仍通过 TTSContext 生效', as
   const env = await installDomEnvironment();
   attachSynth(env.dom, synth);
   let settingsSetter: ((partial: Partial<ReaderSettings>) => void) | null = null;
-  let latest!: UseSettingsTtsResult;
+  let latest!: SpeechSynthesisVoice[];
   const readerStub = {
     currentBook: null,
     mdParseResult: null,
@@ -247,7 +248,7 @@ test('C-38：删除同步 effect 后语速改动仍通过 TTSContext 生效', as
       updateSettings: settingsSetter,
     } as unknown as UIContextType;
     const Inner = () => {
-      latest = useSettingsTts({ settings, isOpen: true });
+      latest = useTtsVoices();
       return null;
     };
     return React.createElement(
@@ -277,9 +278,9 @@ test('C-38：删除同步 effect 后语速改动仍通过 TTSContext 生效', as
     assert.equal(
       ttsService.getRate(),
       nextRate,
-      '语速变更必须由 TTSProvider 同步到 ttsService（useSettingsTts 不再重复同步）',
+      '语速变更必须由 TTSProvider 同步到 ttsService（useTtsVoices 不再重复同步）',
     );
-    assert.ok(latest, 'useSettingsTts 必须能在没有 UIProvider 兜底的情况下渲染');
+    assert.ok(latest, 'useTtsVoices 必须能在没有 UIProvider 兜底的情况下渲染');
 
     await React.act(async () => root.unmount());
   } finally {

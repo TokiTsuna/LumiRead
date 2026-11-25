@@ -7,12 +7,15 @@ on:
     # `startsWith(github.ref, 'refs/tags/')` branch can never run (B-55).
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '0 4 * * 1'
 
 jobs:
   quality:
-    # 质量门禁：lint / 依赖审计 / 类型检查 / 测试 / 构建。
+    # 质量门禁：lint / 格式 / 类型检查 / 测试 / 构建。
     # 构建后再断言 preload 产物为 CJS（B-56），并只读校验已提交图标资产（B-54）。
     runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -77,8 +80,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Dependency audit
-        run: npm audit --audit-level=high
+      - name: Format check
+        run: npm run format:check
 
       - name: Type-check
         run: npm run type-check
@@ -89,9 +92,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      # B-20：首屏 gzip JS（入口 + modulepreload）必须 ≤ 800kB，且不得把
-      # Mermaid/KaTeX 的按需 chunk 重新塞回 preload。
-      - name: Assert first-screen JS budget (B-20)
+      - name: Assert first-screen and Electron main budgets
         run: npm run check:first-screen
 
       # B-56：preload 必须由 Rollup 以 CJS 直接产出（vite.config.ts 关闭 lib 模式并设
@@ -107,6 +108,32 @@ jobs:
             echo "preload.cjs must not contain ESM import/export"
             exit 1
           fi
+
+  windows-test:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  dependency-audit:
+    if: github.event_name == 'schedule'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm audit --audit-level=high
 
   package-smoke:
     # Linux 解包目录冒烟（仅 push）：只验证 electron-builder 能产出 linux-unpacked 解包目录，
@@ -159,6 +186,7 @@ jobs:
     # win-unpacked/LumiRead.exe，并断言 app.asar 不含 production node_modules（B-57）。
     # 不生成安装包，因此不执行 makensis / installer.nsh。
     runs-on: windows-latest
+    if: github.event_name != 'schedule'
     timeout-minutes: 30
     steps:
       - name: Checkout

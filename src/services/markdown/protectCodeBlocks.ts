@@ -25,6 +25,8 @@ export interface CodeProtection {
   processed: string;
   /** Original code spans in document order (delimiters included). */
   codeBlocks: readonly string[];
+  /** Info strings from fence openers encountered during protection. */
+  fenceLanguages: ReadonlySet<string>;
   /** Single-pass regex backfill; unknown tokens are preserved verbatim. */
   restore(text: string): string;
 }
@@ -84,7 +86,9 @@ function collectLines(text: string): LineRange[] {
       break;
     }
     const contentEnd =
-      newlineIndex > start && text.charCodeAt(newlineIndex - 1) === 13 ? newlineIndex - 1 : newlineIndex;
+      newlineIndex > start && text.charCodeAt(newlineIndex - 1) === 13
+        ? newlineIndex - 1
+        : newlineIndex;
     lines.push({ start, contentEnd });
     start = newlineIndex + 1;
   }
@@ -121,7 +125,7 @@ function collectInlineCodeRanges(line: string, lineStart: number): ProtectedRang
   return ranges;
 }
 
-function collectProtectedRanges(markdown: string): ProtectedRange[] {
+function collectProtectedRanges(markdown: string, fenceLanguages: Set<string>): ProtectedRange[] {
   const ranges: ProtectedRange[] = [];
   const lines = collectLines(markdown);
 
@@ -132,6 +136,8 @@ function collectProtectedRanges(markdown: string): ProtectedRange[] {
     const opening = parseFenceLine(content);
 
     if (opening && isOpeningFence(opening)) {
+      const language = opening.info.trim().split(/\s+/, 1)[0];
+      if (language) fenceLanguages.add(language);
       const blockStart = line.start + opening.prefixLength;
       let blockEnd = markdown.length;
       let closeLineIndex = lineIndex + 1;
@@ -173,7 +179,8 @@ export function protectCodeBlocks(markdown: string, tokenNamespace: string): Cod
   const randPrefix = generateRandomPrefix();
   const tokenPrefix = `%%LUMI_${tokenNamespace}_${randPrefix}_`;
   const codeBlocks: string[] = [];
-  const ranges = collectProtectedRanges(markdown);
+  const fenceLanguages = new Set<string>();
+  const ranges = collectProtectedRanges(markdown, fenceLanguages);
 
   let processed = '';
   let cursor = 0;
@@ -190,5 +197,5 @@ export function protectCodeBlocks(markdown: string, tokenNamespace: string): Cod
   const restore = (text: string): string =>
     text.replace(placeholderRegex, (token, index: string) => codeBlocks[Number(index)] ?? token);
 
-  return { processed, codeBlocks, restore };
+  return { processed, codeBlocks, fenceLanguages, restore };
 }

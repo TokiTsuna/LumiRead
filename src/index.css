@@ -189,11 +189,12 @@
  * structured blocks in one column; constrain tall media to the reading area.
  * Reader constraints take priority over publisher CSS and inline dimensions. */
 .epub-content--paginated
-  :is(img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .callout) {
+  :is(img, svg, figure, table, pre, blockquote, .lumi-mermaid-container, .obsidian-callout) {
   break-inside: avoid !important;
   page-break-inside: avoid !important;
 }
-.epub-content--paginated :is(img, svg, video) {
+.epub-content--paginated
+  :is(img, video, figure svg, .mermaid-svg-container svg, .epub-content svg) {
   max-height: calc(100vh - 14rem) !important;
   min-height: 0 !important;
   height: auto !important;
@@ -230,9 +231,6 @@
 /* Swiss Editorial Typography in Reader Body */
 .reader-content {
   color: inherit;
-  transition:
-    font-size 0.15s ease,
-    line-height 0.15s ease;
   user-select: text !important;
   -webkit-user-select: text !important;
 }

@@ -158,6 +158,8 @@ test('B-47 EPUB 加权总进度：0/50/100% 与章节切换写入 (progress, "0"
     // 第 1 章 0% → 全书 0%；章内 50% → 全书 10%。
     scrollTo(0);
     scrollTo(500);
+    scrollTo(501);
+    assert.equal(progressCalls.length, 2, '同一个整数百分比不重复上报 UI');
     // 切到第 2 章：必须写入 (加权进度, '0', 1) 并归零 scrollTop。
     await switchChapter(1);
     assert.equal(el.scrollTop, 0, '无 pendingAnchor 时切章必须归零 scrollTop');
@@ -174,6 +176,7 @@ test('B-47 EPUB 加权总进度：0/50/100% 与章节切换写入 (progress, "0"
       [
         { progress: 0, location: '0.00', chapterIndex: 0 },
         { progress: 10, location: '50.00', chapterIndex: 0 },
+        { progress: 10.02, location: '50.10', chapterIndex: 0 },
         { progress: 20, location: '0', chapterIndex: 1 },
         { progress: 50, location: '50.00', chapterIndex: 1 },
         { progress: 80, location: '0', chapterIndex: 2 },

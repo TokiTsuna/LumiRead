@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as React from 'react';
+import { App } from '@/App';
 import { SettingsModal } from '@/components/SettingsModal';
 import { SettingSlider } from '@/components/settings/SettingSlider';
 import { DEFAULT_SETTINGS, StorageService } from '@/services/storage';
+import { TtsService, ttsService } from '@/services/tts';
+import { useTtsSelector } from '@/hooks/useTTS';
 import { THEME_CONFIGS } from '@/types/reader';
 import { createAppHarness } from '../helpers/appHarness';
 import { createDomHarness } from '../helpers/jsdomHarness';
@@ -35,31 +38,33 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 24, lineHeight: 1.7 });
     await app.render(React.createElement(SettingsModal));
     await app.run(() => app.ui.setIsSettingsOpen(true));
-    assert.ok(app.container.querySelector('[role="dialog"]'));
-    const tab = (text: string) => buttonWithText(app.container, text);
+    assert.ok(app.document.body.querySelector('[role="dialog"]'));
+    const tab = (text: string) => buttonWithText(app.document.body, text);
     assert.equal(tab('排版与版式').getAttribute('aria-pressed'), 'true');
-    assert.equal(sliderWithLabel(app.container, '正文字号大小').value, '24');
+    assert.equal(sliderWithLabel(app.document.body, '正文字号大小').value, '24');
     await app.run(() =>
-      app.container.querySelector<HTMLButtonElement>('[aria-label="增大正文字号大小"]')!.click(),
+      app.document.body
+        .querySelector<HTMLButtonElement>('[aria-label="增大正文字号大小"]')!
+        .click(),
     );
     assert.equal(app.ui.settings.fontSize, 25);
     assert.equal(
-      sliderWithLabel(app.container, '正文字号大小').getAttribute('aria-valuetext'),
+      sliderWithLabel(app.document.body, '正文字号大小').getAttribute('aria-valuetext'),
       '25 px',
     );
     assert.equal(
-      app.container.querySelector<HTMLElement>('[data-settings-preview="paragraph"]')?.style
+      app.document.body.querySelector<HTMLElement>('[data-settings-preview="paragraph"]')?.style
         .fontSize,
       '25px',
     );
     await app.run(() =>
-      app.container
+      app.document.body
         .querySelector<HTMLButtonElement>('[aria-label="增大行间距 (Line Height)"]')!
         .click(),
     );
     assert.equal(app.ui.settings.lineHeight, 1.75, '小数步长应精确更新');
 
-    const input = sliderWithLabel(app.container, '正文字号大小');
+    const input = sliderWithLabel(app.document.body, '正文字号大小');
     const nativeValue = Object.getOwnPropertyDescriptor(
       app.window.HTMLInputElement.prototype,
       'value',
@@ -75,12 +80,12 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     await app.run(() => tab('外观与主题').click());
     assert.equal(tab('外观与主题').getAttribute('aria-pressed'), 'true');
     assert.equal(tab('排版与版式').getAttribute('aria-pressed'), 'false');
-    assert.equal(app.container.querySelector('input[type="range"]'), null);
+    assert.equal(app.document.body.querySelector('input[type="range"]'), null);
     const dark = THEME_CONFIGS.find(theme => theme.id === 'dark');
     assert.ok(dark);
-    await app.run(() => buttonWithText(app.container, dark.name).click());
+    await app.run(() => buttonWithText(app.document.body, dark.name).click());
     assert.equal(app.ui.settings.theme, 'dark');
-    const mermaidSwitch = app.container.querySelector<HTMLButtonElement>('[role="switch"]');
+    const mermaidSwitch = app.document.body.querySelector<HTMLButtonElement>('[role="switch"]');
     assert.ok(mermaidSwitch);
     await app.run(() => mermaidSwitch.click());
     assert.equal(app.ui.settings.enableMermaid, !DEFAULT_SETTINGS.enableMermaid);
@@ -91,41 +96,117 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
 
     await app.run(() => tab('语音与朗读').click());
     assert.equal(tab('语音与朗读').getAttribute('aria-pressed'), 'true');
-    assert.equal(app.container.querySelector('[data-settings-preview="body"]'), null);
+    assert.equal(app.document.body.querySelector('[data-settings-preview="body"]'), null);
     assert.equal(
-      sliderWithLabel(app.container, '朗读语速 (Playback Rate)').value,
+      sliderWithLabel(app.document.body, '朗读语速 (Playback Rate)').value,
       String(DEFAULT_SETTINGS.ttsRate),
     );
     await app.run(() =>
-      app.container
+      app.document.body
         .querySelector<HTMLButtonElement>('[aria-label="增大朗读语速 (Playback Rate)"]')!
         .click(),
     );
     assert.equal(app.ui.settings.ttsRate, 1.1);
     await app.run(() => tab('快捷键指南').click());
     assert.equal(tab('快捷键指南').getAttribute('aria-pressed'), 'true');
-    assert.match(app.container.textContent ?? '', /全局键盘快捷键/);
-    assert.ok(app.container.querySelector('kbd'));
-    assert.equal(app.container.querySelector('input[type="range"]'), null);
+    assert.match(app.document.body.textContent ?? '', /全局键盘快捷键/);
+    assert.ok(app.document.body.querySelector('kbd'));
+    assert.equal(app.document.body.querySelector('input[type="range"]'), null);
 
-    await app.run(() => buttonWithText(app.container, '恢复默认设置').click());
+    await app.run(() => buttonWithText(app.document.body, '恢复默认设置').click());
     assert.deepEqual(app.ui.settings, DEFAULT_SETTINGS);
-    assert.match(app.container.textContent ?? '', /已恢复默认/);
+    assert.match(app.document.body.textContent ?? '', /已恢复默认/);
     await app.run(() => clock.advance(1999));
-    assert.match(app.container.textContent ?? '', /已恢复默认/);
+    assert.match(app.document.body.textContent ?? '', /已恢复默认/);
     await app.run(() => clock.advance(1));
-    assert.doesNotMatch(app.container.textContent ?? '', /已恢复默认/);
+    assert.doesNotMatch(app.document.body.textContent ?? '', /已恢复默认/);
     await app.run(() => tab('排版与版式').click());
     assert.equal(
-      sliderWithLabel(app.container, '正文字号大小').value,
+      sliderWithLabel(app.document.body, '正文字号大小').value,
       String(DEFAULT_SETTINGS.fontSize),
     );
     await serializedWriteQueue.flush();
     assert.deepEqual(await StorageService.getSettings(), DEFAULT_SETTINGS);
-    await app.run(() => buttonWithText(app.container, '完成').click());
+    await app.run(() => buttonWithText(app.document.body, '完成').click());
     assert.equal(app.ui.isSettingsOpen, false);
-    await app.run(() => clock.advance(200));
-    assert.equal(app.container.querySelector('[role="dialog"]'), null);
+    const overlay = app.document.querySelector('[data-modal="settings"]');
+    assert.equal(overlay?.getAttribute('data-exiting'), 'true');
+    await app.run(() => clock.advance(119));
+    assert.equal(overlay?.isConnected, true);
+    await app.run(() => clock.advance(1));
+    assert.equal(app.document.body.querySelector('[role="dialog"]'), null);
+  } finally {
+    await app.close();
+  }
+});
+
+test('App 关闭 SettingsModal 后仍保留 120ms 的 Portal 退场', async t => {
+  const clock = installTestClock(t);
+  const dom = await createDomHarness();
+  try {
+    await dom.render(React.createElement(App));
+    const trigger = dom.container.querySelector<HTMLButtonElement>('[title="排版与阅读设置"]');
+    assert.ok(trigger);
+    trigger.focus();
+    await dom.run(() => trigger.click());
+    const overlay = dom.document.querySelector<HTMLElement>('[data-modal="settings"]');
+    assert.ok(overlay);
+    await dom.run(() => buttonWithText(overlay, '完成').click());
+    assert.equal(overlay.getAttribute('data-exiting'), 'true');
+    await dom.run(() => clock.advance(119));
+    assert.equal(overlay.isConnected, true);
+    await dom.run(() => clock.advance(1));
+    assert.equal(overlay.isConnected, false);
+    assert.equal(dom.document.activeElement === trigger, true);
+  } finally {
+    await dom.close();
+  }
+});
+
+test('设置页试听和停止更新全局 TTS Store，试听没有正文朗读位置', async t => {
+  const spoken: SpeechSynthesisUtterance[] = [];
+  const service = new TtsService({
+    engine: {
+      speaking: false,
+      pending: false,
+      getVoices: () => [],
+      speak: utterance => spoken.push(utterance),
+      cancel() {},
+      pause() {},
+      resume() {},
+    },
+  });
+  class Utterance {
+    constructor(public text: string) {}
+  }
+  t.mock.method(ttsService, 'subscribe', service.subscribe.bind(service));
+  t.mock.method(ttsService, 'getState', service.getState.bind(service));
+  t.mock.method(ttsService, 'speakSample', service.speakSample.bind(service));
+  t.mock.method(ttsService, 'stop', service.stop.bind(service));
+  const app = await createAppHarness({ overrides: { SpeechSynthesisUtterance: Utterance } });
+  function SpeechProbe(): React.ReactNode {
+    const playback = useTtsSelector(state => state.ttsState.isPlaying);
+    const readingPosition = useTtsSelector(state => state.readingPosition);
+    return React.createElement('output', null, `${playback}:${readingPosition === null}`);
+  }
+
+  try {
+    await app.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(SettingsModal),
+        React.createElement(SpeechProbe),
+      ),
+    );
+    await app.run(() => app.ui.setIsSettingsOpen(true));
+    await app.run(() => buttonWithText(app.document.body, '语音与朗读').click());
+    await app.run(() => buttonWithText(app.document.body, '测试发音').click());
+    assert.equal(spoken.length, 1);
+    assert.match(spoken[0].text, /欢迎使用 LumiRead/);
+    assert.equal(app.container.querySelector('output')?.textContent, 'true:true');
+    await app.run(() => buttonWithText(app.document.body, '停止播放').click());
+    assert.equal(app.container.querySelector('output')?.textContent, 'false:true');
   } finally {
     await app.close();
   }

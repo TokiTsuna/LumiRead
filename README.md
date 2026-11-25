@@ -76,15 +76,16 @@
 # 安装依赖
 npm install
 
-# 启动 Vite 开发服务器（含 Electron 热重载）
-npm run dev
+# 启动 Electron 开发模式或 Web 开发服务器
+npm run electron:dev
+npm run dev:web
 
 # 质量门禁（与 CI 一致）
 npm run lint
 npm run type-check
 npm test
 
-# 生产构建与首屏 JS 体积预算检查
+# 生产构建与首屏 JS、CSS 和 Electron 主进程体积预算检查
 npm run build
 npm run check:first-screen
 
@@ -259,17 +260,20 @@ LumiRead/
 ### 本地钩子与测试规范
 
 - **Pre-commit（`.husky/pre-commit`）**：通过 `lint-staged` 对暂存的 `.ts/.tsx` 自动执行 `eslint --fix` + `prettier --write`，对 `.json/.css/.md/.html/.yml/.yaml` 执行 `prettier --write`。
-- **Pre-push（`.husky/pre-push`）**：强制通过全量 4 套 `tsconfig` 的 `npm run type-check`。
+- **Pre-push（`.husky/pre-push`）**：运行 `npm run type-check`，覆盖 renderer、构建配置、Electron 主进程、preload 与测试。
 - **测试注册守卫**：所有测试按源码目录镜像存放于 `tests/`，新增测试必须登记至 [`tests/index.test.ts`](tests/index.test.ts)，注册守卫会双向校验磁盘文件与登记列表，防止测试被静默跳过。
 
 ### CI 与自动 Release 流水线（`.github/workflows/ci.yml`）
 
 每次 push 到 `dev` / `main` / `v*` tag 或提交 PR 时自动执行：
 
-1. **`quality`**：图标资产只读校验 → `npm run lint`（`--max-warnings 0`）→ `npm audit --audit-level=high` → `npm run type-check` → `npm test` → `npm run build` → `npm run check:first-screen` → `dist-electron/preload.cjs` CJS 产物断言。
-2. **`package-smoke` / `windows-dir`**：Linux 与 Windows 解包目录冒烟，断言 `app.asar` 不含多余 `node_modules`。
-3. **`windows-installer`**：在 `main` / `dev` / `v*` tag 上真实执行 NSIS 与 Portable 打包并上传产物。
-4. **`github-release`（Tag 触发）**：推送 `v*` 标签（如 `v1.2.0`）且 `quality` 与 `windows-installer` 全部通过后，自动核对产物版本号、生成 `SHA256SUMS.txt` 并发布 GitHub Release（含 `-beta` / `-rc` 等连字符后缀的标签自动标为 Prerelease）。
+1. **`quality`**：图标资产校验 → lint → 格式检查 → 类型检查 → 测试 → 构建 → 首屏与 Electron 主进程预算 → preload CJS 断言。
+2. **`windows-test`** 在 `windows-latest` 运行单元与回归测试。
+3. **`package-smoke` / `windows-dir`** 验证 Linux 与 Windows 的解包目录，并检查 `app.asar` 中的依赖文件。
+4. **`windows-installer`** 在 `main` / `dev` / `v*` tag 上执行 NSIS 与 Portable 打包并上传产物。
+5. **`github-release`** 在 `v*` tag 的 `quality` 与 `windows-installer` 通过后核对版本号、生成 `SHA256SUMS.txt` 并发布 GitHub Release。带 `-beta` / `-rc` 等后缀的标签标为 Prerelease。
+
+**`dependency-audit`** 每周单独运行 `npm audit --audit-level=high`，审计结果不阻断 PR。
 
 ---
 
@@ -280,7 +284,7 @@ LumiRead/
 下一阶段重点方向（详见 [`docs/missing-features.md`](docs/missing-features.md) 与 [`docs/performance-2026-11-10.md`](docs/performance-2026-11-10.md)）：
 
 - **阅读交互与批注闭环**：正文高亮点击浮层与原地编辑/换色、专注/禅模式、前进/后退阅读历史栈、通用图片灯箱、脚注浮层预览与书架搜索/筛选/排序。
-- **首屏与大文档性能**：按需拆分 `highlight.js` 语言包与异步解析契约进一步压缩首屏体积；引入响应式状态切片、Web Worker 后台解析/检索、长文档分块 `content-visibility` 与侧栏列表虚拟化。
+- **大文档性能**：评估响应式状态切片、Web Worker 后台解析与检索、长文档分块 `content-visibility` 和侧栏列表虚拟化。
 - **本地工作流与生态扩展**：Electron 本地 Markdown 相对图片与 `.md` 相对跳转协议（`lumiread-asset://`）、EPUB3 原生 MathML Core、全库便携备份/恢复、多模板知识导出及 Playwright 端到端与无障碍回归门禁。
 
 ---

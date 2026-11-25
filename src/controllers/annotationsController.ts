@@ -1,0 +1,207 @@
+import { createStore, shallowEqual } from '@/state/createStore';
+import { StorageService } from '@/services/storage';
+import type { EpubParseResult } from '@/services/epubParser';
+import type {
+  BookMetadata,
+  Bookmark,
+  Highlight,
+  SearchMatch,
+  TextSelectionData,
+} from '@/types/reader';
+import { MAX_HIGHLIGHT_TEXT_LENGTH } from '@/utils/documentStream';
+import { exportHighlightsToMarkdown } from '@/utils/exporter';
+import { planHighlightUpdate } from '@/utils/highlightUpdates';
+import { showToast } from '@/utils/toastBus';
+import { createBookGuard, isSameBookSession, type BookSession } from '@/utils/withBookGuard';
+
+export interface HighlightReaderState {
+  currentBook: BookMetadata | null;
+  epubParseResult: EpubParseResult | null;
+  currentChapterIndex: number;
+}
+
+interface HighlightActionsOptions {
+  session: BookSession | undefined;
+  getReader(): HighlightReaderState;
+  getBookSession(): BookSession | undefined;
+  getSelection(): TextSelectionData | null;
+  setTextSelection(selection: TextSelectionData | null): void;
+  getHighlights(): Highlight[];
+  setHighlights(value: Highlight[] | ((prev: Highlight[]) => Highlight[])): void;
+}
+
+export function createHighlightActions(options: HighlightActionsOptions) {
+  const guard = createBookGuard({
+    getBookSession: options.getBookSession,
+    refetch: StorageService.getHighlights,
+    setState: options.setHighlights,
+  });
+  const setHighlights = options.setHighlights;
+  const handleAddHighlight = async (
+    color: Highlight['color'],
+    note?: string,
+    selectionOverride?: TextSelectionData | null,
+  ): Promise<boolean> => {
+    const { currentBook, epubParseResult, currentChapterIndex } = options.getReader();
+    const currentSession = options.session;
+    if (!currentBook || !currentSession || currentBook.id !== currentSession.bookId) return false;
+    if (!isSameBookSession(currentSession, options.getBookSession())) return false;
+    const { bookId } = currentSession;
+    const effectiveSelection =
+      selectionOverride !== undefined ? selectionOverride : options.getSelection();
+    if (!effectiveSelection) return false;
+
+    const textToHighlight = effectiveSelection.text.trim();
+    if (!textToHighlight) return false;
+
+    // B-28: hard cap on persisted highlight text (Aho-Corasick trie is built
+    // per character on every injection; oversized selections are rejected).
+    if (textToHighlight.length > MAX_HIGHLIGHT_TEXT_LENGTH) {
+      showToast(`所选文字过长（超过 ${MAX_HIGHLIGHT_TEXT_LENGTH} 字符），暂不支持高亮`);
+      return false;
+    }
+
+    const currentChapterHref =
+      currentBook.format === 'epub' && epubParseResult
+        ? epubParseResult.chapters[currentChapterIndex]?.href
+        : undefined;
+    let newHighlight: Highlight = {
+      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      bookId,
+      text: textToHighlight,
+      color,
+      note: note?.trim(),
+      targetId: effectiveSelection.targetId,
+      chapterHref: effectiveSelection.chapterHref || currentChapterHref,
+      occurrenceIndex: effectiveSelection.occurrenceIndex,
+      range: effectiveSelection.range,
+      createdAt: Date.now(),
+    };
+
+    let saved = false;
+    let duplicate = false;
+    let replacedIds: string[] = [];
+    const res = await guard.run(
+      async signal => {
+        const existing = await StorageService.getHighlights(bookId);
+        signal.throwIfAborted();
+        const update = planHighlightUpdate(newHighlight, existing);
+        duplicate = update.duplicate;
+        if (duplicate) return;
+        newHighlight = update.highlight;
+        replacedIds = update.replacedIds;
+        saved = await StorageService.saveHighlight(newHighlight, replacedIds, signal);
+      },
+      currentSession,
+      () => {
+        if (saved)
+          setHighlights(prev => [...prev.filter(h => !replacedIds.includes(h.id)), newHighlight]);
+      },
+    );
+    if (res.status === 'book_switched' || res.status === 'no_book') return saved;
+    if (res.status === 'mutate_error') {
+      showToast('保存划线失败，请稍后重试');
+      return false;
+    }
+    if (duplicate) {
+      showToast('该段文字已存在相同颜色的高亮');
+      return false;
+    }
+    if (!saved) {
+      showToast('书籍不存在，高亮未保存');
+      return false;
+    }
+    if (isSameBookSession(currentSession, options.getBookSession())) options.setTextSelection(null);
+    return true;
+  };
+  const handleExportHighlights = (): boolean => {
+    const { currentBook, epubParseResult } = options.getReader();
+    const highlights = options.getHighlights();
+    if (!currentBook || highlights.length === 0) {
+      showToast('暂无可导出的划线与批注');
+      return false;
+    }
+    const success = exportHighlightsToMarkdown(currentBook, highlights, epubParseResult?.chapters);
+    if (!success) {
+      showToast('暂无可导出的划线与批注');
+      return false;
+    }
+    return true;
+  };
+
+  return { handleAddHighlight, handleExportHighlights };
+}
+
+export interface AnnotationsContextType {
+  highlights: Highlight[];
+  bookmarks: Bookmark[];
+  searchQuery: string;
+  setSearchQuery: (query: string) => void;
+  searchResults: SearchMatch[];
+  setSearchResults: (update: SearchMatch[] | ((previous: SearchMatch[]) => SearchMatch[])) => void;
+  /** True when the rendered search results are capped (real total is larger). */
+  searchTruncated: boolean;
+  /** Real total match count, independent of the rendered result cap. */
+  searchTotal: number;
+  isSearching?: boolean;
+  handleAddHighlight: (
+    color: Highlight['color'],
+    note?: string,
+    selectionOverride?: TextSelectionData | null,
+  ) => Promise<boolean>;
+  handleDeleteHighlight: (id: string) => Promise<void>;
+  handleSelectHighlight: (hl: Highlight) => void;
+  handleAddBookmark: () => Promise<void>;
+  handleDeleteBookmark: (id: string) => Promise<void>;
+  handleSelectBookmark: (bm: Bookmark) => void;
+  handleSearch: (query: string) => SearchMatch[];
+  handleSelectSearchResult: (match: SearchMatch) => void;
+  handleExportHighlights: () => boolean | void;
+}
+
+export type AnnotationsState = Pick<
+  AnnotationsContextType,
+  | 'highlights'
+  | 'bookmarks'
+  | 'searchQuery'
+  | 'searchResults'
+  | 'searchTruncated'
+  | 'searchTotal'
+  | 'isSearching'
+>;
+export type AnnotationsActions = Omit<AnnotationsContextType, keyof AnnotationsState>;
+
+export function createAnnotationsController() {
+  const store = createStore<AnnotationsState>({
+    highlights: [],
+    bookmarks: [],
+    searchQuery: '',
+    searchResults: [],
+    searchTruncated: false,
+    searchTotal: 0,
+    isSearching: false,
+  });
+  let latest: AnnotationsActions | undefined;
+  const actions: AnnotationsActions = {
+    setSearchQuery: query => latest?.setSearchQuery(query),
+    setSearchResults: update => latest?.setSearchResults(update),
+    handleAddHighlight: (color, note, selection) =>
+      latest?.handleAddHighlight(color, note, selection) ?? Promise.resolve(false),
+    handleDeleteHighlight: async id => latest?.handleDeleteHighlight(id),
+    handleSelectHighlight: highlight => latest?.handleSelectHighlight(highlight),
+    handleAddBookmark: async () => latest?.handleAddBookmark(),
+    handleDeleteBookmark: async id => latest?.handleDeleteBookmark(id),
+    handleSelectBookmark: bookmark => latest?.handleSelectBookmark(bookmark),
+    handleSearch: query => latest?.handleSearch(query) ?? [],
+    handleSelectSearchResult: match => latest?.handleSelectSearchResult(match),
+    handleExportHighlights: () => latest?.handleExportHighlights(),
+  };
+  return {
+    store,
+    actions,
+    publish(state: AnnotationsState, nextActions: AnnotationsActions) {
+      latest = nextActions;
+      store.setState(previous => (shallowEqual(previous, state) ? previous : state));
+    },
+  };
+}

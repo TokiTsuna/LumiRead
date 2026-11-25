@@ -3,8 +3,13 @@ import fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { BinaryFileContent, FileContentPayload, TextFileContent } from '../shared/ipcContract';
-import { decodeTextBuffer } from '../shared/textEncoding';
+import jschardet from 'jschardet';
+import { decodeTextBuffer, type DecodedTextResult } from '../shared/textEncoding';
 import { checkFileSizeLimit, isAllowedSourcePath } from './policy';
+
+export function decodeLocalTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextResult {
+  return decodeTextBuffer(buffer, jschardet.detect);
+}
 
 interface FileFingerprint {
   fileSize: number;
@@ -75,7 +80,7 @@ export function createFilePayload(
   }
   if (isEpubPath(filePath)) return buildBinaryPayload(filePath, rawData, contentFingerprint);
 
-  const { text, isNonUtf8, hasBom } = decodeTextBuffer(rawData);
+  const { text, isNonUtf8, hasBom } = decodeLocalTextBuffer(rawData);
   return buildTextPayload(
     filePath,
     text,

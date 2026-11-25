@@ -16,25 +16,41 @@ import {
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
-import { useUI } from '../hooks/useUI';
-import { useReader } from '../hooks/useReader';
-import { useAnnotations } from '../hooks/useAnnotations';
-import { useTTS } from '../hooks/useTTS';
+import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { shallowEqual } from '@/state/createStore';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { useAnnotationsActions } from '@/hooks/useAnnotations';
+import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
+
+function SidebarToggle() {
+  const isSidebarOpen = useUISelector(state => state.isSidebarOpen);
+  const { setIsSidebarOpen } = useUIActions();
+  return (
+    <button
+      onClick={() => setIsSidebarOpen(prev => !prev)}
+      title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
+      className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center justify-center cursor-pointer text-current"
+      aria-label="Toggle sidebar"
+    >
+      <SidebarIcon className="w-4 h-4" />
+    </button>
+  );
+}
 
 const HeaderComponent: React.FC = () => {
-  const {
-    settings,
-    cycleTheme,
-    isSidebarOpen,
-    setIsSidebarOpen,
-    setIsSettingsOpen,
-    toggleFullscreen,
-    isFullscreen,
-  } = useUI();
-
-  const { currentBook, handleOpenFilePicker } = useReader();
-  const { handleAddBookmark } = useAnnotations();
-  const { ttsState, toggleTts } = useTTS();
+  const { cycleTheme, setIsSettingsOpen, toggleFullscreen } = useUIActions();
+  const { theme, isFullscreen } = useUISelector(
+    state => ({
+      theme: state.settings.theme,
+      isFullscreen: state.isFullscreen,
+    }),
+    shallowEqual,
+  );
+  const currentBook = useReaderSelector(state => state.currentBook);
+  const { handleOpenFilePicker } = useReaderActions();
+  const { handleAddBookmark } = useAnnotationsActions();
+  const toggleTts = useTtsActions()?.toggleTts;
+  const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
 
   const [isMaximized, setIsMaximized] = useState(false);
   const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
@@ -50,7 +66,7 @@ const HeaderComponent: React.FC = () => {
     }
   }, [isElectron]);
 
-  const currentTheme = THEME_CONFIGS.find(t => t.id === settings.theme);
+  const currentTheme = THEME_CONFIGS.find(t => t.id === theme);
   const isMac = isElectron && window.electronAPI?.platform === 'darwin';
   const windowControls = {
     close: {
@@ -86,14 +102,7 @@ const HeaderComponent: React.FC = () => {
         className="flex items-center gap-3"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <button
-          onClick={() => setIsSidebarOpen(prev => !prev)}
-          title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
-          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center justify-center cursor-pointer text-current"
-          aria-label="Toggle sidebar"
-        >
-          <SidebarIcon className="w-4 h-4" />
-        </button>
+        <SidebarToggle />
 
         {/* Swiss Brand Mark */}
         <div className="flex items-center gap-1.5 font-bold tracking-tighter text-xs uppercase">
@@ -115,7 +124,7 @@ const HeaderComponent: React.FC = () => {
 
         {currentBook && (
           <div className="hidden md:flex items-center gap-2 pl-2 border-l border-current/15 max-w-sm truncate text-xs font-mono">
-            <span className="px-1.5 py-0.2 border border-current/30 text-[10px] font-bold uppercase bg-current/5">
+            <span className="px-1.5 py-0.5 border border-current/30 text-[10px] font-bold uppercase bg-current/5">
               {currentBook.format}
             </span>
             <span className="font-sans font-medium truncate opacity-90" title={currentBook.title}>
@@ -155,9 +164,9 @@ const HeaderComponent: React.FC = () => {
 
             <button
               onClick={toggleTts}
-              title={ttsState.isPlaying ? '关闭语音朗读' : '语音朗读 (TTS)'}
+              title={isPlaying ? '关闭语音朗读' : '语音朗读 (TTS)'}
               className={`p-1.5 border transition-colors cursor-pointer ${
-                ttsState.isPlaying
+                isPlaying
                   ? 'border-swiss-red bg-swiss-red text-white'
                   : 'border-current/20 hover:border-current/60 text-current'
               }`}
@@ -175,14 +184,12 @@ const HeaderComponent: React.FC = () => {
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[10px]"
           aria-label="Switch Theme"
         >
-          {settings.theme === 'dark' ||
-          settings.theme === 'forest' ||
-          settings.theme === 'amber' ? (
+          {theme === 'dark' || theme === 'forest' || theme === 'amber' ? (
             <Moon className="w-3.5 h-3.5" />
           ) : (
             <Sun className="w-3.5 h-3.5" />
           )}
-          <span className="hidden lg:inline uppercase">{settings.theme}</span>
+          <span className="hidden lg:inline uppercase">{theme}</span>
         </button>
 
         {/* Settings button */}

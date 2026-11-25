@@ -51,9 +51,9 @@ test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容�
   );
 });
 
-test('Markdown 搜索输入在真实 DOM 上与跨节点、公式、代码和中文实体语料逐项对齐', () => {
+test('Markdown 搜索输入在真实 DOM 上与跨节点、公式、代码和中文实体语料逐项对齐', async () => {
   const book = makeSearchBook('mounted-markdown-search', 'markdown');
-  const parsed = parseMarkdown(
+  const parsed = await parseMarkdown(
     '# 标题\n\n前**跨节点**与*斜体* &amp; 中文 😀。\n\n' +
       '公式 $hidden+x$ 后是跨节点与斜体 &amp; 中文。\n\n' +
       '```ts\nhidden = "跨节点与斜体"\n```\n\n' +
@@ -231,7 +231,7 @@ $$
 第三段：微观量子领域中，能量 energy 表现为离散能级。
   `;
 
-  const parsed = parseMarkdown(docMarkdown);
+  const parsed = await parseMarkdown(docMarkdown);
   const book = {
     id: 'math-doc-1',
     title: 'Math Doc',
@@ -349,7 +349,7 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
   };
 
   // Multiple spaces inside one paragraph
-  const multiSpace = parseMarkdown('foo   bar');
+  const multiSpace = await parseMarkdown('foo   bar');
   const results1 = searchDocument(book, multiSpace.plainText, undefined, 'foo bar');
   assert.equal(results1.length, 1, 'multi-space text must match normalized query');
   const injected1 = injectHighlightsSafely(
@@ -362,7 +362,7 @@ test('74. 搜索跨多空格/换行的查询仍能注入高亮', async () => {
   assert.ok(injected1.includes('data-search-index'), 'multi-space query must inject search mark');
 
   // Newline between words
-  const newline = parseMarkdown('foo\nbar');
+  const newline = await parseMarkdown('foo\nbar');
   const results2 = searchDocument(book, newline.plainText, undefined, 'foo bar');
   assert.equal(results2.length, 1, 'newline-separated text must match normalized query');
   const injected2 = injectHighlightsSafely(
@@ -398,7 +398,7 @@ test('86. 保护块不参与搜索文本边界，不产生跨块幽灵匹配', a
 });
 
 test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解码实体', async () => {
-  const parsed = parseMarkdown('&amp;lt;');
+  const parsed = await parseMarkdown('&amp;lt;');
   const book: BookMetadata = {
     id: 'md-entity',
     title: 'Entity',
@@ -416,7 +416,7 @@ test('87. Markdown plainText 已是解码文本，searchDocument 不应二次解
 });
 
 test('90. Markdown 搜索不应跨代码块匹配 foo bar', async () => {
-  const parsed = parseMarkdown('foo\n```\ncode\n```\nbar');
+  const parsed = await parseMarkdown('foo\n```\ncode\n```\nbar');
   const book: BookMetadata = {
     id: 'md-code-block',
     title: 'Code Block',
@@ -456,7 +456,7 @@ test('91. EPUB 搜索不应跨保护块匹配 foobar', async () => {
 test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链↩ 不进入语料且注入对齐', async () => {
   const docMarkdown =
     '# 标题甲\n\n正文开头[^1]提到锚点。\n\n## 小节乙\n\n小节正文。\n\n[^1]: 这是脚注定义内容。';
-  const parsed = parseMarkdown(docMarkdown);
+  const parsed = await parseMarkdown(docMarkdown);
 
   // 1. 语料不含渲染期装饰字符，但正文与脚注定义内容保留
   assert.equal(parsed.plainText.includes('#'), false, 'anchor # must not pollute plainText');
@@ -535,7 +535,7 @@ test('102. [L7] 搜索语料剥离渲染装饰：锚点# / 脚注标题 / 回链
   }
 
   // 6. 反向不误伤：正文中的字面 # 字符仍可搜索且对齐
-  const hashDoc = parseMarkdown('# 标题\n\nC# 与 F# 都是语言。');
+  const hashDoc = await parseMarkdown('# 标题\n\nC# 与 F# 都是语言。');
   assert.ok(hashDoc.plainText.includes('C#'), 'literal # in prose must stay in corpus');
   const hashResults = searchDocument(book, hashDoc.plainText, undefined, '#', hashDoc.searchText);
   assert.equal(hashResults.length, 2, 'literal # in prose (C#, F#) must remain searchable');
@@ -558,7 +558,7 @@ test('[M2] 相邻行内标签语料对齐：searchDocument 与注入计数一致
   // 相邻行内标签（无空白分隔）：旧 searchText 对 tag 补空格、注入语料不补，
   // 'hello world' 这类跨标签查询会让两侧计数漂移。M2 后 searchText 直接复用
   // buildMatchCorpus，两侧字符级一致。
-  const parsed = parseMarkdown('hello**world** 相邻**行内**标签');
+  const parsed = await parseMarkdown('hello**world** 相邻**行内**标签');
   const book: BookMetadata = {
     id: 'md-m2',
     title: 'M2 Corpus',
@@ -796,7 +796,7 @@ test('C-16 findMatchesInCorpus 共享匹配器：空白归一/非重叠推进/�
   assert.deepEqual(findMatchesInCorpus('İstanbul i', 'i'), [{ start: 9, end: 10 }]);
 });
 
-test('C-16 Markdown 特殊字符大小写折叠：searchDocument 计数 === 注入 data-search-index 且一一对应', () => {
+test('C-16 Markdown 特殊字符大小写折叠：searchDocument 计数 === 注入 data-search-index 且一一对应', async () => {
   const book = makeSearchBook('c16-markdown', 'markdown');
   // 旧实现用 toLowerCase()+indexOf，与注入侧 RegExp /i 的 Canonicalize 折叠不同，
   // 这些用例在旧实现下 searchDocument 计数会与注入 mark 数漂移。
@@ -812,7 +812,7 @@ test('C-16 Markdown 特殊字符大小写折叠：searchDocument 计数 === 注�
   ];
 
   for (const testCase of cases) {
-    const parsed = parseMarkdown(testCase.raw);
+    const parsed = await parseMarkdown(testCase.raw);
     const outcome = searchDocumentOutcome(
       book,
       parsed.plainText,

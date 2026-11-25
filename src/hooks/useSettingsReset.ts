@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { UIContext } from '../contexts/UIContext';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOptionalUIActions } from '@/hooks/useUI';
 
 export interface UseSettingsResetResult {
   resetToast: boolean;
@@ -14,7 +14,7 @@ export interface UseSettingsResetResult {
  * controlled callers may pass an explicit reset callback instead.
  */
 export function useSettingsReset(onReset?: () => void): UseSettingsResetResult {
-  const ui = useContext(UIContext);
+  const ui = useOptionalUIActions();
   const reset = onReset ?? ui?.resetSettings;
   const [resetToast, setResetToast] = useState(false);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

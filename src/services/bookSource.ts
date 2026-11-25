@@ -1,4 +1,4 @@
-import type { BookData, BookMetadata } from '@/types/reader';
+import type { BookData, BookMetadata, BookSourceRef } from '@/types/reader';
 import { LOCAL_BOOK_CACHE_LIMIT_BYTES, type ElectronFilePayload } from '../../shared/ipcContract';
 
 export { LOCAL_BOOK_CACHE_LIMIT_BYTES };
@@ -49,10 +49,14 @@ function sourceFromPayload(payload: ElectronFilePayload, book: BookData): BookSo
 /** Prefer disk without cloning IndexedDB payloads; small cached files can still open offline. */
 export async function readStoredBookSource(book: BookData): Promise<BookSource> {
   const api = typeof window === 'undefined' ? undefined : window.electronAPI;
-  if (book.sourcePath && book.sourceToken && api?.readSourceFile) {
+  const sourceRef: BookSourceRef =
+    book.sourcePath && book.sourceToken
+      ? { kind: 'local', path: book.sourcePath, token: book.sourceToken }
+      : { kind: 'cached' };
+  if (sourceRef.kind === 'local' && api?.readSourceFile) {
     let payload: ElectronFilePayload | null = null;
     try {
-      payload = await api.readSourceFile(book.sourcePath, book.sourceToken);
+      payload = await api.readSourceFile(sourceRef.path, sourceRef.token);
     } catch (error) {
       console.warn('Failed to reopen local book source:', error);
     }

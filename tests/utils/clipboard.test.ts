@@ -336,13 +336,10 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       setSidebarTab: () => {},
       isSidebarOpen: false,
       setIsSidebarOpen: () => {},
-      setSidebarOpen: () => {},
       isSettingsOpen: false,
       setIsSettingsOpen: () => {},
-      setSettingsOpen: () => {},
       isHelpOpen: false,
       setIsHelpOpen: () => {},
-      setHelpOpen: () => {},
       isFullscreen: false,
       setIsFullscreen: () => {},
       toggleFullscreen: () => {},
@@ -351,6 +348,7 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       searchFocusRequest: 0,
       requestSearchFocus: () => {},
       registerModal: () => () => {},
+      isTopModal: () => true,
       isAnyModalOpen: false,
       registerPageNavigator: () => () => {},
       navigatePage: () => {},
@@ -450,7 +448,7 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
         ),
       );
 
-      const modalCopyBtn = harness.container.querySelector(
+      const modalCopyBtn = harness.document.querySelector(
         'button[title="复制 Mermaid 原始代码"]',
       ) as HTMLButtonElement | null;
       assert.ok(modalCopyBtn, 'MermaidModal 复制按钮必须存在');

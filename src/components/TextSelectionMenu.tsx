@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
 import { Highlight, TextSelectionData } from '../types/reader';
-import { useUI } from '../hooks/useUI';
-import { useAnnotations } from '../hooks/useAnnotations';
-import { useTTS } from '../hooks/useTTS';
+import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { useAnnotationsActions } from '@/hooks/useAnnotations';
+import { useTtsActions } from '@/hooks/useTTS';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { showToast } from '../utils/toastBus';
 
@@ -80,21 +80,16 @@ export function computeMenuPosition(
 }
 
 export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
-  const ui = useUI();
-  const annotations = useAnnotations();
-  const tts = useTTS();
+  const contextSelection = useUISelector(state => state.selection, undefined, null);
+  const { setTextSelection } = useUIActions();
+  const { handleAddHighlight } = useAnnotationsActions();
+  const startReading = useTtsActions()?.startReading;
 
-  const selection = props.selection !== undefined ? props.selection : ui.textSelection;
-  // C-31: depend on the stable state setter, not the whole UI context value.
-  // The context object changes on every UI/settings update, and `onClose` feeds
-  // the scroll/resize and pointer-down listener effects below — depending on
-  // `ui` would tear those listeners down and reset the 250ms grace window on
-  // any unrelated UI change (e.g. theme cycle).
-  const { setTextSelection } = ui;
+  const selection = props.selection !== undefined ? props.selection : contextSelection;
   const defaultOnClose = useCallback(() => setTextSelection(null), [setTextSelection]);
   const onClose = props.onClose || defaultOnClose;
-  const onAddHighlight = props.onAddHighlight || annotations.handleAddHighlight;
-  const onSpeakText = props.onSpeakText || ((text: string) => tts.startReading(text, 0));
+  const onAddHighlight = props.onAddHighlight || handleAddHighlight;
+  const onSpeakText = props.onSpeakText || ((text: string) => startReading?.(text, 0));
 
   const [isNoteInputOpen, setIsNoteInputOpen] = useState(false);
   const [noteText, setNoteText] = useState('');

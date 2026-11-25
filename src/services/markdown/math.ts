@@ -2,10 +2,8 @@
  * KaTeX 数学公式预处理：在 Marked 解析前把 $$...$$ 与 $...$ 渲染为占位符，
  * 避免公式内容与 Markdown 语法互相干扰。围栏/行内代码先被保护。
  *
- * B-20：KaTeX（约 255kB）不再静态进入首屏模块图。解析管线本身是同步的，
- * 因此采用「解析前显式预加载」：调用方（useBookFileActions）在打开 Markdown
- * 前 `await preloadKatex()`；未预加载且文档确实包含公式时抛 `KatexNotReadyError`，
- * 而不是静默渲染成纯文本。无公式的文档不需要预加载也能解析。
+ * 同步预处理遇到公式时要求 KaTeX 已加载。Markdown 解析器捕获未就绪错误，
+ * 按需加载公式渲染器和样式后重试。
  */
 import { escapeHtml } from '../../utils/htmlUtils';
 import { makeProtectSpan } from '../../utils/protectTokens';
@@ -29,8 +27,8 @@ export class KatexNotReadyError extends Error {
 /** 动态 import KaTeX 并缓存模块；并发调用共享同一个 Promise。 */
 export function preloadKatex(): Promise<void> {
   if (katexApi) return Promise.resolve();
-  katexLoadPromise ??= import('katex')
-    .then(mod => {
+  katexLoadPromise ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+    .then(([mod]) => {
       katexApi = mod.default;
       return mod.default;
     })

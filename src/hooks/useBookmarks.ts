@@ -1,8 +1,8 @@
-import { useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
-import { ReaderContext } from '@/contexts/ReaderContext';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useOptionalReaderActions, useOptionalReaderSelector } from '@/hooks/useReader';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
-import { EpubParseResult } from '../services/epubParser';
+import type { EpubParseResult } from '../services/epubParser';
 import { createBookGuard, type BookMutation, type BookSession } from '@/utils/withBookGuard';
 import {
   computeProgress,
@@ -43,9 +43,8 @@ export function useBookmarks({
 
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
-  const reader = useContext(ReaderContext);
-  const readerEpoch = reader?.sessionEpoch;
-  const readSession = reader?.getBookSession;
+  const readerEpoch = useOptionalReaderSelector(state => state.sessionEpoch);
+  const readSession = useOptionalReaderActions()?.getBookSession;
   const [scope, setScope] = useState({ bookId: currentBookId, sessionEpoch: readerEpoch ?? 0 });
   if (
     scope.bookId !== currentBookId ||

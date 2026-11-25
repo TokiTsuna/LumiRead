@@ -112,7 +112,16 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
     setIsSidebarOpen: () => {},
     searchFocusRequest: 0,
     requestSearchFocus: () => {},
-    registerModal: () => () => {},
+    registerModal: (_id: string, onEscape?: () => void) => {
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        onEscape?.();
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    },
+    isTopModal: () => true,
     isAnyModalOpen: false,
   } as unknown as UIContextType;
 
@@ -192,11 +201,11 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
 }
 
 function dialog(container: HTMLElement): HTMLElement | null {
-  return container.querySelector<HTMLElement>('[data-confirm-dialog]');
+  return container.ownerDocument.querySelector<HTMLElement>('[data-confirm-dialog]');
 }
 
 function confirmButton(container: HTMLElement): HTMLButtonElement {
-  const button = container.querySelector<HTMLButtonElement>('[data-confirm-action]');
+  const button = container.ownerDocument.querySelector<HTMLButtonElement>('[data-confirm-action]');
   assert.ok(button, '确认按钮必须存在');
   return button;
 }

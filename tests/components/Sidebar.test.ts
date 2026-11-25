@@ -236,6 +236,7 @@ async function mountSidebar(patch: Partial<SidebarOptions> = {}): Promise<Sideba
       searchFocusRequest: options.searchFocusRequest,
       requestSearchFocus: () => {},
       registerModal: () => () => {},
+      isTopModal: () => true,
       isAnyModalOpen: false,
     } as unknown as UIContextType;
 
@@ -544,7 +545,7 @@ test('Sidebar 书架行主体是可聚焦的原生 button，点击只选择书�
     assert.deepEqual(harness.calls.selectBook, ['book-1'], '点击行主体必须选择对应书籍一次');
     assert.deepEqual(harness.calls.deleteBook, [], '选择书籍不得误触删除');
     assert.equal(
-      harness.container.querySelector('[data-confirm-dialog]'),
+      harness.dom.window.document.querySelector('[data-confirm-dialog]'),
       null,
       '选择书籍不得触发删除确认对话框',
     );
@@ -576,7 +577,8 @@ test('Sidebar 五组列表均为按钮主体，删除/折叠按钮是兄弟节�
     });
     // C-20：破坏性操作必须先弹确认框，未确认前不得执行删除。
     assert.deepEqual(harness.calls.deleteHighlight, [], '删除高亮前必须先弹确认框');
-    const highlightConfirm = harness.container.querySelector<HTMLElement>('[data-confirm-dialog]');
+    const highlightConfirm =
+      harness.dom.window.document.querySelector<HTMLElement>('[data-confirm-dialog]');
     assert.ok(highlightConfirm, '删除高亮必须弹出确认对话框');
     const highlightConfirmAction =
       highlightConfirm.querySelector<HTMLButtonElement>('[data-confirm-action]');

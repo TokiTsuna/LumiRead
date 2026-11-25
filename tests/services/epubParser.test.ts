@@ -583,7 +583,7 @@ test('跨文档 WikiLink 解析书架文档，并在加载完成后交接解码�
     };
     const books = [currentBook, targetBook];
     assert.equal(findBestWikiTargetBook(books, '笔记/目标笔记.md'), targetBook);
-    const parsed = parseMarkdown('[[笔记/目标笔记.md#第一节 细节|跳转]]');
+    const parsed = await parseMarkdown('[[笔记/目标笔记.md#第一节 细节|跳转]]');
     const selections: { bookId: string; opts?: { keepPendingAnchor?: boolean } }[] = [];
     const anchors: (string | null)[] = [];
     let completeBookLoad!: () => void;

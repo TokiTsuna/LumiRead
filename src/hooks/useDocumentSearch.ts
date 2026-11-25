@@ -38,8 +38,7 @@ export function useDocumentSearch({
   const [isSearching, setIsSearching] = useState(false);
   const searchRequestRef = useRef(0);
 
-  // Scalar derivations keep callbacks stable across progress-only book updates
-  // (ReaderContext shallow-copies currentBook on every persisted progress tick).
+  // A document search only needs the book's identity and format.
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
   const [searchBookId, setSearchBookId] = useState(currentBookId);

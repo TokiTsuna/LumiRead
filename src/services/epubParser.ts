@@ -2,13 +2,24 @@ import JSZip from 'jszip';
 import { EpubChapter, TocItem, BookMetadata } from '../types/reader';
 import { sanitizeSafe } from '../utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss } from '@/utils/sanitizeConfig';
-import { decodeTextBuffer } from '../../shared/textEncoding';
+import { decodeTextBufferAsync } from '@/utils/textEncoding';
 import {
   createEpubResourceSession,
   type EpubResourceSession,
   type EpubChapterContent,
 } from '@/services/epubSession';
 
+import { getDir, normalizeEpubHref, resolvePath, safeDecodeURI } from '@/utils/epubPaths';
+import { cleanupEpubBlobUrls } from '@/services/epubSession';
+
+export {
+  getDir,
+  matchEpubHref,
+  normalizeEpubHref,
+  resolvePath,
+  safeDecodeURI,
+} from '@/utils/epubPaths';
+export { cleanupEpubBlobUrls } from '@/services/epubSession';
 export { EPUB_DOMPURIFY_CONFIG, sanitizeAndScopeEpubCss };
 
 // S4：解压炸弹防护。主进程只校验压缩包文件本身大小（500MB，main.ts），不校验
@@ -100,37 +111,6 @@ export interface EpubParseOptions extends EpubDecompressionLimits {
   lazyChapters?: boolean;
 }
 
-// Utility: Safely decode URI components with fallback
-export function safeDecodeURI(uri: string): string {
-  if (!uri) return '';
-  try {
-    return decodeURIComponent(uri);
-  } catch {
-    return uri;
-  }
-}
-
-// Utility: Normalize path relative to base directory.
-// Contract: `baseDir` MUST already be decoded (e.g. output of getDir/resolvePath);
-// only `relativePath` is decoded here (exactly once) — baseDir is never re-decoded (L8).
-export function resolvePath(baseDir: string, relativePath: string): string {
-  const cleanRel = safeDecodeURI(relativePath);
-  const cleanBase = baseDir;
-  if (cleanRel.startsWith('/')) return cleanRel.slice(1);
-  const stack = cleanBase ? cleanBase.split('/').filter(Boolean) : [];
-  const parts = cleanRel.split('/');
-
-  for (const part of parts) {
-    if (part === '.' || part === '') continue;
-    if (part === '..') {
-      if (stack.length > 0) stack.pop();
-    } else {
-      stack.push(part);
-    }
-  }
-  return stack.join('/');
-}
-
 // Helper: Get file from JSZip with encoded and decoded fallback
 export function getZipFile(zip: JSZip, filePath: string) {
   const decoded = safeDecodeURI(filePath);
@@ -139,48 +119,6 @@ export function getZipFile(zip: JSZip, filePath: string) {
     zip.file(decoded) ||
     (decoded !== filePath ? zip.file(encodeURI(decoded)) : null)
   );
-}
-
-// Get directory name of a file path
-export function getDir(path: string): string {
-  const parts = safeDecodeURI(path).split('/');
-  parts.pop();
-  return parts.join('/');
-}
-
-// Normalize EPUB href for robust comparison (strips hash and leading slashes)
-export function normalizeEpubHref(href: string): string {
-  if (!href) return '';
-  const hashIdx = href.indexOf('#');
-  const rawPath = hashIdx !== -1 ? href.slice(0, hashIdx) : href;
-  const clean = safeDecodeURI(rawPath).replace(/\\/g, '/');
-  return clean.startsWith('/') ? clean.slice(1) : clean;
-}
-
-// Strictly compare two EPUB hrefs with path boundary protection (avoids ch1 matching ch11)
-export function matchEpubHref(
-  hrefA: string | null | undefined,
-  hrefB: string | null | undefined,
-): boolean {
-  if (!hrefA || !hrefB) return false;
-  const normA = normalizeEpubHref(hrefA);
-  const normB = normalizeEpubHref(hrefB);
-  if (!normA || !normB) return false;
-  if (normA === normB) return true;
-
-  // Suffix matching with '/' boundary
-  if (normA.endsWith('/' + normB) || normB.endsWith('/' + normA)) {
-    return true;
-  }
-
-  // Fallback to comparing last filename component only if at least one path is a bare filename
-  const fileA = normA.split('/').pop();
-  const fileB = normB.split('/').pop();
-  if (fileA && fileB && fileA === fileB && (!normA.includes('/') || !normB.includes('/'))) {
-    return true;
-  }
-
-  return false;
 }
 
 /**
@@ -759,7 +697,7 @@ async function decodeZipText(
     }
   }
 
-  const { text } = decodeTextBuffer(bytes);
+  const { text } = await decodeTextBufferAsync(bytes);
   const replacementCount = (text.match(/\uFFFD/g) || []).length;
   if (replacementCount > 10) {
     console.warn(`EPUB ${label} 解码出现 ${replacementCount} 个替换字符（U+FFFD），内容可能乱码`);
@@ -1410,18 +1348,4 @@ export async function parseEpub(
     cleanupEpubBlobUrls(blobUrls);
     throw err;
   }
-}
-
-/**
- * Release all Blob Object URLs created during EPUB parsing to prevent memory leaks
- */
-export function cleanupEpubBlobUrls(blobUrls: string[] | undefined): void {
-  if (!blobUrls || !blobUrls.length) return;
-  blobUrls.forEach(url => {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // Ignore if already revoked
-    }
-  });
 }

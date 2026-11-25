@@ -2,10 +2,10 @@ import React from 'react';
 import { AppProviders } from './contexts/AppProviders';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useElectronBridge } from './hooks/useElectronBridge';
-import { useReader } from './hooks/useReader';
-import { useTTS } from './hooks/useTTS';
-import { useUI } from './hooks/useUI';
-import { useAnnotations } from './hooks/useAnnotations';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { useTtsSelector } from '@/hooks/useTTS';
+import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { useAnnotationsSelector } from '@/hooks/useAnnotations';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MarkdownViewer } from './components/MarkdownViewer';
@@ -19,7 +19,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { showToast, subscribeToast } from './utils/toastBus';
-import { countChapterSearchMatches } from '@/services/search';
+import { DEFAULT_SETTINGS } from '@/services/storage';
+import { shallowEqual } from '@/state/createStore';
 
 interface ParseUnavailableNoticeProps {
   format: 'markdown' | 'txt' | 'epub';
@@ -123,7 +124,7 @@ export const WidgetBoundary: React.FC<WidgetBoundaryProps> = ({
  * loadMarkdownContent 的 await 区间；空闲时返回 null，不占布局。
  */
 export const ReaderLoadingIndicator: React.FC = () => {
-  const { isLoading } = useReader();
+  const isLoading = useReaderSelector(state => state.isLoading);
   if (!isLoading) return null;
   return (
     <div
@@ -137,149 +138,174 @@ export const ReaderLoadingIndicator: React.FC = () => {
   );
 };
 
-const ReaderLayout: React.FC = () => {
+function GlobalHotkeys(): null {
   useHotkeys();
-  useElectronBridge();
+  return null;
+}
 
+function ElectronBridge(): null {
+  useElectronBridge();
+  return null;
+}
+
+function TtsPlayerBoundary(): React.ReactNode {
+  const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
+  const { resetReaderSession } = useReaderActions();
+  return (
+    <WidgetBoundary label="朗读条" resetKey={isPlaying} onReturnToShelf={resetReaderSession}>
+      <TtsPlayer />
+    </WidgetBoundary>
+  );
+}
+
+function ToastBoundary(): React.ReactNode {
+  const { resetReaderSession } = useReaderActions();
+  const [sequence, setSequence] = React.useState(0);
+  React.useEffect(() => subscribeToast(() => setSequence(n => n + 1)), []);
+  return (
+    <WidgetBoundary label="消息提示" resetKey={sequence} onReturnToShelf={resetReaderSession}>
+      <ToastHost />
+    </WidgetBoundary>
+  );
+}
+
+function ReaderModals(): React.ReactNode {
+  const theme = useUISelector(state => state.settings.theme);
+  return (
+    <>
+      <ErrorBoundary resetKey={theme}>
+        <SettingsModal />
+      </ErrorBoundary>
+      <ErrorBoundary resetKey={theme}>
+        <HelpModal />
+      </ErrorBoundary>
+    </>
+  );
+}
+
+function BottomBarBoundary(): React.ReactNode {
+  const chapterKey = useReaderSelector(
+    state => `${state.currentBook?.id}-${state.currentChapterIndex}`,
+  );
+  const { resetReaderSession } = useReaderActions();
+  return (
+    <WidgetBoundary label="底栏" resetKey={chapterKey} onReturnToShelf={resetReaderSession}>
+      <BottomBar />
+    </WidgetBoundary>
+  );
+}
+
+function ReaderContent(): React.ReactNode {
+  const { currentBook, openSequence, hasText, hasEpub } = useReaderSelector(
+    state => ({
+      currentBook: state.currentBook,
+      openSequence: state.openSequence,
+      hasText: Boolean(state.mdParseResult),
+      hasEpub: Boolean(state.epubParseResult),
+    }),
+    shallowEqual,
+  );
+  const viewer = resolveViewerSelection(currentBook, hasText, hasEpub);
+
+  const settings = useUISelector(
+    ({ settings }) => ({
+      ...DEFAULT_SETTINGS,
+      theme: settings.theme,
+      fontFamily: settings.fontFamily,
+      fontSize: settings.fontSize,
+      lineHeight: settings.lineHeight,
+      letterSpacing: settings.letterSpacing,
+      paragraphSpacing: settings.paragraphSpacing,
+      maxWidth: settings.maxWidth,
+      textAlign: settings.textAlign,
+      readingMode: settings.readingMode,
+      enableMermaid:
+        viewer === 'markdown-viewer' ? settings.enableMermaid : DEFAULT_SETTINGS.enableMermaid,
+    }),
+    shallowEqual,
+  );
+  const { setTextSelection } = useUIActions();
+  const { highlights, activeSearchQuery, expectedMatchCount } = useAnnotationsSelector(
+    state => ({
+      highlights: state.highlights,
+      activeSearchQuery: state.searchQuery,
+      expectedMatchCount:
+        viewer === 'markdown-viewer' && state.searchQuery ? state.searchResults.length : undefined,
+    }),
+    shallowEqual,
+  );
+  if (!currentBook) return <DropZone />;
+
+  const key = `${currentBook.id}-${openSequence}`;
+  if (viewer === 'epub-viewer') {
+    return (
+      <EpubViewer
+        key={key}
+        initialLocation={currentBook.currentLocation}
+        settings={settings}
+        onTextSelected={setTextSelection}
+        highlights={highlights}
+        activeSearchQuery={activeSearchQuery}
+      />
+    );
+  }
+  if (viewer === 'markdown-viewer') {
+    return (
+      <MarkdownViewer
+        key={key}
+        initialScrollPosition={currentBook.currentLocation}
+        settings={settings}
+        onTextSelected={setTextSelection}
+        highlights={highlights}
+        activeSearchQuery={activeSearchQuery}
+        expectedMatchCount={expectedMatchCount}
+      />
+    );
+  }
+  return <ParseUnavailableNotice format={currentBook.format} />;
+}
+
+function ReaderLayout(): React.ReactNode {
+  const sessionKey = useReaderSelector(
+    state => `${state.currentBook?.id ?? 'none'}-${state.openSequence}`,
+  );
   const {
-    currentBook,
-    mdParseResult,
-    epubParseResult,
     hiddenFileInputRef,
     handleFileLoaded,
-    openSequence,
-    currentChapterIndex,
-    resetReaderSession,
-  } = useReader();
-
-  const { ttsState } = useTTS();
-
-  const returnToShelf = resetReaderSession;
-
-  // 每次 toast 递增，供「消息提示」局部边界在下次消息到达时重试渲染。
-  const [toastSequence, setToastSequence] = React.useState(0);
-  React.useEffect(() => subscribeToast(() => setToastSequence(n => n + 1)), []);
-
-  const { isSettingsOpen, settings, setTextSelection } = useUI();
-  const annotations = useAnnotations();
-
-  const activeSearchQuery = annotations.searchQuery;
-  const markdownExpectedMatchCount = activeSearchQuery
-    ? annotations.searchResults.length
-    : undefined;
-  const activeEpubChapter =
-    (epubParseResult?.activeChapter?.order === currentChapterIndex
-      ? epubParseResult.activeChapter
-      : undefined) ??
-    epubParseResult?.chapters[currentChapterIndex] ??
-    epubParseResult?.chapters[0];
-  const currentBookId = currentBook?.id;
-  // Count only the displayed chapter; capped Sidebar summaries cannot validate
-  // its corpus. Memoization avoids rescanning on progress-only renders.
-  const epubExpectedMatchCount = React.useMemo(
-    () =>
-      activeSearchQuery && activeEpubChapter && currentBookId
-        ? countChapterSearchMatches(activeEpubChapter, currentBookId, activeSearchQuery)
-        : undefined,
-    [activeSearchQuery, activeEpubChapter, currentBookId],
-  );
-
-  const viewerSelection = resolveViewerSelection(
-    currentBook,
-    Boolean(mdParseResult),
-    Boolean(epubParseResult),
-  );
-
-  const viewer = (() => {
-    if (viewerSelection === 'epub-viewer' && currentBook) {
-      return (
-        <EpubViewer
-          key={`${currentBook.id}-${openSequence}`}
-          initialLocation={currentBook.currentLocation}
-          settings={settings}
-          onTextSelected={setTextSelection}
-          highlights={annotations.highlights}
-          activeSearchQuery={activeSearchQuery}
-          expectedMatchCount={epubExpectedMatchCount}
-        />
-      );
-    }
-    if (viewerSelection === 'markdown-viewer' && currentBook) {
-      return (
-        <MarkdownViewer
-          key={`${currentBook.id}-${openSequence}`}
-          initialScrollPosition={currentBook.currentLocation}
-          settings={settings}
-          onTextSelected={setTextSelection}
-          highlights={annotations.highlights}
-          activeSearchQuery={activeSearchQuery}
-          expectedMatchCount={markdownExpectedMatchCount}
-        />
-      );
-    }
-    if (viewerSelection === 'unavailable' && currentBook) {
-      return <ParseUnavailableNotice format={currentBook.format as 'markdown' | 'txt' | 'epub'} />;
-    }
-    return <DropZone />;
-  })();
+    resetReaderSession: returnToShelf,
+  } = useReaderActions();
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden font-sans">
-      <WidgetBoundary
-        label="顶栏"
-        resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
-        onReturnToShelf={returnToShelf}
-      >
+      <WidgetBoundary label="顶栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
         <Header />
       </WidgetBoundary>
 
       <div className="flex flex-1 overflow-hidden relative">
-        <WidgetBoundary
-          label="侧栏"
-          resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
-          onReturnToShelf={returnToShelf}
-        >
+        <WidgetBoundary label="侧栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
           <Sidebar />
         </WidgetBoundary>
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
           <ReaderLoadingIndicator />
 
-          <ErrorBoundary resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}>
-            {viewer}
+          <ErrorBoundary resetKey={sessionKey}>
+            <ReaderContent />
           </ErrorBoundary>
 
-          <WidgetBoundary
-            label="划词菜单"
-            resetKey={`${currentBook?.id ?? 'none'}-${openSequence}`}
-            onReturnToShelf={returnToShelf}
-          >
+          <WidgetBoundary label="划词菜单" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
             <TextSelectionMenu />
           </WidgetBoundary>
-          <WidgetBoundary
-            label="朗读条"
-            resetKey={ttsState.isPlaying}
-            onReturnToShelf={returnToShelf}
-          >
-            <TtsPlayer />
-          </WidgetBoundary>
-          <WidgetBoundary label="消息提示" resetKey={toastSequence} onReturnToShelf={returnToShelf}>
-            <ToastHost />
-          </WidgetBoundary>
+          <TtsPlayerBoundary />
+          <ToastBoundary />
         </main>
       </div>
 
-      <WidgetBoundary
-        label="底栏"
-        resetKey={`${currentBook?.id}-${currentChapterIndex}`}
-        onReturnToShelf={returnToShelf}
-      >
-        <BottomBar />
-      </WidgetBoundary>
+      <BottomBarBoundary />
 
       {/* Hidden File Input for Web File Picker Fallback */}
       <input
-        ref={hiddenFileInputRef as React.RefObject<HTMLInputElement>}
+        ref={hiddenFileInputRef}
         type="file"
         accept=".md,.markdown,.epub,.txt"
         className="hidden"
@@ -294,21 +320,16 @@ const ReaderLayout: React.FC = () => {
         }}
       />
 
-      {isSettingsOpen && (
-        <ErrorBoundary resetKey={settings.theme}>
-          <SettingsModal />
-        </ErrorBoundary>
-      )}
-      <ErrorBoundary resetKey={settings.theme}>
-        <HelpModal />
-      </ErrorBoundary>
+      <ReaderModals />
     </div>
   );
-};
+}
 
 export const App: React.FC = () => {
   return (
     <AppProviders>
+      <GlobalHotkeys />
+      <ElectronBridge />
       <ReaderLayout />
     </AppProviders>
   );

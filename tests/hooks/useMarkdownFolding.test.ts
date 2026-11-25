@@ -60,10 +60,7 @@ test('revealFoldScope 一次展开十二层折叠与 details，重渲染及重�
       Array.from(first.container.querySelectorAll('details')).every(details => details.open),
     );
     const stored: unknown = JSON.parse(storage.getItem('lumiread:folds:deep-unfold')!);
-    assert.deepEqual(
-      stored,
-      headings.map(heading => [heading.id, false]),
-    );
+    assert.deepEqual(stored, []);
     await first.reRenderContent();
     first.api.restoreFoldState();
     target.style.display = 'none';
@@ -86,9 +83,7 @@ test('revealFoldScope 一次展开十二层折叠与 details，重渲染及重�
       true,
       '切书后协调器必须使用当前 BookId 的状态',
     );
-    assert.deepEqual(JSON.parse(storage.getItem('lumiread:folds:another-book')!), [
-      ['heading-0', false],
-    ]);
+    assert.deepEqual(JSON.parse(storage.getItem('lumiread:folds:another-book')!), []);
   } finally {
     await first.cleanup();
   }
@@ -135,11 +130,7 @@ test('unfoldHeadings 一次展开 H1 到 H4 并持久化，重建内容仍可见
       writes.mock.restore();
     }
     assert.deepEqual(JSON.parse(storage.getItem('lumiread:folds:batch-unfold')!), [
-      ['parent', false],
-      ['section', false],
       ['old-child', true],
-      ['child', false],
-      ['leaf', false],
       ['other-leaf', true],
     ]);
     assert.equal(target().style.display, '');
@@ -278,7 +269,7 @@ async function renderFoldingHarness(
     bumpRenderKey = setRenderKey;
     const [bookId, updateBookId] = React.useState(options.bookId ?? 'book-1');
     setBookId = updateBookId;
-    api = useMarkdownFolding({ contentRef, resetKey: bookId });
+    api = useMarkdownFolding({ contentRef, resetKey: bookId, contentVersion: renderKey });
     const { restoreFoldState } = api;
     React.useLayoutEffect(() => {
       if (options.restoreInLayout) restoreFoldState();
@@ -323,6 +314,29 @@ async function renderFoldingHarness(
     },
   };
 }
+
+test('没有折叠的小节时恢复 Markdown 正文不会写入 style.display', async () => {
+  const harness = await renderFoldingHarness();
+  try {
+    const body = harness.container.querySelector<HTMLElement>('.chapter-body')!;
+    const setDisplay = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(body.style),
+      'display',
+    )?.set;
+    assert.ok(setDisplay);
+    let writes = 0;
+    Object.defineProperty(body.style, 'display', {
+      set(value: string) {
+        writes += 1;
+        setDisplay.call(this, value);
+      },
+    });
+    harness.api.restoreFoldState();
+    assert.equal(writes, 0);
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('99. [M7] 折叠时折叠图标旋转与标题高亮反馈作用于真实 .fold-icon 元素', async () => {
   const harness = await renderFoldingHarness();

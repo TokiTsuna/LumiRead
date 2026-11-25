@@ -77,14 +77,14 @@ for (const theme of ['paper', 'dark'] as const) {
       const { ReaderContext } = await import('../../src/contexts/ReaderContext.tsx');
       const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
       const settings: ReaderSettings = { ...DEFAULT_SETTINGS, theme, fontFamily: 'serif' };
-      harness.container.className = `theme-${theme}`;
+      harness.document.body.className = `theme-${theme}`;
       const style = harness.document.createElement('style');
       // Include utility rules so an accidental fixed background can override and break the contract.
       style.textContent = await selectReaderStyleRules(() => true);
       harness.document.head.append(style);
 
       function assertSurface(selector: string, className: 'theme-overlay' | 'theme-surface'): void {
-        const element = harness.container.querySelector(selector);
+        const element = harness.document.querySelector(selector);
         assert.ok(element, `${selector} 必须渲染`);
         assert.equal(element.classList.contains(className), true);
         const computed = harness.window.getComputedStyle(element);
@@ -126,9 +126,9 @@ for (const theme of ['paper', 'dark'] as const) {
       await harness.render(React.createElement(HelpModal, { isOpen: true }));
       assertSurface('[data-modal="help"]', 'theme-overlay');
       assertSurface('[data-modal="help"] [role="dialog"]', 'theme-surface');
-      const iconClose = harness.container.querySelector('[aria-label="关闭帮助"]');
+      const iconClose = harness.document.querySelector('[aria-label="关闭帮助"]');
       assert.ok(iconClose?.classList.contains('theme-invert-hover'));
-      const textClose = Array.from(harness.container.querySelectorAll('button')).find(
+      const textClose = Array.from(harness.document.querySelectorAll('button')).find(
         button => button.textContent === '关闭',
       );
       assert.ok(textClose?.classList.contains('theme-invert'));
@@ -136,7 +136,7 @@ for (const theme of ['paper', 'dark'] as const) {
       await harness.render(React.createElement(SettingsModal, { isOpen: true, settings }));
       assertSurface('[data-modal="settings"]', 'theme-overlay');
       assertSurface('[data-modal="settings"] [role="dialog"]', 'theme-surface');
-      const preview = harness.container.querySelector('[data-settings-preview="paragraph"]');
+      const preview = harness.document.querySelector('[data-settings-preview="paragraph"]');
       assert.ok(preview?.classList.contains('font-serif'));
 
       const changes: Partial<ReaderSettings>[] = [];
@@ -219,7 +219,7 @@ test('Markdown 代码块在生成的工具类样式中保留横向滚动', async
       rule.selectors.includes('.overflow-x-auto'),
     );
     harness.document.head.append(style);
-    const parsed = parseMarkdown(
+    const parsed = await parseMarkdown(
       '```text\nA long line that must remain horizontally scrollable\n```',
     );
     await harness.render(

@@ -1,11 +1,25 @@
-import React, { createContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
-import { useReader } from '../hooks/useReader';
-import { BookMetadata } from '../types/reader';
+import { useProviderScope } from '@/hooks/useProviderScope';
+import { createContext, use, useContext, useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import { useStoreSelector } from '@/state/createStore';
+import { createProgressStore } from '@/state/progressStore';
+import type { BookMetadata } from '@/types/reader';
 
 export type SetProgressFn = (progress: number | ((prev: number) => number)) => void;
 
 export const ProgressStateContext = createContext<number | undefined>(undefined);
 export const ProgressSetContext = createContext<SetProgressFn | undefined>(undefined);
+
+/** Adapter for an embedded provider whose host supplies the legacy numeric context. */
+export function LegacyProgressBridge({
+  onChange,
+}: {
+  onChange: (percent: number | undefined) => void;
+}): null {
+  const percent = useContext(ProgressStateContext);
+  useLayoutEffect(() => onChange(percent), [percent, onChange]);
+  return null;
+}
 
 export interface InitialProgressSync {
   shouldSync: boolean;
@@ -31,31 +45,58 @@ export function resolveInitialProgressSync(
   return { shouldSync: true, progress: currentBook.readingProgress || 0 };
 }
 
-export const ProgressProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { currentBook } = useReader();
-  const [readingProgress, setReadingProgressState] = useState<number>(0);
-  const lastSyncedBookIdRef = useRef<string | null>(null);
+function createProgressScope(store: ReturnType<typeof createProgressStore>) {
+  const setReadingProgress: SetProgressFn = update => {
+    store.setState(state => {
+      const currentPercent = typeof update === 'function' ? update(state.currentPercent) : update;
+      return Object.is(currentPercent, state.currentPercent) ? state : { ...state, currentPercent };
+    });
+  };
+  let lastBook: string | null = null;
+  return {
+    store,
+    actions: { setReadingProgress },
+    syncBook(book: BookMetadata | null) {
+      const { shouldSync, progress } = resolveInitialProgressSync(lastBook, book);
+      if (!shouldSync) return;
+      lastBook = book?.id ?? null;
+      setReadingProgress(progress);
+    },
+  };
+}
 
-  // Sync initial progress when switching books
-  useEffect(() => {
-    const { shouldSync, progress } = resolveInitialProgressSync(
-      lastSyncedBookIdRef.current,
-      currentBook ?? null,
-    );
-    if (!shouldSync) return;
-    lastSyncedBookIdRef.current = currentBook?.id ?? null;
-    setReadingProgressState(progress);
-  }, [currentBook]);
+type ProgressScope = ReturnType<typeof createProgressScope>;
+export const ProgressStoreContext = createContext<ProgressScope | undefined>(undefined);
 
-  const setReadingProgress = useCallback((progress: number | ((prev: number) => number)) => {
-    setReadingProgressState(progress);
-  }, []);
-
+function ProgressCompatibility({ scope, children }: { scope: ProgressScope; children: ReactNode }) {
+  const percent = useStoreSelector(scope.store, state => state.currentPercent);
   return (
-    <ProgressSetContext.Provider value={setReadingProgress}>
-      <ProgressStateContext.Provider value={readingProgress}>
-        {children}
-      </ProgressStateContext.Provider>
+    <ProgressSetContext.Provider value={scope.actions.setReadingProgress}>
+      <ProgressStateContext.Provider value={percent}>{children}</ProgressStateContext.Provider>
     </ProgressSetContext.Provider>
   );
-};
+}
+
+export function ProgressProvider({ children }: { children: ReactNode }): ReactNode {
+  const reader = useContext(ReaderStoreContext);
+  const legacyBook = reader ? undefined : use(ReaderContext)?.currentBook;
+  const scope = useProviderScope(() =>
+    createProgressScope(reader?.progressStore ?? createProgressStore()),
+  );
+
+  useEffect(() => {
+    if (!reader) {
+      scope.syncBook(legacyBook ?? null);
+      return;
+    }
+    const sync = () => scope.syncBook(reader.getState().currentBook);
+    sync();
+    return reader.store.subscribe(sync);
+  }, [scope, reader, legacyBook]);
+
+  return (
+    <ProgressStoreContext.Provider value={scope}>
+      <ProgressCompatibility scope={scope}>{children}</ProgressCompatibility>
+    </ProgressStoreContext.Provider>
+  );
+}

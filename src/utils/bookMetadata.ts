@@ -1,10 +1,26 @@
-import { BookFormat, BookMetadata, BookData } from '../types/reader';
+import type {
+  BookFormat,
+  BookMetadata,
+  BookData,
+  EpubBookMetadata,
+  TextBookMetadata,
+} from '@/types/reader';
 
 /** Runtime metadata must not keep an imported archive or source text alive. */
-export function withoutBookContent(book: BookData): BookMetadata {
+export function withoutBookContent<T extends BookData>(
+  book: T,
+): Omit<T, 'rawContent' | 'epubBlob'> {
   if (!('rawContent' in book) && !('epubBlob' in book)) return book;
   const { rawContent: _rawContent, epubBlob: _epubBlob, ...metadata } = book;
   return metadata;
+}
+
+export function isEpubBook(book: BookMetadata): book is EpubBookMetadata {
+  return book.format === 'epub';
+}
+
+export function isTextBook(book: BookMetadata): book is TextBookMetadata {
+  return book.format === 'markdown' || book.format === 'txt';
 }
 
 export interface BuildBookMetadataInput {

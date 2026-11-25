@@ -1,8 +1,8 @@
 import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, X, LocateFixed } from 'lucide-react';
 import { TtsState } from '../services/tts';
-import { useTTS } from '../hooks/useTTS';
-import { useUI } from '../hooks/useUI';
+import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
+import { useUISelector } from '@/hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
 
 interface TtsPlayerProps {
@@ -16,25 +16,27 @@ interface TtsPlayerProps {
 }
 
 export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
-  const tts = useTTS();
-  const ui = useUI();
+  const tts = useTtsActions();
+  const contextState = useTtsSelector(state => state.ttsState);
+  const preparing = useTtsSelector(state => state.isPreparingText, undefined, false);
+  const contextRate = useUISelector(state => state.settings.ttsRate, undefined, 1);
 
-  const ttsState = props.ttsState || tts.ttsState;
+  const ttsState = props.ttsState ?? contextState;
   // B-22：toggleTts 先异步准备整书文本（EPUB 分片构建会让出主线程），准备期间也要
   // 让播放条可见并展示“正在准备朗读文本…”，否则用户点击后没有任何反馈。
   // props.ttsState 由外部完全接管状态时（测试/受控用法）不消费 context 的准备态。
-  const isPreparingText = !props.ttsState && tts.isPreparingText;
-  const onTogglePlayPause = props.onTogglePlayPause || tts.togglePlayPause;
-  const onPrev = props.onPrev || tts.prevSentence;
-  const onNext = props.onNext || tts.nextSentence;
-  const onStop = props.onStop || tts.stop;
-  const rate = props.rate !== undefined ? props.rate : ui.settings.ttsRate;
-  const onChangeRate = props.onChangeRate || tts.setRate;
-  const isVisible = ttsState.isPlaying || ttsState.isPaused || isPreparingText;
+  const isPreparingText = !props.ttsState && preparing;
+  const onTogglePlayPause = props.onTogglePlayPause || tts?.togglePlayPause;
+  const onPrev = props.onPrev || tts?.prevSentence;
+  const onNext = props.onNext || tts?.nextSentence;
+  const onStop = props.onStop || tts?.stop;
+  const rate = props.rate !== undefined ? props.rate : contextRate;
+  const onChangeRate = props.onChangeRate || tts?.setRate;
+  const isVisible = ttsState?.isPlaying || ttsState?.isPaused || isPreparingText;
   // Keep the player mounted until the CSS fade-out finishes, including its final frame.
   const { shouldRender, isExiting } = usePresence(isVisible, 220);
 
-  if (!shouldRender) return null;
+  if (!shouldRender || !ttsState) return null;
 
   return (
     <div
@@ -69,7 +71,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
               key={r}
               type="button"
               aria-pressed={rate === r}
-              onClick={() => onChangeRate(r)}
+              onClick={() => onChangeRate?.(r)}
               className={`px-1.5 py-0.5 border text-[9px] font-bold cursor-pointer transition-colors ${
                 rate === r
                   ? 'border-white bg-white text-black'
@@ -85,7 +87,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={tts.startFromCurrentPosition}
+            onClick={tts?.startFromCurrentPosition}
             title="从当前屏幕位置开始读"
             aria-label="从当前屏幕位置开始读"
             className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"

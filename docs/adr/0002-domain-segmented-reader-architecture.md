@@ -61,3 +61,15 @@ ADR-0001 曾提出将 Markdown 与 EPUB 统一为 `ReaderDocument` + `ReaderView
 
 - 将两个 Viewer 中重复的滚动/划词/进度逻辑进一步抽取为共享 hooks 或高阶组件，但保持 Viewer 本身独立。
 - 若 ADR-0001 的目标（消除 `format` 分支）仍被重视，应单独提出新 ADR 并给出具体收益与迁移计划，而不是恢复旧方案。
+
+## 实现演进（响应式 Store 切片）
+
+五个 Provider 通过稳定的 Store Context 提供状态与动作。组件用 `useSyncExternalStore` 订阅实际使用的字段，单独执行动作的消费者读取稳定动作引用。兼容 Context 继续为现有调用方提供快照，选择器也支持只挂载旧 Context 的嵌入场景。
+
+阅读会话按 `ActiveDocument` 一次提交书籍与解析结果。EPUB 切章记录 `user` 或 `tts` 来源，并跟踪 `loading`、`ready` 和 `error` 状态。过期章节结果按请求目标丢弃。已保存进度按书籍 ID 写入 Progress Store，书架从该 Store 读取进度，打开时的书籍与恢复位置保持稳定。
+
+设置和书架的初始读取仍由 Provider effect 启动。响应式订阅负责应用主题、重排 TXT 和同步 TTS 参数。划词菜单独立订阅选区，Viewer 通过命令式订阅更新逐句高亮。语音列表在设置的语音页订阅期间监听系统变更，试听与正文朗读共享 TTS Controller。快捷键、Electron 文件打开事件和朗读条各自拥有独立的挂载边界。
+
+持久化类型由 Zod Schema 推导，`bookMeta` 解析会移除正文载荷和临时封面。现有 IndexedDB v3 格式、两个 Viewer 和五域 `AppProviders` 组合继续适用。
+
+回归证据见 [真实 App 渲染隔离](../../tests/components/RenderIsolation.test.ts)、[BookSessionState](../../tests/controllers/bookSessionController.test.ts)、[TTS 切章来源](../../tests/controllers/ttsController.test.ts)及 [StrictMode 双加载](../../tests/contexts/StrictMode.test.ts)。

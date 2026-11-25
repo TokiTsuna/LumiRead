@@ -26,8 +26,8 @@ test('MarkdownViewer [[Doc#Chapter 2]] 跨书后按 data-heading-slug 滚动定�
     readingProgress: 0,
   };
   const destination = { ...current, id: 'doc', title: 'Doc' };
-  const source = parseMarkdown('[[Doc#Chapter 2]]');
-  const target = parseMarkdown('# Introduction\n\n## Chapter 2');
+  const source = await parseMarkdown('[[Doc#Chapter 2]]');
+  const target = await parseMarkdown('# Introduction\n\n## Chapter 2');
   const pendingAnchors: (string | null)[] = [];
   const selected: string[] = [];
   const scrolled: HTMLElement[] = [];

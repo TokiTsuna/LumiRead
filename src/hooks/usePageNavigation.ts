@@ -1,6 +1,6 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { UIContext } from '@/contexts/UIContext';
+import { useOptionalUIActions } from '@/hooks/useUI';
 import { waitForFontsReady } from '../utils/fonts';
 
 /**
@@ -94,7 +94,7 @@ export function usePageNavigation({
   contentVersion,
   chapterIndex,
 }: UsePageNavigationOptions): UsePageNavigationResult {
-  const registerPageNavigator = useContext(UIContext)?.registerPageNavigator;
+  const registerPageNavigator = useOptionalUIActions()?.registerPageNavigator;
   const [metrics, setMetrics] = useState<PageMetrics>(INITIAL_METRICS);
   const rafRef = useRef<number | null>(null);
 

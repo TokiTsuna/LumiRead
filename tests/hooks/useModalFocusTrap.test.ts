@@ -2,15 +2,16 @@ import { createClockedTest } from '../helpers/async.ts';
 const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { createDomHarness } from '../helpers/jsdomHarness';
+import { createDomHarness, mockFocusableLayout } from '../helpers/jsdomHarness';
 import {
   FOCUSABLE_SELECTOR,
   getFocusableElements,
   useModalFocusTrap,
 } from '@/hooks/useModalFocusTrap';
 
-test('FOCUSABLE_SELECTOR 与 getFocusableElements 匹配标准可聚焦控件并排除 disabled 与 aria-hidden', async () => {
+test('getFocusableElements 排除禁用、aria-hidden 和没有布局盒的控件', async () => {
   const harness = await createDomHarness();
+  mockFocusableLayout(harness.document);
   try {
     assert.ok(FOCUSABLE_SELECTOR.includes('a[href]'));
     assert.ok(FOCUSABLE_SELECTOR.includes('button:not([disabled])'));
@@ -26,6 +27,8 @@ test('FOCUSABLE_SELECTOR 与 getFocusableElements 匹配标准可聚焦控件并
       <button id="btn-ok" type="button">可用按钮</button>
       <button id="btn-disabled" type="button" disabled>禁用按钮</button>
       <button id="btn-hidden" type="button" aria-hidden="true">隐藏按钮</button>
+      <div data-test-no-layout><button id="btn-no-layout">无布局盒</button></div>
+      <button id="btn-invisible" style="visibility: hidden">不可见按钮</button>
       <textarea id="textarea-ok"></textarea>
       <textarea id="textarea-disabled" disabled></textarea>
       <input id="input-ok" type="text" />
@@ -157,6 +160,7 @@ test('useModalFocusTrap 在无可用子元素时阻止 Tab 逃逸，并正确回
 
 test('useModalFocusTrap 在焦点偏离面板外部时 Tab/Shift+Tab 拉回首尾元素，并在 UIProvider 下维护注册生命周期', async () => {
   const harness = await createDomHarness();
+  mockFocusableLayout(harness.document);
   try {
     const React = await import('react');
     const { UIProvider } = await import('@/contexts/UIContext');

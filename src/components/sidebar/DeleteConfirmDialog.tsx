@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
+import React, { useId, useRef } from 'react';
+import { ModalShell } from '@/components/ModalShell';
 
 export interface DeleteConfirmDialogProps {
   open: boolean;
@@ -29,74 +29,44 @@ export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
 }) => {
   const titleId = useId();
   const messageId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  const { handleDialogKeyDown } = useModalFocusTrap({
-    isOpen: open,
-    modalId: 'delete-confirm',
-    panelRef,
-    initialFocusRef: cancelRef,
-  });
-
-  useEffect(() => {
-    if (!open) return undefined;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onCancel]);
-
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 font-sans"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) onCancel();
-      }}
+    <ModalShell
+      modalId="delete-confirm"
+      isOpen={open}
+      onClose={onCancel}
+      exitMs={0}
+      titleId={titleId}
+      descriptionId={messageId}
+      initialFocusRef={cancelRef}
+      confirmDialog
+      panelClassName="w-full max-w-sm border border-current/30 text-current p-4 shadow-2xl"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={messageId}
-        tabIndex={-1}
-        onKeyDown={handleDialogKeyDown}
-        data-confirm-dialog=""
-        className="w-full max-w-sm border border-current/30 bg-theme-paper-bg text-theme-paper-text p-4 shadow-2xl outline-none"
-      >
-        <h2 id={titleId} className="font-mono text-xs font-bold tracking-wide">
-          {title}
-        </h2>
-        <p id={messageId} className="mt-2 text-[11px] leading-relaxed opacity-80">
-          {message}
-        </p>
-        <div className="mt-4 flex items-center justify-end gap-2 text-[11px]">
-          <button
-            ref={cancelRef}
-            type="button"
-            onClick={onCancel}
-            className="border border-current/30 px-3 py-1 cursor-pointer hover:bg-current/10"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            data-confirm-action=""
-            onClick={onConfirm}
-            className="border border-swiss-red bg-swiss-red px-3 py-1 font-bold text-white cursor-pointer hover:bg-swiss-red/90"
-          >
-            {confirmLabel}
-          </button>
-        </div>
+      <h2 id={titleId} className="font-mono text-xs font-bold tracking-wide">
+        {title}
+      </h2>
+      <p id={messageId} className="mt-2 text-[11px] leading-relaxed opacity-80">
+        {message}
+      </p>
+      <div className="mt-4 flex items-center justify-end gap-2 text-[11px]">
+        <button
+          ref={cancelRef}
+          type="button"
+          onClick={onCancel}
+          className="border border-current/30 px-3 py-1 cursor-pointer hover:bg-current/10"
+        >
+          {cancelLabel}
+        </button>
+        <button
+          type="button"
+          data-confirm-action=""
+          onClick={onConfirm}
+          className="border border-swiss-red bg-swiss-red px-3 py-1 font-bold text-white cursor-pointer hover:bg-swiss-red/90"
+        >
+          {confirmLabel}
+        </button>
       </div>
-    </div>
+    </ModalShell>
   );
 };

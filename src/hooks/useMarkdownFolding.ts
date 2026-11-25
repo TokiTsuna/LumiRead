@@ -10,6 +10,7 @@ function isHeadingId(value: unknown): value is string {
 export interface UseMarkdownFoldingOptions {
   contentRef: RefObject<HTMLElement | null>;
   resetKey?: string | number;
+  contentVersion?: string | number;
 }
 
 export interface UseMarkdownFoldingResult {
@@ -27,7 +28,7 @@ export interface UseMarkdownFoldingResult {
  * reveals those siblings while preserving independently folded sub-headings.
  */
 export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkdownFoldingResult {
-  const { contentRef, resetKey } = options;
+  const { contentRef, resetKey, contentVersion } = options;
   const { getState: getFoldedSections, persistState } = useMarkdownBookState(
     'folds',
     resetKey,
@@ -113,16 +114,20 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
 
   // Initialize only when a base body mounts or its owning book changes.
   const restoreFoldState = useCallback(() => {
-    if (!contentRef.current) return;
+    const content = contentRef.current;
+    if (!content) return;
 
     const foldedSections = getFoldedSections();
-    const headings = Array.from(
-      contentRef.current.querySelectorAll<HTMLElement>('.reader-heading'),
-    );
+    if (foldedSections.size === 0 && !content.querySelector('[data-section-folded="true"]')) return;
+
+    const headings = Array.from(content.querySelectorAll<HTMLElement>('.reader-heading'));
     // Restore children first so a parent respects their current persisted state,
     // including when identical body HTML is reused by a different book.
     headings.reverse().forEach(headingEl => {
-      applyFoldToHeading(headingEl, foldedSections.get(headingEl.id) === true);
+      const isFolded = foldedSections.get(headingEl.id) === true;
+      if (isFolded || headingEl.dataset.sectionFolded === 'true') {
+        applyFoldToHeading(headingEl, isFolded);
+      }
     });
   }, [applyFoldToHeading, contentRef, getFoldedSections]);
 
@@ -130,7 +135,9 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     (headingEl: HTMLElement) => {
       const isCurrentlyFolded = headingEl.getAttribute('data-section-folded') === 'true';
       const nextFoldState = !isCurrentlyFolded;
-      getFoldedSections().set(headingEl.id, nextFoldState);
+      const foldedSections = getFoldedSections();
+      if (nextFoldState) foldedSections.set(headingEl.id, true);
+      else foldedSections.delete(headingEl.id);
       persistState();
       applyFoldToHeading(headingEl, nextFoldState);
     },
@@ -148,7 +155,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
       if (headings.length === 0) return;
 
       const foldedSections = getFoldedSections();
-      headings.forEach(heading => foldedSections.set(heading.id, false));
+      headings.forEach(heading => foldedSections.delete(heading.id));
       persistState();
       // Inner headings clear their DOM fold flags before parents reveal siblings;
       // otherwise the parent would preserve an already-unfolded child's stale flag.
@@ -157,12 +164,11 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
     [applyFoldToHeading, contentRef, getFoldedSections, persistState],
   );
 
-  // Bind after every commit because the content root itself can be replaced.
-  // Cleanup releases the old root and book callback before rebinding the owner.
+  // Rebind only when the content root or its owning book can change.
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (content) return registerHeadingUnfolder(content, unfoldHeadings);
-  });
+  }, [contentRef, contentVersion, unfoldHeadings]);
 
   return {
     applyFoldToHeading,

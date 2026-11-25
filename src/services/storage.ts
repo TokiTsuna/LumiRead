@@ -2,7 +2,16 @@ import { unrefTimer } from '@/utils/timers';
 import { prepareBookForStorage } from '@/services/bookSource';
 import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
-import { parseBookmark, parseBookMetadata, parseHighlight, parseSettings } from '../schemas/reader';
+import {
+  parseBookmark,
+  parseBookMetadata,
+  parseHighlight,
+  parseSettings,
+  stagedBookProgressSchema,
+  type StagedBookProgress,
+} from '@/schemas/reader';
+
+export type { PendingProgressSnapshot, StagedBookProgress } from '@/schemas/reader';
 
 interface LumiReadDB extends DBSchema {
   books: {
@@ -34,18 +43,8 @@ interface LumiReadDB extends DBSchema {
 const DB_NAME = 'lumiread_database';
 const DB_VERSION = 3;
 const PENDING_SETTINGS_KEY = 'lumiread:pending-settings';
+const PENDING_SETTINGS_VERSION_KEY = 'lumiread:pending-settings-version';
 const PENDING_PROGRESS_PREFIX = 'lumiread:pending-progress:';
-
-export interface PendingProgressSnapshot {
-  bookId: string;
-  progress: number;
-  currentLocation?: string;
-  chapterIndex?: number;
-}
-
-export interface StagedBookProgress extends PendingProgressSnapshot {
-  updatedAt: number;
-}
 
 interface ProgressWriteOptions {
   updatedAt: number;
@@ -56,34 +55,10 @@ interface ProgressWriteOptions {
 
 function parseStagedProgress(raw: string, bookId: string): StagedBookProgress | undefined {
   const data: unknown = JSON.parse(raw);
-  if (
-    !data ||
-    typeof data !== 'object' ||
-    !('bookId' in data) ||
-    data.bookId !== bookId ||
-    !('progress' in data) ||
-    typeof data.progress !== 'number' ||
-    !Number.isFinite(data.progress) ||
-    data.progress < 0 ||
-    data.progress > 100 ||
-    !('updatedAt' in data) ||
-    typeof data.updatedAt !== 'number' ||
-    !Number.isFinite(data.updatedAt) ||
-    data.updatedAt < 0
-  )
-    return;
-  const location = 'currentLocation' in data ? data.currentLocation : undefined;
-  const chapter = 'chapterIndex' in data ? data.chapterIndex : undefined;
-  return {
-    bookId,
-    progress: data.progress,
-    updatedAt: data.updatedAt,
-    currentLocation: typeof location === 'string' ? location : undefined,
-    chapterIndex:
-      typeof chapter === 'number' && Number.isSafeInteger(chapter) && chapter >= 0
-        ? chapter
-        : undefined,
-  };
+  const parsed = stagedBookProgressSchema.safeParse(data);
+  if (!parsed.success || parsed.data.bookId !== bookId) return undefined;
+  const { currentLocation, chapterIndex } = parsed.data;
+  return { ...parsed.data, currentLocation, chapterIndex };
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -432,13 +407,15 @@ export const StorageService = {
 
   async getBookMeta(id: string): Promise<BookMetadata | undefined> {
     const db = await getDB();
-    return db.get('bookMeta', id);
+    return parseBookMetadata(await db.get('bookMeta', id)) ?? undefined;
   },
 
   /** 按绝对路径直查书架条目（v3 by-sourcePath 索引），供 Electron 打开路径复用 id。 */
   async getBookMetaByPath(sourcePath: string): Promise<BookMetadata | undefined> {
     const db = await getDB();
-    return db.getFromIndex('bookMeta', 'by-sourcePath', sourcePath);
+    return (
+      parseBookMetadata(await db.getFromIndex('bookMeta', 'by-sourcePath', sourcePath)) ?? undefined
+    );
   },
 
   async getAllBooks(): Promise<BookMetadata[]> {
@@ -746,11 +723,15 @@ export const StorageService = {
 
   // Settings 由调用方经 settingsWriteQueue 提交。
   /** 卸载时不能等待 IndexedDB，先同步暂存；加载前只暂存用户改动的字段。 */
-  stagePendingSettings(settings: Partial<ReaderSettings>): void {
+  stagePendingSettings(settings: Partial<ReaderSettings>): string | undefined {
     try {
+      const version = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      window.localStorage.setItem(PENDING_SETTINGS_VERSION_KEY, version);
       window.localStorage.setItem(PENDING_SETTINGS_KEY, JSON.stringify(settings));
+      return version;
     } catch (error) {
       console.warn('LumiRead storage: failed to stage pending settings', error);
+      return undefined;
     }
   },
 
@@ -765,10 +746,12 @@ export const StorageService = {
   },
 
   /** 只清理本次已提交的快照，旧写入完成时不能删掉更新的卸载暂存。 */
-  clearPendingSettings(settings: ReaderSettings): void {
+  clearPendingSettings(settings: ReaderSettings, version?: string): void {
     try {
+      if (version && window.localStorage.getItem(PENDING_SETTINGS_VERSION_KEY) !== version) return;
       if (window.localStorage.getItem(PENDING_SETTINGS_KEY) === JSON.stringify(settings)) {
         window.localStorage.removeItem(PENDING_SETTINGS_KEY);
+        window.localStorage.removeItem(PENDING_SETTINGS_VERSION_KEY);
       }
     } catch (error) {
       console.warn('LumiRead storage: failed to clear pending settings', error);

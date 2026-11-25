@@ -175,7 +175,7 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
               type="button"
               aria-pressed={isPresetApplied(p)}
               onClick={() => handleApplyPreset(p)}
-              className="p-2 rounded-none bg-current/10 hover:bg-current/10 border border-current/20 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
+              className="p-2 rounded-none bg-current/10 hover:bg-current/15 border border-current/20 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
             >
               <div className="flex items-center justify-between w-full mb-1">
                 <span className="text-base">{p.icon}</span>
@@ -207,7 +207,7 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
                 className={`p-3 rounded-none border text-left transition-all cursor-pointer relative overflow-hidden ${
                   isSelected
                     ? 'bg-current/15 border-swiss-red ring-1 ring-swiss-red shadow-none'
-                    : 'bg-current/10 border-current/20 hover:border-current/20 hover:bg-current/10'
+                    : 'bg-current/10 border-current/20 hover:border-current/30 hover:bg-current/15'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
@@ -360,10 +360,10 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           </div>
         </div>
 
-        {/* EPUB Reading Mode */}
+        {/* Reading Mode */}
         <div className="p-3.5 rounded-none bg-current/10 border border-current/20 space-y-2">
           <label className="text-[11px] font-mono font-bold text-current/90 uppercase block">
-            EPUB 电子书阅读模式
+            阅读模式
           </label>
           <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
             <button

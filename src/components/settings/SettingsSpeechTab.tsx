@@ -1,25 +1,36 @@
-import React, { useId } from 'react';
+import React, { useContext, useId } from 'react';
 import { Play, Square } from 'lucide-react';
 import { ReaderSettings } from '../../types/reader';
-import { TtsState } from '../../services/tts';
+import { TTSStoreContext, TTSProvider } from '@/contexts/TTSContext';
+import { useTtsActions, useTtsSelector, useTtsVoices } from '@/hooks/useTTS';
 import { SettingSlider } from './SettingSlider';
 
 export interface SettingsSpeechTabProps {
   settings: ReaderSettings;
   onUpdateSettings: (settings: Partial<ReaderSettings>) => void;
-  voices: SpeechSynthesisVoice[];
-  ttsState: TtsState;
-  onTestTts: () => void;
+  isOpen: boolean;
 }
 
-export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
+export function SettingsSpeechTab(props: SettingsSpeechTabProps): React.ReactNode {
+  const scope = useContext(TTSStoreContext);
+  const actions = useTtsActions();
+  const tab = <SpeechControls {...props} />;
+  return scope || actions ? tab : <TTSProvider>{tab}</TTSProvider>;
+}
+
+function SpeechControls({
   settings,
   onUpdateSettings,
-  voices: systemVoices,
-  ttsState,
-  onTestTts,
-}) => {
+  isOpen,
+}: SettingsSpeechTabProps): React.ReactNode {
   const voiceSelectId = useId();
+  const tts = useTtsActions();
+  const systemVoices = useTtsVoices(isOpen);
+  const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
+  const onTestTts = () => {
+    if (isPlaying) tts?.stop();
+    else tts?.speakSample('欢迎使用 LumiRead，瑞士极简风格双引擎桌面阅读器。', settings);
+  };
 
   // Group voices by Chinese / English / Other
   const zhVoices = systemVoices.filter(v => v.lang.startsWith('zh'));
@@ -117,7 +128,7 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
                 className={`flex-1 py-1 rounded-none border text-[10px] font-mono font-bold transition-all cursor-pointer ${
                   settings.ttsRate === r
                     ? 'bg-swiss-red text-white border-swiss-red'
-                    : 'bg-current/10 border-current/20 text-current/80 hover:text-current hover:bg-current/10'
+                    : 'bg-current/10 border-current/20 text-current/80 hover:text-current hover:bg-current/15'
                 }`}
               >
                 {r}x
@@ -154,7 +165,7 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
           onClick={onTestTts}
           className="flex items-center gap-2 px-4 py-2 rounded-none bg-swiss-red hover:bg-swiss-red/90 text-white font-medium text-xs shadow-none transition-all cursor-pointer "
         >
-          {ttsState.isPlaying ? (
+          {isPlaying ? (
             <>
               <Square className="w-3.5 h-3.5 fill-current" />
               <span>停止播放</span>
@@ -169,4 +180,4 @@ export const SettingsSpeechTab: React.FC<SettingsSpeechTabProps> = ({
       </div>
     </div>
   );
-};
+}

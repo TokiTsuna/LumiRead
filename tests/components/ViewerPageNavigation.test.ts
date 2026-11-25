@@ -11,6 +11,8 @@ import { ProgressSetContext, ProgressStateContext } from '@/contexts/ProgressCon
 import { UIProvider, type UIContextType } from '@/contexts/UIContext';
 import { useUI } from '@/hooks/useUI';
 import { DEFAULT_SETTINGS } from '@/services/storage';
+import type { EpubChapter, Highlight } from '@/types/reader';
+import type { EpubResourceSession } from '@/services/epubSession';
 import { createDomHarness } from '../helpers/jsdomHarness';
 import { ReadingHotkeys } from '../helpers/readingHotkeys';
 
@@ -30,6 +32,9 @@ for (const format of ['epub', 'markdown'] as const) {
       order: 0,
       htmlContent: '<p>正文</p>',
     };
+    const highlights: Highlight[] = [
+      { id: 'highlight', bookId: 'book', text: '正文', color: 'yellow', createdAt: 1 },
+    ];
     const reader = {
       books: [],
       currentBook: { id: 'book', format },
@@ -50,7 +55,7 @@ for (const format of ['epub', 'markdown'] as const) {
       const settings = { ...DEFAULT_SETTINGS, enableMermaid: false, readingMode };
       const viewer =
         format === 'epub'
-          ? React.createElement(EpubViewer, { settings })
+          ? React.createElement(EpubViewer, { settings, highlights })
           : React.createElement(MarkdownViewer, { settings, htmlContent: '<p>正文</p>' });
       return harness.render(
         React.createElement(
@@ -93,9 +98,14 @@ for (const format of ['epub', 'markdown'] as const) {
     try {
       await render('paginated');
       const viewport = harness.container.querySelector<HTMLElement>('#reader-scroll-container')!;
+      const article = harness.container.querySelector('article');
+      const decoration = article?.querySelector('[data-highlight-id="highlight"]');
+      if (format === 'epub') assert.ok(decoration);
       Object.defineProperties(viewport, {
         clientWidth: { value: 800 },
-        scrollWidth: { value: 2400 },
+        scrollWidth: { get: () => (viewport.dataset.readingMode === 'paginated' ? 2400 : 800) },
+        clientHeight: { value: 100 },
+        scrollHeight: { get: () => (viewport.dataset.readingMode === 'scroll' ? 500 : 100) },
       });
       await harness.run(() => {
         harness.window.dispatchEvent(new harness.window.Event('resize'));
@@ -186,6 +196,18 @@ for (const format of ['epub', 'markdown'] as const) {
       const scrollViewport = harness.container.querySelector<HTMLElement>(
         '#reader-scroll-container',
       )!;
+      if (format === 'epub') {
+        assert.equal(scrollViewport === viewport, true, '切换模式时保留同一个阅读视口');
+        assert.equal(harness.container.querySelector('article') === article, true);
+        assert.equal(
+          article?.querySelector('[data-highlight-id="highlight"]') === decoration,
+          true,
+        );
+        assert.equal(scrollViewport.dataset.readingMode, 'scroll');
+        assert.equal(scrollViewport.scrollTop, 200, '横轴一半映射至纵轴一半');
+        scrollViewport.scrollTop = 300;
+        await harness.run(() => scrollViewport.dispatchEvent(new harness.window.Event('scroll')));
+      }
       const before = scrollViewport.scrollLeft;
       const verticalScrolls: ScrollToOptions[] = [];
       scrollViewport.scrollBy = (options?: ScrollToOptions | number) => {
@@ -198,6 +220,15 @@ for (const format of ['epub', 'markdown'] as const) {
 
       await render('paginated');
       const remounted = harness.container.querySelector<HTMLElement>('#reader-scroll-container')!;
+      if (format === 'epub') {
+        assert.equal(remounted === viewport, true);
+        assert.equal(harness.container.querySelector('article') === article, true);
+        assert.equal(
+          article?.querySelector('[data-highlight-id="highlight"]') === decoration,
+          true,
+        );
+        assert.equal(remounted.scrollLeft, 1200, '纵轴 75% 映射至横轴 75%');
+      }
       if (remounted !== viewport) {
         Object.defineProperties(remounted, {
           clientWidth: { value: 800 },
@@ -215,3 +246,71 @@ for (const format of ['epub', 'markdown'] as const) {
     }
   });
 }
+
+test('EpubViewer 在惰性章节加载期间显示骨架，空书不显示节数和分页控件', async () => {
+  const harness = await createDomHarness();
+  const chapter: EpubChapter = {
+    id: 'one',
+    href: 'one.xhtml',
+    title: '第一章',
+    order: 0,
+    htmlContent: '',
+  };
+  const loadedChapter = { ...chapter, htmlContent: '<p>章节正文</p>' };
+  const session: EpubResourceSession = {
+    readChapter: async () => loadedChapter,
+    retainChapter: () => {},
+    dispose: () => {},
+    onFatalError: () => () => {},
+  };
+  const render = (
+    mode: 'scroll' | 'paginated',
+    chapters: EpubChapter[],
+    activeChapter?: EpubChapter,
+  ) => {
+    const reader = {
+      epubParseResult: { chapters, session, activeChapter },
+      currentChapterIndex: 0,
+      setCurrentChapterIndex: () => {},
+      setActiveTocId: () => {},
+      persistProgress: () => {},
+      pendingAnchor: null,
+      setPendingAnchor: () => {},
+    } as unknown as ReaderContextType;
+    return harness.render(
+      React.createElement(
+        ReaderContext.Provider,
+        { value: reader },
+        React.createElement(
+          ProgressSetContext.Provider,
+          { value: () => {} },
+          React.createElement(EpubViewer, { settings: { ...DEFAULT_SETTINGS, readingMode: mode } }),
+        ),
+      ),
+    );
+  };
+  try {
+    const chapters = [chapter];
+    await render('scroll', chapters);
+    const article = harness.container.querySelector('article');
+    assert.ok(article?.hidden);
+    assert.match(
+      harness.container.querySelector('[role="status"]')?.textContent ?? '',
+      /正在加载章节/,
+    );
+    await render('paginated', chapters, loadedChapter);
+    assert.equal(harness.container.querySelector('article') === article, true);
+    assert.equal(article.hidden, false);
+    assert.equal(article.textContent, '章节正文');
+    assert.equal(harness.container.querySelector('[role="status"]'), null);
+    await render('paginated', []);
+    assert.match(
+      harness.container.querySelector('[role="status"]')?.textContent ?? '',
+      /没有可阅读的章节/,
+    );
+    assert.doesNotMatch(harness.container.textContent ?? '', /1\s*\/\s*0/);
+    assert.equal(harness.container.querySelector('[aria-label="分页导航"]'), null);
+  } finally {
+    await harness.close();
+  }
+});

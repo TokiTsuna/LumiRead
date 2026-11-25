@@ -57,7 +57,7 @@ test('[F-D06-08] 四个预处理模块复用共享保护：各种围栏内的 ==
   ];
 
   for (const testCase of cases) {
-    const result = parseMarkdown(testCase.markdown);
+    const result = await parseMarkdown(testCase.markdown);
     assert.equal(
       result.html.includes('obsidian-highlight'),
       false,
@@ -90,7 +90,7 @@ test('[F-D06-08] 未闭合围栏保护到文末（旧实现只识别成对 3 反
 
   const trailing = '==未闭合高亮== [[未闭合双链]] $未闭合公式$ [^未闭合脚注]';
   const markdown = ['# 标题', '', '正常段落 ==真高亮==', '', '````', trailing].join('\n');
-  const result = parseMarkdown(markdown);
+  const result = await parseMarkdown(markdown);
 
   // 围栏之前的内容正常处理
   assert.equal(result.html.includes('obsidian-highlight'), true);
@@ -111,7 +111,7 @@ test('[F-D06-08] 同长度行内代码配对：双反引号与单反引号互不
 
   // 双反引号行内代码可包含单个反引号与特殊语法；外面的 ==真高亮== 仍需转换
   const md = '双反引号 ``a ` b ==不转换==`` 与 ==真高亮==';
-  const result = parseMarkdown(md);
+  const result = await parseMarkdown(md);
 
   const markCount = (result.html.match(/<mark class="obsidian-highlight/g) || []).length;
   assert.equal(markCount, 1, '仅代码外的 ==真高亮== 渲染为 mark');
@@ -157,7 +157,7 @@ test('[F-D06-04] 大量代码块（含特殊语法）单次回填后输出一致
   }
   lines.push('结尾 ==真高亮==');
 
-  const result = parseMarkdown(lines.join('\n'));
+  const result = await parseMarkdown(lines.join('\n'));
 
   const payloads = extractCodePayloads(result.html);
   assert.deepEqual(payloads, expectedPayloads, '全部代码块必须逐字保留且顺序不变');
@@ -173,7 +173,7 @@ test('[F-D06-04] 大量代码块（含特殊语法）单次回填后输出一致
 test('Markdown 同一脚注多次引用的 DOM id 唯一且每个返回链接指向对应引用', async () => {
   const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
   const { JSDOM } = await import('jsdom');
-  const result = parseMarkdown(
+  const result = await parseMarkdown(
     '首次[^1]、再次[^1]与第三次[^1]。\n\n[^1]: 同一条脚注。\n[^unused]: 未引用脚注。',
   );
   const fragment = JSDOM.fragment(result.html);
@@ -207,7 +207,7 @@ test('Markdown 同一脚注多次引用的 DOM id 唯一且每个返回链接指
 test('Markdown 重复引用的 ID 后缀不与其他脚注标识符碰撞', async () => {
   const { parseMarkdown } = await import('../../../src/services/markdownParser.ts');
   const { JSDOM } = await import('jsdom');
-  const result = parseMarkdown(
+  const result = await parseMarkdown(
     '正文[^foo][^foo][^foo-2][^foo-3][^foo]。\n\n[^foo]: 注一\n[^foo-2]: 注二\n[^foo-3]: 注三',
   );
   const fragment = JSDOM.fragment(result.html);
@@ -243,7 +243,7 @@ test('Markdown 孤立的 $$ 不跨空段落或章节标题吞噬正文', async (
     for (const newline of ['\n', '\r\n']) {
       const input = markdown.replace(/\n/g, newline);
       const math = processMath(input);
-      const result = parseMarkdown(input);
+      const result = await parseMarkdown(input);
       assert.ok(
         ![...math.mathMap.values()].some(html => html.includes('katex-display-wrapper')),
         input,
@@ -287,7 +287,7 @@ test('Markdown 独立围栏、段内多行展示公式与行内公式正常渲�
   for (const newline of ['\n', '\r\n']) {
     const input = markdown.replace(/\n/g, newline);
     const math = processMath(input);
-    const result = parseMarkdown(input);
+    const result = await parseMarkdown(input);
     assert.deepEqual(
       [...math.mathTextMap.values()].map(equation => equation.replace(/\r\n/g, '\n')).sort(),
       ['a + b = c\nx + y = z', 'q^2', 'u +\nv', 'w'].sort(),

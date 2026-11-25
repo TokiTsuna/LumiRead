@@ -72,6 +72,30 @@ function installUtteranceStub(): () => void {
   };
 }
 
+test('没有语音列表订阅时，首次朗读仍使用延迟加载的指定发音人', () => {
+  const restore = installUtteranceStub();
+  const voice = {
+    name: 'Chosen',
+    voiceURI: 'chosen',
+    lang: 'en-US',
+    default: false,
+    localService: true,
+  };
+  const defaultVoice = { ...voice, name: 'Default', voiceURI: 'default', default: true };
+  let voices: SpeechSynthesisVoice[] = [];
+  const engine = createFakeEngine({ getVoices: () => voices });
+  const service = new TtsService({ engine });
+  try {
+    service.setVoiceByName(voice.name);
+    voices = [defaultVoice, voice];
+    service.startReading('First sentence. Second sentence.');
+    assert.equal(engine.speakCalls[0]?.voice, voice);
+  } finally {
+    service.stop();
+    restore();
+  }
+});
+
 test('[S6] 外部取消的 utterance 触发恢复而非死锁，连续恢复超限后彻底停止', () => {
   const restoreUtterance = installUtteranceStub();
   const engine = createFakeEngine();

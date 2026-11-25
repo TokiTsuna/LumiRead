@@ -147,4 +147,3 @@ export function findMatchesInCorpus(corpus: string, query: string): CorpusMatch[
   forEachCorpusMatch(corpus, query, (start, end) => matches.push({ start, end }));
   return matches;
 }
-

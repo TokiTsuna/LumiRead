@@ -1,30 +1,13 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
-import { matchEpubHref } from '../services/epubParser';
-import { injectHighlightsSafely } from '../utils/documentStream';
-import type { HighlightInjectionOptions } from '@/utils/documentStream';
+import { matchEpubHref } from '@/utils/epubPaths';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
 import { useTextDecorations } from '@/hooks/useTextDecorations';
 
-export const injectEpubHighlightsSafely = (
-  html: string,
-  chapterHighlights: Highlight[],
-  activeSearchQuery?: string,
-  expectedMatchCount?: number,
-  options?: HighlightInjectionOptions,
-): string =>
-  injectHighlightsSafely(
-    html,
-    chapterHighlights,
-    activeSearchQuery,
-    'epub',
-    expectedMatchCount,
-    options,
-  );
-
-import { useReader } from '../hooks/useReader';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { shallowEqual } from '@/state/createStore';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useEpubScrollProgress } from '../hooks/useEpubScrollProgress';
 import { useEpubNavigation } from '../hooks/useEpubNavigation';
@@ -53,28 +36,42 @@ interface EpubViewerProps {
 }
 
 const EMPTY_HIGHLIGHTS: Highlight[] = [];
+const EMPTY_CHAPTERS: EpubChapter[] = [];
 
 const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const {
-    currentBook,
+    bookId: readerBookId,
     epubParseResult,
-    currentChapterIndex: readerChapterIndex,
+    readerChapterIndex,
+    contextPendingAnchor,
+    chapterState,
+  } = useReaderSelector(
+    state => ({
+      bookId: state.currentBook?.id,
+      epubParseResult: state.epubParseResult,
+      readerChapterIndex: state.currentChapterIndex,
+      contextPendingAnchor: state.pendingAnchor,
+      chapterState:
+        state.activeDocument?.kind === 'epub' ? state.activeDocument.chapterState : undefined,
+    }),
+    shallowEqual,
+  );
+  const {
     setCurrentChapterIndex,
     setActiveTocId,
     persistProgress,
-    pendingAnchor: contextPendingAnchor,
     setPendingAnchor: contextSetPendingAnchor,
-  } = useReader();
+  } = useReaderActions();
   const setReadingProgress = useProgressSetter();
 
   // Explicit props let embedded viewers keep their navigation independent of ReaderContext.
   const resolveOverride = <T,>(override: T | undefined, fallback: T): T =>
     override !== undefined ? override : fallback;
 
-  const chapters = props.chapters || epubParseResult?.chapters || [];
+  const chapters = props.chapters || epubParseResult?.chapters || EMPTY_CHAPTERS;
   // Parser output has sanitized body HTML and separately sanitized scopedCss.
   const skipReSanitize = chapters === epubParseResult?.chapters;
-  const bookId = resolveOverride(props.bookId, skipReSanitize ? currentBook?.id : undefined);
+  const bookId = resolveOverride(props.bookId, skipReSanitize ? readerBookId : undefined);
   const currentChapterIndex = resolveOverride(props.currentChapterIndex, readerChapterIndex);
   const onChapterChange = props.onChapterChange || setCurrentChapterIndex;
   const settings = props.settings || DEFAULT_SETTINGS;
@@ -89,14 +86,18 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const pendingAnchor = resolveOverride(props.pendingAnchor, contextPendingAnchor);
   const setPendingAnchor = props.onPendingAnchorChange || contextSetPendingAnchor;
   const containerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
 
   const indexedChapter = chapters[currentChapterIndex] || chapters[0];
   const activeChapter = props.chapters ? undefined : epubParseResult?.activeChapter;
   const currentChapter =
     activeChapter?.order === currentChapterIndex ? activeChapter : indexedChapter;
-  const isPaginated = settings.readingMode === 'paginated';
+  const [readingMode, setReadingMode] = useState(settings.readingMode);
+  const isPaginated = readingMode === 'paginated';
+  const contentReady =
+    !!props.chapters || !epubParseResult?.session || activeChapter?.order === currentChapterIndex;
 
+  const chapterFailed = !props.chapters && chapterState === 'error';
   const chapterHtml = currentChapter?.htmlContent ?? '';
   const baseHtml = useMemo(
     () => (skipReSanitize ? chapterHtml : sanitizeSafe(chapterHtml, EPUB_DOMPURIFY_CONFIG)),
@@ -117,14 +118,14 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     activeSearchQuery,
     format: 'epub',
     expectedMatchCount,
-    resetKey: `${bookId ?? ''}:${currentChapterIndex}:${settings.readingMode}`,
+    resetKey: `${bookId ?? ''}:${currentChapterIndex}`,
   });
 
   // Only a new sanitized chapter may replace the DOM; annotations decorate it in place.
   const htmlObject = useMemo(() => ({ __html: baseHtml }), [baseHtml]);
 
   // Extracted viewer concerns: scroll progress, in-content navigation, and text selection
-  useEpubScrollProgress({
+  const { captureReadingRatio } = useEpubScrollProgress({
     containerRef,
     chapters,
     currentChapterIndex,
@@ -133,12 +134,21 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     initialLocation,
     pendingAnchor,
     contentVersion: baseHtml,
-    contentReady:
-      !!props.chapters || !epubParseResult?.session || activeChapter?.order === currentChapterIndex,
+    contentReady,
     // Paginated progress follows horizontal columns in the viewport.
     scrollAxis: isPaginated ? 'horizontal' : 'vertical',
     bookId,
   });
+
+  // Read the outgoing geometry before new overflow rules can clamp its scroll offset.
+  useLayoutEffect(() => {
+    if (readingMode === settings.readingMode) return;
+    captureReadingRatio();
+    // Apply the new layout before paint, after the old DOM geometry was measured.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReadingMode(settings.readingMode);
+  }, [readingMode, settings.readingMode, captureReadingRatio]);
+
   useEpubNavigation({
     containerRef,
     contentRef,
@@ -149,9 +159,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     pendingAnchor,
     setPendingAnchor,
     baseHtml,
-    readingMode: isPaginated ? 'paginated' : 'scroll',
-    contentReady:
-      !!props.chapters || !epubParseResult?.session || activeChapter?.order === currentChapterIndex,
+    readingMode,
+    contentReady,
   });
   useEpubTextSelection({
     contentRef,
@@ -163,8 +172,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const pageNavigation = usePageNavigation({
     containerRef,
     contentRef,
-    enabled: isPaginated,
-    contentVersion: baseHtml,
+    enabled: isPaginated && contentReady && Boolean(currentChapter),
+    contentVersion: `${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
     chapterIndex: currentChapterIndex,
   });
   useTtsSentenceHighlighter({
@@ -194,90 +203,92 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     '--paragraph-spacing': `${settings.paragraphSpacing || 1.2}rem`,
   };
 
-  // 分页模式使用一个高度确定的横向翻列视口：header/footer 固定在视口外，
-  // 只有正文列参与横向滚动；连续滚动模式的 DOM 与行为保持原样。
-  if (isPaginated) {
-    return (
-      <div className="flex-1 h-full min-h-0 flex flex-col transition-colors duration-200">
-        {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
-        <div className="shrink-0 px-4 sm:px-8 pt-6 md:pt-8">
-          <EpubChapterHeader
-            title={currentChapter?.title || 'Chapter'}
-            current={currentChapterIndex + 1}
-            total={chapters.length}
-            maxWidth={settings.maxWidth}
-          />
-        </div>
-
-        <div
-          id="reader-scroll-container"
-          ref={containerRef}
-          className="epub-page-viewport flex-1 min-h-0 select-text"
-          data-reading-mode="paginated"
-        >
-          <article
-            ref={contentRef}
-            className={`reader-content epub-content epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12 ${getFontFamilyClass(
-              settings.fontFamily,
-            )}`}
-            style={contentStyle}
-            dangerouslySetInnerHTML={htmlObject}
-          />
-        </div>
-
-        <div className="shrink-0 px-4 sm:px-8 pb-4">
-          <EpubChapterPagination
-            chapters={chapters}
-            currentChapterIndex={currentChapterIndex}
-            onChapterChange={onChapterChange}
-            maxWidth={settings.maxWidth}
-            compact
-            pageNavigation={{
+  const header = currentChapter ? (
+    <EpubChapterHeader
+      title={currentChapter.title}
+      current={currentChapterIndex + 1}
+      total={chapters.length}
+      maxWidth={settings.maxWidth}
+    />
+  ) : null;
+  const pagination = currentChapter ? (
+    <EpubChapterPagination
+      chapters={chapters}
+      currentChapterIndex={currentChapterIndex}
+      onChapterChange={onChapterChange}
+      maxWidth={settings.maxWidth}
+      compact={isPaginated}
+      pageNavigation={
+        isPaginated && contentReady
+          ? {
               currentPage: pageNavigation.currentPage,
               pageCount: pageNavigation.pageCount,
               onPrevPage: pageNavigation.goPrevPage,
               onNextPage: pageNavigation.goNextPage,
-            }}
-          />
-        </div>
-      </div>
-    );
-  }
+            }
+          : undefined
+      }
+    />
+  ) : null;
 
   return (
-    <div
-      id="reader-scroll-container"
-      ref={containerRef}
-      className="flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-200 flex flex-col justify-between"
-    >
-      <div className="w-full">
-        {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
-        {/* Chapter Header meta */}
-        <EpubChapterHeader
-          title={currentChapter?.title || 'Chapter'}
-          current={currentChapterIndex + 1}
-          total={chapters.length}
-          maxWidth={settings.maxWidth}
-        />
-
-        {/* Chapter Content Body */}
+    <div className="flex-1 h-full min-h-0 flex flex-col transition-colors duration-200">
+      {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
+      {isPaginated && header ? (
+        <div className="shrink-0 px-4 sm:px-8 pt-6 md:pt-8">{header}</div>
+      ) : null}
+      <div
+        id="reader-scroll-container"
+        ref={containerRef}
+        data-reading-mode={readingMode}
+        className={
+          isPaginated
+            ? 'epub-page-viewport flex-1 min-h-0 select-text'
+            : 'flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-8 md:py-12 flex flex-col'
+        }
+      >
+        {!isPaginated && header ? <div className="shrink-0">{header}</div> : null}
+        {!currentChapter ? (
+          <p role="status" className="py-12 text-center text-sm opacity-70">
+            此电子书没有可阅读的章节
+          </p>
+        ) : chapterFailed ? (
+          <div role="status" className="py-12 text-center text-sm">
+            <p>章节读取失败</p>
+            <button type="button" onClick={() => onChapterChange(currentChapterIndex)}>
+              重试
+            </button>
+          </div>
+        ) : !contentReady ? (
+          <div role="status" className="mx-auto w-full max-w-2xl space-y-3 px-4 py-8">
+            <span className="sr-only">正在加载章节…</span>
+            <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+              <div className="h-4 w-3/4 rounded-sm bg-current/10" />
+              <div className="h-4 w-full rounded-sm bg-current/10" />
+              <div className="h-4 w-5/6 rounded-sm bg-current/10" />
+            </div>
+          </div>
+        ) : null}
         <article
           ref={contentRef}
-          className={`reader-content epub-content select-text mx-auto ${getFontFamilyClass(settings.fontFamily)}`}
+          className={`reader-content epub-content select-text ${getFontFamilyClass(settings.fontFamily)} ${
+            isPaginated
+              ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12'
+              : 'mx-auto w-full shrink-0'
+          }`}
+          hidden={!currentChapter || !contentReady}
           style={contentStyle}
           dangerouslySetInnerHTML={htmlObject}
         />
+        {!isPaginated && pagination ? <div className="mt-auto shrink-0">{pagination}</div> : null}
       </div>
-
-      {/* Chapter Pagination Navigation */}
-      <EpubChapterPagination
-        chapters={chapters}
-        currentChapterIndex={currentChapterIndex}
-        onChapterChange={onChapterChange}
-        maxWidth={settings.maxWidth}
-      />
+      {isPaginated && pagination ? (
+        <div className="shrink-0 px-4 sm:px-8 pb-4">{pagination}</div>
+      ) : null}
     </div>
   );
 };
 
 export const EpubViewer = React.memo(EpubViewerComponent);
+
+export { injectEpubHighlightsSafely } from '@/utils/legacyHighlightInjection';

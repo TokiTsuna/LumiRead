@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as React from 'react';
-import { ReaderContext, ReaderProvider } from '@/contexts/ReaderContext';
+import { ReaderContext, ReaderProvider, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useReader } from '@/hooks/useReader';
 import { useElectronBridge } from '@/hooks/useElectronBridge';
 import { buildTextPayload } from '../../electron/filePayload';
@@ -28,11 +28,13 @@ test('useElectronBridge 先订阅再发送就绪握手，转发载荷并在卸�
   function ReaderBoundary({ children }: { children?: React.ReactNode }) {
     const reader = useReader();
     return React.createElement(
-      ReaderContext.Provider,
-      {
-        value: { ...reader, openFilePayload },
-      },
-      children,
+      ReaderStoreContext.Provider,
+      { value: undefined },
+      React.createElement(
+        ReaderContext.Provider,
+        { value: { ...reader, openFilePayload } },
+        children,
+      ),
     );
   }
   const rendererReady = t.mock.fn(() => assert.ok(listener, '必须先安装接收器'));

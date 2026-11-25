@@ -10,7 +10,7 @@ test('真实正文文本索引与复杂 Markdown 语料、Range 选区和局部 
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const { preloadKatex } = await import('../../src/services/markdown/math.ts');
   await preloadKatex();
-  const parsed = parseMarkdown(
+  const parsed = await parseMarkdown(
     '# 标题 &amp; 中文\n\n前缀 **跨节点**与*斜体* &amp; &#x4e2d;文。\n\n' +
       '公式 $a+b$ 后的 **再次跨节点**与*斜体*。\n\n' +
       '- [ ] 任务正文\n\n```ts\nconst hidden = 1;\n```\n\n' +
@@ -214,7 +214,7 @@ test('Markdown 用户同名脚注标题可搜索和划词高亮，系统脚注�
   };
 
   for (const heading of [`#### ${title}`, `<h4>${title}</h4>`]) {
-    const parsed = parseMarkdown(`${heading}\n\n正文[^note]\n\n[^note]: 脚注内容`);
+    const parsed = await parseMarkdown(`${heading}\n\n正文[^note]\n\n[^note]: 脚注内容`);
     const dom = (
       await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
     ).dom;
@@ -876,7 +876,7 @@ test('70. 高亮/搜索注入二次净化后任务清单仍保留 checkbox type'
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const { injectHighlightsSafely } = await import('../../src/utils/documentStream.ts');
 
-  const res = parseMarkdown('- [x] 已完成\n- [ ] 未完成');
+  const res = await parseMarkdown('- [x] 已完成\n- [ ] 未完成');
   assert.ok(res.html.includes('type="checkbox"'), 'base markdown must keep type="checkbox"');
 
   const injected = injectHighlightsSafely(res.html, [], '完成', 'markdown', 2);

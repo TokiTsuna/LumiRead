@@ -1,0 +1,406 @@
+import type {
+  BookMetadata,
+  EpubBookMetadata,
+  ReaderSettings,
+  TextBookMetadata,
+  TocItem,
+} from '@/types/reader';
+import type { MarkdownParseResult } from '@/services/markdownParser';
+import type { EpubParseResult } from '@/services/epubParser';
+import { clearChapterSearchCache } from '@/services/search';
+import { clearMermaidCache } from '@/services/mermaidService';
+import { clearEpubPlainTextCache } from '@/utils/htmlUtils';
+import { showToast } from '@/utils/toastBus';
+import { cleanupEpubBlobUrls, type EpubResourceSession } from '@/services/epubSession';
+import { isTextBook, withoutBookContent } from '@/utils/bookMetadata';
+
+/** B-18：解析期间由滚动/点击产生的最新进度（bookMeta 已落库的更新值）。 */
+export interface LatestBookProgress {
+  readingProgress?: number;
+  currentLocation?: string;
+  currentChapterIndex?: number;
+}
+
+/**
+ * B-18：供 ReaderContext 注入的「取某本书最新进度」回调。
+ * 返回 null 表示没有比点击时快照更新的进度。
+ */
+export type ResolveLatestProgress = (bookId: string) => LatestBookProgress | null;
+
+/**
+ * B-18：用最新进度覆盖点击时的 metadata 快照（返回副本，不改入参）。
+ *
+ * - readingProgress / currentLocation 有值才覆盖；
+ * - currentChapterIndex 覆盖时必须 clamp 到 [0, chapterCount-1]，
+ *   否则解析完成后的 setCurrentBook 会指向越界章节。
+ */
+export function applyLatestProgress<T extends BookMetadata>(
+  metadata: T,
+  latest: LatestBookProgress | null,
+  chapterCount?: number,
+): T {
+  if (!latest) return metadata;
+  const merged = { ...metadata };
+  if (latest.readingProgress !== undefined && Number.isFinite(latest.readingProgress)) {
+    merged.readingProgress = Math.max(0, Math.min(100, latest.readingProgress));
+  }
+  if (latest.currentLocation !== undefined) {
+    merged.currentLocation = latest.currentLocation;
+  }
+  if (latest.currentChapterIndex !== undefined && Number.isFinite(latest.currentChapterIndex)) {
+    const rawIndex = Math.max(0, Math.floor(latest.currentChapterIndex));
+    const maxIndex = chapterCount !== undefined && chapterCount > 0 ? chapterCount - 1 : 0;
+    merged.currentChapterIndex = Math.min(rawIndex, maxIndex);
+  }
+  return merged;
+}
+
+/**
+ * B-18：Markdown 的 currentChapterIndex 指向展开后的 TOC 节点序（标题树展开），
+ * clamp 前必须按节点总数而不是顶层条目数计算范围。
+ */
+function countTocNodes(items: TocItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    count += 1;
+    if (item.children && item.children.length > 0) {
+      count += countTocNodes(item.children);
+    }
+  }
+  return count;
+}
+
+export type BookOpenCommit = {
+  chapterIndex: number;
+  sequence: number;
+} & (
+  | { format: 'text'; book: TextBookMetadata; result: MarkdownParseResult }
+  | { format: 'epub'; book: EpubBookMetadata; result: EpubParseResult }
+);
+
+export interface BookContentStateActions {
+  beginContentLoad(keepPendingAnchor: boolean): void;
+  finishContentLoad(): void;
+  commitBookOpen(commit: BookOpenCommit): void;
+  replaceTextContent(result: MarkdownParseResult): void;
+}
+
+export interface UseBookContentLoaderOptions {
+  sessionRefs: {
+    loadSeqRef: { current: number };
+    activeBlobUrlsRef: { current: string[] };
+  };
+  stateActions: BookContentStateActions;
+  readerState?: {
+    settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+    currentBookId?: string | null;
+  };
+  progress?: { resolveLatestProgress?: ResolveLatestProgress };
+}
+
+interface LoadedPlainText {
+  bookId: string;
+  rawText: string;
+  parse: typeof import('@/services/textParser').parsePlainText;
+  heuristicUnwrap: boolean;
+  cjkCornerQuotes: boolean;
+}
+
+export interface BookLoadOptions {
+  keepPendingAnchor?: boolean;
+  signal?: AbortSignal;
+}
+
+function yieldToReader(signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    let frame: number | undefined;
+    let task: MessageChannel | undefined;
+    const finish = () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      task?.port1.close();
+      task?.port2.close();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) finish();
+    };
+    signal.addEventListener('abort', finish, { once: true });
+    if (!document.hidden && typeof window.requestAnimationFrame === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      // The second callback runs after the browser had an opportunity to paint loading state.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(finish);
+      });
+    } else {
+      // Hidden documents have no animation frames. Yield a task without a background timer clamp.
+      task = new MessageChannel();
+      task.port1.onmessage = finish;
+      task.port2.postMessage(null);
+    }
+  });
+}
+
+export function createBookContentLoader(options: UseBookContentLoaderOptions): {
+  loadMarkdownContent(
+    rawText: string,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: BookLoadOptions,
+  ): Promise<boolean>;
+  start(): void;
+  dispose(): void;
+  syncReaderState(state: UseBookContentLoaderOptions['readerState']): void;
+  loadEpubBlob(
+    blob: Blob | ArrayBuffer | Uint8Array,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: BookLoadOptions,
+  ): Promise<BookMetadata | null>;
+} {
+  const {
+    sessionRefs: { loadSeqRef, activeBlobUrlsRef },
+    stateActions: { beginContentLoad, finishContentLoad, commitBookOpen, replaceTextContent },
+  } = options;
+  const resolveLatestProgress = options.progress?.resolveLatestProgress;
+  let textSettings = { heuristicUnwrap: true, cjkCornerQuotes: false };
+  let loadedPlainText: LoadedPlainText | null = null;
+  let activeSession: EpubResourceSession | null = null;
+  let pendingTextLoad: AbortController | null = null;
+  let mounted = true;
+
+  function start(): void {
+    mounted = true;
+  }
+
+  function dispose(): void {
+    mounted = false;
+    pendingTextLoad?.abort();
+    activeSession?.dispose();
+    activeSession = null;
+  }
+
+  function syncReaderState(state: UseBookContentLoaderOptions['readerState']): void {
+    const currentBookId = state?.currentBookId;
+    const heuristicUnwrap = state?.settings?.txtHeuristicUnwrap ?? true;
+    const cjkCornerQuotes = state?.settings?.cjkCornerQuotes ?? false;
+    textSettings = { heuristicUnwrap, cjkCornerQuotes };
+    if (currentBookId === null) {
+      activeSession?.dispose();
+      activeSession = null;
+      loadedPlainText = null;
+      return;
+    }
+    const source = loadedPlainText;
+    if (!source || (currentBookId !== undefined && currentBookId !== source.bookId)) return;
+    if (source.heuristicUnwrap === heuristicUnwrap && source.cjkCornerQuotes === cjkCornerQuotes) {
+      return;
+    }
+    const result = source.parse(source.rawText, textSettings);
+    loadedPlainText = { ...source, ...textSettings };
+    replaceTextContent(result);
+  }
+
+  const loadMarkdownContent = async (
+    rawText: string,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: BookLoadOptions,
+  ): Promise<boolean> => {
+    if (!isTextBook(metadata) || opts?.signal?.aborted || !mounted) return false;
+    const seq = explicitSeq ?? ++loadSeqRef.current;
+    if (seq !== loadSeqRef.current) return false;
+    pendingTextLoad?.abort();
+    const controller = new AbortController();
+    pendingTextLoad = controller;
+    const signal = opts?.signal
+      ? AbortSignal.any([controller.signal, opts.signal])
+      : controller.signal;
+    const isCurrent = () => !signal.aborted && seq === loadSeqRef.current && mounted;
+    const textBook = withoutBookContent(metadata);
+    beginContentLoad(opts?.keepPendingAnchor ?? false);
+    try {
+      await yieldToReader(signal);
+      if (!isCurrent()) return false;
+      // Parse first so a failure does not destroy the currently displayed
+      // book's active assets (e.g. EPUB blob URLs). TXT books use the
+      // plain-text pipeline so Markdown syntax characters stay literal.
+      const parser =
+        textBook.format === 'txt'
+          ? await import('@/services/textParser')
+          : await import('@/services/markdownParser');
+      if (!isCurrent()) return false;
+      const parseSettings = textSettings;
+      const result =
+        'parsePlainText' in parser
+          ? parser.parsePlainText(rawText, parseSettings)
+          : await parser.parseMarkdown(rawText, signal);
+      if (!isCurrent()) return false;
+
+      activeSession?.dispose();
+      activeSession = null;
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      activeBlobUrlsRef.current = [];
+
+      // C-30: the previous book's cached Mermaid SVGs are useless for the next
+      // book and can pin tens of MB — drop them together with the search cache.
+      clearChapterSearchCache();
+      clearMermaidCache();
+      clearEpubPlainTextCache();
+
+      // B-18：解析期间用户可能已经滚动/点击产生了更新的进度（已写入 bookMeta）；
+      // 提交 currentBook 前用它覆盖点击时快照，避免重挂载 Viewer 时回到旧位置。
+      // Markdown 的章节范围 = 展开后的 TOC 节点数（currentChapterIndex 指向标题序）。
+      const latestProgress = resolveLatestProgress?.(textBook.id) ?? null;
+      let committedMetadata = textBook;
+      let committedChapterIndex = 0;
+      if (latestProgress) {
+        committedMetadata = applyLatestProgress(
+          textBook,
+          latestProgress,
+          countTocNodes(result.toc),
+        );
+        committedChapterIndex =
+          latestProgress.currentChapterIndex !== undefined
+            ? (committedMetadata.currentChapterIndex ?? 0)
+            : 0;
+        // 让 currentBook 与 setCurrentChapterIndex 始终一致（Viewer 重挂载读的是 currentBook）。
+        committedMetadata = { ...committedMetadata, currentChapterIndex: committedChapterIndex };
+      }
+
+      loadedPlainText =
+        'parsePlainText' in parser
+          ? { bookId: textBook.id, rawText, parse: parser.parsePlainText, ...parseSettings }
+          : null;
+      commitBookOpen({
+        format: 'text',
+        result,
+        book: committedMetadata,
+        chapterIndex: committedChapterIndex,
+        sequence: seq,
+      });
+      return true;
+    } catch (err) {
+      if (isCurrent()) {
+        console.error('Markdown parse failed:', err);
+        showToast('Markdown 解析失败，请检查文件内容');
+      }
+      return false;
+    } finally {
+      if (pendingTextLoad === controller) {
+        pendingTextLoad = null;
+        if (seq === loadSeqRef.current && mounted) finishContentLoad();
+      }
+    }
+  };
+
+  const loadEpubBlob = async (
+    blob: Blob | ArrayBuffer | Uint8Array,
+    metadata: BookMetadata,
+    explicitSeq?: number,
+    opts?: BookLoadOptions,
+  ): Promise<BookMetadata | null> => {
+    if (metadata.format !== 'epub') return null;
+    metadata = withoutBookContent(metadata);
+    const seq = explicitSeq ?? ++loadSeqRef.current;
+    if (seq !== loadSeqRef.current || opts?.signal?.aborted || !mounted) return null;
+    pendingTextLoad?.abort();
+    pendingTextLoad = null;
+    const isCurrent = () => !opts?.signal?.aborted && seq === loadSeqRef.current && mounted;
+    beginContentLoad(opts?.keepPendingAnchor ?? false);
+    let pendingResult: EpubParseResult | undefined;
+    try {
+      // 1. Parse first so failure doesn't destroy existing active reader assets
+      const { parseEpub } = await import('@/services/epubParser');
+      if (!isCurrent()) return null;
+      const result = await parseEpub(blob, { lazyChapters: true });
+      pendingResult = result;
+
+      // Check if a newer load request arrived during async parsing
+      if (!isCurrent()) {
+        result.session?.dispose();
+        cleanupEpubBlobUrls(result.blobUrls || []);
+        return null;
+      }
+
+      // B-18：解析是异步的，期间用户可能刷新了 bookMeta 中的进度；提交前用最新值
+      // 覆盖点击时快照，currentChapterIndex 随后按实际章节数 clamp。
+      const latestProgress = resolveLatestProgress?.(metadata.id) ?? null;
+      const effectiveMetadata = latestProgress
+        ? applyLatestProgress(metadata, latestProgress, result.chapters.length)
+        : metadata;
+
+      const rawChapter = effectiveMetadata.currentChapterIndex ?? 0;
+      const initialChapter = Math.max(
+        0,
+        Math.min(rawChapter, Math.max(0, result.chapters.length - 1)),
+      );
+
+      if (result.session) {
+        result.activeChapter = await result.session.readChapter(initialChapter);
+        result.session.retainChapter(initialChapter);
+      }
+      if (!isCurrent()) {
+        result.session?.dispose();
+        cleanupEpubBlobUrls(result.blobUrls);
+        return null;
+      }
+      activeSession?.dispose();
+      cleanupEpubBlobUrls(activeBlobUrlsRef.current);
+      activeSession = result.session ?? null;
+      activeBlobUrlsRef.current = result.blobUrls;
+
+      // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
+      const mergedMetadata: EpubBookMetadata = {
+        ...effectiveMetadata,
+        ...result.metadata,
+        id: effectiveMetadata.id,
+        format: 'epub',
+        title: effectiveMetadata.title || result.metadata.title,
+        readingProgress: effectiveMetadata.readingProgress || 0,
+        currentChapterIndex: initialChapter,
+        currentLocation: effectiveMetadata.currentLocation,
+        totalChapters: result.chapters.length,
+      };
+
+      // C-30: drop the previous book's Mermaid SVG cache together with the
+      // search cache (both are keyed to content that is no longer displayed).
+      clearChapterSearchCache();
+      clearMermaidCache();
+      clearEpubPlainTextCache();
+      loadedPlainText = null;
+      commitBookOpen({
+        format: 'epub',
+        result,
+        book: mergedMetadata,
+        chapterIndex: initialChapter,
+        sequence: seq,
+      });
+
+      return mergedMetadata;
+    } catch (err) {
+      pendingResult?.session?.dispose();
+      cleanupEpubBlobUrls(pendingResult?.blobUrls);
+      if (isCurrent()) {
+        if (err instanceof Error && err.name === 'EpubBudgetExceededError') {
+          // S4：解压预算超限是安全中止（疑似解压炸弹），不能伪装成普通解析失败。
+          showToast(err.message);
+        } else {
+          showToast(`EPUB 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return null;
+    } finally {
+      if (seq === loadSeqRef.current && mounted) {
+        finishContentLoad();
+      }
+    }
+  };
+
+  return { start, dispose, syncReaderState, loadMarkdownContent, loadEpubBlob };
+}

@@ -58,10 +58,10 @@ const TocListRows: React.FC<TocListRowsProps> = ({
         return (
           <li key={item.id} className="relative">
             <div
-              className={`group flex items-center justify-between gap-2 py-1.5 px-2 rounded-xs transition-all duration-150 ${
+              className={`group flex items-center justify-between gap-2 py-1.5 px-2 rounded-sm transition-all duration-150 ${
                 level === 1
                   ? isDirectActive
-                    ? 'border-l-3 border-swiss-red bg-current/10 font-bold text-current shadow-xs text-xs'
+                    ? 'border-l-[3px] border-swiss-red bg-current/10 font-bold text-current shadow-sm text-xs'
                     : hasActiveDescendant
                       ? 'border-l-2 border-swiss-red/50 bg-current/4 font-semibold text-current text-xs'
                       : 'text-current font-semibold hover:bg-current/5 text-xs'
@@ -126,7 +126,7 @@ const TocListRows: React.FC<TocListRowsProps> = ({
                 </span>
 
                 {isDirectActive && level > 1 && (
-                  <span className="ml-auto font-mono text-[8px] bg-swiss-red text-white px-1 py-0.2 rounded-xs font-bold shrink-0">
+                  <span className="ml-auto font-mono text-[8px] bg-swiss-red text-white px-1 py-0.5 rounded-sm font-bold shrink-0">
                     READING
                   </span>
                 )}

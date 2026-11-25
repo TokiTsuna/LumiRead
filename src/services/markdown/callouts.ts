@@ -107,7 +107,7 @@ function processCalloutsAtDepth(html: string, nestingDepth: number): string {
 
     if (isFoldable) {
       result += `
-        <details class="obsidian-callout my-5 border-l-4 rounded-r-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-xs transition-all" ${isDefaultOpen ? 'open' : ''}>
+        <details class="obsidian-callout my-5 border-l-4 rounded-r-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-sm transition-all" ${isDefaultOpen ? 'open' : ''}>
           <summary class="callout-header flex items-center justify-between px-3.5 py-2 cursor-pointer select-none font-bold text-xs ${style.text} hover:opacity-90">
             <div class="flex items-center gap-2">
               ${style.icon}
@@ -124,7 +124,7 @@ function processCalloutsAtDepth(html: string, nestingDepth: number): string {
       `;
     } else {
       result += `
-        <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-xs transition-all">
+        <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-sm transition-all">
           <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
             ${style.icon}
             <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
