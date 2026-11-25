@@ -75,7 +75,7 @@ export const SettingsShortcutsTab: React.FC = () => {
           <div className="w-5 h-5 rounded-none bg-swiss-red flex items-center justify-center font-mono font-black text-[10px] text-white">
             LM
           </div>
-          <span className="font-bold text-current text-xs">LumiRead 1.1.0 “Lumen Mentis”</span>
+          <span className="font-bold text-current text-xs">LumiRead 1.2.0 “Lumen Mentis”</span>
           <span className="text-[10px] text-current/80 font-mono">Universal Edition</span>
         </div>
         <p className="text-[11px] text-current/80 leading-relaxed font-sans">
