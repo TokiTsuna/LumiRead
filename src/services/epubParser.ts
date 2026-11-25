@@ -49,6 +49,7 @@ export interface EpubParseResult {
   coverBlobUrl?: string;
   blobUrls: string[]; // Keep track to revoke on unload
   session?: EpubResourceSession;
+  sourceSessionId?: string;
   activeChapter?: EpubChapter;
 }
 

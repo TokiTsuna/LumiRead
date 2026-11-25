@@ -14,15 +14,76 @@ import {
   Maximize,
   Minimize,
   Scan,
+  Pin,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
 import { shallowEqual, useStoreSelector } from '@/state/createStore';
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
-import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import {
+  useCurrentBookSourceSessionId,
+  useReaderActions,
+  useReaderSelector,
+} from '@/hooks/useReader';
 import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
+import { LocalFileActions } from '@/components/LocalFileActions';
+import type { IElectronAPI } from '@/types/electron';
+
+interface AlwaysOnTopButtonProps {
+  api: IElectronAPI;
+}
+
+function AlwaysOnTopButton({ api }: AlwaysOnTopButtonProps) {
+  const [pinned, setPinned] = useState(false);
+  const [pending, setPending] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    void api
+      .isAlwaysOnTop()
+      .then(value => {
+        if (mounted) setPinned(value);
+      })
+      .catch(error => {
+        console.error('无法读取窗口置顶状态', error);
+      })
+      .finally(() => {
+        if (mounted) setPending(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [api]);
+
+  async function toggle(): Promise<void> {
+    if (pending) return;
+    setPending(true);
+    try {
+      setPinned(await api.setAlwaysOnTop(!pinned));
+    } catch (error) {
+      console.error('无法设置窗口置顶', error);
+      showToast('切换窗口置顶失败，请重试');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label="窗口置顶"
+      aria-pressed={pinned}
+      title={pinned ? '取消窗口置顶' : '窗口置顶'}
+      aria-disabled={pending || undefined}
+      onClick={() => void toggle()}
+      className={`p-1.5 border border-[var(--theme-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-fg)] ${pinned ? 'theme-invert' : 'text-[var(--theme-fg)] hover:bg-current/10'}`}
+    >
+      <Pin aria-hidden="true" className="size-3.5" />
+    </button>
+  );
+}
 
 function SidebarToggle() {
   const isSidebarOpen = useUISelector(state => state.isSidebarOpen);
@@ -92,13 +153,15 @@ const HeaderComponent: React.FC = () => {
     shallowEqual,
   );
   const currentBook = useReaderSelector(state => state.currentBook);
+  const sourceSessionId = useCurrentBookSourceSessionId();
   const { handleOpenFilePicker } = useReaderActions();
   const { handleAddBookmark } = useAnnotationsActions();
   const toggleTts = useTtsActions()?.toggleTts;
   const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
 
   const [isMaximized, setIsMaximized] = useState(false);
-  const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
+  const api = typeof window === 'undefined' ? undefined : window.electronAPI;
+  const isElectron = api?.isElectron === true;
 
   useEffect(() => {
     if (isElectron && window.electronAPI?.onWindowStateChange) {
@@ -134,19 +197,19 @@ const HeaderComponent: React.FC = () => {
 
   const header = (
     <header
-      className={`h-12 border-b border-current/15 flex items-center justify-between transition-opacity duration-150 select-none z-30 relative shrink-0 bg-[var(--theme-bg)] font-sans ${isMac ? 'pl-24 pr-4' : 'px-4'} ${isZenMode ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100' : ''}`}
+      className={`h-12 border-b border-current/15 flex items-center gap-2 transition-opacity duration-150 select-none z-30 relative shrink-0 bg-[var(--theme-bg)] font-sans ${isMac ? 'pl-24 pr-2 sm:pr-4' : 'px-2 sm:px-4'} ${isZenMode ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100' : ''}`}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Left section: Logo & File Action */}
       <div
-        className="flex items-center gap-3"
+        className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3 md:shrink"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <SidebarToggle />
         <HistoryButtons hasBook={Boolean(currentBook)} />
 
         {/* Swiss Brand Mark */}
-        <div className="flex items-center gap-1.5 font-bold tracking-tighter text-xs uppercase">
+        <div className="hidden shrink-0 items-center gap-1.5 font-bold tracking-tighter text-xs uppercase sm:flex">
           <span className="w-2.5 h-2.5 bg-swiss-red inline-block" />
           <span className="tracking-widest font-mono text-[11px]">LUMI//READ</span>
         </div>
@@ -157,7 +220,7 @@ const HeaderComponent: React.FC = () => {
           onClick={handleOpenFilePicker}
           title="打开本地文档"
           aria-label="打开本地文档"
-          className="flex items-center gap-1.5 px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5" />
           <span className="hidden sm:inline text-xs">打开</span>
@@ -177,16 +240,18 @@ const HeaderComponent: React.FC = () => {
 
       {/* Center mobile title */}
       {currentBook && (
-        <div className="md:hidden flex-1 px-2 text-center truncate">
+        <div className="md:hidden min-w-0 flex-1 text-center truncate sm:px-2">
           <span className="text-xs font-semibold truncate block">{currentBook.title}</span>
         </div>
       )}
 
-      {/* Right controls */}
+      {/* Reader controls can scroll when zoom leaves less room in the title bar. */}
       <div
-        className="flex items-center gap-1.5"
+        className="ml-auto flex h-full min-w-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0 md:shrink-0 md:overflow-visible"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
+        {currentBook ? <LocalFileActions book={currentBook} sessionId={sourceSessionId} /> : null}
+        {api?.isElectron ? <AlwaysOnTopButton api={api} /> : null}
         {currentBook && (
           <>
             <button
@@ -256,31 +321,6 @@ const HeaderComponent: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {isElectron && !isMac && (
-          <div className="flex items-center gap-2 pl-3 ml-1.5 border-l border-current/20 [-webkit-app-region:no-drag]">
-            {controlOrder.map(action => {
-              const control = windowControls[action];
-              const Icon = control.icon;
-              return (
-                <button
-                  key={action}
-                  type="button"
-                  onClick={control.action}
-                  title={control.label}
-                  aria-label={control.label}
-                  className={
-                    'h-8 w-10 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current ' +
-                    (action === 'close'
-                      ? 'hover:bg-red-600 hover:text-white'
-                      : 'hover:bg-current/10')
-                  }
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </button>
-              );
-            })}
-          </div>
-        )}
         {!isElectron && (
           <button
             type="button"
@@ -297,6 +337,30 @@ const HeaderComponent: React.FC = () => {
           </button>
         )}
       </div>
+
+      {isElectron && !isMac && (
+        <div className="flex shrink-0 items-center gap-1 border-l border-current/20 pl-1 [-webkit-app-region:no-drag] sm:gap-2 sm:pl-3">
+          {controlOrder.map(action => {
+            const control = windowControls[action];
+            const Icon = control.icon;
+            return (
+              <button
+                key={action}
+                type="button"
+                onClick={control.action}
+                title={control.label}
+                aria-label={control.label}
+                className={
+                  'flex size-8 items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current sm:w-10 ' +
+                  (action === 'close' ? 'hover:bg-red-600 hover:text-white' : 'hover:bg-current/10')
+                }
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
+        </div>
+      )}
     </header>
   );
 

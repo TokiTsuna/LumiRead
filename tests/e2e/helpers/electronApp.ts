@@ -26,6 +26,7 @@ export interface CspViolationRecord {
 
 export interface LaunchLumiReadOptions {
   userDataDir?: string;
+  portableExecutableDir?: string;
   filePath?: string;
   exposeGc?: boolean;
   extraArgs?: string[];
@@ -40,7 +41,7 @@ export interface LumiReadAppHandle {
   consoleErrors: string[];
   getCspViolations: () => Promise<CspViolationRecord[]>;
   assertNoRuntimeErrors: () => Promise<void>;
-  spawnSecondInstance: (filePath: string) => Promise<number>;
+  spawnSecondInstance: (filePath: string, alternateUserDataDir?: string) => Promise<number>;
   close: (options?: { preserveUserData?: boolean }) => Promise<void>;
 }
 
@@ -101,10 +102,11 @@ export async function launchLumiRead(
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && key !== 'VITE_DEV_SERVER_URL') {
+    if (value !== undefined && key !== 'VITE_DEV_SERVER_URL' && key !== 'PORTABLE_EXECUTABLE_DIR') {
       env[key] = value;
     }
   }
+  if (options.portableExecutableDir) env.PORTABLE_EXECUTABLE_DIR = options.portableExecutableDir;
 
   const app = await electron.launch({
     args,
@@ -175,9 +177,12 @@ export async function launchLumiRead(
       ).toEqual([]);
     };
 
-    const spawnSecondInstance = async (filePath: string): Promise<number> => {
+    const spawnSecondInstance = async (
+      filePath: string,
+      alternateUserDataDir = userDataDir,
+    ): Promise<number> => {
       const binary = resolveElectronBinary();
-      const childArgs = [REPO_ROOT, `--user-data-dir=${userDataDir}`];
+      const childArgs = [REPO_ROOT, `--user-data-dir=${alternateUserDataDir}`];
       if (process.platform === 'linux') {
         childArgs.push('--disable-gpu');
         if (process.env.LUMIREAD_E2E_NO_SANDBOX === '1') {

@@ -219,10 +219,12 @@ const SidebarComponent: React.FC = () => {
         ? { title: '删除高亮', message: '删除这条高亮？此操作无法撤销。' }
         : { title: '删除书签', message: '删除这个书签？此操作无法撤销。' };
 
+  // Keep the narrow desktop drawer within the reader, below the window controls.
+  const isElectron = typeof window !== 'undefined' && window.electronAPI?.isElectron === true;
   return (
     <aside
       data-open={isSidebarOpen || undefined}
-      className="sidebar fixed inset-y-0 left-0 z-40 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col select-none md:relative font-sans"
+      className={`sidebar ${isElectron ? 'absolute' : 'fixed'} inset-y-0 left-0 z-40 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col select-none md:relative font-sans`}
     >
       {/* Top Header */}
       <div className="p-3 border-b border-current/15 flex items-center justify-between font-mono text-xs">

@@ -56,8 +56,13 @@ export type SessionFilePayload = FileContentPayload & {
 
 export type ElectronFilePayload = PersistentFilePayload | SessionFilePayload;
 
+export type LocalFileTarget =
+  { kind: 'source'; path: string; token: string } | { kind: 'session'; sessionId: string };
+
 export interface IpcInvokeChannels {
   'window:isMaximized': { args: []; result: boolean };
+  'window:setAlwaysOnTop': { args: [pinned: boolean]; result: boolean };
+  'window:isAlwaysOnTop': { args: []; result: boolean };
   'dialog:openFile': { args: []; result: ElectronFilePayload | null };
   'file:readSource': {
     args: [filePath: string, token: string];
@@ -74,6 +79,8 @@ export interface IpcInvokeChannels {
   'book:release': { args: [sessionId: string]; result: void };
   'window:setBackground': { args: [color: string]; result: void };
   'shell:openExternal': { args: [url: string]; result: void };
+  'shell:revealFile': { args: [target: LocalFileTarget]; result: boolean };
+  'shell:openInExternalEditor': { args: [target: LocalFileTarget]; result: boolean };
   'clipboard:writePng': { args: [png: ArrayBuffer]; result: boolean };
 }
 
@@ -111,6 +118,8 @@ export interface IElectronAPI {
   closeWindow: Send<'window:close'>;
   rendererReady: Send<'app:rendererReady'>;
   isWindowMaximized: Invoke<'window:isMaximized'>;
+  setAlwaysOnTop: Invoke<'window:setAlwaysOnTop'>;
+  isAlwaysOnTop: Invoke<'window:isAlwaysOnTop'>;
   onWindowStateChange: Subscribe<'window:stateChange'>;
   onOpenFile: Subscribe<'app:openFile'>;
   openNativeFileDialog: Invoke<'dialog:openFile'>;
@@ -125,5 +134,7 @@ export interface IElectronAPI {
   onSourceChanged?: Subscribe<'source:changed'>;
   onEpubBudgetExceeded?: Subscribe<'book:epubBudgetExceeded'>;
   openExternal: Invoke<'shell:openExternal'>;
+  revealFile: Invoke<'shell:revealFile'>;
+  openInExternalEditor: Invoke<'shell:openInExternalEditor'>;
   writeClipboardPng?: Invoke<'clipboard:writePng'>;
 }

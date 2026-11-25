@@ -382,6 +382,8 @@ function createFakeWindow(): FakeWindow {
     isMaximized() {
       return state.isMaximized;
     },
+    isAlwaysOnTop: () => false,
+    setAlwaysOnTop() {},
     isDestroyed() {
       return state.destroyed;
     },

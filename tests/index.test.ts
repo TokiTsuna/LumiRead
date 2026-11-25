@@ -94,6 +94,8 @@ const registeredTestFiles = [
   'electron/bookSessions.test.ts',
   'electron/windowState.test.ts',
   'electron/sourceFiles.test.ts',
+  'electron/portableMode.test.ts',
+  'electron/desktopCraftIpc.test.ts',
   'hooks/useBookFileActions.integration.test.ts',
   'hooks/useMarkdownContentEvents.test.ts',
   'services/markdown/preprocessors.test.ts',

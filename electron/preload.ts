@@ -43,6 +43,8 @@ const electronAPI = {
   closeWindow: () => send('window:close'),
   rendererReady: () => send('app:rendererReady'),
   isWindowMaximized: () => invoke('window:isMaximized'),
+  setAlwaysOnTop: pinned => invoke('window:setAlwaysOnTop', pinned),
+  isAlwaysOnTop: () => invoke('window:isAlwaysOnTop'),
   onWindowStateChange: callback => onPush('window:stateChange', callback),
   onOpenFile: callback => openFileDispatcher.subscribe(callback),
   openNativeFileDialog: () => invoke('dialog:openFile'),
@@ -63,6 +65,8 @@ const electronAPI = {
     return filePath ? invoke('file:openDropped', filePath) : null;
   },
   openExternal: url => invoke('shell:openExternal', url),
+  revealFile: target => invoke('shell:revealFile', target),
+  openInExternalEditor: target => invoke('shell:openInExternalEditor', target),
   writeClipboardPng: png =>
     navigator.userActivation.isActive ? invoke('clipboard:writePng', png) : Promise.resolve(false),
 } satisfies IElectronAPI;

@@ -2,6 +2,8 @@ import React from 'react';
 import { Trash2 } from 'lucide-react';
 import { useProgressSelector } from '@/hooks/useProgress';
 import { mergePersistedProgress } from '@/state/progressStore';
+import { useCurrentBookSourceSessionId } from '@/hooks/useReader';
+import { LocalFileActions } from '@/components/LocalFileActions';
 import type { BookMetadata } from '../../types/reader';
 
 export interface LibraryTabProps {
@@ -19,6 +21,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onRequestDeleteBook,
 }) => {
   const persisted = useProgressSelector(state => state.persistedByBookId);
+  const sourceSessionId = useCurrentBookSourceSessionId();
   if (books.length === 0) {
     return (
       <div className="py-12 text-center text-xs opacity-40">书架空空如也，拖入文件即可阅读</div>
@@ -60,6 +63,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             )}
           </button>
 
+          <LocalFileActions
+            book={book}
+            sessionId={book.id === currentBookId ? sourceSessionId : undefined}
+            inLibrary
+          />
           <button
             type="button"
             onClick={() => onRequestDeleteBook(book)}

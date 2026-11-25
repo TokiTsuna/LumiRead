@@ -45,12 +45,16 @@ test('useElectronBridge 先订阅再发送就绪握手，转发载荷并在卸�
     maximizeWindow() {},
     closeWindow() {},
     isWindowMaximized: async () => false,
+    setAlwaysOnTop: async pinned => pinned,
+    isAlwaysOnTop: async () => false,
     onWindowStateChange: () => () => {},
     rendererReady,
     openNativeFileDialog: async () => null,
     readSourceFile: async () => null,
     openDroppedFile: async () => null,
     openExternal: async () => {},
+    revealFile: async () => false,
+    openInExternalEditor: async () => false,
     onOpenFile,
   };
   const hook = await renderHookWithAct(useElectronBridge, {

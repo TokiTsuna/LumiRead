@@ -11,6 +11,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifySourceFileToken } from './sourceFiles';
 import { isWindowBackground } from './windowState';
 import {
   CLIPBOARD_PNG_MAX_BYTES,
@@ -18,12 +19,18 @@ import {
   type ElectronFilePayload,
   type IpcInvokeChannels,
   type IpcSendChannels,
+  type LocalFileTarget,
   type PersistentFilePayload,
   type SessionFilePayload,
 } from '../shared/ipcContract';
 
 /** File extensions the reader is allowed to open (dialog, argv, macOS open-file). */
-export const ALLOWED_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.epub', '.txt'];
+const EDITABLE_TEXT_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.txt'];
+export const ALLOWED_EXTENSIONS: readonly string[] = [...EDITABLE_TEXT_EXTENSIONS, '.epub'];
+
+export function isEditableTextPath(filePath: string): boolean {
+  return EDITABLE_TEXT_EXTENSIONS.includes(path.extname(filePath).toLowerCase());
+}
 
 /** Binary (EPUB) payloads may be larger than decoded text payloads. */
 export const MAX_EPUB_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
@@ -220,6 +227,8 @@ export interface IpcWindow {
   unmaximize(): void;
   close(): void;
   isMaximized(): boolean;
+  isAlwaysOnTop(): boolean;
+  setAlwaysOnTop(pinned: boolean): void;
   isDestroyed(): boolean;
 }
 
@@ -248,6 +257,15 @@ export interface OpenDialogResultLike {
   filePaths: readonly string[];
 }
 
+interface LocalFileActions {
+  getSourceFileKey(): Buffer | undefined;
+  getSessionPath(id: string): string | undefined;
+  realpath(filePath: string): Promise<string>;
+  isRegularFile(filePath: string): Promise<boolean>;
+  revealFile(filePath: string): void;
+  openInExternalEditor(filePath: string): Promise<string>;
+}
+
 /**
  * Side-effect adapters. `isTrustedSender` + `getWindow` are the security
  * boundary; the rest exist so the handler behavior itself is unit-testable.
@@ -263,6 +281,8 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
   showOpenDialog(window: W, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
   openExternal(...args: InvokeArgs<'shell:openExternal'>): Promise<void>;
   logError?(message: string, error: unknown): void;
+  localFiles?: LocalFileActions;
+  recordRecentDocument?(filePath: string): void;
   localBooks?: {
     openRelativeMarkdown(
       ...args: InvokeArgs<'file:openRelativeMarkdown'>
@@ -332,6 +352,24 @@ function registerWindowChannels<W extends IpcWindow>(
     const window = deps.getWindow();
     return window !== null && !window.isDestroyed() && window.isMaximized();
   });
+
+  ipc.handle('window:isAlwaysOnTop', event => {
+    let pinned = false;
+    withTrustedWindow(deps, event, window => {
+      pinned = window.isAlwaysOnTop();
+    });
+    return pinned;
+  });
+
+  ipc.handle('window:setAlwaysOnTop', (event, pinned) => {
+    if (typeof pinned !== 'boolean') return false;
+    let actual = false;
+    withTrustedWindow(deps, event, window => {
+      window.setAlwaysOnTop(pinned);
+      actual = window.isAlwaysOnTop();
+    });
+    return actual;
+  });
 }
 
 function registerExternalUrlChannel(
@@ -347,6 +385,64 @@ function registerExternalUrlChannel(
       deps.logError?.('Failed to open external URL:', err);
     }
   });
+}
+
+function isSessionId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+}
+
+function isLocalFileTarget(target: unknown): target is LocalFileTarget {
+  if (typeof target !== 'object' || target === null || !('kind' in target)) return false;
+  if (target.kind === 'session') return 'sessionId' in target && isSessionId(target.sessionId);
+  return (
+    target.kind === 'source' &&
+    'path' in target &&
+    'token' in target &&
+    typeof target.path === 'string' &&
+    isAllowedSourcePath(target.path) &&
+    typeof target.token === 'string' &&
+    /^[a-f0-9]{64}$/.test(target.token)
+  );
+}
+
+function getAuthorizedFilePath(
+  files: LocalFileActions,
+  target: LocalFileTarget,
+): string | undefined {
+  if (target.kind === 'session') return files.getSessionPath(target.sessionId);
+  const key = files.getSourceFileKey();
+  if (key && verifySourceFileToken(target.path, target.token, key)) return target.path;
+}
+
+function registerLocalFileChannels(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
+  async function act(event: IpcSenderEvent, target: unknown, edit: boolean): Promise<boolean> {
+    const files = deps.localFiles;
+    if (!files || !deps.isTrustedSender(event) || !isLocalFileTarget(target)) return false;
+    try {
+      const filePath = getAuthorizedFilePath(files, target);
+      if (!filePath || (edit && !isEditableTextPath(filePath))) return false;
+      // Both capabilities name a canonical path. Never follow a replacement link to another file.
+      if ((await files.realpath(filePath)) !== filePath || !(await files.isRegularFile(filePath)))
+        return false;
+      if ((await files.realpath(filePath)) !== filePath || !deps.isTrustedSender(event))
+        return false;
+      if (target.kind === 'session' && files.getSessionPath(target.sessionId) !== filePath)
+        return false;
+      if (edit) {
+        const error = await files.openInExternalEditor(filePath);
+        if (error) deps.logError?.('无法在外部编辑器中打开文件', error);
+        return error === '';
+      }
+      files.revealFile(filePath);
+      return true;
+    } catch (error) {
+      deps.logError?.('无法打开本地文件位置或编辑器', error);
+      return false;
+    }
+  }
+
+  ipc.handle('shell:revealFile', (event, target) => act(event, target, false));
+  ipc.handle('shell:openInExternalEditor', (event, target) => act(event, target, true));
 }
 
 function registerOpenFileDialogChannel<W extends IpcWindow>(
@@ -375,7 +471,7 @@ function registerOpenFileDialogChannel<W extends IpcWindow>(
 
     try {
       const payload = await deps.readNativeFilePayload(selectedPath);
-      return await confirmRecipient(deps, event, payload);
+      return await confirmOpenedFile(deps, event, payload);
     } catch (err) {
       deps.logError?.('Failed to read file from dialog:', err);
       deps.showErrorBox('打开文件失败', getErrorMessage(err));
@@ -394,27 +490,36 @@ async function confirmRecipient<T extends ElectronFilePayload>(
   return null;
 }
 
+async function confirmOpenedFile<T extends ElectronFilePayload>(
+  deps: Pick<IpcHandlerDependencies, 'isTrustedSender' | 'localBooks' | 'recordRecentDocument'>,
+  event: IpcSenderEvent,
+  payload: T | null,
+): Promise<T | null> {
+  const opened = await confirmRecipient(deps, event, payload);
+  if (opened) deps.recordRecentDocument?.(opened.path);
+  return opened;
+}
+
 function registerBookSessionChannels(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
   const books = deps.localBooks;
   if (!books) return;
-  const validId = (id: unknown): id is string =>
-    typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
   ipc.handle('book:activate', (event, id) => {
-    if (deps.isTrustedSender(event) && (id === null || validId(id))) books.activate(id);
+    if (deps.isTrustedSender(event) && (id === null || isSessionId(id))) books.activate(id);
   });
   ipc.handle('book:release', async (event, id) => {
-    if (deps.isTrustedSender(event) && validId(id)) await books.release(id);
+    if (deps.isTrustedSender(event) && isSessionId(id)) await books.release(id);
   });
   ipc.handle('source:watch', (event, id) => {
-    if (deps.isTrustedSender(event) && validId(id)) books.watch(id);
+    if (deps.isTrustedSender(event) && isSessionId(id)) books.watch(id);
   });
   ipc.handle('source:reload', async (event, id) => {
-    if (!deps.isTrustedSender(event) || !validId(id)) return null;
+    if (!deps.isTrustedSender(event) || !isSessionId(id)) return null;
     return confirmRecipient(deps, event, await books.reload(id));
   });
   ipc.handle('file:openRelativeMarkdown', async (event, id, relPath) => {
-    if (!deps.isTrustedSender(event) || !validId(id) || typeof relPath !== 'string') return null;
-    return confirmRecipient(deps, event, await books.openRelativeMarkdown(id, relPath));
+    if (!deps.isTrustedSender(event) || !isSessionId(id) || typeof relPath !== 'string')
+      return null;
+    return confirmOpenedFile(deps, event, await books.openRelativeMarkdown(id, relPath));
   });
   ipc.handle('window:setBackground', (event, color) => {
     if (deps.isTrustedSender(event) && isWindowBackground(color)) deps.setWindowBackground?.(color);
@@ -449,6 +554,7 @@ export function createIpcHandlers<W extends IpcWindow>(
     register(ipc) {
       registerWindowChannels(ipc, deps);
       registerExternalUrlChannel(ipc, deps);
+      registerLocalFileChannels(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
       registerBookSessionChannels(ipc, deps);
       ipc.handle(
@@ -468,7 +574,11 @@ export function createIpcHandlers<W extends IpcWindow>(
         )
           return null;
         try {
-          return await confirmRecipient(deps, event, await deps.readSourcePayload(filePath, token));
+          return await confirmOpenedFile(
+            deps,
+            event,
+            await deps.readSourcePayload(filePath, token),
+          );
         } catch (error) {
           deps.logError?.('Failed to reopen local source:', error);
           return null;
@@ -482,7 +592,7 @@ export function createIpcHandlers<W extends IpcWindow>(
         )
           return null;
         try {
-          return await confirmRecipient(deps, event, await deps.readDroppedPayload(filePath));
+          return await confirmOpenedFile(deps, event, await deps.readDroppedPayload(filePath));
         } catch (error) {
           deps.logError?.('Failed to open dropped source:', error);
           return null;

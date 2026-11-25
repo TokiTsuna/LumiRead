@@ -390,6 +390,9 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
     watch,
     release,
     clear,
+    getSessionPath(id: string): string | undefined {
+      return id === active ? sessions.get(id)?.realPath : undefined;
+    },
     openRelativeMarkdown,
     handleAsset,
     reload(id: string) {

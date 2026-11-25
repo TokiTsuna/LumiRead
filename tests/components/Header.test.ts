@@ -27,6 +27,11 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
           maximizeWindow: () => calls.push('maximize'),
           closeWindow: () => calls.push('close'),
           isWindowMaximized: async () => false,
+          setAlwaysOnTop: async pinned => {
+            calls.push('pin');
+            return pinned;
+          },
+          isAlwaysOnTop: async () => false,
           onWindowStateChange: callback => {
             emitWindowState = callback;
             return () => {
@@ -39,6 +44,8 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
           readSourceFile: async () => null,
           openDroppedFile: async () => null,
           openExternal: async () => {},
+          revealFile: async () => false,
+          openInExternalEditor: async () => false,
         };
         Object.assign(harness.window, { electronAPI: api });
       }
@@ -82,8 +89,8 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
         platform === 'web'
           ? ['进入全屏']
           : platform === 'darwin'
-            ? []
-            : ['最小化窗口', '最大化窗口', '关闭窗口'],
+            ? ['窗口置顶']
+            : ['窗口置顶', '最小化窗口', '最大化窗口', '关闭窗口'],
       );
       for (const control of controls) await harness.run(() => control.click());
       assert.deepEqual(
@@ -91,9 +98,15 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
         platform === 'web'
           ? ['fullscreen']
           : platform === 'darwin'
-            ? []
-            : ['minimize', 'maximize', 'close'],
+            ? ['pin']
+            : ['pin', 'minimize', 'maximize', 'close'],
       );
+      if (platform !== 'web') {
+        assert.equal(
+          harness.container.querySelector('[aria-label="窗口置顶"]')?.getAttribute('aria-pressed'),
+          'true',
+        );
+      }
       if (platform === 'web') {
         await renderHeader(true);
         assert.ok(harness.container.querySelector('[aria-label="退出全屏"]'));

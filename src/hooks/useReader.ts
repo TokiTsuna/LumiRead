@@ -58,3 +58,9 @@ export function useOptionalReaderSelector<T>(selector: (state: ReaderState) => T
         : undefined,
   );
 }
+
+export function useCurrentBookSourceSessionId(): string | undefined {
+  return useOptionalReaderSelector(
+    state => state.mdParseResult?.sourceSessionId ?? state.epubParseResult?.sourceSessionId,
+  );
+}

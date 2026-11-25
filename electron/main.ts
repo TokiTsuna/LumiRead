@@ -14,6 +14,7 @@ import {
   type WebContents,
   type WebFrameMain,
 } from 'electron';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,7 @@ import { extractFilePathFromArgv } from './fileArguments';
 import { createPendingOpenFileQueue } from './openFileDispatcher';
 import { createBookSessions } from './bookSessions';
 import { createDesktopLogger } from './logger';
+import { getPortableRoot, resolvePortableUserDataDir } from './portableMode';
 import {
   loadWindowState,
   saveWindowState,
@@ -63,6 +65,28 @@ protocol.registerSchemesAsPrivileged([
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
 const navigationPolicy = { devServerUrl, appIndexPath: path.join(__dirname, '../dist/index.html') };
+
+const portableLaunch = { env: process.env, execDir: path.dirname(app.getPath('exe')) };
+const portableDir = resolvePortableUserDataDir({
+  ...portableLaunch,
+  probeWritable(dataDir) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const probe = path.join(dataDir, `.write-test-${randomUUID()}`);
+    const fd = fs.openSync(probe, 'wx', 0o600);
+    try {
+      fs.writeSync(fd, 'LumiRead');
+    } finally {
+      fs.closeSync(fd);
+      fs.unlinkSync(probe);
+    }
+    return true;
+  },
+});
+const isPortableLaunch = portableDir !== null || getPortableRoot(portableLaunch) !== null;
+if (portableDir) {
+  app.setPath('userData', portableDir);
+  app.setPath('sessionData', portableDir);
+}
 
 let mainWindow: BrowserWindow | null = null;
 let canCreateWindow = false;
@@ -151,6 +175,15 @@ function sendPush<K extends keyof IpcPushEvents>(
   target.send(channel, ...args);
 }
 
+function recordRecentDocument(filePath: string): void {
+  if (isPortableLaunch || (process.platform !== 'win32' && process.platform !== 'darwin')) return;
+  try {
+    app.addRecentDocument(filePath);
+  } catch (error) {
+    logDesktop('无法添加系统最近文件', error);
+  }
+}
+
 const openFiles = createPendingOpenFileQueue({
   readFilePayload: readNativeFilePayload,
   releasePayload: async payload => {
@@ -181,7 +214,10 @@ function markRendererReady(window: BrowserWindow): void {
       isMainWindowSender({ sender: contents, senderFrame: frame }, mainWindow) &&
       !frame.isDestroyed() &&
       !frame.detached,
-    send: payload => sendPush(frame, 'app:openFile', payload),
+    send: payload => {
+      sendPush(frame, 'app:openFile', payload);
+      recordRecentDocument(payload.path);
+    },
   });
 }
 
@@ -395,7 +431,7 @@ function configureProductionMenu(): void {
 }
 
 function startPrimaryInstance(): void {
-  app.setAppLogsPath();
+  app.setAppLogsPath(portableDir ? path.join(portableDir, 'logs') : undefined);
   logDesktop = createDesktopLogger(app.getPath('logs'));
   process.on('uncaughtExceptionMonitor', error => logDesktop('主进程未捕获异常', error));
   process.on('unhandledRejection', error => logDesktop('主进程未处理的 Promise 错误', error));
@@ -411,6 +447,15 @@ function startPrimaryInstance(): void {
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
     openExternal: url => shell.openExternal(url),
+    localFiles: {
+      getSourceFileKey,
+      getSessionPath: bookSessions.getSessionPath,
+      realpath: filePath => fs.promises.realpath(filePath),
+      isRegularFile: async filePath => (await fs.promises.lstat(filePath)).isFile(),
+      revealFile: filePath => shell.showItemInFolder(filePath),
+      openInExternalEditor: filePath => shell.openPath(filePath),
+    },
+    recordRecentDocument,
     logError: (message, error) => logDesktop(message, error),
     setWindowBackground: color => setBackground?.(color),
     writeClipboardPng: png => {

@@ -448,14 +448,15 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       clearMermaidCache();
       clearEpubPlainTextCache();
       loadedTxt = null;
+      const sourceSessionId = 'sessionId' in blob ? blob.sessionId : undefined;
       commitBookOpen({
         format: 'epub',
-        result,
+        result: sourceSessionId ? { ...result, sourceSessionId } : result,
         book: mergedMetadata,
         chapterIndex: initialChapter,
         sequence: seq,
       });
-      activateSource('sessionId' in blob ? blob.sessionId : undefined);
+      activateSource(sourceSessionId);
 
       return mergedMetadata;
     } catch (err) {
