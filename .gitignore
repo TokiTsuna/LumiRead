@@ -42,6 +42,10 @@ worktrees
 # Audit process logs (round conclusions belong in docs/audit-findings.md)
 .audit/
 
+# Playwright E2E artifacts
+playwright-report/
+test-results/
+
 # Qoder agent tooling output (better-harness reports, canvas artifacts)
 .qoder/
 

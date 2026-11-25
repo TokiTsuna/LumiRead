@@ -265,6 +265,46 @@ function ReaderContent(): React.ReactNode {
   return <ParseUnavailableNotice format={currentBook.format} />;
 }
 
+function SourceReloadNotice(): React.ReactNode {
+  const sessionId = useReaderSelector(state => state.mdParseResult?.sourceSessionId);
+  const bookId = useReaderSelector(state => state.currentBook?.id);
+  const { reloadTextSource } = useReaderActions();
+  const [changedId, setChangedId] = React.useState<string>();
+  const [reloadingId, setReloadingId] = React.useState<string>();
+  const receiveChange = React.useEffectEvent((id: string) => {
+    if (id === sessionId) setChangedId(id);
+  });
+  React.useEffect(() => {
+    return window.electronAPI?.onSourceChanged?.(id => receiveChange(id));
+  }, []);
+  if (!sessionId || changedId !== sessionId || !bookId || !reloadTextSource) return null;
+  const reloading = reloadingId === sessionId;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 border-b border-current/15 px-4 py-2 text-sm"
+    >
+      <span>原文件已在外部修改</span>
+      <button
+        type="button"
+        disabled={reloading}
+        className="border border-current/25 px-2 py-0.5 hover:bg-current/10 disabled:opacity-50"
+        onClick={() => {
+          setReloadingId(sessionId);
+          void reloadTextSource(sessionId, bookId)
+            .catch(error => {
+              console.warn('无法重新加载本地文件', error);
+              showToast('重新加载失败，请重试');
+            })
+            .finally(() => setReloadingId(id => (id === sessionId ? undefined : id)));
+        }}
+      >
+        {reloading ? '正在加载…' : '重新加载'}
+      </button>
+    </div>
+  );
+}
+
 function ReaderLayout(): React.ReactNode {
   const sessionKey = useReaderSelector(
     state => `${state.currentBook?.id ?? 'none'}-${state.openSequence}`,
@@ -274,9 +314,51 @@ function ReaderLayout(): React.ReactNode {
     handleFileLoaded,
     resetReaderSession: returnToShelf,
   } = useReaderActions();
+  const dragDepth = React.useRef(0);
+  const [draggingBook, setDraggingBook] = React.useState(false);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden font-sans">
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden font-sans"
+      onDragEnterCapture={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        dragDepth.current++;
+        setDraggingBook(true);
+      }}
+      onDragOverCapture={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeaveCapture={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (!dragDepth.current) setDraggingBook(false);
+      }}
+      onDropCapture={event => {
+        dragDepth.current = 0;
+        setDraggingBook(false);
+        const files = event.dataTransfer.files;
+        if (!files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (files.length > 1) showToast('一次仅支持打开一个文件，已打开第一个');
+        void handleFileLoaded(files[0], { source: 'drop' }).catch(error => {
+          console.warn('无法打开拖入的书籍', error);
+          showToast('文件读取失败，请重试');
+        });
+      }}
+    >
+      {draggingBook ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-0 z-[100] grid place-items-center bg-black/50"
+        >
+          <div className="border-2 border-dashed border-white bg-black/75 px-10 py-8 text-lg text-white">
+            松开以打开书籍
+          </div>
+        </div>
+      ) : null}
       <WidgetBoundary label="顶栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
         <Header />
       </WidgetBoundary>
@@ -288,6 +370,7 @@ function ReaderLayout(): React.ReactNode {
 
         <main className="flex-1 flex flex-col relative overflow-hidden">
           <ReaderLoadingIndicator />
+          <SourceReloadNotice />
 
           <ErrorBoundary resetKey={sessionKey}>
             <ReaderContent />

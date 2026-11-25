@@ -23,7 +23,7 @@ export function useTextDecorations({
   format,
   expectedMatchCount,
   resetKey,
-}: UseTextDecorationsOptions): void {
+}: UseTextDecorationsOptions): RefObject<TextDecorationLayer | null> {
   const layer = useRef<TextDecorationLayer | null>(null);
   useLayoutEffect(() => {
     const root = contentRef.current;
@@ -39,4 +39,6 @@ export function useTextDecorations({
   useLayoutEffect(() => {
     layer.current?.update(highlights, activeSearchQuery, expectedMatchCount);
   }, [contentRef, baseHtml, format, resetKey, highlights, activeSearchQuery, expectedMatchCount]);
+
+  return layer;
 }

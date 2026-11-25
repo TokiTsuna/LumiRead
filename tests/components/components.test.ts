@@ -133,8 +133,19 @@ test('BottomBar 回到顶部时平滑复位横纵轴', async () => {
       },
     });
 
+    const { createReaderViewportHandle } = await import('../../src/types/viewport.ts');
+    const viewportHandle = createReaderViewportHandle({
+      format: 'markdown',
+      readingMode: 'paginated',
+      containerRef: { current: container },
+      contentRef: { current: null },
+    });
+
     for (const theme of ['paper', 'dark'] as const) {
-      const uiValue = { settings: { ...DEFAULT_SETTINGS, theme } } as UIContextType;
+      const uiValue = {
+        settings: { ...DEFAULT_SETTINGS, theme },
+        getViewport: () => viewportHandle,
+      } as UIContextType;
       await harness.render(
         React.createElement(
           UIContext.Provider,
@@ -1014,7 +1025,7 @@ test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源�
     const bodyEl = mermaidContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
 
     assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
-    assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'swiss-light');
+    assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'light');
     assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
     assert.ok(bodyEl.innerHTML.includes('graph TD; A--&gt;B'));
 

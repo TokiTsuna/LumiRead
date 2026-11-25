@@ -1,11 +1,13 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { use, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import type { RefObject } from 'react';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+} from '@/controllers/navigationCoordinator';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
-import { safeDecodeURIComponent } from '../../utils/linkUtils';
-import { findMarkdownHeading } from '@/utils/wikiLinks';
-import { revealFoldScope } from '@/utils/readerNavigation';
-import { scrollReaderElement } from '@/utils/readerScroll';
 
 interface MarkdownViewerContentProps {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -14,6 +16,8 @@ interface MarkdownViewerContentProps {
   pendingAnchor: string | null;
   safeSetTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   setPendingAnchor: (anchor: string | null) => void;
+  bookId?: string;
+  navigation?: NavigationCoordinator;
 }
 
 export function MarkdownViewerContent({
@@ -23,44 +27,44 @@ export function MarkdownViewerContent({
   pendingAnchor,
   safeSetTimeout,
   setPendingAnchor,
+  bookId,
+  navigation: suppliedNavigation,
 }: MarkdownViewerContentProps) {
   // Only a new sanitized body may replace the DOM; annotations decorate it in place.
   const htmlObject = useMemo(() => ({ __html: baseHtml }), [baseHtml]);
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const [fallbackNavigation] = useState(createNavigationCoordinator);
+  const navigation =
+    suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
 
-  // Handle Pending Anchor (WikiLinks cross-document jump or direct anchor jump)
+  // 独立挂载 MarkdownViewerContent 时提供非主执行器；在完整 MarkdownViewer 中由主执行器统一消费。
+  useNavigationExecutor({
+    coordinator: navigation,
+    format: 'markdown',
+    bookId,
+    chapterIndex: 0,
+    contentReady: true,
+    contentVersion: baseHtml,
+    readingMode: settings.readingMode,
+    contentRef,
+    safeSetTimeout,
+    onPendingAnchorCleared: () => setPendingAnchor(null),
+    primary: false,
+  });
+
+  // Bridge pendingAnchor into the unified NavigationCoordinator.
   useLayoutEffect(() => {
     if (!pendingAnchor || !contentRef.current) return;
-    const anchor = safeDecodeURIComponent(pendingAnchor.replace(/^#/, ''));
-
-    let cancelled = false;
-    const frame = requestAnimationFrame(() => {
-      if (cancelled) return;
-      const content = contentRef.current;
-      const css = content?.ownerDocument.defaultView?.CSS;
-      const idMatch =
-        content && anchor
-          ? css?.escape
-            ? content.querySelector<HTMLElement>(`#${css.escape(anchor)}`)
-            : Array.from(content.querySelectorAll<HTMLElement>('[id]')).find(
-                element => element.id === anchor,
-              )
-          : null;
-      const matchedEl = idMatch ?? (content ? findMarkdownHeading(content, anchor) : null);
-      if (matchedEl) {
-        revealFoldScope(matchedEl);
-        scrollReaderElement(matchedEl, { behavior: 'smooth', block: 'start' });
-        matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
-        safeSetTimeout(() => {
-          matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
-        }, 1600);
-      }
-      setPendingAnchor(null);
+    const current = navigation.getSnapshot().intent;
+    if (current?.type === 'anchor' && current.anchor === pendingAnchor) return;
+    navigation.dispatch({
+      type: 'anchor',
+      bookId,
+      anchor: pendingAnchor,
+      highlightFlash: true,
     });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-    };
-  }, [pendingAnchor, baseHtml, safeSetTimeout, setPendingAnchor, contentRef]);
+  }, [pendingAnchor, baseHtml, bookId, navigation, contentRef]);
 
   const contentStyle: React.CSSProperties & { '--paragraph-spacing': string } = {
     fontSize: `${settings.fontSize}px`,

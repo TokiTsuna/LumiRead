@@ -82,7 +82,7 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
         platform === 'web'
           ? ['进入全屏']
           : platform === 'darwin'
-            ? ['关闭窗口', '最小化窗口', '最大化窗口']
+            ? []
             : ['最小化窗口', '最大化窗口', '关闭窗口'],
       );
       for (const control of controls) await harness.run(() => control.click());
@@ -91,12 +91,14 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
         platform === 'web'
           ? ['fullscreen']
           : platform === 'darwin'
-            ? ['close', 'minimize', 'maximize']
+            ? []
             : ['minimize', 'maximize', 'close'],
       );
       if (platform === 'web') {
         await renderHeader(true);
         assert.ok(harness.container.querySelector('[aria-label="退出全屏"]'));
+      } else if (platform === 'darwin') {
+        assert.ok(harness.container.querySelector('header')?.classList.contains('pl-24'));
       } else {
         await harness.run(() => emitWindowState(true));
         assert.ok(harness.container.querySelector('[aria-label="还原窗口"]'));

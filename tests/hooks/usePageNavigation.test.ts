@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { UIProvider, type UIContextType } from '@/contexts/UIContext';
 import { DeleteConfirmDialog } from '@/components/sidebar/DeleteConfirmDialog';
 import { usePageNavigation, type UsePageNavigationResult } from '@/hooks/usePageNavigation';
-import { useUI } from '@/hooks/useUI';
+import { useOptionalUIActions, useUI } from '@/hooks/useUI';
+import { createReaderViewportHandle } from '@/types/viewport';
+import { dispatchReaderLayoutChange } from '@/utils/readerScroll';
 import { createDomHarness } from '../helpers/jsdomHarness';
 import { ReadingHotkeys } from '../helpers/readingHotkeys';
 
@@ -38,11 +40,29 @@ async function mountPageNavigation(connected = true) {
   function PageReader({ enabled }: { enabled: boolean }): React.ReactElement {
     const containerRef = React.useRef<HTMLDivElement>(null);
     const contentRef = React.useRef<HTMLElement>(null);
+    const uiActions = useOptionalUIActions();
     navigation = usePageNavigation({ containerRef, contentRef, enabled });
+    const registerViewport = uiActions?.registerViewport;
+    const { goPrevPage, goNextPage, goToPage } = navigation;
+    React.useEffect(() => {
+      if (!registerViewport) return;
+      return registerViewport(
+        createReaderViewportHandle({
+          format: 'markdown',
+          readingMode: enabled ? 'paginated' : 'scroll',
+          containerRef,
+          contentRef,
+          goPrevPage,
+          goNextPage,
+          goToPage,
+        }),
+      );
+    }, [registerViewport, enabled, goPrevPage, goNextPage, goToPage]);
     return React.createElement(
       'div',
       {
         id: 'reader-scroll-container',
+        'data-reader-viewport': 'true',
         ref: containerRef,
         'data-reading-mode': enabled ? 'paginated' : 'scroll',
       },
@@ -87,9 +107,9 @@ async function mountPageNavigation(connected = true) {
   const element = viewport();
   let scrollLeft = 0;
   Object.defineProperties(element, {
-    clientWidth: { value: 800 },
-    scrollWidth: { value: 4160 },
-    clientHeight: { value: 600 },
+    clientWidth: { value: 800, configurable: true },
+    scrollWidth: { value: 4160, configurable: true },
+    clientHeight: { value: 600, configurable: true },
     scrollLeft: {
       get: () => scrollLeft,
       set: (value: number) => {
@@ -228,6 +248,43 @@ test('独立 usePageNavigation 不安装键盘监听，公开分页动作仍然�
     assert.deepEqual(harness.pageWrites, [840]);
     await harness.run(() => harness.navigation().goPrevPage());
     assert.deepEqual(harness.pageWrites, [840, 0]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('usePageNavigation 忽略 [data-tts-active] 属性切换，仅响应 lumi-layout-change 重算页数', async () => {
+  const harness = await mountPageNavigation(false);
+  try {
+    const viewport = harness.viewport();
+    const article = viewport.querySelector('article')!;
+    let currentScrollWidth = 4160;
+    let scrollWidthReads = 0;
+    Object.defineProperty(viewport, 'scrollWidth', {
+      configurable: true,
+      get: () => {
+        scrollWidthReads++;
+        return currentScrollWidth;
+      },
+    });
+
+    // 1. 模拟 TTS 切句属性变更与复制按钮 DOM 切换：不应触发分页重算。
+    scrollWidthReads = 0;
+    const p = harness.document.createElement('p');
+    p.textContent = '朗读段落';
+    article.appendChild(p);
+    p.setAttribute('data-tts-active', 'true');
+    p.removeAttribute('data-tts-active');
+    await harness.run(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(scrollWidthReads, 0, '属性与子树微小变更不得再由 MutationObserver 触发分页重算');
+
+    // 2. 显式派发 lumi-layout-change（Mermaid / 折叠触发）：立即重新量页。
+    currentScrollWidth = 5840;
+    await harness.run(() => dispatchReaderLayoutChange(p));
+    assert.ok(scrollWidthReads >= 1, 'lumi-layout-change 必须触发重新量页');
+    assert.equal(harness.navigation().pageCount, 7);
   } finally {
     await harness.close();
   }

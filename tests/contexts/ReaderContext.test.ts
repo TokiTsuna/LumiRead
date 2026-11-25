@@ -34,6 +34,9 @@ import { subscribeToast } from '../../src/utils/toastBus.ts';
 import { useBookmarks } from '../../src/hooks/useBookmarks.ts';
 import { useDocumentSearch } from '../../src/hooks/useDocumentSearch.ts';
 import { useHighlights } from '../../src/hooks/useHighlights.ts';
+import { createNavigationCoordinator } from '@/controllers/navigationCoordinator';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import { createReaderViewportHandle } from '@/types/viewport';
 import {
   MAX_WEB_EPUB_SIZE_BYTES,
   MAX_WEB_TEXT_SIZE_BYTES,
@@ -380,14 +383,35 @@ async function renderReaderNavigationHarness(
   let searchApi: ReturnType<typeof useDocumentSearch> | null = null;
   let highlightsApi: ReturnType<typeof useHighlights> | null = null;
   let bookmarksApi: ReturnType<typeof useBookmarks> | null = null;
+  const navigation = createNavigationCoordinator();
+  const getViewport = () => {
+    const el = dom.window.document.getElementById('reader-scroll-container');
+    if (!el) return null;
+    return createReaderViewportHandle({
+      format: book?.format === 'epub' ? 'epub' : 'markdown',
+      readingMode: 'scroll',
+      containerRef: { current: el },
+      contentRef: { current: dom.window.document.querySelector('.reader-content') },
+    });
+  };
 
   const Harness = ({ chapterIndex }: { chapterIndex: number }) => {
     const [textSelection, setTextSelection] = React.useState<TextSelectionData | null>(null);
+    useNavigationExecutor({
+      coordinator: navigation,
+      format: book?.format === 'epub' ? 'epub' : 'markdown',
+      bookId: book?.id,
+      chapterIndex,
+      contentReady: true,
+      getViewport,
+      primary: true,
+    });
     searchApi = useDocumentSearch({
       currentBook: book,
       epubChapters: epubParseResult?.chapters,
       currentChapterIndex: chapterIndex,
       setCurrentChapterIndex: handleChapterChange,
+      navigation,
     });
     highlightsApi = useHighlights({
       currentBook: book,
@@ -396,12 +420,15 @@ async function renderReaderNavigationHarness(
       setCurrentChapterIndex: handleChapterChange,
       textSelection,
       setTextSelection,
+      navigation,
     });
     bookmarksApi = useBookmarks({
       currentBook: book,
       epubParseResult,
       currentChapterIndex: chapterIndex,
       setCurrentChapterIndex: handleChapterChange,
+      navigation,
+      getViewport,
     });
     return React.createElement('div');
   };

@@ -27,6 +27,7 @@ const result: EpubParseResult = {
   blobUrls: [],
   activeChapter: chapters[0],
   session: {
+    readChapterText: async () => null,
     readChapter: async index => chapters[index],
     retainChapter() {},
     dispose() {},

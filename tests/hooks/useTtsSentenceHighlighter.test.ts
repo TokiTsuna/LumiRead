@@ -11,6 +11,8 @@ import { MarkdownViewer } from '../../src/components/MarkdownViewer';
 import { EpubViewer } from '../../src/components/EpubViewer';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 import { createPurifier } from '../../src/utils/sanitizeFactory';
+import { registerHeadingUnfolder } from '../../src/utils/readerNavigation';
+import { usePageNavigation } from '../../src/hooks/usePageNavigation';
 
 before(createPurifier);
 
@@ -358,6 +360,99 @@ test('TTS 超出视口 15% 边距才平滑跟随，分页使用包含列间距�
     await env.render(React.createElement(Harness));
     assert.deepEqual(pages, [2]);
     assert.equal(scrolls.length, 1, '分页不调用纵向滚动');
+  } finally {
+    await env.close();
+  }
+});
+
+test('TTS 跳过 KaTeX MathML、自动展开折叠段落、且不触发 usePageNavigation 布局重算', async t => {
+  let pageMeasureCalls = 0;
+  const env = await createDomHarness({
+    overrides: {
+      requestAnimationFrame: undefined,
+      cancelAnimationFrame: undefined,
+      getComputedStyle: () => {
+        pageMeasureCalls++;
+        return { columnGap: '32px' };
+      },
+    },
+  });
+  const contentRef = React.createRef<HTMLDivElement>();
+  const containerRef = React.createRef<HTMLDivElement>();
+  let state: TtsState = {
+    isPlaying: true,
+    isPaused: false,
+    currentText: '第一句。折叠内句。',
+    currentSentence: '第一句。',
+    currentSentenceIndex: 0,
+    totalSentences: 2,
+    progress: 0,
+  };
+  const html = {
+    __html:
+      '<p>第一句。<span class="lumi-protect-start" data-lumi-protect-start="katex" hidden></span>' +
+      '<span class="katex"><span class="katex-mathml"><math>折叠内句。</math></span></span>' +
+      '<span class="lumi-protect-end" data-lumi-protect-end="katex" hidden></span></p>' +
+      '<h2 id="fold-sec" class="reader-heading" data-section-folded="true">折叠章节</h2>' +
+      '<p id="folded-p" style="display:none">折叠内句。</p>',
+  };
+
+  function Harness() {
+    usePageNavigation({ containerRef, contentRef, enabled: true });
+    useTtsSentenceHighlighter({
+      contentRef,
+      containerRef,
+      ttsState: state,
+      contentVersion: 'katex-fold',
+    });
+    return React.createElement(
+      'div',
+      { ref: containerRef, 'data-reader-viewport': 'true' },
+      React.createElement('article', {
+        ref: contentRef,
+        className: 'reader-content',
+        dangerouslySetInnerHTML: html,
+      }),
+    );
+  }
+
+  try {
+    await env.render(React.createElement(Harness));
+    const container = containerRef.current!;
+    const root = contentRef.current!;
+    const foldedP = root.querySelector<HTMLElement>('#folded-p')!;
+    const events: string[] = [];
+
+    Object.defineProperties(container, {
+      clientWidth: { value: 800, configurable: true },
+      scrollWidth: { value: 1600, configurable: true },
+    });
+    container.getBoundingClientRect = () => new env.window.DOMRect(0, 0, 800, 600);
+    Object.defineProperty(foldedP, 'getClientRects', {
+      value: () =>
+        foldedP.style.display === 'none' ? [] : [new env.window.DOMRect(0, 900, 200, 30)],
+    });
+    foldedP.getBoundingClientRect = () => new env.window.DOMRect(0, 900, 200, 30);
+    foldedP.scrollIntoView = () => {
+      assert.equal(foldedP.style.display, '', 'followSentence 滚动前必须已展开折叠段落');
+      events.push('scroll');
+    };
+    const unregister = registerHeadingUnfolder(root, ids => {
+      assert.deepEqual(ids, ['fold-sec']);
+      root.querySelector<HTMLElement>('#fold-sec')!.dataset.sectionFolded = 'false';
+      foldedP.style.display = '';
+      events.push('unfold');
+    });
+    t.after(unregister);
+
+    // 切换到第二句：必须跳过 KaTeX MathML 中的同名文本，定位到折叠段落并自动展开，且不触发分页重算。
+    pageMeasureCalls = 0;
+    state = { ...state, currentSentenceIndex: 1, currentSentence: '折叠内句。' };
+    await env.render(React.createElement(Harness));
+
+    assert.equal(foldedP.dataset.ttsActive, 'true', '必须跳过 KaTeX MathML 命中真实折叠段落');
+    assert.deepEqual(events, ['unfold', 'scroll']);
+    assert.equal(pageMeasureCalls, 0, '[data-tts-active] 切换不得触发 usePageNavigation 重算');
   } finally {
     await env.close();
   }

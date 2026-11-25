@@ -17,23 +17,31 @@ interface VisibleRange extends DecorationRange {
 type SelectionPoint =
   { corpusOffset: number } | { node: Node; offset: number; before?: ChildNode | null };
 
+export interface ResolvedDomRange {
+  startOffset: number;
+  endOffset: number;
+  text: string;
+}
+
 export interface TextDecorationLayer {
   readonly index: TextNodeIndex;
+  readonly stats?: {
+    readonly highlightMatchRuns: number;
+    readonly searchMatchRuns: number;
+  };
   update(highlights: Highlight[], query?: string, expectedMatchCount?: number): void;
   clear(): void;
+  /** 基于实时维护的 offsets WeakMap 在 O(1) 内反查 DOM 端点对应的语料偏移（兼容 splitText/<mark>）。 */
+  resolveDomPoint(node: Node, offset: number, bias?: 'start' | 'end'): number | null;
+  resolveDomRange(range: Range): ResolvedDomRange | null;
 }
 
 const COLORS = new Set(['yellow', 'green', 'blue', 'pink', 'purple']);
 export const TEXT_DECORATIONS_CHANGE_EVENT = 'lumi-text-decorations-change';
 
-function matchDecorations(
-  corpus: string,
-  highlights: Highlight[],
-  query: string | undefined,
-  format: 'markdown' | 'epub',
-  expectedMatchCount: number | undefined,
-): DecorationRange[] {
+function matchHighlights(corpus: string, highlights: Highlight[]): DecorationRange[] {
   const valid = highlights.filter(h => h.text.trim() && h.text.length <= MAX_HIGHLIGHT_TEXT_LENGTH);
+  if (valid.length === 0) return [];
   const occurrences = new Int32Array(valid.length);
   const ranges: DecorationRange[] = [];
   forEachTextMatch(
@@ -47,17 +55,72 @@ function matchDecorations(
       }
     },
   );
+  return ranges;
+}
+
+function matchSearch(
+  corpus: string,
+  query: string,
+  format: 'markdown' | 'epub',
+  expectedMatchCount: number | undefined,
+): DecorationRange[] {
+  if (!query) return [];
   const limit = format === 'epub' ? Infinity : (expectedMatchCount ?? 60);
+  const ranges: DecorationRange[] = [];
   let searchIndex = 0;
-  forEachCorpusMatch(corpus, query ?? '', (start, end) => {
+  forEachCorpusMatch(corpus, query, (start, end) => {
     if (searchIndex < limit) ranges.push({ start, end, searchIndex });
     searchIndex++;
   });
   return ranges;
 }
 
+function sameHighlights(previous: Highlight[] | null, next: Highlight[]): boolean {
+  if (previous === next) return true;
+  if (!previous || previous.length !== next.length) return false;
+  for (let i = 0; i < previous.length; i++) {
+    const a = previous[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.text !== b.text ||
+      a.color !== b.color ||
+      a.note !== b.note ||
+      a.occurrenceIndex !== b.occurrenceIndex ||
+      a.createdAt !== b.createdAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameLocalRanges(
+  a: DecorationRange[] | undefined,
+  b: DecorationRange[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.start !== y.start ||
+      x.end !== y.end ||
+      x.searchIndex !== y.searchIndex ||
+      x.highlight?.id !== y.highlight?.id ||
+      x.highlight?.color !== y.highlight?.color ||
+      x.highlight?.note !== y.highlight?.note
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** A priority heap keeps many overlapping annotations from requiring pairwise clipping. */
 function visibleRanges(ranges: DecorationRange[]): VisibleRange[] {
+  if (ranges.length === 0) return [];
   ranges.sort(
     (a, b) =>
       Number(b.searchIndex !== undefined) - Number(a.searchIndex !== undefined) ||
@@ -129,7 +192,7 @@ function makeMark(document: Document, range: DecorationRange): HTMLElement {
 
 /**
  * The corpus and original Text references belong to one mounted body. Only
- * matched text is split; headings, task inputs and hydrated diagrams stay put.
+ * changed segments are split/restored; headings, task inputs and hydrated diagrams stay put.
  */
 export function createTextDecorationLayer(
   root: HTMLElement,
@@ -137,20 +200,138 @@ export function createTextDecorationLayer(
 ): TextDecorationLayer {
   const index = buildTextNodeIndex(root, format);
   const patches = new Map<TextNodeSegment, Text[]>();
-  const marks: HTMLElement[] = [];
+  const segmentMarks = new Map<TextNodeSegment, HTMLElement[]>();
+  const appliedRanges = new Map<TextNodeSegment, DecorationRange[]>();
+  const ownedMarks = new Set<HTMLElement>();
   const offsets = new WeakMap<Node, number>();
   index.segments.forEach(segment => offsets.set(segment.node, segment.start));
 
-  const restoreText = (): void => {
-    for (const mark of marks) mark.replaceWith(...Array.from(mark.childNodes));
-    marks.length = 0;
-    for (const [segment, pieces] of patches) {
+  let cachedHighlights: Highlight[] | null = null;
+  let cachedHighlightRanges: DecorationRange[] = [];
+  let cachedQuery = '';
+  let cachedExpectedMatchCount: number | undefined = undefined;
+  let cachedSearchRanges: DecorationRange[] = [];
+  let initialized = false;
+  const stats = { highlightMatchRuns: 0, searchMatchRuns: 0 };
+
+  const restoreSegment = (segment: TextNodeSegment): void => {
+    const marks = segmentMarks.get(segment);
+    if (marks) {
+      for (const mark of marks) {
+        mark.replaceWith(...Array.from(mark.childNodes));
+        ownedMarks.delete(mark);
+      }
+      segmentMarks.delete(segment);
+    }
+    const pieces = patches.get(segment);
+    if (pieces) {
       // Coalesce only our splits. parent.normalize() could merge untouched
       // indexed siblings and invalidate their cached Text references.
       segment.node.appendData(pieces.map(piece => piece.data).join(''));
-      for (const piece of pieces) piece.remove();
+      for (const piece of pieces) {
+        offsets.delete(piece);
+        piece.remove();
+      }
+      patches.delete(segment);
     }
-    patches.clear();
+    offsets.set(segment.node, segment.start);
+    appliedRanges.delete(segment);
+  };
+
+  const applySegment = (segment: TextNodeSegment, entries: DecorationRange[]): void => {
+    let remainder = segment.node;
+    let cursor = 0;
+    const pieces: Text[] = [];
+    const marks: HTMLElement[] = [];
+    patches.set(segment, pieces);
+    segmentMarks.set(segment, marks);
+    appliedRanges.set(segment, entries);
+    offsets.set(segment.node, segment.start);
+
+    for (const range of entries) {
+      const text = remainder.splitText(range.start - cursor);
+      const tail = text.splitText(range.end - range.start);
+      pieces.push(text, tail);
+      offsets.set(text, segment.start + range.start);
+      offsets.set(tail, segment.start + range.end);
+      const mark = makeMark(root.ownerDocument, range);
+      text.before(mark);
+      mark.append(text);
+      marks.push(mark);
+      ownedMarks.add(mark);
+      remainder = tail;
+      cursor = range.end;
+    }
+  };
+
+  const findFirstIndexedText = (node: Node): Text | null => {
+    if (node.nodeType === 3) return offsets.has(node) ? (node as Text) : null;
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      const found = findFirstIndexedText(child);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  const findLastIndexedText = (node: Node): Text | null => {
+    if (node.nodeType === 3) return offsets.has(node) ? (node as Text) : null;
+    for (let child = node.lastChild; child; child = child.previousSibling) {
+      const found = findLastIndexedText(child);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  const resolveDomPoint = (
+    node: Node,
+    offset: number,
+    bias: 'start' | 'end' = 'start',
+  ): number | null => {
+    if (node.nodeType === 3) {
+      const start = offsets.get(node);
+      if (start === undefined) return null;
+      return start + Math.max(0, Math.min(offset, (node as Text).length));
+    }
+    if (node.nodeType !== 1 || !root.contains(node)) return null;
+    const childNodes = node.childNodes;
+    const idx = Math.max(0, Math.min(offset, childNodes.length));
+    if (bias === 'start') {
+      for (let i = idx; i < childNodes.length; i++) {
+        const text = findFirstIndexedText(childNodes[i]);
+        if (text) return offsets.get(text) ?? null;
+      }
+      for (let i = idx - 1; i >= 0; i--) {
+        const text = findLastIndexedText(childNodes[i]);
+        if (text) {
+          const start = offsets.get(text);
+          return start !== undefined ? start + text.length : null;
+        }
+      }
+      return null;
+    }
+    for (let i = idx - 1; i >= 0; i--) {
+      const text = findLastIndexedText(childNodes[i]);
+      if (text) {
+        const start = offsets.get(text);
+        return start !== undefined ? start + text.length : null;
+      }
+    }
+    for (let i = idx; i < childNodes.length; i++) {
+      const text = findFirstIndexedText(childNodes[i]);
+      if (text) return offsets.get(text) ?? null;
+    }
+    return null;
+  };
+
+  const resolveDomRange = (range: Range): ResolvedDomRange | null => {
+    const startOffset = resolveDomPoint(range.startContainer, range.startOffset, 'start');
+    const endOffset = resolveDomPoint(range.endContainer, range.endOffset, 'end');
+    if (startOffset === null || endOffset === null || endOffset < startOffset) return null;
+    return {
+      startOffset,
+      endOffset,
+      text: index.corpus.slice(startOffset, endOffset),
+    };
   };
 
   const savePoint = (node: Node, offset: number): SelectionPoint => {
@@ -160,7 +341,11 @@ export function createTextDecorationLayer(
     const before = node.childNodes.item(offset);
     const nextStart = before ? offsets.get(before) : undefined;
     if (nextStart !== undefined) return { corpusOffset: nextStart };
-    const ownedMark = marks.find(mark => mark === node || mark === before);
+    const ownedMark = ownedMarks.has(node as HTMLElement)
+      ? (node as HTMLElement)
+      : before && ownedMarks.has(before as HTMLElement)
+        ? (before as HTMLElement)
+        : undefined;
     if (ownedMark) {
       const text = ownedMark.firstChild;
       const textStart = text ? offsets.get(text) : undefined;
@@ -193,13 +378,40 @@ export function createTextDecorationLayer(
     };
   };
 
+  /** 二分查找定位包含 offset 的 TextNodeSegment（O(log S)），再在局部拆分片中定位精确 Text 节点。 */
   const pointAt = (offset: number): { node: Text; offset: number } | undefined => {
-    for (const segment of index.segments) {
-      if (segment.end < offset || segment.start > offset) continue;
-      for (const node of [segment.node, ...(patches.get(segment) ?? [])]) {
-        const start = offsets.get(node)!;
-        if (offset >= start && offset <= start + node.length)
-          return { node, offset: offset - start };
+    const segments = index.segments;
+    let lo = 0;
+    let hi = segments.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const seg = segments[mid];
+      if (offset < seg.start) {
+        hi = mid - 1;
+      } else if (offset > seg.end) {
+        lo = mid + 1;
+      } else {
+        found = mid;
+        break;
+      }
+    }
+    if (found < 0) return undefined;
+    const segment = segments[found];
+    const pieces = patches.get(segment);
+    if (!pieces) {
+      const start = offsets.get(segment.node);
+      if (start !== undefined && offset >= start && offset <= start + segment.node.length) {
+        return { node: segment.node, offset: offset - start };
+      }
+      return undefined;
+    }
+    const candidates = [segment.node, ...pieces];
+    for (let i = 0; i < candidates.length; i++) {
+      const node = candidates[i];
+      const start = offsets.get(node);
+      if (start !== undefined && offset >= start && offset <= start + node.length) {
+        return { node, offset: offset - start };
       }
     }
     return undefined;
@@ -217,10 +429,30 @@ export function createTextDecorationLayer(
     return offset < 0 ? undefined : { node: point.node, offset };
   };
 
-  const mutate = (apply: () => void): void => {
+  const applyIncremental = (nextBySegment: Map<TextNodeSegment, DecorationRange[]>): void => {
+    const toRestore: TextNodeSegment[] = [];
+    const toApply: Array<[TextNodeSegment, DecorationRange[]]> = [];
+
+    for (const [segment, prevEntries] of appliedRanges) {
+      const nextEntries = nextBySegment.get(segment);
+      if (!sameLocalRanges(prevEntries, nextEntries)) {
+        toRestore.push(segment);
+        if (nextEntries && nextEntries.length > 0) {
+          toApply.push([segment, nextEntries]);
+        }
+      }
+    }
+    for (const [segment, nextEntries] of nextBySegment) {
+      if (!appliedRanges.has(segment) && nextEntries.length > 0) {
+        toApply.push([segment, nextEntries]);
+      }
+    }
+
+    if (toRestore.length === 0 && toApply.length === 0) return;
+
     const selection = selectionOffsets();
-    restoreText();
-    apply();
+    for (const segment of toRestore) restoreSegment(segment);
+    for (const [segment, entries] of toApply) applySegment(segment, entries);
     if (selection) {
       const anchor = restorePoint(selection.anchor);
       const focus = restorePoint(selection.focus);
@@ -234,58 +466,75 @@ export function createTextDecorationLayer(
       root.dispatchEvent(new EventConstructor(TEXT_DECORATIONS_CHANGE_EVENT, { bubbles: true }));
   };
 
-  const decorate = (ranges: VisibleRange[]): void => {
-    let segmentIndex = 0;
+  const groupBySegment = (ranges: VisibleRange[]): Map<TextNodeSegment, DecorationRange[]> => {
     const bySegment = new Map<TextNodeSegment, DecorationRange[]>();
+    let segmentIndex = 0;
+    const segments = index.segments;
     for (const range of ranges) {
-      while (
-        segmentIndex < index.segments.length &&
-        index.segments[segmentIndex].end <= range.start
-      )
+      while (segmentIndex < segments.length && segments[segmentIndex].end <= range.start)
         segmentIndex++;
-      for (let i = segmentIndex; i < index.segments.length; i++) {
-        const segment = index.segments[i];
+      for (let i = segmentIndex; i < segments.length; i++) {
+        const segment = segments[i];
         if (segment.start >= range.end) break;
         const start = Math.max(range.start, segment.start);
         const end = Math.min(range.end, segment.end);
         if (start >= end) continue;
-        const local = { ...range, start: start - segment.start, end: end - segment.start };
+        const local: DecorationRange = {
+          ...range,
+          start: start - segment.start,
+          end: end - segment.start,
+        };
         const entries = bySegment.get(segment);
         if (entries) entries.push(local);
         else bySegment.set(segment, [local]);
       }
     }
-    for (const [segment, entries] of bySegment) {
-      let remainder = segment.node;
-      let cursor = 0;
-      const pieces: Text[] = [];
-      patches.set(segment, pieces);
-      for (const range of entries) {
-        const text = remainder.splitText(range.start - cursor);
-        const tail = text.splitText(range.end - range.start);
-        pieces.push(text, tail);
-        offsets.set(text, segment.start + range.start);
-        offsets.set(tail, segment.start + range.end);
-        const mark = makeMark(root.ownerDocument, range);
-        text.before(mark);
-        mark.append(text);
-        marks.push(mark);
-        remainder = tail;
-        cursor = range.end;
-      }
-    }
+    return bySegment;
   };
 
   return {
     index,
-    update: (highlights, query, expectedMatchCount) =>
-      mutate(() => {
-        decorate(
-          visibleRanges(
-            matchDecorations(index.corpus, highlights, query, format, expectedMatchCount),
-          ),
-        );
-      }),
-    clear: () => mutate(() => {}),
+    stats,
+    resolveDomPoint,
+    resolveDomRange,
+    update(highlights, query, expectedMatchCount) {
+      const normalizedQuery = (query ?? '').trim();
+      const hlChanged = !initialized || !sameHighlights(cachedHighlights, highlights);
+      const searchChanged =
+        !initialized ||
+        normalizedQuery !== cachedQuery ||
+        expectedMatchCount !== cachedExpectedMatchCount;
+      if (!hlChanged && !searchChanged) return;
+
+      initialized = true;
+      if (hlChanged) {
+        cachedHighlights = highlights.slice();
+        cachedHighlightRanges = matchHighlights(index.corpus, highlights);
+        stats.highlightMatchRuns++;
+      }
+      if (searchChanged) {
+        cachedQuery = normalizedQuery;
+        cachedExpectedMatchCount = expectedMatchCount;
+        cachedSearchRanges = matchSearch(index.corpus, normalizedQuery, format, expectedMatchCount);
+        stats.searchMatchRuns++;
+      }
+
+      const combined =
+        cachedHighlightRanges.length === 0
+          ? cachedSearchRanges.slice()
+          : cachedSearchRanges.length === 0
+            ? cachedHighlightRanges.slice()
+            : [...cachedHighlightRanges, ...cachedSearchRanges];
+      applyIncremental(groupBySegment(visibleRanges(combined)));
+    },
+    clear() {
+      cachedHighlights = null;
+      cachedHighlightRanges = [];
+      cachedQuery = '';
+      cachedExpectedMatchCount = undefined;
+      cachedSearchRanges = [];
+      initialized = false;
+      applyIncremental(new Map());
+    },
   };
 }

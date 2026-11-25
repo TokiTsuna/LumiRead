@@ -10,6 +10,7 @@ import { ProgressStateContext } from '../../src/contexts/ProgressContext';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
 import { TtsService, ttsService, type TtsSynthesisEngine } from '../../src/services/tts';
 import { TtsPlayer } from '../../src/components/TtsPlayer';
+import { createReaderViewportHandle } from '../../src/types/viewport';
 
 class FakeUtterance {
   constructor(public text: string) {}
@@ -55,7 +56,20 @@ async function setup(t: TestContext, format: 'markdown' | 'epub' | 'txt' = 'mark
   ];
   const markdown = { plainText: '第一句。第二句。第三句。第四句。' };
   const epub = { chapters };
-  const ui = { settings: DEFAULT_SETTINGS, updateSettings() {} } as unknown as UIContextType;
+  const ui = {
+    settings: DEFAULT_SETTINGS,
+    updateSettings() {},
+    getViewport: () => {
+      const el = env.document.getElementById('reader-scroll-container');
+      if (!el) return null;
+      return createReaderViewportHandle({
+        format: format === 'epub' ? 'epub' : 'markdown',
+        readingMode: el.dataset.readingMode === 'paginated' ? 'paginated' : 'scroll',
+        containerRef: { current: el },
+        contentRef: { current: el.querySelector('.reader-content') },
+      });
+    },
+  } as unknown as UIContextType;
   function Consumer() {
     context = React.useContext(TTSContext)!;
     return React.createElement(TtsPlayer);

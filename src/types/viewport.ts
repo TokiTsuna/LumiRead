@@ -1,0 +1,111 @@
+import type { RefObject } from 'react';
+import { scrollReaderElement, scrollReaderToRatio } from '@/utils/readerScroll';
+
+export type ViewportReadingMode = 'scroll' | 'paginated';
+
+/**
+ * 活跃 Viewer 向跨组件消费者（BottomBar、useHotkeys、TTS、Bookmarks、NavigationExecutor）
+ * 暴露的受控视口句柄，取代全仓 `#reader-scroll-container` 全局 DOM ID 查找。
+ */
+export interface ReaderViewportHandle {
+  readonly format: 'markdown' | 'epub';
+  readonly readingMode: ViewportReadingMode;
+  getScrollContainer(): HTMLElement | null;
+  getContentElement(): HTMLElement | null;
+  scrollToTop(smooth?: boolean): void;
+  scrollToRatio(ratio: number): void;
+  scrollBy(delta: number, smooth?: boolean): void;
+  scrollByViewport(direction: 'prev' | 'next', smooth?: boolean): void;
+  scrollElementIntoView(element: Element, options?: ScrollIntoViewOptions): void;
+  goPrevPage(): void;
+  goNextPage(): void;
+  goToPage(page: number): void;
+}
+
+export interface CreateReaderViewportHandleOptions {
+  format: 'markdown' | 'epub';
+  readingMode: ViewportReadingMode;
+  containerRef: RefObject<HTMLElement | null>;
+  contentRef: RefObject<HTMLElement | null>;
+  goPrevPage?: () => void;
+  goNextPage?: () => void;
+  goToPage?: (page: number) => void;
+}
+
+export function createReaderViewportHandle({
+  format,
+  readingMode,
+  containerRef,
+  contentRef,
+  goPrevPage,
+  goNextPage,
+  goToPage,
+}: CreateReaderViewportHandleOptions): ReaderViewportHandle {
+  return {
+    format,
+    readingMode,
+    getScrollContainer: () => containerRef.current,
+    getContentElement: () => contentRef.current,
+    scrollToTop(smooth = true) {
+      const container = containerRef.current;
+      if (!container) return;
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({
+          top: 0,
+          left: 0,
+          behavior: smooth ? 'smooth' : 'auto',
+        });
+      } else {
+        container.scrollTop = 0;
+        container.scrollLeft = 0;
+      }
+    },
+    scrollToRatio(ratio: number) {
+      const container = containerRef.current;
+      if (!container) return;
+      scrollReaderToRatio(
+        container,
+        ratio,
+        readingMode === 'paginated' ? 'horizontal' : 'vertical',
+      );
+    },
+    scrollBy(delta: number, smooth = true) {
+      const container = containerRef.current;
+      if (!container) return;
+      if (typeof container.scrollBy === 'function') {
+        container.scrollBy({
+          top: delta,
+          behavior: smooth ? 'smooth' : 'auto',
+        });
+      } else {
+        container.scrollTop += delta;
+      }
+    },
+    scrollByViewport(direction: 'prev' | 'next', smooth = true) {
+      const container = containerRef.current;
+      if (!container) return;
+      const distance = container.clientHeight;
+      const delta = direction === 'next' ? distance : -distance;
+      if (typeof container.scrollBy === 'function') {
+        container.scrollBy({
+          top: delta,
+          behavior: smooth ? 'smooth' : 'auto',
+        });
+      } else {
+        container.scrollTop += delta;
+      }
+    },
+    scrollElementIntoView(element: Element, options?: ScrollIntoViewOptions) {
+      scrollReaderElement(element, options, containerRef.current);
+    },
+    goPrevPage: () => {
+      goPrevPage?.();
+    },
+    goNextPage: () => {
+      goNextPage?.();
+    },
+    goToPage: (page: number) => {
+      goToPage?.(page);
+    },
+  };
+}

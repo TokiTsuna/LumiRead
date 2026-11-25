@@ -1,15 +1,18 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { use, useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useOptionalReaderActions, useOptionalReaderSelector } from '@/hooks/useReader';
+import { useOptionalUIActions } from '@/hooks/useUI';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+} from '@/controllers/navigationCoordinator';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import type { ReaderViewportHandle } from '@/types/viewport';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import type { EpubParseResult } from '../services/epubParser';
 import { createBookGuard, type BookMutation, type BookSession } from '@/utils/withBookGuard';
-import {
-  computeProgress,
-  scrollToReaderContainer,
-  resolveWeightedProgress,
-} from '../utils/readerNavigation';
-import { useReaderNavigation } from './useReaderNavigation';
+import { computeProgress, resolveWeightedProgress } from '../utils/readerNavigation';
 import { showToast } from '../utils/toastBus';
 import { getEpubChapterWeight } from '../utils/htmlUtils';
 
@@ -19,6 +22,8 @@ export interface UseBookmarksOptions {
   currentChapterIndex: number;
   setCurrentChapterIndex: (index: number) => void;
   setReadingProgress?: ((progress: number) => void) | null;
+  navigation?: NavigationCoordinator;
+  getViewport?: () => ReaderViewportHandle | null;
 }
 
 /** 以实际存储的位置判断重复。 */
@@ -38,8 +43,17 @@ export function useBookmarks({
   currentChapterIndex,
   setCurrentChapterIndex,
   setReadingProgress,
+  navigation: suppliedNavigation,
+  getViewport: suppliedGetViewport,
 }: UseBookmarksOptions) {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const uiActions = useOptionalUIActions();
+  const [fallbackNavigation] = useState(createNavigationCoordinator);
+  const navigation =
+    suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
+  const getViewport = suppliedGetViewport ?? uiActions?.getViewport;
 
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
@@ -68,10 +82,14 @@ export function useBookmarks({
 
   const chapterReady =
     !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
-  const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
+  useNavigationExecutor({
+    coordinator: navigation,
+    format: currentBookFormat === 'epub' ? 'epub' : 'markdown',
     bookId: currentBookId,
     chapterIndex: currentChapterIndex,
     contentReady: chapterReady,
+    getViewport,
+    primary: false,
   });
 
   const runBookmarkMutation = useCallback(
@@ -92,8 +110,7 @@ export function useBookmarks({
     if (!currentBookId) return;
     const bookId = currentBookId;
 
-    const container =
-      typeof document !== 'undefined' ? document.getElementById('reader-scroll-container') : null;
+    const container = getViewport?.()?.getScrollContainer() ?? null;
     const chaptersCount = epubParseResult?.chapters.length || 0;
     const chapterLengths =
       epubParseResult?.chapters.map(c => getEpubChapterWeight(c, bookId)) || undefined;
@@ -144,7 +161,14 @@ export function useBookmarks({
     else if (duplicate) showToast('当前位置已有书签');
     else if (!saved) showToast('书籍不存在，书签未保存');
     else showToast('已添加书签');
-  }, [currentBookId, currentBookFormat, epubParseResult, currentChapterIndex, runBookmarkMutation]);
+  }, [
+    currentBookId,
+    currentBookFormat,
+    epubParseResult,
+    currentChapterIndex,
+    runBookmarkMutation,
+    getViewport,
+  ]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
@@ -166,7 +190,6 @@ export function useBookmarks({
 
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
-      cancelPendingScroll();
       const percent = parseFloat(bm.location);
       if (currentBookFormat === 'epub' && epubParseResult) {
         let targetChapter = -1;
@@ -208,17 +231,26 @@ export function useBookmarks({
         }
 
         if (targetChapter !== -1) {
-          navigate(() => {
-            scrollToReaderContainer('reader-scroll-container', localRatio);
-          }, targetChapter);
+          navigation.dispatch({
+            type: 'bookmark',
+            bookId: currentBookId,
+            ratio: localRatio,
+            chapterIndex: targetChapter,
+          });
           if (targetChapter !== currentChapterIndex || !chapterReady)
             setCurrentChapterIndex(targetChapter);
+        } else {
+          navigation.cancel();
         }
       } else if (!isNaN(percent)) {
         setReadingProgress?.(percent);
-        navigate(() => {
-          scrollToReaderContainer('reader-scroll-container', percent / 100);
+        navigation.dispatch({
+          type: 'bookmark',
+          bookId: currentBookId,
+          ratio: percent / 100,
         });
+      } else {
+        navigation.cancel();
       }
     },
     [
@@ -229,8 +261,7 @@ export function useBookmarks({
       chapterReady,
       setCurrentChapterIndex,
       setReadingProgress,
-      navigate,
-      cancelPendingScroll,
+      navigation,
     ],
   );
 

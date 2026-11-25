@@ -13,11 +13,12 @@ import {
 } from 'react';
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { createBookSessionController, readReaderState } from '@/controllers/bookSessionController';
+import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
 import type { BookLoadOptions } from '@/controllers/bookContentLoader';
 import type { ElectronFilePayload } from '@/types/electron';
 import type { BookMetadata, ChapterChangeSource, TocItem } from '@/types/reader';
 import type { MarkdownParseResult } from '@/services/markdownParser';
-import type { EpubParseResult } from '@/services/epubParser';
+import type { EpubInput, EpubParseResult } from '@/services/epubParser';
 import { useStoreSelector } from '@/state/createStore';
 import { mergePersistedProgress } from '@/state/progressStore';
 import { libraryWriteQueue } from '@/utils/writeQueue';
@@ -45,12 +46,13 @@ export interface ReaderContextType {
     opts?: BookLoadOptions,
   ) => Promise<boolean>;
   loadEpubBlob: (
-    blob: Blob | ArrayBuffer | Uint8Array,
+    blob: EpubInput,
     metadata: BookMetadata,
     explicitSeq?: number,
     opts?: BookLoadOptions,
   ) => Promise<BookMetadata | null>;
   openFilePayload: (payload: ElectronFilePayload) => Promise<void>;
+  reloadTextSource?: (sessionId: string, bookId: string) => Promise<boolean>;
   handleFileLoaded: (file: File, opts?: { source?: 'drop' | 'input' }) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
   handleOpenSampleMd: () => Promise<void>;
@@ -78,6 +80,7 @@ export interface ReaderContextType {
   selectTocItem: (item: TocItem) => void;
   pendingAnchor: string | null;
   setPendingAnchor: (anchor: string | null) => void;
+  navigation?: NavigationCoordinator;
   openSequence: number;
 }
 
@@ -93,7 +96,11 @@ export async function settleQueueFailureForBarrier(
 }
 
 export type ReaderState = ReturnType<typeof readReaderState>;
-export type ReaderActions = ReturnType<typeof createBookSessionController>['actions'];
+export type ReaderActions = Omit<
+  ReturnType<typeof createBookSessionController>['actions'],
+  'reloadTextSource'
+> &
+  Pick<ReaderContextType, 'reloadTextSource'>;
 type ReaderScope = ReturnType<typeof createBookSessionController>;
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
@@ -121,7 +128,7 @@ function ReaderCompatibility({ scope, children }: { scope: ReaderScope; children
     [openedBook, saved],
   );
   const value = useMemo<ReaderContextType>(
-    () => ({ ...state, ...scope.actions, books, currentBook }),
+    () => ({ ...state, ...scope.actions, navigation: scope.navigation, books, currentBook }),
     [scope, state, books, currentBook],
   );
   return <ReaderContext.Provider value={value}>{children}</ReaderContext.Provider>;

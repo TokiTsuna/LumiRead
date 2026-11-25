@@ -48,7 +48,8 @@ function makeMockUi(settings: ReaderSettings): UIContextType {
     registerModal: () => () => {},
     isTopModal: () => true,
     isAnyModalOpen: true,
-    registerPageNavigator: () => () => {},
+    registerViewport: () => () => {},
+    getViewport: () => null,
     navigatePage: () => {},
   };
 }
@@ -225,13 +226,13 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     // 初始焦点移入对话框（面板本身），而不是留在打开按钮上
     assertSameElement(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
 
-    // B-38 Tab 语义：原生 button + aria-pressed，选中态与当前 tab 对应
-    const tabButtons = Array.from(panel.querySelectorAll('button[aria-pressed]')).filter(b =>
+    // Tab 选中态与当前设置面板对应
+    const tabButtons = Array.from(panel.querySelectorAll('[role=tablist] [role=tab]')).filter(b =>
       /排版与版式|外观与主题|语音与朗读|快捷键指南/.test(b.textContent ?? ''),
     );
-    assert.equal(tabButtons.length, 4, '4 个设置 Tab 都必须暴露 aria-pressed');
-    const activeTabButton = tabButtons.find(b => b.getAttribute('aria-pressed') === 'true');
-    assert.ok(activeTabButton, '当前激活 tab 的 aria-pressed 必须为 true');
+    assert.equal(tabButtons.length, 4, '设置应有 4 个 Tab');
+    const activeTabButton = tabButtons.find(b => b.getAttribute('aria-selected') === 'true');
+    assert.ok(activeTabButton, '当前 tab 必须是唯一选中的 tab');
     assert.match(activeTabButton.textContent ?? '', /排版与版式/);
 
     // Tab 在末个可聚焦元素上环绕到首个

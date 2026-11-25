@@ -366,3 +366,17 @@ test('C-16 TXT 标题、伪断行与实体的全文搜索和高亮 data-search-i
     );
   }
 });
+test('异步 TXT 按段落分割，保留同步解析的语料和标题，并支持中止', async () => {
+  const { parsePlainText, parsePlainTextAsync } = await import('@/services/textParser');
+  const { buildMatchCorpus } = await import('@/utils/documentStream');
+  const source = '第一章\n' + '春眠不觉晓。'.repeat(125) + '\n\n';
+  const input = source + '读者正文。\n\n'.repeat(9500);
+  const result = await parsePlainTextAsync(input);
+  assert.equal(result.searchText, buildMatchCorpus(result.html));
+  assert.deepEqual(result.toc, parsePlainText(source).toc);
+  assert.match(result.html, /<section class="reader-section">/);
+  const controller = new AbortController();
+  const parsing = parsePlainTextAsync(input, undefined, controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  await assert.rejects(parsing, { name: 'AbortError' });
+});

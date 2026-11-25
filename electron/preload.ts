@@ -47,6 +47,17 @@ const electronAPI = {
   onOpenFile: callback => openFileDispatcher.subscribe(callback),
   openNativeFileDialog: () => invoke('dialog:openFile'),
   readSourceFile: (filePath, token) => invoke('file:readSource', filePath, token),
+  openRelativeMarkdown: (id: string, relPath: string) =>
+    invoke('file:openRelativeMarkdown', id, relPath),
+  reloadSource: (id: string) => invoke('source:reload', id),
+  watchSource: (id: string) => invoke('source:watch', id),
+  activateBookSession: (id: string | null) => invoke('book:activate', id),
+  releaseBookSession: (id: string) => invoke('book:release', id),
+  setWindowBackground: (color: string) => invoke('window:setBackground', color),
+  onSourceChanged: (callback: (...args: IpcPushEvents['source:changed']) => void) =>
+    onPush('source:changed', callback),
+  onEpubBudgetExceeded: (callback: (...args: IpcPushEvents['book:epubBudgetExceeded']) => void) =>
+    onPush('book:epubBudgetExceeded', callback),
   openDroppedFile: async file => {
     const filePath = trustedDrop.takePath(file);
     return filePath ? invoke('file:openDropped', filePath) : null;

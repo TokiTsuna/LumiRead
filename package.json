@@ -12,6 +12,8 @@
     "dev:web": "vite --mode web",
     "build": "tsc && vite build",
     "test": "vite-node tests/index.test.ts",
+    "test:file": "node scripts/run-test-file.mjs",
+    "test:e2e": "playwright test",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write . --ignore-path .gitignore --ignore-path .prettierignore",
@@ -34,6 +36,7 @@
     "@fontsource/source-serif-4": "^5.3.0",
     "clsx": "^2.1.1",
     "dompurify": "^3.4.17",
+    "entities": "8.0.0",
     "highlight.js": "^11.11.1",
     "idb": "^8.0.2",
     "jschardet": "^3.1.4",
@@ -46,16 +49,22 @@
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.0.2",
     "yaml": "^2.9.0",
+    "yauzl": "^3.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@electron/asar": "^3.4.1",
+    "@electron/fuses": "^1.8.0",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "@types/jsdom": "^30.0.0",
     "@types/jszip": "^3.4.1",
     "@types/katex": "^0.16.7",
     "@types/node": "^22.13.4",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
+    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "electron": "^43.8.7",
@@ -88,6 +97,8 @@
   },
   "build": {
     "afterAllArtifactBuild": "./scripts/windows-artifacts.mjs",
+    "afterPack": "./scripts/apply-electron-fuses.mjs",
+    "asar": true,
     "appId": "com.lumiread.app",
     "productName": "LumiRead",
     "copyright": "Copyright © 2026 LumiRead Team",
@@ -99,6 +110,8 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "build/icon.ico",
+      "build/icon.png",
       "!node_modules/**/*"
     ],
     "win": {

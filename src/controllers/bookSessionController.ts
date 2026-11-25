@@ -25,6 +25,10 @@ import type {
 } from '@/types/reader';
 import type { EpubChapter } from '@/types/reader';
 import type { BookSession } from '@/utils/withBookGuard';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+} from '@/controllers/navigationCoordinator';
 import { isEpubBook, isTextBook } from '@/utils/bookMetadata';
 import { selectReaderTocItem } from '@/utils/tocNavigation';
 import { showToast } from '@/utils/toastBus';
@@ -182,6 +186,7 @@ export function createBookSessionController(progressStore = createProgressStore(
     pendingAnchor: null,
     isLoading: false,
   });
+  const navigation: NavigationCoordinator = createNavigationCoordinator();
   const getState = () => readReaderState(store.getState());
   const persistedProgress = (bookId: string) => progressStore.getState().persistedByBookId[bookId];
   let shelfRevision = 0;
@@ -479,6 +484,7 @@ export function createBookSessionController(progressStore = createProgressStore(
   const cancelBookLoad = () => {
     finishContentLoad();
     clearPendingAnchor();
+    navigation.cancel();
   };
 
   let textSettings: TextSettings | undefined;
@@ -487,7 +493,10 @@ export function createBookSessionController(progressStore = createProgressStore(
     progress: { resolveLatestProgress },
     stateActions: {
       beginContentLoad(keepPendingAnchor) {
-        if (!keepPendingAnchor) clearPendingAnchor();
+        if (!keepPendingAnchor) {
+          clearPendingAnchor();
+          navigation.cancel();
+        }
         set('isLoading', true);
       },
       finishContentLoad,
@@ -497,6 +506,7 @@ export function createBookSessionController(progressStore = createProgressStore(
   });
 
   function clearReaderSession(): void {
+    navigation.cancel();
     send({ type: 'close' }, true);
     loader.syncReaderState({ currentBookId: null, settings: textSettings });
     releaseActiveBlobUrls();
@@ -558,9 +568,12 @@ export function createBookSessionController(progressStore = createProgressStore(
     let disposed = false;
     let previous: ActiveDocument | null = null;
     let unsubscribeFatal: (() => void) | undefined;
+    let chapterRead: AbortController | undefined;
     const syncChapter = () => {
       const target = store.getState().session.document;
       if (target === previous) return;
+      chapterRead?.abort();
+      chapterRead = undefined;
       const oldSession = previous?.kind === 'epub' ? previous.result.session : undefined;
       const session = target?.kind === 'epub' ? target.result.session : undefined;
       previous = target;
@@ -572,18 +585,25 @@ export function createBookSessionController(progressStore = createProgressStore(
         });
       }
       if (target?.kind !== 'epub' || target.chapterState !== 'loading' || !session) return;
-      void session.readChapter(target.chapterIndex).then(
-        chapter => {
-          if (!disposed) send({ type: 'chapterReady', target, chapter });
-        },
-        error => {
-          if (disposed || store.getState().session.document !== target) return;
-          send({ type: 'chapterFailed', target, error });
-          if (!(error instanceof Error && error.name === 'EpubBudgetExceededError')) {
-            showToast(`章节读取失败：${error instanceof Error ? error.message : String(error)}`);
-          }
-        },
-      );
+      const controller = new AbortController();
+      chapterRead = controller;
+      void session
+        .readChapter(target.chapterIndex, {
+          signal: controller.signal,
+          priority: 'interactive',
+        })
+        .then(
+          chapter => {
+            if (!disposed) send({ type: 'chapterReady', target, chapter });
+          },
+          error => {
+            if (disposed || store.getState().session.document !== target) return;
+            send({ type: 'chapterFailed', target, error });
+            if (!(error instanceof Error && error.name === 'EpubBudgetExceededError')) {
+              showToast(`章节读取失败：${error instanceof Error ? error.message : String(error)}`);
+            }
+          },
+        );
     };
     const unsubscribe = store.subscribe(syncChapter);
     syncChapter();
@@ -596,6 +616,7 @@ export function createBookSessionController(progressStore = createProgressStore(
     return () => {
       mounted = false;
       disposed = true;
+      chapterRead?.abort();
       unsubscribe();
       unsubscribeFatal?.();
       window.removeEventListener('pagehide', flushOnUnload);
@@ -639,9 +660,19 @@ export function createBookSessionController(progressStore = createProgressStore(
           setCurrentChapterIndex,
           setPendingAnchor,
           setActiveTocId,
+          navigation,
         },
         item,
       ),
   };
-  return { store, progressStore, getState, actions, loadShelf, start, syncTextSettings };
+  return {
+    store,
+    progressStore,
+    navigation,
+    getState,
+    actions,
+    loadShelf,
+    start,
+    syncTextSettings,
+  };
 }

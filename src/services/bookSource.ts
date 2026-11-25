@@ -1,11 +1,20 @@
 import type { BookData, BookMetadata, BookSourceRef } from '@/types/reader';
 import { LOCAL_BOOK_CACHE_LIMIT_BYTES, type ElectronFilePayload } from '../../shared/ipcContract';
+import type { EpubInput } from '@/services/epubParser';
 
 export { LOCAL_BOOK_CACHE_LIMIT_BYTES };
 
-export type BookSource = (
-  { kind: 'text'; text: string } | { kind: 'epub'; data: Blob | ArrayBuffer | Uint8Array }
-) & { cachedFallback?: boolean };
+export type BookSource = ({ kind: 'text'; text: string } | { kind: 'epub'; data: EpubInput }) & {
+  cachedFallback?: boolean;
+  sessionId?: string;
+};
+
+export function releaseBookSession(id: string | undefined): void {
+  if (!id) return;
+  void window.electronAPI
+    ?.releaseBookSession?.(id)
+    .catch(error => console.warn('关闭本地书籍会话失败', error));
+}
 
 /** 会话级载荷只为大文件保存重定位元数据；历史无凭证记录不受影响。 */
 export function shouldCacheBookContent(
@@ -29,7 +38,7 @@ export function prepareBookForStorage(book: BookData): BookData {
 function sourceFromPayload(payload: ElectronFilePayload, book: BookData): BookSource {
   if (
     (book.format === 'epub') !== payload.isBinary ||
-    (payload.isBinary ? !payload.data : typeof payload.content !== 'string')
+    (payload.isBinary ? !payload.data && !payload.diskEpub : typeof payload.content !== 'string')
   ) {
     throw new Error('本地文件读取不完整，请重新打开该文件');
   }
@@ -41,9 +50,10 @@ function sourceFromPayload(payload: ElectronFilePayload, book: BookData): BookSo
   ) {
     throw new Error('本地文件内容已变化，请重新打开文件，避免混用阅读进度和批注');
   }
+  const session = payload.sessionId ? { sessionId: payload.sessionId } : {};
   return payload.isBinary
-    ? { kind: 'epub', data: payload.data }
-    : { kind: 'text', text: payload.content };
+    ? { kind: 'epub', data: payload.diskEpub ?? payload.data, ...session }
+    : { kind: 'text', text: payload.content, ...session };
 }
 
 /** Prefer disk without cloning IndexedDB payloads; small cached files can still open offline. */
@@ -60,7 +70,14 @@ export async function readStoredBookSource(book: BookData): Promise<BookSource> 
     } catch (error) {
       console.warn('Failed to reopen local book source:', error);
     }
-    if (payload) return sourceFromPayload(payload, book);
+    if (payload) {
+      try {
+        return sourceFromPayload(payload, book);
+      } catch (error) {
+        releaseBookSession(payload.sessionId);
+        throw error;
+      }
+    }
   }
   if (book.format === 'epub' && book.epubBlob)
     return { kind: 'epub', data: book.epubBlob, cachedFallback: !!book.sourceToken };

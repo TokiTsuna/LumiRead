@@ -1,7 +1,24 @@
 import { usePageNavigation } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
-import React, { useLayoutEffect, useRef, useMemo } from 'react';
+import React, {
+  use,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useState,
+} from 'react';
 import { ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
+import { createReaderViewportHandle } from '@/types/viewport';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+} from '@/controllers/navigationCoordinator';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import { useReaderTextSelection } from '@/hooks/reader/useReaderTextSelection';
+import { useOptionalUIActions } from '@/hooks/useUI';
 import { MermaidModal } from './MermaidModal';
 import { PageNavigationBar } from './PageNavigationBar';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -20,7 +37,6 @@ import { useMermaidHydration } from '../hooks/useMermaidHydration';
 import { useMermaidModal } from '../hooks/useMermaidModal';
 import { useMarkdownContentEvents } from '../hooks/useMarkdownContentEvents';
 import { useMarkdownScrollProgress } from '../hooks/useMarkdownScrollProgress';
-import { useMarkdownTextSelection } from '../hooks/useMarkdownTextSelection';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { MarkdownViewerContent } from './markdown/MarkdownViewerContent';
 import { DEFAULT_SETTINGS } from '../services/storage';
@@ -41,11 +57,19 @@ const EMPTY_HIGHLIGHTS: Highlight[] = [];
 
 interface MarkdownEnhancementsProps {
   contentRef: React.RefObject<HTMLElement | null>;
+  containerRef: React.RefObject<HTMLElement | null>;
   baseHtml: string;
   settings: ReaderSettings;
+  navigation: NavigationCoordinator;
 }
 
-function MarkdownEnhancements({ contentRef, baseHtml, settings }: MarkdownEnhancementsProps) {
+function MarkdownEnhancements({
+  contentRef,
+  containerRef,
+  baseHtml,
+  settings,
+  navigation,
+}: MarkdownEnhancementsProps) {
   const { books, currentBook } = useReaderSelector(
     state => ({ books: state.books, currentBook: state.currentBook }),
     shallowEqual,
@@ -71,6 +95,7 @@ function MarkdownEnhancements({ contentRef, baseHtml, settings }: MarkdownEnhanc
 
   const { hydrateMermaidContainers } = useMermaidHydration({
     contentRef,
+    containerRef,
     contentVersion: baseHtml,
     settings: {
       enableMermaid: settings.enableMermaid,
@@ -93,6 +118,7 @@ function MarkdownEnhancements({ contentRef, baseHtml, settings }: MarkdownEnhanc
     showToast,
     toggleFold,
     handleTaskChange,
+    navigation,
   });
 
   return (
@@ -117,7 +143,13 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     shallowEqual,
   );
   const { setPendingAnchor, setActiveTocId, persistProgress } = useReaderActions();
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const uiActions = useOptionalUIActions();
   const setReadingProgress = useProgressSetter();
+
+  const [fallbackNavigation] = useState(createNavigationCoordinator);
+  const navigation = readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
 
   const htmlContent =
     props.htmlContent !== undefined ? props.htmlContent : mdParseResult?.html || '';
@@ -136,7 +168,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   );
   const { safeSetTimeout } = useSafeTimeout();
 
-  useTextDecorations({
+  const layerRef = useTextDecorations({
     contentRef,
     baseHtml,
     highlights: props.highlights ?? EMPTY_HIGHLIGHTS,
@@ -152,14 +184,46 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     enabled: isPaginated,
     contentVersion: `${baseHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
   });
-  const { goPrevPage, goNextPage } = pageNavigation;
+  const { goPrevPage, goNextPage, goToPage } = pageNavigation;
+
+  const registerViewport = uiActions?.registerViewport;
+  useEffect(() => {
+    if (!registerViewport) return;
+    const handle = createReaderViewportHandle({
+      format: 'markdown',
+      readingMode: settings.readingMode,
+      containerRef,
+      contentRef,
+      goPrevPage,
+      goNextPage,
+      goToPage,
+    });
+    return registerViewport(handle);
+  }, [registerViewport, settings.readingMode, goPrevPage, goNextPage, goToPage]);
+
+  useNavigationExecutor({
+    coordinator: navigation,
+    format: 'markdown',
+    bookId: currentBook?.id,
+    chapterIndex: 0,
+    contentReady: true,
+    contentVersion: baseHtml,
+    readingMode: settings.readingMode,
+    containerRef,
+    contentRef,
+    safeSetTimeout,
+    onPendingAnchorCleared: () => setPendingAnchor(null),
+    primary: true,
+  });
+
   useTtsSentenceHighlighter({
     contentRef,
     containerRef,
     contentVersion: baseHtml,
     isPaginated,
-    goToPage: pageNavigation.goToPage,
+    goToPage,
   });
+
   // Scroll progress, ScrollSpy, and initial scroll restoration are owned by the extracted hook.
   useMarkdownScrollProgress({
     containerRef,
@@ -172,9 +236,11 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     contentVersion: baseHtml,
   });
 
-  // Text selection for highlights is owned by the extracted hook.
-  useMarkdownTextSelection({
+  // Unified text selection backed by TextDecorationLayer's live WeakMap offsets.
+  useReaderTextSelection({
     contentRef,
+    format: 'markdown',
+    layerRef,
     onTextSelected,
   });
 
@@ -189,6 +255,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
       ) : null}
       <div
         id="reader-scroll-container"
+        data-reader-viewport="true"
         ref={containerRef}
         data-reading-mode={settings.readingMode}
         className={
@@ -215,11 +282,19 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
             pendingAnchor={pendingAnchor}
             safeSetTimeout={safeSetTimeout}
             setPendingAnchor={setPendingAnchor}
+            bookId={currentBook?.id}
+            navigation={navigation}
           />
         </div>
       </div>
       {currentBook?.format !== 'txt' ? (
-        <MarkdownEnhancements contentRef={contentRef} baseHtml={baseHtml} settings={settings} />
+        <MarkdownEnhancements
+          contentRef={contentRef}
+          containerRef={containerRef}
+          baseHtml={baseHtml}
+          settings={settings}
+          navigation={navigation}
+        />
       ) : null}
       {isPaginated ? (
         <PageNavigationBar

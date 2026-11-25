@@ -154,3 +154,54 @@ test('正文叠层更新保留文本端点、mark 元素端点和反向原生选
     env.restore();
   }
 });
+
+test('搜索打字时 100 条高亮执行 0 次高亮重匹配，且 resolveDomRange 在 <mark> 拆分后精确一致', async () => {
+  const env = await installDomGlobals({ globals: false });
+  try {
+    const root = env.document.createElement('article');
+    const paragraphs = Array.from({ length: 100 }, (_, i) =>
+      i === 0
+        ? `<p>第0段正文包含关键词token0以及普通阅读内容。</p>`
+        : `<p>第${i}段正文包含关键词token${i}以及检索目标字样。</p>`,
+    );
+    root.innerHTML = paragraphs.join('');
+    env.document.body.append(root);
+
+    const highlights: Highlight[] = Array.from({ length: 100 }, (_, i) =>
+      highlight(`hl-${i}`, `token${i}`, i + 1),
+    );
+    const layer = createTextDecorationLayer(root, 'markdown');
+    layer.update(highlights, '');
+    assert.equal(layer.stats?.highlightMatchRuns, 1, '首次注入高亮只运行 1 次匹配');
+    const firstHighlightMark = root.querySelector('mark[data-highlight-id="hl-0"]');
+    assert.ok(firstHighlightMark);
+
+    // 连续打字搜索：highlights 未变，highlightMatchRuns 必须保持为 1（0 次重匹配）。
+    for (const q of ['检', '检索', '检索目', '检索目标', '']) {
+      layer.update(highlights, q);
+    }
+    assert.equal(
+      layer.stats?.highlightMatchRuns,
+      1,
+      '搜索打字期间 100 条高亮必须执行 0 次高亮重匹配',
+    );
+    assert.equal(
+      root.querySelector('mark[data-highlight-id="hl-0"]'),
+      firstHighlightMark,
+      '未受搜索影响的段落其 <mark> 节点应原地保留',
+    );
+
+    // 在已被 <mark> 拆分的段落尾部文本节点上调用 resolveDomRange，偏移必须与语料一致。
+    const tailText = firstHighlightMark.nextSibling as Text;
+    assert.ok(tailText && tailText.nodeType === 3);
+    const range = env.document.createRange();
+    range.setStart(tailText, 2);
+    range.setEnd(tailText, 6);
+    const resolved = layer.resolveDomRange(range);
+    assert.ok(resolved);
+    assert.equal(resolved.text, '普通阅读');
+    assert.equal(layer.index.corpus.slice(resolved.startOffset, resolved.endOffset), '普通阅读');
+  } finally {
+    env.restore();
+  }
+});

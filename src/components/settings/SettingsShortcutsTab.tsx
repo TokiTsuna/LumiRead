@@ -1,72 +1,28 @@
 import React from 'react';
+import { READER_SHORTCUTS } from '@/constants/shortcuts';
 
 export const SettingsShortcutsTab: React.FC = () => {
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="space-y-2">
-        <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
-          // 全局键盘快捷键 (KEYBOARD SHORTCUTS)
-        </label>
-        <div className="rounded-none border border-current/20 bg-current/10 overflow-hidden divide-y divide-current/5 text-xs font-mono">
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">向下平滑滚动 / 下一小节</span>
-            <div className="flex gap-1">
-              <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-                J
-              </kbd>
-              <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-                ↓
-              </kbd>
+        <h3 className="text-[11px] font-mono font-bold text-current/90">全局键盘快捷键</h3>
+        <dl className="border border-current/20 bg-current/10 divide-y divide-current/5 text-xs font-mono">
+          {READER_SHORTCUTS.map(({ keys, label }) => (
+            <div key={label} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+              <dt className="text-current/90">{label}</dt>
+              <dd className="flex gap-1">
+                {keys.map(key => (
+                  <kbd
+                    key={key}
+                    className="px-2 py-0.5 bg-current/10 border border-current/20 text-[11px] text-current/80"
+                  >
+                    {key}
+                  </kbd>
+                ))}
+              </dd>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">向上平滑滚动 / 上一小节</span>
-            <div className="flex gap-1">
-              <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-                K
-              </kbd>
-              <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-                ↑
-              </kbd>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">展开 / 收起大纲与侧边栏</span>
-            <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-              M
-            </kbd>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">快速循环切换 5 套阅读主题</span>
-            <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-              T
-            </kbd>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">全书搜索 (聚焦搜索框)</span>
-            <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-              Ctrl + F / ⌘ + F
-            </kbd>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">切换沉浸式全屏模式</span>
-            <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-              F11
-            </kbd>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5">
-            <span className="text-current/90">关闭所有弹窗 / 取消划词选区</span>
-            <kbd className="px-2 py-0.5 bg-current/10 border border-current/20 rounded-none text-[11px] text-current/80">
-              Escape
-            </kbd>
-          </div>
-        </div>
+          ))}
+        </dl>
       </div>
 
       {/* About Box */}

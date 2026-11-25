@@ -764,3 +764,15 @@ test('C-05 resolveWeightedProgress chapterLengths 缺失/不匹配时退回等�
     localRatio: 0,
   });
 });
+
+test('滚动分段跳过屏幕外布局时，revealFoldScope 将目标视为可导航', async () => {
+  const { revealFoldScope } = await import('@/utils/readerNavigation');
+  await withJsdomDom(
+    '<article class="reader-content"><section class="reader-section"><p>屏幕外正文</p></section></article>',
+    ({ document }) => {
+      const target = document.querySelector('p')!;
+      assert.equal(target.getClientRects().length, 0);
+      assert.equal(revealFoldScope(target), true);
+    },
+  );
+});

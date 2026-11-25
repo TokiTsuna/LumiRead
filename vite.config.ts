@@ -13,12 +13,13 @@ function devCspPlugin() {
       // 2. Allow the loopback HMR websocket. Production keeps the strict CSP.
       return html
         .replace(/script-src 'self';/i, "script-src 'self' 'unsafe-inline';")
-        .replace(/connect-src 'self';/i, "connect-src 'self' ws://127.0.0.1:*;");
+        .replace(/connect-src ([^;]+);/i, 'connect-src $1 ws://127.0.0.1:*;');
     },
   };
 }
 
 export default defineConfig(({ command, mode }) => ({
+  base: './',
   // Vite's web dev server and vite-node do not start an Electron process.
   plugins: [
     devCspPlugin(),
@@ -82,6 +83,7 @@ export default defineConfig(({ command, mode }) => ({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  worker: { format: 'es' },
   server: {
     port: 5173,
     host: '127.0.0.1',

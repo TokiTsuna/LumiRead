@@ -214,7 +214,9 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
 
   class MockResizeObserver {
     static instances: MockResizeObserver[] = [];
-    callback: (entries: Array<{ contentRect: { width: number; height: number } }>) => void;
+    callback: (
+      entries: Array<{ target: Element; contentRect: { width: number; height: number } }>,
+    ) => void;
     observed: Element[] = [];
     disconnected = false;
     constructor(callback: (entries: any[]) => void) {
@@ -242,6 +244,28 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
     const containerRef: { current: HTMLElement | null } = { current: null };
     const contentRef: { current: HTMLElement | null } = { current: null };
     let contentVersion = 'v1';
+    let firstMeasurements = 0;
+    let secondMeasurements = 0;
+    const heading = (id: string, measure: () => void) =>
+      React.createElement(
+        'h2',
+        {
+          className: 'reader-heading',
+          id,
+          ref: (element: HTMLElement | null) => {
+            if (!element) return;
+            Object.defineProperties(element, {
+              offsetParent: { configurable: true, value: dom.window.document.body },
+              offsetHeight: { configurable: true, value: 16 },
+            });
+            element.getBoundingClientRect = () => {
+              measure();
+              return new dom.window.DOMRect(0, 10, 160, 16);
+            };
+          },
+        },
+        id,
+      );
 
     const Harness = () => {
       useMarkdownScrollProgress({
@@ -259,11 +283,24 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
             containerRef.current = el;
           },
         },
-        React.createElement('div', {
-          ref: (el: HTMLElement | null) => {
-            contentRef.current = el;
+        React.createElement(
+          'article',
+          {
+            ref: (el: HTMLElement | null) => {
+              contentRef.current = el;
+            },
           },
-        }),
+          React.createElement(
+            'section',
+            { className: 'reader-section' },
+            heading('first', () => firstMeasurements++),
+          ),
+          React.createElement(
+            'section',
+            { className: 'reader-section' },
+            heading('second', () => secondMeasurements++),
+          ),
+        ),
       );
     };
 
@@ -275,48 +312,38 @@ test('[B-24] ResizeObserver 突发尺寸变化只重建一次标题缓存，相�
     });
 
     const contentEl = contentRef.current!;
-    const originalQuerySelectorAll = contentEl.querySelectorAll.bind(contentEl);
-    let headingCacheBuilds = 0;
-    (contentEl as any).querySelectorAll = (selector: string) => {
-      if (selector === '.reader-heading') headingCacheBuilds += 1;
-      return originalQuerySelectorAll(selector);
-    };
-
+    const [first, second] = Array.from(contentEl.children);
     const observer = MockResizeObserver.instances[0];
-    assert.ok(observer, 'ResizeObserver must observe the content element');
-    assert.equal(observer.observed[0], contentEl);
-
-    const buildsAfterMount = headingCacheBuilds;
-    // 一次突发：连续三次不同尺寸（折叠/字体/图片加载的典型时序）
-    observer.callback([{ contentRect: { width: 500, height: 100 } }]);
-    observer.callback([{ contentRect: { width: 500, height: 160 } }]);
-    observer.callback([{ contentRect: { width: 500, height: 220 } }]);
+    assert.ok(observer);
+    assert.deepEqual(observer.observed, [contentEl, first, second]);
+    const firstAfterMount = firstMeasurements;
+    const secondAfterMount = secondMeasurements;
+    const resize = (height: number) =>
+      observer.callback([{ target: first, contentRect: { width: 500, height } }]);
+    resize(100);
+    resize(160);
+    resize(220);
     await env.advanceTime(0);
-    assert.equal(
-      headingCacheBuilds,
-      buildsAfterMount + 1,
-      '120ms 防抖窗口内的一次突发只允许重建一次标题位置缓存',
-    );
+    assert.equal(firstMeasurements, firstAfterMount + 1);
+    assert.equal(secondMeasurements, secondAfterMount, '尺寸变化只重新测量受影响的分段');
 
-    // 尺寸与上一次相同的通知直接跳过
-    observer.callback([{ contentRect: { width: 500, height: 220 } }]);
+    resize(220);
     await env.advanceTime(0);
-    assert.equal(
-      headingCacheBuilds,
-      buildsAfterMount + 1,
-      'contentRect 宽高未变化的重复通知不得触发重建',
-    );
+    assert.equal(firstMeasurements, firstAfterMount + 1, '相同尺寸不触发测量');
 
-    // 保留 contentVersion 主动重建路径
+    const autoState = new dom.window.Event('contentvisibilityautostatechange');
+    Object.defineProperty(autoState, 'skipped', { value: false });
+    second.dispatchEvent(autoState);
+    await env.advanceTime(0);
+    assert.equal(firstMeasurements, firstAfterMount + 1);
+    assert.equal(secondMeasurements, secondAfterMount + 1, '进入视口只刷新对应分段');
+
     contentVersion = 'after-content-change';
     await act(async () => {
       root.render(React.createElement(Harness));
     });
-    assert.equal(
-      headingCacheBuilds,
-      buildsAfterMount + 2,
-      'contentVersion 变化必须立即重建标题位置缓存',
-    );
+    assert.equal(firstMeasurements, firstAfterMount + 2);
+    assert.equal(secondMeasurements, secondAfterMount + 2);
 
     await act(async () => {
       root.unmount();

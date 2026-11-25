@@ -11,6 +11,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isWindowBackground } from './windowState';
 import type {
   ElectronFilePayload,
   IpcInvokeChannels,
@@ -143,6 +144,23 @@ export interface NavigationPolicyOptions {
   appIndexPath: string;
 }
 
+export function desktopContentSecurityPolicy(devServerUrl?: string): string {
+  return [
+    "default-src 'self'",
+    devServerUrl ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'",
+    "worker-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: lumiread-asset:",
+    "font-src 'self' data:",
+    `connect-src 'self' lumiread-asset:${devServerUrl ? ' ws://127.0.0.1:*' : ''}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
 /**
  * In production only the packaged `dist/index.html` may be navigated to;
  * in dev only the dev server origin is allowed. Anything else is blocked and
@@ -243,6 +261,16 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
   showOpenDialog(window: W, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
   openExternal(...args: InvokeArgs<'shell:openExternal'>): Promise<void>;
   logError?(message: string, error: unknown): void;
+  localBooks?: {
+    openRelativeMarkdown(
+      ...args: InvokeArgs<'file:openRelativeMarkdown'>
+    ): Promise<ElectronFilePayload | null>;
+    reload(...args: InvokeArgs<'source:reload'>): Promise<ElectronFilePayload | null>;
+    watch(id: string): void;
+    activate(id: string | null): void;
+    release(id: string): Promise<void>;
+  };
+  setWindowBackground?(color: string): void;
 }
 
 export interface IpcHandlers {
@@ -344,12 +372,49 @@ function registerOpenFileDialogChannel<W extends IpcWindow>(
 
     try {
       const payload = await deps.readNativeFilePayload(selectedPath);
-      return deps.isTrustedSender(event) ? payload : null;
+      return await confirmRecipient(deps, event, payload);
     } catch (err) {
       deps.logError?.('Failed to read file from dialog:', err);
       deps.showErrorBox('打开文件失败', getErrorMessage(err));
       return null;
     }
+  });
+}
+
+async function confirmRecipient<T extends ElectronFilePayload>(
+  deps: Pick<IpcHandlerDependencies, 'isTrustedSender' | 'localBooks'>,
+  event: IpcSenderEvent,
+  payload: T | null,
+): Promise<T | null> {
+  if (deps.isTrustedSender(event)) return payload;
+  if (payload?.sessionId) await deps.localBooks?.release(payload.sessionId);
+  return null;
+}
+
+function registerBookSessionChannels(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
+  const books = deps.localBooks;
+  if (!books) return;
+  const validId = (id: unknown): id is string =>
+    typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+  ipc.handle('book:activate', (event, id) => {
+    if (deps.isTrustedSender(event) && (id === null || validId(id))) books.activate(id);
+  });
+  ipc.handle('book:release', async (event, id) => {
+    if (deps.isTrustedSender(event) && validId(id)) await books.release(id);
+  });
+  ipc.handle('source:watch', (event, id) => {
+    if (deps.isTrustedSender(event) && validId(id)) books.watch(id);
+  });
+  ipc.handle('source:reload', async (event, id) => {
+    if (!deps.isTrustedSender(event) || !validId(id)) return null;
+    return confirmRecipient(deps, event, await books.reload(id));
+  });
+  ipc.handle('file:openRelativeMarkdown', async (event, id, relPath) => {
+    if (!deps.isTrustedSender(event) || !validId(id) || typeof relPath !== 'string') return null;
+    return confirmRecipient(deps, event, await books.openRelativeMarkdown(id, relPath));
+  });
+  ipc.handle('window:setBackground', (event, color) => {
+    if (deps.isTrustedSender(event) && isWindowBackground(color)) deps.setWindowBackground?.(color);
   });
 }
 
@@ -362,6 +427,7 @@ export function createIpcHandlers<W extends IpcWindow>(
       registerWindowChannels(ipc, deps);
       registerExternalUrlChannel(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
+      registerBookSessionChannels(ipc, deps);
       ipc.on('app:rendererReady', event => withTrustedWindow(deps, event, deps.rendererReady));
       ipc.handle('file:readSource', async (event, filePath, token) => {
         if (
@@ -372,7 +438,7 @@ export function createIpcHandlers<W extends IpcWindow>(
         )
           return null;
         try {
-          return await deps.readSourcePayload(filePath, token);
+          return await confirmRecipient(deps, event, await deps.readSourcePayload(filePath, token));
         } catch (error) {
           deps.logError?.('Failed to reopen local source:', error);
           return null;
@@ -386,7 +452,7 @@ export function createIpcHandlers<W extends IpcWindow>(
         )
           return null;
         try {
-          return await deps.readDroppedPayload(filePath);
+          return await confirmRecipient(deps, event, await deps.readDroppedPayload(filePath));
         } catch (error) {
           deps.logError?.('Failed to open dropped source:', error);
           return null;

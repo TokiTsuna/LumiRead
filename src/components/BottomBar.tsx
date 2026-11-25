@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { useReaderSelector } from '@/hooks/useReader';
+import { useOptionalUIActions } from '@/hooks/useUI';
 import { shallowEqual } from '@/state/createStore';
 import { useProgress } from '@/hooks/useProgress';
 import { computeChapterTicks } from '@/utils/chapterTicks';
@@ -44,6 +45,7 @@ export const BottomBar: React.FC = () => {
     shallowEqual,
   );
   const { readingProgress } = useProgress();
+  const uiActions = useOptionalUIActions();
 
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
   const { chapterTicks, epubReadingTimeMinutes } = useMemo(() => {
@@ -87,14 +89,7 @@ export const BottomBar: React.FC = () => {
   );
 
   const handleScrollToTop = () => {
-    const container = document.getElementById('reader-scroll-container');
-    if (container) {
-      container.scrollTo({
-        top: 0,
-        left: 0,
-        behavior: 'smooth',
-      });
-    }
+    uiActions?.getViewport?.()?.scrollToTop(true);
   };
 
   return (
@@ -128,7 +123,7 @@ export const BottomBar: React.FC = () => {
       </div>
 
       {/* Center: Chapter, word count & remaining reading time */}
-      <div className="hidden sm:flex items-center gap-3 lg:gap-4 opacity-60 whitespace-nowrap">
+      <div className="hidden sm:flex items-center gap-3 lg:gap-4 opacity-80 whitespace-nowrap">
         {chapterCount > 0 ? (
           <span>
             章节 {chapterNumber} / {chapterCount}

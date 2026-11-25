@@ -55,6 +55,8 @@ export function TTSProvider({ children }: { children: ReactNode }): ReactNode {
         legacyProgress ??
         getReader().currentBook?.readingProgress ??
         0,
+      getViewport: () =>
+        latest.ui?.actions.getViewport() ?? latest.legacyUI?.getViewport?.() ?? null,
       updateSettings: settings => (latest.ui?.actions ?? latest.legacyUI)?.updateSettings(settings),
       selectChapter(index, source) {
         if (latest.reader) {

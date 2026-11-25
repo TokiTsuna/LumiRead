@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import type { BinaryFileContent, FileContentPayload, TextFileContent } from '../shared/ipcContract';
+import type { BinaryFileContent, TextFileContent } from '../shared/ipcContract';
 import jschardet from 'jschardet';
 import { decodeTextBuffer, type DecodedTextResult } from '../shared/textEncoding';
 import { checkFileSizeLimit, isAllowedSourcePath } from './policy';
+
+type BufferedFileContent = BinaryFileContent | TextFileContent;
 
 export function decodeLocalTextBuffer(buffer: ArrayBuffer | Uint8Array): DecodedTextResult {
   return decodeTextBuffer(buffer, jschardet.detect);
@@ -71,7 +73,7 @@ export function createFilePayload(
   filePath: string,
   rawData: Buffer | string,
   contentFingerprint = sha256(rawData),
-): FileContentPayload {
+): BufferedFileContent {
   if (typeof rawData === 'string') {
     return buildTextPayload(filePath, rawData, {
       fileSize: Buffer.byteLength(rawData),
@@ -89,7 +91,7 @@ export function createFilePayload(
   );
 }
 
-async function statOpenedFile(fh: FileHandle, realPath: string): Promise<fs.Stats> {
+export async function statOpenedFile(fh: FileHandle, realPath: string): Promise<fs.Stats> {
   const stat = await fh.stat();
   if (!stat.isFile()) throw new Error('只允许读取普通文件');
 
@@ -112,11 +114,17 @@ interface ReadFileOptions {
   minimumSize?: number;
 }
 
+export function openLocalFile(realPath: string): Promise<FileHandle> {
+  const flags =
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  return fs.promises.open(realPath, flags);
+}
+
 async function readOpenedFile(
   fh: FileHandle,
   realPath: string,
   minimumSize: number,
-): Promise<FileContentPayload> {
+): Promise<BufferedFileContent> {
   const before = await statOpenedFile(fh, realPath);
   checkFileSizeLimit(before.size, isEpubPath(realPath));
   if (before.size < minimumSize) throw new Error('文件大小低于主进程读取阈值');
@@ -147,15 +155,13 @@ async function readOpenedFile(
 export async function readFilePayload(
   filePath: string,
   { authorizePath, minimumSize = 0 }: ReadFileOptions = {},
-): Promise<FileContentPayload> {
+): Promise<BufferedFileContent> {
   if (!isAllowedSourcePath(filePath)) throw new Error('不允许读取此文件路径');
   const realPath = await fs.promises.realpath(filePath);
   if (!isAllowedSourcePath(realPath) || (authorizePath && !authorizePath(realPath))) {
     throw new Error('本地文件路径或凭证不匹配，请重新定位文件');
   }
-  const flags =
-    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
-  const fh = await fs.promises.open(realPath, flags);
+  const fh = await openLocalFile(realPath);
   try {
     return await readOpenedFile(fh, realPath, minimumSize);
   } finally {

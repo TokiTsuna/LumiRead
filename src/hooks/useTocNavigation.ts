@@ -12,6 +12,7 @@ export function useTocNavigation({
   setCurrentChapterIndex,
   setPendingAnchor,
   setActiveTocId,
+  navigation,
 }: UseTocNavigationOptions): { selectTocItem(item: TocItem): void } {
   const selectTocItem = useCallback(
     (item: TocItem) =>
@@ -23,6 +24,7 @@ export function useTocNavigation({
           setCurrentChapterIndex,
           setPendingAnchor,
           setActiveTocId,
+          navigation,
         },
         item,
       ),
@@ -33,6 +35,7 @@ export function useTocNavigation({
       setCurrentChapterIndex,
       setPendingAnchor,
       setActiveTocId,
+      navigation,
     ],
   );
   return { selectTocItem };

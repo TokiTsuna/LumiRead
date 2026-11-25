@@ -1,5 +1,6 @@
-/** ADR-0003 的离线副本上限，也是拖拽转交主进程读取的阈值。 */
+/** ADR-0003 的离线副本上限。 */
 export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
+export const BOOK_ASSET_SCHEME = 'lumiread-asset';
 
 interface FileContentBase {
   name: string;
@@ -8,11 +9,28 @@ interface FileContentBase {
   fileSize: number;
   /** 文件原始字节的 SHA-256。 */
   contentFingerprint: string;
+  sessionId?: string;
 }
 
 export interface BinaryFileContent extends FileContentBase {
   isBinary: true;
   data: ArrayBuffer;
+  diskEpub?: never;
+}
+
+export interface DiskEpubSource {
+  sessionId: string;
+  fileSize: number;
+  entries: { name: string; estimatedBytes: number }[];
+}
+
+export interface DiskEpubFileContent extends FileContentBase {
+  isBinary: true;
+  sessionId: string;
+  diskEpub: DiskEpubSource;
+  data?: never;
+  /** 首次导入的小书可保存离线副本，阅读始终使用 diskEpub。 */
+  offlineArchive?: ArrayBuffer;
 }
 
 export interface TextFileContent extends FileContentBase {
@@ -22,7 +40,7 @@ export interface TextFileContent extends FileContentBase {
   legacyTextFingerprint?: string;
 }
 
-export type FileContentPayload = BinaryFileContent | TextFileContent;
+export type FileContentPayload = BinaryFileContent | DiskEpubFileContent | TextFileContent;
 
 export type PersistentFilePayload = FileContentPayload & {
   persistence: 'source';
@@ -44,6 +62,15 @@ export interface IpcInvokeChannels {
     result: PersistentFilePayload | null;
   };
   'file:openDropped': { args: [filePath: string]; result: SessionFilePayload | null };
+  'file:openRelativeMarkdown': {
+    args: [sessionId: string, relPath: string];
+    result: ElectronFilePayload | null;
+  };
+  'source:reload': { args: [sessionId: string]; result: ElectronFilePayload | null };
+  'source:watch': { args: [sessionId: string]; result: void };
+  'book:activate': { args: [sessionId: string | null]; result: void };
+  'book:release': { args: [sessionId: string]; result: void };
+  'window:setBackground': { args: [color: string]; result: void };
   'shell:openExternal': { args: [url: string]; result: void };
 }
 
@@ -57,6 +84,11 @@ export interface IpcSendChannels {
 export interface IpcPushEvents {
   'window:stateChange': [isMaximized: boolean];
   'app:openFile': [payload: ElectronFilePayload];
+  'source:changed': [sessionId: string];
+  'book:epubBudgetExceeded': [
+    sessionId: string,
+    details: import('./epubBudget').EpubBudgetExceededErrorDetails,
+  ];
 }
 
 type Invoke<K extends keyof IpcInvokeChannels> = (
@@ -81,5 +113,13 @@ export interface IElectronAPI {
   openNativeFileDialog: Invoke<'dialog:openFile'>;
   readSourceFile: Invoke<'file:readSource'>;
   openDroppedFile(file: File): Promise<SessionFilePayload | null>;
+  openRelativeMarkdown?: Invoke<'file:openRelativeMarkdown'>;
+  reloadSource?: Invoke<'source:reload'>;
+  watchSource?: Invoke<'source:watch'>;
+  activateBookSession?: Invoke<'book:activate'>;
+  releaseBookSession?: Invoke<'book:release'>;
+  setWindowBackground?: Invoke<'window:setBackground'>;
+  onSourceChanged?: Subscribe<'source:changed'>;
+  onEpubBudgetExceeded?: Subscribe<'book:epubBudgetExceeded'>;
   openExternal: Invoke<'shell:openExternal'>;
 }

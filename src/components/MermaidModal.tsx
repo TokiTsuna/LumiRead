@@ -155,34 +155,34 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
       panelClassName="w-full max-w-5xl h-[85vh] border border-current/20 shadow-2xl rounded-lg overflow-hidden flex flex-col relative"
     >
       {/* Modal Header */}
-      <div className="px-4 py-3 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between z-10 shrink-0">
+      <div className="px-4 py-3 bg-surface border-b border-line flex items-center justify-between z-10 shrink-0">
         <div className="flex items-center gap-2">
-          <span className="w-2.5 h-2.5 bg-swiss-red inline-block" />
-          <h2 id={titleId} className="font-bold text-xs text-white">
+          <span className="w-2.5 h-2.5 bg-accent inline-block" />
+          <h2 id={titleId} className="font-bold text-xs text-fg">
             Mermaid 矢量图表查看器
           </h2>
-          <span className="text-[10px] font-mono text-neutral-400 hidden sm:inline">
+          <span className="text-[10px] font-mono text-fg/65 hidden sm:inline">
             (滚轮缩放 / 按住拖拽平移)
           </span>
         </div>
 
         <div className="flex items-center gap-2">
           {/* Zoom Controls */}
-          <div className="flex items-center gap-1 bg-neutral-800 p-0.5 rounded border border-neutral-700">
+          <div className="flex items-center gap-1 bg-current/10 p-0.5 rounded border border-line">
             <button
               onClick={() => setScale(prev => Math.max(prev - 0.25, 0.4))}
               title="缩小 (-)"
-              className="p-1 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded cursor-pointer transition-colors"
+              className="p-1 hover:bg-current/15 text-fg/80 hover:text-fg rounded cursor-pointer transition-colors"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="text-[11px] font-mono font-bold px-1.5 text-swiss-red min-w-[42px] text-center">
+            <span className="text-[11px] font-mono font-bold px-1.5 text-accent min-w-[42px] text-center">
               {Math.round(scale * 100)}%
             </span>
             <button
               onClick={() => setScale(prev => Math.min(prev + 0.25, 4))}
               title="放大 (+)"
-              className="p-1 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded cursor-pointer transition-colors"
+              className="p-1 hover:bg-current/15 text-fg/80 hover:text-fg rounded cursor-pointer transition-colors"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -192,7 +192,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
                 setPosition({ x: 0, y: 0 });
               }}
               title="重置视图 (0)"
-              className="p-1 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded cursor-pointer transition-colors ml-0.5"
+              className="p-1 hover:bg-current/15 text-fg/80 hover:text-fg rounded cursor-pointer transition-colors ml-0.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -202,7 +202,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
           <button
             onClick={handleCopyCode}
             title="复制 Mermaid 原始代码"
-            className="flex items-center gap-1 px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white rounded border border-neutral-700 text-xs font-medium cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 bg-current/10 hover:bg-current/15 text-fg/90 hover:text-fg rounded border border-line text-xs font-medium cursor-pointer transition-colors"
           >
             {isCopied ? (
               <>
@@ -221,7 +221,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
           <button
             onClick={onClose}
             title="关闭 (Esc)"
-            className="p-1.5 hover:bg-neutral-800 text-neutral-400 hover:text-white rounded cursor-pointer transition-colors"
+            className="p-1.5 hover:bg-current/10 text-fg/65 hover:text-fg rounded cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -232,7 +232,7 @@ export const MermaidModal: React.FC<MermaidModalProps> = ({ isOpen, onClose, svg
       <div
         ref={containerRef}
         onMouseDown={handleMouseDown}
-        className={`flex-1 overflow-hidden bg-neutral-950 flex items-center justify-center p-6 relative ${
+        className={`flex-1 overflow-hidden bg-surface flex items-center justify-center p-6 relative ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
         style={{

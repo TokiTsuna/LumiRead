@@ -40,7 +40,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     await app.run(() => app.ui.setIsSettingsOpen(true));
     assert.ok(app.document.body.querySelector('[role="dialog"]'));
     const tab = (text: string) => buttonWithText(app.document.body, text);
-    assert.equal(tab('排版与版式').getAttribute('aria-pressed'), 'true');
+    assert.equal(tab('排版与版式').getAttribute('aria-selected'), 'true');
     assert.equal(sliderWithLabel(app.document.body, '正文字号大小').value, '24');
     await app.run(() =>
       app.document.body
@@ -77,9 +77,24 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     });
     assert.equal(app.ui.settings.fontSize, 30, 'range 事件必须接线到 updateSettings');
 
-    await app.run(() => tab('外观与主题').click());
-    assert.equal(tab('外观与主题').getAttribute('aria-pressed'), 'true');
-    assert.equal(tab('排版与版式').getAttribute('aria-pressed'), 'false');
+    await app.run(() => {
+      const active = tab('排版与版式');
+      active.focus();
+      active.dispatchEvent(
+        new app.window.KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(app.document.activeElement, tab('外观与主题'));
+    assert.equal(tab('排版与版式').tabIndex, -1);
+    const panel = app.document.getElementById(tab('外观与主题').getAttribute('aria-controls')!);
+    assert.equal(panel?.getAttribute('role'), 'tabpanel');
+    assert.equal(panel?.getAttribute('aria-labelledby'), tab('外观与主题').id);
+    assert.equal(tab('外观与主题').getAttribute('aria-selected'), 'true');
+    assert.equal(tab('排版与版式').getAttribute('aria-selected'), 'false');
     assert.equal(app.document.body.querySelector('input[type="range"]'), null);
     const dark = THEME_CONFIGS.find(theme => theme.id === 'dark');
     assert.ok(dark);
@@ -95,7 +110,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     );
 
     await app.run(() => tab('语音与朗读').click());
-    assert.equal(tab('语音与朗读').getAttribute('aria-pressed'), 'true');
+    assert.equal(tab('语音与朗读').getAttribute('aria-selected'), 'true');
     assert.equal(app.document.body.querySelector('[data-settings-preview="body"]'), null);
     assert.equal(
       sliderWithLabel(app.document.body, '朗读语速 (Playback Rate)').value,
@@ -108,9 +123,12 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     );
     assert.equal(app.ui.settings.ttsRate, 1.1);
     await app.run(() => tab('快捷键指南').click());
-    assert.equal(tab('快捷键指南').getAttribute('aria-pressed'), 'true');
+    assert.equal(tab('快捷键指南').getAttribute('aria-selected'), 'true');
     assert.match(app.document.body.textContent ?? '', /全局键盘快捷键/);
-    assert.ok(app.document.body.querySelector('kbd'));
+    const keys = Array.from(app.document.body.querySelectorAll('kbd'), key => key.textContent);
+    assert.ok(keys.includes('Space'));
+    assert.ok(keys.includes('Page Up'));
+    assert.ok(keys.includes('Page Down'));
     assert.equal(app.document.body.querySelector('input[type="range"]'), null);
 
     await app.run(() => buttonWithText(app.document.body, '恢复默认设置').click());

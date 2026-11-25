@@ -5,7 +5,7 @@
  * re-export 其中原有的公共函数，保持对外 API 不变。
  */
 import { TocItem } from '../../types/reader';
-import { matchEpubHref, safeDecodeURI } from '@/utils/epubPaths';
+import { matchEpubHref, normalizeEpubHref, safeDecodeURI } from '@/utils/epubPaths';
 
 export interface TocActiveState {
   /** 该项自身是否命中 activeTocId（id / targetId / 章节级 href 路径）。 */
@@ -26,36 +26,106 @@ export function isTocItemDirectActive(item: TocItem, activeTocId: string | null)
   return false;
 }
 
-/** 完整 TOC 的前序边界；精确 id/targetId 优先，避免 EPUB 祖先 href 抢先命中。 */
-export function computeUnreadTocIds(toc: TocItem[], activeTocId: string): ReadonlySet<string> {
-  if (!activeTocId) return new Set();
-  const flattened: TocItem[] = [];
-  const visit = (items: TocItem[]): void => {
+interface IndexedTocItem {
+  id: string;
+  index: number;
+  parent?: IndexedTocItem;
+}
+
+function pathSuffixes(path: string): string[] {
+  const suffixes = [path];
+  for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+    suffixes.push(path.slice(slash + 1));
+  }
+  return suffixes;
+}
+
+/** Build lookup tables once per TOC version. ScrollSpy updates only the active ancestry. */
+export function buildTocIndex(toc: TocItem[]): {
+  rows: IndexedTocItem[];
+  isUnread(id: string, readThrough: number | undefined): boolean;
+  unreadAfter(active: string | null): number | undefined;
+  activeFlags(active: string | null): Map<string, TocActiveState>;
+} {
+  const rows: IndexedTocItem[] = [];
+  const ids = new Map<string, IndexedTocItem>();
+  const aliases = new Map<string, IndexedTocItem[]>();
+  const paths = new Map<string, IndexedTocItem[]>();
+  const suffixes = new Map<string, IndexedTocItem[]>();
+
+  const mapRow = (map: Map<string, IndexedTocItem[]>, key: string, row: IndexedTocItem) => {
+    const existing = map.get(key);
+    if (existing) existing.push(row);
+    else map.set(key, [row]);
+  };
+  const visit = (items: TocItem[], parent?: IndexedTocItem) => {
     for (const item of items) {
-      flattened.push(item);
-      visit(item.children ?? []);
+      const row = { id: item.id, index: rows.length, parent };
+      rows.push(row);
+      ids.set(item.id, row);
+      mapRow(aliases, item.id, row);
+      if (item.targetId && item.targetId !== item.id) mapRow(aliases, item.targetId, row);
+      if (item.href) {
+        const path = normalizeEpubHref(item.href);
+        const hash = safeDecodeURI(item.hash || item.href.split('#')[1] || '');
+        for (const fragment of new Set([item.hash ? hash : '', hash])) {
+          mapRow(paths, path + '\0' + fragment, row);
+          for (const suffix of pathSuffixes(path).slice(1))
+            mapRow(suffixes, suffix + '\0' + fragment, row);
+        }
+      }
+      if (item.children?.length) visit(item.children, row);
     }
   };
   visit(toc);
+  function hrefRows(active: string, fragment: string): IndexedTocItem[] {
+    const path = normalizeEpubHref(active);
+    if (!path) return [];
+    return [
+      ...(suffixes.get(path + '\0' + fragment) ?? []),
+      ...pathSuffixes(path).flatMap(suffix => paths.get(suffix + '\0' + fragment) ?? []),
+    ];
+  }
+  function unreadAfter(active: string | null): number | undefined {
+    if (!active) return undefined;
+    const direct = aliases.get(active)?.[0]?.index;
+    if (direct !== undefined) return direct;
+    const fragment = active.split('#')[1];
+    const anchored = fragment ? hrefRows(active, safeDecodeURI(fragment)) : [];
+    const matches = anchored.length ? anchored : hrefRows(active, '');
+    return matches.reduce<number | undefined>(
+      (first, row) => (first === undefined ? row.index : Math.min(first, row.index)),
+      undefined,
+    );
+  }
+  return {
+    rows,
+    unreadAfter,
+    isUnread(id, readThrough) {
+      return readThrough !== undefined && (ids.get(id)?.index ?? 0) > readThrough;
+    },
+    activeFlags(active) {
+      const flags = new Map<string, TocActiveState>();
+      if (!active) return flags;
+      for (const row of [...(aliases.get(active) ?? []), ...hrefRows(active, '')]) {
+        flags.set(row.id, { direct: true, descendant: flags.get(row.id)?.descendant ?? false });
+        for (let parent = row.parent; parent; parent = parent.parent) {
+          const prior = flags.get(parent.id);
+          if (prior?.descendant) break;
+          flags.set(parent.id, { direct: prior?.direct ?? false, descendant: true });
+        }
+      }
+      return flags;
+    },
+  };
+}
 
-  let activeIndex = flattened.findIndex(
-    item => item.id === activeTocId || item.targetId === activeTocId,
+export function computeUnreadTocIds(toc: TocItem[], activeTocId: string): ReadonlySet<string> {
+  const index = buildTocIndex(toc);
+  const readThrough = index.unreadAfter(activeTocId);
+  return new Set(
+    readThrough === undefined ? [] : index.rows.slice(readThrough + 1).map(row => row.id),
   );
-  const fragment = activeTocId.split('#')[1];
-  if (activeIndex < 0 && fragment) {
-    activeIndex = flattened.findIndex(item => {
-      const itemFragment = item.hash || item.href?.split('#')[1];
-      return (
-        !!itemFragment &&
-        safeDecodeURI(itemFragment) === safeDecodeURI(fragment) &&
-        matchEpubHref(item.href, activeTocId)
-      );
-    });
-  }
-  if (activeIndex < 0) {
-    activeIndex = flattened.findIndex(item => isTocItemDirectActive(item, activeTocId));
-  }
-  return new Set(activeIndex < 0 ? [] : flattened.slice(activeIndex + 1).map(item => item.id));
 }
 
 /**

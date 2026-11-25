@@ -10,6 +10,7 @@ const registeredTestFiles = [
   'services/epubParser.test.ts',
   'services/epubSession.test.ts',
   'services/textParser.test.ts',
+  'services/documentWorker.test.ts',
   'services/search.test.ts',
   'services/storage.test.ts',
   'services/bookSource.test.ts',
@@ -21,7 +22,7 @@ const registeredTestFiles = [
   'utils/textMatches.test.ts',
   'utils/readerNavigation.test.ts',
   'utils/readerScroll.test.ts',
-  'hooks/useReaderNavigation.test.ts',
+  'controllers/navigationCoordinator.test.ts',
   'utils/chapterTicks.test.ts',
   'utils/sanitizeFactory.test.ts',
   'utils/documentStream.test.ts',
@@ -85,13 +86,15 @@ const registeredTestFiles = [
   'components/Sidebar.test.ts',
   'components/ToastHost.test.ts',
   'electron/filePayload.test.ts',
+  'electron/diskEpubReader.test.ts',
+  'electron/bookSessions.test.ts',
+  'electron/windowState.test.ts',
   'electron/sourceFiles.test.ts',
   'hooks/useBookFileActions.integration.test.ts',
   'hooks/useMarkdownContentEvents.test.ts',
   'services/markdown/preprocessors.test.ts',
-  'hooks/useEpubTextSelection.test.ts',
+  'hooks/reader/useReaderTextSelection.test.ts',
   'hooks/useHighlightsGuards.test.ts',
-  'hooks/useMarkdownTextSelection.test.ts',
   'components/modals.a11y.test.ts',
   'hooks/useTTSContextIdentity.test.ts',
   'hooks/useTtsSentenceHighlighter.test.ts',
@@ -119,12 +122,15 @@ const testsRoot = fileURLToPath(new URL('.', import.meta.url));
 // 子目录里同名的 index.test.ts 仍会像其他文件一样被扫描与登记。
 const selfFile = 'index.test.ts';
 const TEST_FILE_PATTERN = /\.test\.(ts|tsx|js|jsx)$/;
+// Playwright Electron E2E 与静态夹具不归 Node Test Runner 管理，在顶层显式隔离。
+const EXCLUDED_TOP_LEVEL_DIRS = new Set(['e2e', 'fixtures']);
 
 function collectTestFilesOnDisk(dir: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (dir === testsRoot && EXCLUDED_TOP_LEVEL_DIRS.has(entry.name)) continue;
       files.push(...collectTestFilesOnDisk(full));
       continue;
     }
@@ -189,11 +195,17 @@ function describeRegistrationProblems(): string[] {
     if (!hasCase) {
       reasons.push('没有任何 test(...) / it(...) 用例（文件可能被清空或整体注释）');
     }
-    if (/\btest\.skip\s*\(/.test(source) || /\bdescribe\.skip\s*\(/.test(source)) {
-      reasons.push('包含 test.skip( / describe.skip(（禁用用例不被允许）');
+    if (
+      /\b(?:test|it|describe)\.skip\s*\(/.test(source) ||
+      /\{\s*(?:[^{}]*,\s*)?skip\s*:\s*(?:true|['"`])/.test(source)
+    ) {
+      reasons.push('包含 test.skip( / describe.skip( 或 { skip: true }（禁用用例不被允许）');
     }
-    if (/\btest\.only\s*\(/.test(source) || /\bdescribe\.only\s*\(/.test(source)) {
-      reasons.push('包含 test.only( / describe.only(（只跑部分用例不被允许）');
+    if (
+      /\b(?:test|it|describe)\.only\s*\(/.test(source) ||
+      /\{\s*(?:[^{}]*,\s*)?only\s*:\s*true\b/.test(source)
+    ) {
+      reasons.push('包含 test.only( / describe.only( 或 { only: true }（只跑部分用例不被允许）');
     }
     if (reasons.length > 0) {
       problems.push(`测试文件 ${file}：\n    - ${reasons.join('\n    - ')}`);
@@ -203,6 +215,28 @@ function describeRegistrationProblems(): string[] {
   return problems;
 }
 
+function normalizeRequestedTestFile(input: string): string {
+  return input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^tests\//, '');
+}
+
+function resolveFilesToRun(): string[] {
+  const requested = process.env.LUMIREAD_TEST_FILE?.trim();
+  if (!requested) return registeredTestFiles;
+  const targets = requested.split(',').map(normalizeRequestedTestFile).filter(Boolean);
+  if (targets.length === 0) return registeredTestFiles;
+  const unknown = targets.filter(file => !registeredTestFiles.includes(file));
+  if (unknown.length > 0) {
+    throw new Error(
+      `LUMIREAD_TEST_FILE 包含未在 ${selfFile} 登记的测试文件：\n  ${unknown.join('\n  ')}`,
+    );
+  }
+  return [...new Set(targets)];
+}
+
 // 注册守卫：磁盘测试文件与注册表必须一一对应、无重复、无非规范化路径，
 // 且每个登记文件必须确实包含可执行用例；任何一条不满足即中断整个入口。
 const registrationProblems = describeRegistrationProblems();
@@ -210,8 +244,17 @@ if (registrationProblems.length > 0) {
   throw new Error(`测试注册守卫失败：\n${registrationProblems.join('\n\n')}`);
 }
 
+const filesToRun = resolveFilesToRun();
 // 入口输出一条注册规模日志，方便 CI 定位“文件被悄悄移除”类回归。
-console.log(`[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`);
+if (filesToRun.length === registeredTestFiles.length) {
+  console.log(
+    `[tests] 注册 ${registeredTestFiles.length} 个测试文件（tests/ 根目录：${testsRoot}）`,
+  );
+} else {
+  console.log(
+    `[tests] 已通过全量注册守卫（${registeredTestFiles.length} 个文件），定向执行 ${filesToRun.length} 个文件：${filesToRun.join(', ')}`,
+  );
+}
 
 await describe('LumiRead regression suite', async () => {
   const globalRestorations: Array<() => void> = [];
@@ -225,7 +268,7 @@ await describe('LumiRead regression suite', async () => {
       globalRestorations.pop()?.();
     }
   });
-  for (const file of registeredTestFiles) {
+  for (const file of filesToRun) {
     await import(pathToFileURL(join(testsRoot, file)).href);
   }
 });

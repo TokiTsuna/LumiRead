@@ -1,5 +1,4 @@
-import hljs from 'highlight.js/lib/core';
-import type { LanguageFn } from 'highlight.js';
+import type { HLJSApi, LanguageFn } from 'highlight.js';
 import { escapeHtml } from '@/utils/htmlUtils';
 
 const loaders = {
@@ -73,6 +72,7 @@ const aliases = new Map<string, Language>([
   ['patch', 'diff'],
 ]);
 
+let hljs: HLJSApi | undefined;
 const pending = new Map<Language, Promise<void>>();
 
 export function readCodeLanguage(info: string): string {
@@ -92,13 +92,15 @@ export async function preloadCodeLanguages(fences: Iterable<string>): Promise<vo
     if (name === 'jsx' || name === 'tsx') languages.add('xml');
     if (language === 'shell') languages.add('bash');
   }
+  if (languages.size === 0) return;
+  const core = (hljs ??= (await import('highlight.js/lib/core')).default);
   await Promise.all(
     Array.from(languages, language => {
-      if (hljs.getLanguage(language)) return;
+      if (core.getLanguage(language)) return;
       const existing = pending.get(language);
       if (existing) return existing;
       const task = loaders[language]()
-        .then(module => hljs.registerLanguage(language, module.default))
+        .then(module => core.registerLanguage(language, module.default))
         .finally(() => pending.delete(language));
       pending.set(language, task);
       return task;
@@ -108,7 +110,7 @@ export async function preloadCodeLanguages(fences: Iterable<string>): Promise<vo
 
 export function highlightCode(text: string, language: string): { language: string; html: string } {
   const resolved = resolveLanguage(language);
-  return resolved && hljs.getLanguage(resolved)
+  return resolved && hljs?.getLanguage(resolved)
     ? { language, html: hljs.highlight(text, { language: resolved }).value }
     : { language: '', html: escapeHtml(text) };
 }

@@ -358,6 +358,37 @@ test('Sidebar 同书进度更新保留筛选和折叠，切书重建局部状态
   }
 });
 
+test('目录有 5000 项时只挂载视口附近的行，滚动后仍可选择末章', async () => {
+  const toc = Array.from({ length: 5000 }, (_, index) => ({
+    id: `chapter-${index}`,
+    title: `章节 ${index + 1}`,
+    level: 1,
+  }));
+  const harness = await mountSidebar({ toc });
+  try {
+    const list = harness.container.querySelector('[aria-label="目录章节"]');
+    assert.ok(list);
+    const viewport = list.parentElement;
+    assert.ok(viewport);
+    assert.ok(list.querySelectorAll('[data-virtual-row]').length <= 25);
+    assert.match(list.textContent ?? '', /章节 1/);
+    assert.doesNotMatch(list.textContent ?? '', /章节 5000/);
+    await harness.React.act(async () => {
+      viewport.scrollTop = 5000 * 34;
+      viewport.dispatchEvent(new harness.dom.window.Event('scroll'));
+    });
+    assert.ok(list.querySelectorAll('[data-virtual-row]').length <= 25);
+    const last = Array.from(list.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('章节 5000'),
+    );
+    assert.ok(last);
+    await harness.React.act(async () => last.click());
+    assert.equal(harness.calls.selectTocItem.at(-1)?.id, 'chapter-4999');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('Sidebar 防剧透目录开关写入 ReaderSettings，筛选后仍使用完整 TOC 的未读边界', async () => {
   const harness = await mountSidebar({ activeTocId: 'ch-1-a' });
   try {
@@ -649,9 +680,7 @@ test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称�
   try {
     const tocFilter = harness.container.querySelector('input[aria-label="筛选目录章节"]');
     assert.ok(tocFilter);
-    const guideList = Array.from(harness.container.querySelectorAll('ul')).find(list =>
-      list.className.includes('border-l-2'),
-    );
+    const guideList = harness.container.querySelector('[data-toc-level="2"].border-l-2');
     assert.ok(guideList, '二级目录必须渲染瑞士引导线');
     assert.equal(guideList.getAttribute('style'), null, '目录引导线不得使用内联 style');
     assert.ok(guideList.className.includes('border-current'), '引导线使用主题色 border-current');

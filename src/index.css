@@ -55,6 +55,12 @@
   --color-amber-border: #3d3126;
   --color-amber-accent: #f59e0b;
 
+  --theme-surface: var(--color-paper-surface);
+  --theme-fg: var(--color-paper-text);
+  --theme-border: var(--color-paper-border);
+  --accent: var(--color-paper-accent);
+  --theme-on-accent: #fff;
+
   /* Motion tokens —— 统一缓动与时长（阅读器动效单一事实源） */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -106,6 +112,7 @@
   --theme-muted: var(--color-dark-muted);
   --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-dark-accent);
+  --theme-on-accent: var(--color-dark-bg);
   --quote-rule: #f43f5e;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #fafafa;
@@ -121,6 +128,7 @@
   --theme-muted: var(--color-forest-muted);
   --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-forest-accent);
+  --theme-on-accent: var(--color-forest-bg);
   --quote-rule: #10b981;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #ecfdf5;
@@ -136,6 +144,7 @@
   --theme-muted: var(--color-amber-muted);
   --theme-overlay: rgba(0, 0, 0, 0.7);
   --accent: var(--color-amber-accent);
+  --theme-on-accent: var(--color-amber-bg);
   --quote-rule: #f59e0b;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #fef3c7;
@@ -229,6 +238,19 @@
 }
 
 /* Swiss Editorial Typography in Reader Body */
+.reader-content:not(.epub-content) > .reader-section {
+  display: contents;
+}
+
+[data-reading-mode='scroll'] .reader-content:not(.epub-content) > .reader-section {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
+  /* Keep heading fold buttons (-ml-6) inside content-visibility paint containment. */
+  padding-left: 1.75rem;
+  margin-left: -1.75rem;
+}
+
 .reader-content {
   color: inherit;
   user-select: text !important;
@@ -534,7 +556,7 @@
   }
 }
 
-/* ===== 侧栏：移动端滑动 / 桌面端宽度折叠（usePresence 提供退出延迟）===== */
+/* ===== 侧栏：移动端抽屉滑动 / 桌面端无帧级回流切换（usePresence 提供退出延迟）===== */
 .sidebar {
   width: 18rem;
   max-width: 85vw;
@@ -543,8 +565,7 @@
   overflow: hidden;
   transition:
     transform 200ms var(--ease-drawer),
-    opacity 200ms var(--ease-drawer),
-    width 200ms var(--ease-drawer);
+    opacity 200ms var(--ease-drawer);
 }
 .sidebar[data-open='true'] {
   opacity: 1;
@@ -554,19 +575,16 @@
     transform: translateX(-100%);
   }
 }
-/* 桌面端：in-flow flex 子项，用宽度折叠（transform 会留下空白） */
+/* 桌面端：去掉 200ms width 过渡，避免 12 帧连续全文档重排，仅保留轻量透明度淡入 */
 @media (min-width: 768px) {
   .sidebar {
     width: 0;
     transform: none;
-    transition:
-      width 200ms var(--ease-drawer),
-      opacity 150ms var(--ease-out);
+    transition: opacity 120ms var(--ease-out);
   }
   .sidebar[data-open='true'] {
     width: 18rem;
     @starting-style {
-      width: 0;
       opacity: 0;
     }
   }

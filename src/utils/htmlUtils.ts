@@ -4,108 +4,27 @@
  */
 import { replaceProtectedBlocks, SEARCH_BLOCK_SEPARATOR } from './protectTokens';
 
-// In-memory cache for resolved entity strings
-const entityCache = new Map<string, string>([
-  ['&amp;', '&'],
-  ['&lt;', '<'],
-  ['&gt;', '>'],
-  ['&quot;', '"'],
-  ['&apos;', "'"],
-  ['&#39;', "'"],
-  ['&nbsp;', '\u00A0'],
-  ['&rsquo;', '’'],
-  ['&lsquo;', '‘'],
-  ['&rdquo;', '”'],
-  ['&ldquo;', '“'],
-  ['&mdash;', '—'],
-  ['&ndash;', '–'],
-  ['&hellip;', '…'],
-  ['&copy;', '©'],
-  ['&reg;', '®'],
-  ['&trade;', '™'],
-  ['&bull;', '•'],
-  ['&middot;', '·'],
-  ['&laquo;', '«'],
-  ['&raquo;', '»'],
-  ['&deg;', '°'],
-  ['&times;', '×'],
-  ['&divide;', '÷'],
-  ['&plusmn;', '±'],
-  ['&cent;', '¢'],
-  ['&pound;', '£'],
-  ['&yen;', '¥'],
-  ['&euro;', '€'],
-]);
+import { decodeHTMLStrict } from 'entities/decode';
 
-let domParserInstance: DOMParser | null = null;
-
+const entityCache = new Map<string, string>();
 const MAX_ENTITY_CACHE_SIZE = 1000;
 
-function setEntityCache(key: string, value: string): void {
-  if (entityCache.size >= MAX_ENTITY_CACHE_SIZE) {
-    const firstKey = entityCache.keys().next().value;
-    if (firstKey) entityCache.delete(firstKey);
-  }
-  entityCache.set(key, value);
-}
-
-/**
- * Decode a single entity (e.g. &amp;, &#123;, &#x1F600;) to its unicode character
- */
+/** Decode one semicolon-terminated HTML5 reference without a DOM. */
 export function decodeSingleEntity(entity: string): string {
   const key = entity.startsWith('&#') ? entity.toLowerCase() : entity;
-  if (entityCache.has(key)) {
-    return entityCache.get(key)!;
+  const cached = entityCache.get(key);
+  if (cached !== undefined) {
+    entityCache.delete(key);
+    entityCache.set(key, cached);
+    return cached;
   }
-
-  // Hex entity: &#x...;
-  if (key.startsWith('&#x')) {
-    const hex = key.slice(3, -1);
-    const code = parseInt(hex, 16);
-    if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
-      try {
-        const char = String.fromCodePoint(code);
-        setEntityCache(key, char);
-        return char;
-      } catch {
-        return entity;
-      }
-    }
-    return entity;
+  const decoded = decodeHTMLStrict(entity);
+  if (entityCache.size >= MAX_ENTITY_CACHE_SIZE) {
+    const oldest = entityCache.keys().next().value;
+    if (oldest !== undefined) entityCache.delete(oldest);
   }
-
-  // Decimal entity: &#...;
-  if (key.startsWith('&#')) {
-    const dec = key.slice(2, -1);
-    const code = parseInt(dec, 10);
-    if (!isNaN(code) && code >= 0 && code <= 0x10ffff) {
-      try {
-        const char = String.fromCodePoint(code);
-        setEntityCache(key, char);
-        return char;
-      } catch {
-        return entity;
-      }
-    }
-    return entity;
-  }
-
-  // Named entity using DOMParser
-  if (typeof DOMParser !== 'undefined') {
-    try {
-      if (!domParserInstance) {
-        domParserInstance = new DOMParser();
-      }
-      const doc = domParserInstance.parseFromString(entity, 'text/html');
-      const decoded = doc.body.textContent || entity;
-      setEntityCache(key, decoded);
-      return decoded;
-    } catch {
-      return entity;
-    }
-  }
-
-  return entity;
+  entityCache.set(key, decoded);
+  return decoded;
 }
 
 /**
@@ -294,7 +213,7 @@ export interface EpubChapterPlainTextSource {
  * Lightweight 32-bit FNV-1a hash used only when `bookId` is absent, preventing
  * cross-book collisions among anonymous chapters with identical ids and lengths.
  */
-function hashHtmlContent(html: string): string {
+export function hashHtmlContent(html: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < html.length; i++) {
     hash ^= html.charCodeAt(i);

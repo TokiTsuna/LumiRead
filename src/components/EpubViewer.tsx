@@ -1,5 +1,19 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  use,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
+import { createReaderViewportHandle } from '@/types/viewport';
+import { createNavigationCoordinator } from '@/controllers/navigationCoordinator';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import { useReaderTextSelection } from '@/hooks/reader/useReaderTextSelection';
+import { useOptionalUIActions } from '@/hooks/useUI';
 import { getFontFamilyClass } from '../utils/typography';
 import { matchEpubHref } from '@/utils/epubPaths';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
@@ -11,7 +25,6 @@ import { shallowEqual } from '@/state/createStore';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useEpubScrollProgress } from '../hooks/useEpubScrollProgress';
 import { useEpubNavigation } from '../hooks/useEpubNavigation';
-import { useEpubTextSelection } from '../hooks/useEpubTextSelection';
 import { usePageNavigation } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import { EpubChapterHeader } from './epub/EpubChapterHeader';
@@ -62,7 +75,13 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     persistProgress,
     setPendingAnchor: contextSetPendingAnchor,
   } = useReaderActions();
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const uiActions = useOptionalUIActions();
   const setReadingProgress = useProgressSetter();
+
+  const [fallbackNavigation] = useState(createNavigationCoordinator);
+  const navigation = readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
 
   // Explicit props let embedded viewers keep their navigation independent of ReaderContext.
   const resolveOverride = <T,>(override: T | undefined, fallback: T): T =>
@@ -111,7 +130,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       ),
     [currentChapter, highlights],
   );
-  useTextDecorations({
+  const layerRef = useTextDecorations({
     contentRef,
     baseHtml,
     highlights: chapterHighlights,
@@ -149,6 +168,45 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     setReadingMode(settings.readingMode);
   }, [readingMode, settings.readingMode, captureReadingRatio]);
 
+  // Paginated reading tracks the current page along horizontal columns.
+  const pageNavigation = usePageNavigation({
+    containerRef,
+    contentRef,
+    enabled: isPaginated && contentReady && Boolean(currentChapter),
+    contentVersion: `${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
+    chapterIndex: currentChapterIndex,
+  });
+  const { goPrevPage, goNextPage, goToPage } = pageNavigation;
+
+  const registerViewport = uiActions?.registerViewport;
+  useEffect(() => {
+    if (!registerViewport) return;
+    const handle = createReaderViewportHandle({
+      format: 'epub',
+      readingMode,
+      containerRef,
+      contentRef,
+      goPrevPage,
+      goNextPage,
+      goToPage,
+    });
+    return registerViewport(handle);
+  }, [registerViewport, readingMode, goPrevPage, goNextPage, goToPage]);
+
+  useNavigationExecutor({
+    coordinator: navigation,
+    format: 'epub',
+    bookId,
+    chapterIndex: currentChapterIndex,
+    contentReady,
+    contentVersion: baseHtml,
+    readingMode,
+    containerRef,
+    contentRef,
+    onPendingAnchorCleared: () => setPendingAnchor(null),
+    primary: true,
+  });
+
   useEpubNavigation({
     containerRef,
     contentRef,
@@ -161,28 +219,25 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     baseHtml,
     readingMode,
     contentReady,
+    bookId,
+    navigation,
   });
-  useEpubTextSelection({
+
+  useReaderTextSelection({
     contentRef,
-    currentChapter,
+    format: 'epub',
+    layerRef,
+    chapterHref: currentChapter?.href,
     onTextSelected,
   });
 
-  // Paginated reading tracks the current page along horizontal columns.
-  const pageNavigation = usePageNavigation({
-    containerRef,
-    contentRef,
-    enabled: isPaginated && contentReady && Boolean(currentChapter),
-    contentVersion: `${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
-    chapterIndex: currentChapterIndex,
-  });
   useTtsSentenceHighlighter({
     contentRef,
     containerRef,
     contentVersion: baseHtml,
     chapterIndex: currentChapterIndex,
     isPaginated,
-    goToPage: pageNavigation.goToPage,
+    goToPage,
   });
 
   // Notify active TOC item when chapter changes
@@ -223,8 +278,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           ? {
               currentPage: pageNavigation.currentPage,
               pageCount: pageNavigation.pageCount,
-              onPrevPage: pageNavigation.goPrevPage,
-              onNextPage: pageNavigation.goNextPage,
+              onPrevPage: goPrevPage,
+              onNextPage: goNextPage,
             }
           : undefined
       }
@@ -239,6 +294,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       ) : null}
       <div
         id="reader-scroll-container"
+        data-reader-viewport="true"
         ref={containerRef}
         data-reading-mode={readingMode}
         className={

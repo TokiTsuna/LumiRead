@@ -14,6 +14,7 @@ import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { DEFAULT_SETTINGS } from '../services/storage';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
+import { handleTabListKeyDown } from '@/utils/tabNavigation';
 import { ModalShell } from '@/components/ModalShell';
 import { useSettingsReset } from '../hooks/useSettingsReset';
 import { fontFamilies } from './settings/SettingsTypographyTab';
@@ -38,7 +39,6 @@ interface TabConfig {
   Icon: React.ComponentType<{ className?: string }>;
 }
 
-/** 4 个 Tab 由数据驱动，避免重复 JSX；语义选择原生 button + aria-pressed。 */
 const SETTINGS_TABS: TabConfig[] = [
   { id: 'typography', label: '排版与版式', Icon: Type },
   { id: 'appearance', label: '外观与主题', Icon: Palette },
@@ -109,14 +109,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         <button
           onClick={onClose}
           className="w-8 h-8 rounded-none border border-current/20 hover:border-current/30 hover:bg-current/10 flex items-center justify-center text-current/90 hover:text-current transition-all cursor-pointer"
-          title="关闭 (Esc)"
+          title="关闭（Esc）"
+          aria-label="关闭设置"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Swiss Underline Tab Navigation */}
-      <div className="grid grid-cols-4 border-b border-current/25 font-mono text-[11px] flex-shrink-0">
+      <div
+        role="tablist"
+        aria-label="阅读器设置"
+        onKeyDown={handleTabListKeyDown}
+        className="grid grid-cols-4 border-b border-current/25 font-mono text-[11px] flex-shrink-0"
+      >
         {SETTINGS_TABS.map(tab => {
           const isActive = activeTab === tab.id;
           const Icon = tab.Icon;
@@ -124,11 +130,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
             <button
               key={tab.id}
               type="button"
-              aria-pressed={isActive}
+              role="tab"
+              id={`${titleId}-tab-${tab.id}`}
+              aria-controls={`${titleId}-panel-${tab.id}`}
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
               className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
                 isActive
-                  ? 'bg-current/10 text-current border-b-2 border-b-swiss-red font-bold'
+                  ? 'bg-current/10 text-current border-b-2 border-b-accent font-bold'
                   : 'text-current/80 hover:text-current hover:bg-current/10'
               }`}
             >
@@ -139,75 +149,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         })}
       </div>
 
-      {/* Live Typography Preview Card (Visible across typography and appearance tabs) */}
-      {(activeTab === 'typography' || activeTab === 'appearance') && (
-        <div className="px-5 pt-3 flex-shrink-0">
-          <div
-            className={`p-3.5 rounded-none border transition-all duration-200  relative overflow-hidden ${
-              THEME_CONFIGS.find(t => t.id === settings.theme)?.bg || 'bg-inherit'
-            } ${THEME_CONFIGS.find(t => t.id === settings.theme)?.text || 'text-current'} ${
-              THEME_CONFIGS.find(t => t.id === settings.theme)?.border || 'border-current/20'
-            }`}
-          >
-            <div className="flex items-center justify-between text-[10px] font-mono opacity-80 pb-1.5 mb-1.5 border-b border-current/25">
-              <span className="flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-swiss-red" />
-                <span>实时排版效果预览 (LIVE PREVIEW)</span>
-              </span>
-              <span className="truncate max-w-[280px]">
-                {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}
-                px · {settings.lineHeight}x ·{' '}
-                {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'} · 版宽{' '}
-                {settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`} · 段距{' '}
-                {previewParagraphSpacing}rem
-              </span>
-            </div>
-
-            {/* C-19：内层预览容器应用真实 maxWidth；段距用 paragraphSpacing（rem）。 */}
+      {SETTINGS_TABS.filter(tab => tab.id !== activeTab).map(tab => (
+        <div
+          key={tab.id}
+          role="tabpanel"
+          hidden
+          id={`${titleId}-panel-${tab.id}`}
+          aria-labelledby={`${titleId}-tab-${tab.id}`}
+        />
+      ))}
+      <div
+        role="tabpanel"
+        id={`${titleId}-panel-${activeTab}`}
+        aria-labelledby={`${titleId}-tab-${activeTab}`}
+        tabIndex={0}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {/* Live Typography Preview Card (Visible across typography and appearance tabs) */}
+        {(activeTab === 'typography' || activeTab === 'appearance') && (
+          <div className="px-5 pt-3 flex-shrink-0">
             <div
-              className="mx-auto transition-all duration-150"
-              style={{ maxWidth: previewMaxWidth }}
-              data-settings-preview="body"
+              className={`p-3.5 rounded-none border transition-all duration-200  relative overflow-hidden ${
+                THEME_CONFIGS.find(t => t.id === settings.theme)?.bg || 'bg-inherit'
+              } ${THEME_CONFIGS.find(t => t.id === settings.theme)?.text || 'text-current'} ${
+                THEME_CONFIGS.find(t => t.id === settings.theme)?.border || 'border-current/20'
+              }`}
             >
-              <p
-                data-settings-preview="paragraph"
-                className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
-                style={previewTextStyle}
+              <div className="flex items-center justify-between text-[10px] font-mono opacity-80 pb-1.5 mb-1.5 border-b border-current/25">
+                <span className="flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-swiss-red" />
+                  <span>实时排版效果预览 (LIVE PREVIEW)</span>
+                </span>
+                <span className="truncate max-w-[280px]">
+                  {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}
+                  px · {settings.lineHeight}x ·{' '}
+                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'} · 版宽{' '}
+                  {settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`} · 段距{' '}
+                  {previewParagraphSpacing}rem
+                </span>
+              </div>
+
+              {/* C-19：内层预览容器应用真实 maxWidth；段距用 paragraphSpacing（rem）。 */}
+              <div
+                className="mx-auto transition-all duration-150"
+                style={{ maxWidth: previewMaxWidth }}
+                data-settings-preview="body"
               >
-                瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
-                双引擎，为您呈现专注克制的沉浸阅读美学。
-              </p>
-              <p
-                data-settings-preview="paragraph"
-                className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
-                style={{ ...previewTextStyle, marginTop: `${previewParagraphSpacing}rem` }}
-              >
-                网格、留白与字号层级共同构成克制而清晰的阅读节奏；调整上方滑块即可实时对比版宽与段距。
-              </p>
+                <p
+                  data-settings-preview="paragraph"
+                  className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
+                  style={previewTextStyle}
+                >
+                  瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
+                  双引擎，为您呈现专注克制的沉浸阅读美学。
+                </p>
+                <p
+                  data-settings-preview="paragraph"
+                  className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
+                  style={{ ...previewTextStyle, marginTop: `${previewParagraphSpacing}rem` }}
+                >
+                  网格、留白与字号层级共同构成克制而清晰的阅读节奏；调整上方滑块即可实时对比版宽与段距。
+                </p>
+              </div>
             </div>
           </div>
+        )}
+
+        {/* Modal Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6 text-xs text-current">
+          {activeTab === 'typography' && (
+            <SettingsTypographyTab settings={settings} onUpdateSettings={onUpdateSettings} />
+          )}
+
+          {activeTab === 'appearance' && (
+            <SettingsAppearanceTab settings={settings} onUpdateSettings={onUpdateSettings} />
+          )}
+
+          {activeTab === 'speech' && (
+            <SettingsSpeechTab
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+              isOpen={isOpen}
+            />
+          )}
+
+          {activeTab === 'shortcuts' && <SettingsShortcutsTab />}
         </div>
-      )}
-
-      {/* Modal Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6 text-xs text-current/80">
-        {activeTab === 'typography' && (
-          <SettingsTypographyTab settings={settings} onUpdateSettings={onUpdateSettings} />
-        )}
-
-        {activeTab === 'appearance' && (
-          <SettingsAppearanceTab settings={settings} onUpdateSettings={onUpdateSettings} />
-        )}
-
-        {activeTab === 'speech' && (
-          <SettingsSpeechTab
-            settings={settings}
-            onUpdateSettings={onUpdateSettings}
-            isOpen={isOpen}
-          />
-        )}
-
-        {activeTab === 'shortcuts' && <SettingsShortcutsTab />}
       </div>
 
       {/* Modal Bottom Footer Actions */}

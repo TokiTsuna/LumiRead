@@ -9,15 +9,19 @@ export { isHorizontalScrollContainer } from '@/utils/readerScroll';
 /**
  * Safely finds a highlight mark element by ID.
  */
-export function queryHighlightElement(highlightId: string): Element | null {
-  if (typeof document === 'undefined') return null;
+export function queryHighlightElement(
+  highlightId: string,
+  scope?: ParentNode | null,
+): Element | null {
+  const root = scope ?? (typeof document !== 'undefined' ? document : null);
+  if (!root) return null;
   if (typeof CSS !== 'undefined' && CSS.escape) {
-    return document.querySelector(`mark[data-highlight-id="${CSS.escape(highlightId)}"]`);
+    return root.querySelector(`mark[data-highlight-id="${CSS.escape(highlightId)}"]`);
   }
   // DOM shims without CSS.escape still require exact matching, never raw
   // interpolation into a selector that persisted IDs can break out of.
   return (
-    Array.from(document.querySelectorAll('mark[data-highlight-id]')).find(
+    Array.from(root.querySelectorAll('mark[data-highlight-id]')).find(
       mark => mark.getAttribute('data-highlight-id') === highlightId,
     ) ?? null
   );
@@ -26,15 +30,23 @@ export function queryHighlightElement(highlightId: string): Element | null {
 /**
  * Safely finds a search highlight mark element by matchIndex.
  */
-export function querySearchHighlightElement(searchIndex: number): Element | null {
-  if (typeof document === 'undefined') return null;
-  return document.querySelector(`mark.search-highlight[data-search-index="${searchIndex}"]`);
+export function querySearchHighlightElement(
+  searchIndex: number,
+  scope?: ParentNode | null,
+): Element | null {
+  const root = scope ?? (typeof document !== 'undefined' ? document : null);
+  if (!root) return null;
+  return root.querySelector(`mark.search-highlight[data-search-index="${searchIndex}"]`);
 }
 
 /** Query exactly once after the caller's matching Viewer commit. */
 export function scrollToReaderTarget(
   query: () => Element | null,
-  options: { scrollOptions?: ScrollIntoViewOptions; onMissing?: () => void } = {},
+  options: {
+    scrollOptions?: ScrollIntoViewOptions;
+    scrollContainer?: HTMLElement | null;
+    onMissing?: () => void;
+  } = {},
 ): boolean {
   const element = query();
   if (!element) {
@@ -42,7 +54,7 @@ export function scrollToReaderTarget(
     return false;
   }
   revealFoldScope(element);
-  scrollReaderElement(element, options.scrollOptions);
+  scrollReaderElement(element, options.scrollOptions, options.scrollContainer);
   return true;
 }
 
@@ -96,26 +108,36 @@ export function registerHeadingUnfolder(
  * Returns true when the target is (or became) visible.
  */
 export function revealFoldScope(target: Element): boolean {
-  if (typeof document === 'undefined') return false;
-  // Defensive: tests and callers may pass a non-Element placeholder (e.g. when
-  // simulating a missing document); never throw, just report "not revealed".
-  if (!target || typeof target.getClientRects !== 'function') return false;
-  if (typeof target.closest !== 'function') return false;
-  if (target.getClientRects().length > 0) return true;
-
+  if (!target || typeof target.closest !== 'function') return false;
   const scope = target.closest('.reader-content');
   if (!scope) return false;
 
-  let details = target.closest<HTMLDetailsElement>('details:not([open])');
-  while (details) {
-    details.open = true;
-    if (target.getClientRects().length > 0) return true;
-    details = target.closest<HTMLDetailsElement>('details:not([open])');
+  for (
+    let parent: Element | null = target.parentElement;
+    parent && scope.contains(parent);
+    parent = parent.parentElement
+  ) {
+    if (parent.matches('details:not([open])')) {
+      const summary = Array.from(parent.children).find(child => child.tagName === 'SUMMARY');
+      if (!summary?.contains(target)) (parent as HTMLDetailsElement).open = true;
+    }
   }
-  const headings = collectFoldedHeadings(scope, target);
-  if (headings.length > 0) headingUnfolders.get(scope)?.(headings.map(heading => heading.id));
-
-  return target.getClientRects().length > 0;
+  const isHidden = (): boolean => {
+    for (
+      let parent: Element | null = target;
+      parent && scope.contains(parent);
+      parent = parent.parentElement
+    ) {
+      if ((parent as HTMLElement).style?.display === 'none' || parent.hasAttribute('hidden'))
+        return true;
+    }
+    return false;
+  };
+  if (isHidden()) {
+    const headings = collectFoldedHeadings(scope, target);
+    if (headings.length > 0) headingUnfolders.get(scope)?.(headings.map(heading => heading.id));
+  }
+  return !isHidden();
 }
 
 /** The owning Viewer must have committed its body before applying the ratio. */
@@ -157,15 +179,14 @@ export function findActiveHeadingId(
   threshold = 120,
 ): string | null {
   if (headings.length === 0) return null;
-  let activeId: string | null = headings[0].id;
-  for (const heading of headings) {
-    if (heading.top <= scrollTop + threshold) {
-      activeId = heading.id;
-    } else {
-      break; // headings are sorted by top ascending
-    }
+  let low = 0;
+  let high = headings.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (headings[mid].top <= scrollTop + threshold) low = mid + 1;
+    else high = mid;
   }
-  return activeId;
+  return headings[Math.max(0, low - 1)].id;
 }
 
 export function computeProgress(

@@ -1,4 +1,5 @@
 import type { BookMetadata, ChapterChangeSource, ReaderSettings } from '@/types/reader';
+import type { ReaderViewportHandle } from '@/types/viewport';
 import type { MarkdownParseResult } from '@/services/markdownParser';
 import type { EpubParseResult } from '@/services/epubParser';
 import { createStore } from '@/state/createStore';
@@ -82,6 +83,7 @@ interface TtsControllerOptions {
   service?: TtsService;
   getReader(): TtsReaderState;
   getProgress(): number;
+  getViewport?: () => ReaderViewportHandle | null;
   updateSettings(partial: Partial<ReaderSettings>): void;
   selectChapter(index: number, source: ChapterChangeSource): void;
 }
@@ -102,6 +104,7 @@ export function createTtsController(options: TtsControllerOptions) {
     session: ReadingSession;
   } | null = null;
   let preparationRequest = 0;
+  let preparationRead: AbortController | undefined;
   let settings: TtsSettings | undefined;
   let previousLocation: { id?: string; chapter?: number; epoch?: number } | undefined;
   let voiceSubscribers = 0;
@@ -123,6 +126,8 @@ export function createTtsController(options: TtsControllerOptions) {
 
   function cancelTextPreparation(): void {
     preparationRequest++;
+    preparationRead?.abort();
+    preparationRead = undefined;
     setIsPreparingText(false);
   }
 
@@ -265,9 +270,7 @@ export function createTtsController(options: TtsControllerOptions) {
     // 在让出主线程及朗读高亮自动滚动之前冻结用户点击时的屏幕锚点。
     const screen = fromScreen
       ? getTtsScreenPosition(
-          typeof document === 'undefined'
-            ? null
-            : document.getElementById('reader-scroll-container'),
+          options.getViewport?.()?.getScrollContainer() ?? null,
           currentBook?.format === 'epub' ? 'epub' : 'markdown',
         )
       : null;
@@ -279,16 +282,32 @@ export function createTtsController(options: TtsControllerOptions) {
       setIsPreparingText(true);
       const chapters = epubParseResult.chapters;
       const startIndex = currentChapterIndex;
+      const controller = new AbortController();
+      preparationRead = controller;
 
       void (async () => {
         try {
           // 先让出一帧，让 TtsPlayer 能渲染「准备中」，再开始逐章构建。
           await yieldToMainThread();
           if (requestId !== preparationRequest) return;
+          const session = epubParseResult.session;
+          let firstChapterText = '';
           const built = await buildRemainingBookTextChunked(chapters, startIndex, {
             bookId,
-            loadChapter: epubParseResult.session
-              ? index => epubParseResult.session!.readChapter(index, false)
+            loadChapter: session
+              ? async index => {
+                  const options = { priority: 'background', signal: controller.signal } as const;
+                  const probe = await session.readChapterText(index, options);
+                  const text =
+                    probe === null
+                      ? getEpubChapterPlainText(
+                          await session.readChapter(index, { ...options, resources: false }),
+                          bookId,
+                        )
+                      : probe.replace(/\s+/g, ' ').trim();
+                  if (index === startIndex) firstChapterText = text;
+                  return { ...chapters[index], plainText: text };
+                }
               : undefined,
             isCancelled: () => requestId !== preparationRequest,
           });
@@ -317,11 +336,11 @@ export function createTtsController(options: TtsControllerOptions) {
               Math.min(1, ((startingProgress / 100) * total - before) / lengths[startIndex]),
             );
           const firstSection = sections[0];
-          const firstChapter = epubParseResult.session
-            ? await epubParseResult.session.readChapter(startIndex, false)
-            : chapters[startIndex];
-          if (requestId !== preparationRequest) return;
-          const chapterText = firstChapter ? getEpubChapterPlainText(firstChapter, bookId) : '';
+          const chapterText = session
+            ? firstChapterText
+            : chapters[startIndex]
+              ? getEpubChapterPlainText(chapters[startIndex], bookId)
+              : '';
           const anchor = findTtsAnchorOffset(chapterText, screen);
           const offset =
             firstSection?.chapterIndex === startIndex
@@ -334,11 +353,12 @@ export function createTtsController(options: TtsControllerOptions) {
           setSession({ text: built.text, sections });
           service.startReading(built.text, offset, built.sentences);
         } catch (err) {
-          console.error('Failed to prepare TTS text:', err);
           if (requestId === preparationRequest) {
+            console.error('Failed to prepare TTS text:', err);
             showToast('朗读文本准备失败，请重试');
           }
         } finally {
+          if (preparationRead === controller) preparationRead = undefined;
           if (requestId === preparationRequest) {
             setIsPreparingText(false);
           }

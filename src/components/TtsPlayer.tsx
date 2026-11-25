@@ -44,20 +44,20 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
       data-exiting={isExiting || undefined}
       data-preparing={isPreparingText || undefined}
       aria-busy={isPreparingText || undefined}
-      className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-neutral-950 text-white border-2 border-white px-4 py-3 shadow-2xl select-none font-mono"
+      className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-surface text-fg border-2 border-line px-4 py-3 shadow-2xl select-none font-mono"
     >
       {/* Top Sentence Display */}
       <div className="flex items-center gap-2 mb-2">
-        <Volume2 className="w-3.5 h-3.5 text-swiss-red shrink-0" />
-        <div className="text-[11px] text-neutral-300 truncate font-sans">
+        <Volume2 className="w-3.5 h-3.5 text-accent shrink-0" />
+        <div className="text-[11px] text-fg/80 truncate font-sans">
           {isPreparingText ? '正在准备朗读文本…' : ttsState.currentSentence || 'READING STREAM...'}
         </div>
       </div>
 
       {/* Progress Bar */}
-      <div className="w-full h-1 border border-white/20 mb-3 overflow-hidden bg-neutral-900">
+      <div className="w-full h-1 border border-fg/20 mb-3 overflow-hidden bg-current/5">
         <div
-          className="h-full bg-swiss-red transition-all duration-200"
+          className="h-full bg-accent transition-all duration-200"
           style={{ width: `${ttsState.progress}%` }}
         />
       </div>
@@ -74,8 +74,8 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
               onClick={() => onChangeRate?.(r)}
               className={`px-1.5 py-0.5 border text-[9px] font-bold cursor-pointer transition-colors ${
                 rate === r
-                  ? 'border-white bg-white text-black'
-                  : 'border-white/20 hover:border-white/60 text-neutral-300'
+                  ? 'border-line theme-invert'
+                  : 'border-fg/20 hover:border-fg/60 text-fg/80'
               }`}
             >
               {r}X
@@ -90,13 +90,13 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
             onClick={tts?.startFromCurrentPosition}
             title="从当前屏幕位置开始读"
             aria-label="从当前屏幕位置开始读"
-            className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
+            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
           >
             <LocateFixed className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onPrev}
-            className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
+            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
             title="上一句"
             aria-label="上一句"
           >
@@ -105,7 +105,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
 
           <button
             onClick={onTogglePlayPause}
-            className="p-1.5 border-2 border-white bg-white text-black hover:bg-neutral-200 transition-colors cursor-pointer"
+            className="p-1.5 border-2 border-line theme-invert hover:opacity-85 transition-colors cursor-pointer"
             title={ttsState.isPaused ? '继续' : '暂停'}
             aria-label={ttsState.isPaused ? '继续朗读' : '暂停朗读'}
           >
@@ -118,7 +118,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
 
           <button
             onClick={onNext}
-            className="p-1 border border-white/20 hover:border-white text-neutral-200 transition-colors cursor-pointer"
+            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
             title="下一句"
             aria-label="下一句"
           >
@@ -129,7 +129,7 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
         {/* Close */}
         <button
           onClick={onStop}
-          className="p-1 border border-white/20 hover:border-white text-neutral-300 hover:text-white transition-colors cursor-pointer"
+          className="p-1 border border-fg/20 hover:border-line text-fg/80 hover:text-fg transition-colors cursor-pointer"
           title="停止"
           aria-label="停止朗读"
         >

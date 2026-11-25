@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { useOptionalUIActions } from '@/hooks/useUI';
 import { waitForFontsReady } from '../utils/fonts';
+import { READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
 
 /**
  * 水平多列分页的页宽/页数/当前页状态。
@@ -94,7 +94,6 @@ export function usePageNavigation({
   contentVersion,
   chapterIndex,
 }: UsePageNavigationOptions): UsePageNavigationResult {
-  const registerPageNavigator = useOptionalUIActions()?.registerPageNavigator;
   const [metrics, setMetrics] = useState<PageMetrics>(INITIAL_METRICS);
   const rafRef = useRef<number | null>(null);
 
@@ -119,7 +118,7 @@ export function usePageNavigation({
     rafRef.current = frame || null;
   }, [measure]);
 
-  // 章节切换 / 高亮注入 / 字号版宽变化后，列布局随之改变，需要重新量页。
+  // 章节切换 / 字号版宽变化后，列布局随之改变，需要重新量页。
   useLayoutEffect(() => {
     if (!enabled) return;
     measure();
@@ -137,28 +136,30 @@ export function usePageNavigation({
     };
   }, [enabled, measure, contentVersion, chapterIndex]);
 
+  // 移除宽泛 MutationObserver（避免 [data-tts-active]/复制按钮等高频属性变更触发布局重算），
+  // 改用显式 lumi-layout-change 事件（Mermaid 渲染、标题折叠）+ ResizeObserver + 图片 load。
   useEffect(() => {
     if (!enabled) return;
     const container = containerRef.current;
     if (!container) return;
 
-    container.addEventListener('scroll', scheduleMeasure);
-    window.addEventListener('resize', scheduleMeasure);
+    container.addEventListener('scroll', scheduleMeasure, { passive: true });
+    window.addEventListener('resize', scheduleMeasure, { passive: true });
     const resizeObserver =
       typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : null;
     resizeObserver?.observe(container);
     const content = contentRef?.current;
-    if (content) resizeObserver?.observe(content);
-    const mutations =
-      typeof MutationObserver === 'function' ? new MutationObserver(scheduleMeasure) : null;
-    if (content) mutations?.observe(content, { childList: true, subtree: true, attributes: true });
-    content?.addEventListener('load', scheduleMeasure, true);
+    if (content) {
+      resizeObserver?.observe(content);
+      content.addEventListener(READER_LAYOUT_CHANGE_EVENT, scheduleMeasure);
+      content.addEventListener('load', scheduleMeasure, true);
+    }
 
     return () => {
       container.removeEventListener('scroll', scheduleMeasure);
       window.removeEventListener('resize', scheduleMeasure);
       resizeObserver?.disconnect();
-      mutations?.disconnect();
+      content?.removeEventListener(READER_LAYOUT_CHANGE_EVENT, scheduleMeasure);
       content?.removeEventListener('load', scheduleMeasure, true);
       cancelFrame(rafRef.current);
       rafRef.current = null;
@@ -193,12 +194,6 @@ export function usePageNavigation({
     const { currentPage, pageCount } = computeMetrics(container, contentRef?.current ?? null);
     if (currentPage < pageCount - 1) goToPage(currentPage + 1);
   }, [containerRef, contentRef, goToPage]);
-
-  // 两个 Viewer 通过同一桥接入口交给 useHotkeys 分发，避免事件冒泡时重复翻页。
-  useEffect(() => {
-    if (!enabled || !registerPageNavigator) return;
-    return registerPageNavigator({ goPrevPage, goNextPage });
-  }, [enabled, registerPageNavigator, goPrevPage, goNextPage]);
 
   if (!enabled) {
     return {

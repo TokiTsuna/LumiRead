@@ -1,5 +1,5 @@
 import { BookMetadata, SearchMatch, EpubChapter } from '../types/reader';
-import { decodeHtmlEntities } from '../utils/htmlUtils';
+import { decodeHtmlEntities, hashHtmlContent } from '../utils/htmlUtils';
 import { SEARCH_BLOCK_SEPARATOR } from '../utils/protectTokens';
 import { buildMatchCorpus } from '../utils/documentStream';
 import { forEachCorpusMatch } from '../utils/textMatches';
@@ -7,43 +7,48 @@ import type { EpubResourceSession } from '@/services/epubSession';
 
 export { decodeHtmlEntities };
 
-const chapterPlainTextCache = new Map<string, { html: string; text: string; bytes: number }>();
-const MAX_SEARCH_CACHE_SIZE = 500;
-const MAX_SEARCH_CACHE_BYTES = 8 * 1024 * 1024;
-const MAX_SEARCH_ENTRY_BYTES = 512 * 1024;
+const chapterSearchCache = new Map<string, { corpus: string; title: string; bytes: number }>();
+const sessionIds = new WeakMap<EpubResourceSession, number>();
+const MAX_SEARCH_CACHE_BYTES = 24 * 1024 * 1024;
+let nextSessionId = 0;
 let searchCacheBytes = 0;
 
-/**
- * Cached search corpus for one EPUB chapter. C-16: this is
- * buildMatchCorpus(chapter.htmlContent, 'epub') — byte-identical to the corpus
- * used by injectHighlightsSafely for search-mark injection — so search counts
- * and injected `data-search-index` values always agree.
- */
-export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
-  const cacheKey = JSON.stringify([bookId, chapter.id]);
-  const cached = chapterPlainTextCache.get(cacheKey);
-  if (cached?.html === chapter.htmlContent) {
-    return cached.text;
-  }
+function cachedChapter(key: string): { corpus: string; title: string } | undefined {
+  const cached = chapterSearchCache.get(key);
   if (cached) {
-    searchCacheBytes -= cached.bytes;
-    chapterPlainTextCache.delete(cacheKey);
+    chapterSearchCache.delete(key);
+    chapterSearchCache.set(key, cached);
   }
-  const text = buildMatchCorpus(chapter.htmlContent, 'epub');
-  const bytes = (text.length + chapter.htmlContent.length + cacheKey.length) * 2;
-  if (bytes > MAX_SEARCH_ENTRY_BYTES) return text;
-  while (
-    chapterPlainTextCache.size >= MAX_SEARCH_CACHE_SIZE ||
-    searchCacheBytes + bytes > MAX_SEARCH_CACHE_BYTES
-  ) {
-    const firstKey = chapterPlainTextCache.keys().next().value;
-    if (firstKey === undefined) break;
-    searchCacheBytes -= chapterPlainTextCache.get(firstKey)!.bytes;
-    chapterPlainTextCache.delete(firstKey);
+  return cached;
+}
+
+function rememberChapter(key: string, chapter: EpubChapter): { corpus: string; title: string } {
+  const existing = cachedChapter(key);
+  if (existing) return existing;
+  const corpus = buildMatchCorpus(chapter.htmlContent, 'epub');
+  const bytes = (corpus.length + key.length + chapter.title.length) * 2 + 64;
+  const entry = { corpus, title: chapter.title, bytes };
+  if (bytes > MAX_SEARCH_CACHE_BYTES) return entry;
+  while (searchCacheBytes + bytes > MAX_SEARCH_CACHE_BYTES) {
+    const oldest = chapterSearchCache.entries().next().value;
+    if (!oldest) break;
+    searchCacheBytes -= oldest[1].bytes;
+    chapterSearchCache.delete(oldest[0]);
   }
-  chapterPlainTextCache.set(cacheKey, { html: chapter.htmlContent, text, bytes });
+  chapterSearchCache.set(key, entry);
   searchCacheBytes += bytes;
-  return text;
+  return entry;
+}
+
+/** The exact search corpus uses the same offsets as EPUB search-mark injection. */
+export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
+  const key = JSON.stringify([
+    bookId,
+    chapter.id,
+    chapter.htmlContent.length,
+    hashHtmlContent(chapter.htmlContent),
+  ]);
+  return (cachedChapter(key) ?? rememberChapter(key, chapter)).corpus;
 }
 
 /** Count all matches in one EPUB chapter, independently of Sidebar result caps. */
@@ -60,7 +65,7 @@ export function countChapterSearchMatches(
 }
 
 export function clearChapterSearchCache(): void {
-  chapterPlainTextCache.clear();
+  chapterSearchCache.clear();
   searchCacheBytes = 0;
 }
 
@@ -187,15 +192,38 @@ export async function searchEpubSessionOutcome(
   session: EpubResourceSession,
   query: string,
   isCancelled: () => boolean = () => false,
+  signal?: AbortSignal,
 ): Promise<SearchDocumentOutcome> {
   const cleanQuery = query.trim().replace(/\s+/g, ' ');
   const matches: SearchMatch[] = [];
   let totalMatched = 0;
   if (!cleanQuery) return { matches, totalMatched, truncated: false };
+  let sessionId = sessionIds.get(session);
+  if (sessionId === undefined) {
+    sessionId = ++nextSessionId;
+    sessionIds.set(session, sessionId);
+  }
+  const options = { priority: 'background', signal } as const;
   for (let index = 0; index < chapters.length; index++) {
     if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
-    const chapter = await session.readChapter(index, false);
-    const text = buildMatchCorpus(chapter.htmlContent, 'epub');
+    signal?.throwIfAborted();
+    const key = `session:${sessionId}:${index}`;
+    let chapter = cachedChapter(key);
+    if (!chapter) {
+      const probe = await session.readChapterText(index, options);
+      if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
+      if (probe !== null) {
+        let candidate = false;
+        forEachCorpusMatch(probe, cleanQuery, () => {
+          candidate = true;
+        });
+        if (!candidate) continue;
+      }
+      const content = await session.readChapter(index, { ...options, resources: false });
+      if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
+      chapter = rememberChapter(key, content);
+    }
+    const text = chapter.corpus;
     let matchIndex = 0;
     forEachCorpusMatch(text, cleanQuery, (start, end) => {
       totalMatched++;

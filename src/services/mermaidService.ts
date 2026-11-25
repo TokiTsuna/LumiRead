@@ -28,13 +28,25 @@ async function loadMermaid(): Promise<MermaidApi> {
   return mermaidLoadPromise;
 }
 
-// In-Memory SVG Cache keyed by `${theme}:${fnvHash(cleanCode)}`. Map insertion
-// order encodes LRU order (a hit re-inserts the key), and eviction is driven by
-// a total byte budget so long sessions cannot pin tens of MB of diagram SVGs.
+export type MermaidThemeVariant = 'light' | 'dark';
+
+/** 5 套阅读主题归一化为 Mermaid 渲染实际区分的 light | dark 两档变体。 */
+export function mermaidThemeVariant(theme: string): MermaidThemeVariant {
+  return theme === 'dark' || theme === 'forest' || theme === 'amber' ? 'dark' : 'light';
+}
+
+// In-Memory SVG Cache keyed by `${variant}:${hash64(cleanCode)}:${cleanCode.length}`.
+// Entries store `{ svg, bytes }` so LRU eviction adjusts the budget in O(1) without
+// re-encoding evicted SVGs through TextEncoder.
 const CACHE_TOTAL_BYTES = 24 * 1024 * 1024;
 const CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 
-const svgCache = new Map<string, string>();
+interface CachedSvgEntry {
+  svg: string;
+  bytes: number;
+}
+
+const svgCache = new Map<string, CachedSvgEntry>();
 let cachedBytes = 0;
 const byteEncoder = new TextEncoder();
 
@@ -42,11 +54,11 @@ function measureSvgBytes(svg: string): number {
   return byteEncoder.encode(svg).length;
 }
 
-/** Drop one entry and keep the running byte total exact. */
+/** Drop one entry and keep the running byte total exact in O(1). */
 function deleteCachedSvg(key: string): void {
   const existing = svgCache.get(key);
   if (existing === undefined) return;
-  cachedBytes -= measureSvgBytes(existing);
+  cachedBytes -= existing.bytes;
   svgCache.delete(key);
 }
 
@@ -57,18 +69,18 @@ function readCachedSvg(key: string): string | null {
   svgCache.delete(key);
   svgCache.set(key, cached);
   // Byte total is unchanged by a recency refresh, so cachedBytes stays exact.
-  return cached;
+  return cached.svg;
 }
 
 function setCachedSvg(key: string, svg: string): void {
-  const size = measureSvgBytes(svg);
+  const bytes = measureSvgBytes(svg);
   // Replacing an existing key first keeps the byte total from double-counting.
   deleteCachedSvg(key);
   // Oversized single entries are not cached at all: they must not evict the
   // resident diagrams just to occupy the budget alone.
-  if (size > CACHE_MAX_ENTRY_BYTES) return;
-  svgCache.set(key, svg);
-  cachedBytes += size;
+  if (bytes > CACHE_MAX_ENTRY_BYTES) return;
+  svgCache.set(key, { svg, bytes });
+  cachedBytes += bytes;
   while (cachedBytes > CACHE_TOTAL_BYTES) {
     const oldestKey = svgCache.keys().next().value;
     if (oldestKey === undefined) break;
@@ -77,25 +89,28 @@ function setCachedSvg(key: string, svg: string): void {
 }
 
 /**
- * 32-bit FNV-1a over UTF-16 code units, rendered as hex. The cache key keeps
- * only this digest so cached entries never retain the diagram source text.
+ * 64-bit dual-lane hash over UTF-16 code units (two independent 32-bit FNV-1a/Murmur lanes),
+ * paired with code length so cached entries never retain diagram source text while
+ * eliminating 32-bit birthday collisions.
  */
-function fnvHash(code: string): string {
-  let hash = 0x811c9dc5;
+function hash64(code: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0xdeadbeef ^ code.length;
   for (let i = 0; i < code.length; i += 1) {
-    hash ^= code.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+    const ch = code.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i & 0xff) << 8);
+    h2 = Math.imul(h2, 0x5bd1e995);
+    h2 ^= h2 >>> 13;
   }
-  return (hash >>> 0).toString(16);
+  h1 ^= h1 >>> 16;
+  h2 ^= h2 >>> 15;
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-/** Theme stays normalized to the two render variants the theme pragma supports. */
-function isDarkTheme(theme: string): boolean {
-  return theme === 'dark' || theme === 'forest' || theme === 'amber';
-}
-
-function buildCacheKey(cleanCode: string, isDark: boolean): string {
-  return `${isDark ? 'dark' : 'light'}:${fnvHash(cleanCode)}`;
+function buildCacheKey(cleanCode: string, variant: MermaidThemeVariant): string {
+  return `${variant}:${hash64(cleanCode)}:${cleanCode.length}`;
 }
 
 // Concurrency-Safe Sequential Mutex Promise Queue
@@ -174,7 +189,7 @@ function decodeEntities(str: string): string {
 export function getCachedMermaidSvg(rawCode: string, theme: string): string | null {
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) return null;
-  return readCachedSvg(buildCacheKey(cleanCode, isDarkTheme(theme))) || null;
+  return readCachedSvg(buildCacheKey(cleanCode, mermaidThemeVariant(theme))) || null;
 }
 
 export interface MermaidRenderResult {
@@ -373,10 +388,11 @@ export async function renderMermaidSvgSafe(
     return { success: false, error: 'Empty Mermaid code', code: rawCode };
   }
 
-  const isDark = theme === 'dark' || theme === 'forest' || theme === 'amber';
-  // C-30：缓存键与 getCachedMermaidSvg 必须同源（theme:fnvHash(cleanCode)），
+  const variant = mermaidThemeVariant(theme);
+  const isDark = variant === 'dark';
+  // C-30：缓存键与 getCachedMermaidSvg 必须同源（variant:hash64:length），
   // 否则写入与读取使用不同键，晚到/常驻结果永远不会命中缓存。
-  const cacheKey = buildCacheKey(cleanCode, isDark);
+  const cacheKey = buildCacheKey(cleanCode, variant);
 
   // 1. Check in-memory cache (0ms instant return)
   const cachedSvg = readCachedSvg(cacheKey);

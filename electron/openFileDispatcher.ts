@@ -10,7 +10,7 @@
  *   replay already-drained events.
  * - Unsubscribe removes exactly one handler and is idempotent.
  */
-import { LOCAL_BOOK_CACHE_LIMIT_BYTES, type ElectronFilePayload } from '../shared/ipcContract';
+import type { ElectronFilePayload } from '../shared/ipcContract';
 
 export type OpenFileHandler = (payload: ElectronFilePayload) => void;
 
@@ -112,7 +112,7 @@ export function createTrustedDropGuard(
       const timestamp = now();
       pruneExpired(timestamp);
       for (const file of Array.from(event.dataTransfer.files)) {
-        if (file.size <= LOCAL_BOOK_CACHE_LIMIT_BYTES) continue;
+        if (!/\.(?:md|markdown|txt|epub)$/i.test(file.name)) continue;
         const filePath = resolvePath(file);
         if (!filePath) continue;
         trustedPaths.delete(filePath);
@@ -147,6 +147,7 @@ interface PendingOpenFileQueue {
 
 interface PendingOpenFileDependencies {
   readFilePayload(filePath: string): Promise<ElectronFilePayload>;
+  releasePayload?(payload: ElectronFilePayload): Promise<void>;
   onError(error: unknown): void;
 }
 
@@ -168,7 +169,10 @@ export function createPendingOpenFileQueue(
       if (!receiver) return;
       try {
         const payload = await deps.readFilePayload(pending[0]);
-        if (receiver !== readyTarget()) continue;
+        if (receiver !== readyTarget()) {
+          await deps.releasePayload?.(payload);
+          continue;
+        }
         receiver.send(payload);
       } catch (error) {
         if (receiver !== readyTarget()) continue;

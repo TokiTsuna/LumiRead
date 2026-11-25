@@ -10,7 +10,7 @@ import type { JSDOM as JSDOMType } from 'jsdom';
 import { BookData, BookMetadata, TocItem } from '../../src/types/reader';
 import { StorageService } from '../../src/services/storage';
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
-import type { EpubParseResult } from '../../src/services/epubParser';
+import type { EpubInput, EpubParseResult } from '../../src/services/epubParser';
 import { computeTextFingerprintForFile } from '../../src/utils/fileFingerprint';
 import type {
   PendingProgressSnapshot,
@@ -323,7 +323,7 @@ interface FileActionsState {
 interface FileActionsHarnessOptions {
   loadMarkdownContent?: (rawText: string, metadata: BookMetadata, seq?: number) => boolean;
   loadEpubBlob?: (
-    blob: Blob | ArrayBuffer | Uint8Array,
+    blob: EpubInput,
     metadata: BookMetadata,
     seq?: number,
   ) => Promise<BookMetadata | null>;

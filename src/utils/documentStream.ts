@@ -104,12 +104,19 @@ const VOID_TAGS = new Set([
   'wbr',
 ]);
 
+const DECORATION_HINT_MARKDOWN = /data-lumi-decoration|heading-anchor|footnote-backref/i;
+const DECORATION_HINT_EPUB = /data-lumi-decoration/i;
+const ATTRIBUTE_PATTERN = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
 /** Preserve nested decorations as one unit, including elements added by viewer controls. */
 export function replaceRenderDecorations(
   html: string,
   replacement: (block: string) => string,
   format: 'markdown' | 'epub',
 ): string {
+  const hint = format === 'markdown' ? DECORATION_HINT_MARKDOWN : DECORATION_HINT_EPUB;
+  if (!hint.test(html)) return html;
+
   const segments = html.split(HTML_TAG_SPLIT_REGEX);
   const result: string[] = [];
   let activeTag: string | null = null;
@@ -133,14 +140,14 @@ export function replaceRenderDecorations(
       }
       continue;
     }
-    if (!tagMatch || closing) {
+    if (!tagMatch || closing || !hint.test(segment)) {
       result.push(segment);
       continue;
     }
     const attributes = new Map<string, string>();
     const attributeText = segment.slice(tagMatch[0].length);
-    const attributePattern = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-    for (const attribute of attributeText.matchAll(attributePattern)) {
+    ATTRIBUTE_PATTERN.lastIndex = 0;
+    for (const attribute of attributeText.matchAll(ATTRIBUTE_PATTERN)) {
       attributes.set(
         attribute[1].toLowerCase(),
         attribute[2] ?? attribute[3] ?? attribute[4] ?? '',
@@ -259,9 +266,7 @@ export function buildTextNodeIndex(
   root: HTMLElement,
   format: 'markdown' | 'epub' = 'markdown',
 ): TextNodeIndex {
-  const range = root.ownerDocument.createRange();
-  range.selectNodeContents(root);
-  const { corpus, segments } = scanDomCorpus(range, format, undefined, true);
+  const { corpus, segments } = scanDomCorpus(null, format, undefined, true, root);
   return { corpus, segments };
 }
 
@@ -271,7 +276,7 @@ export function buildCorpusFromRange(
   format: 'markdown' | 'epub' = 'markdown',
   prefixBoundary?: { node: Node; offset: number },
 ): RangeCorpusResult {
-  const { corpus, prefixLength } = scanDomCorpus(range, format, prefixBoundary);
+  const { corpus, prefixLength } = scanDomCorpus(range, format, prefixBoundary, false);
   return { corpus, prefixLength };
 }
 
@@ -297,18 +302,19 @@ function getProtectionMarker(node: Node): ProtectionMarker | null {
 }
 
 function scanDomCorpus(
-  range: Range,
+  range: Range | null,
   format: 'markdown' | 'epub',
   prefixBoundary?: { node: Node; offset: number },
-  collectNodes = false,
+  fullRoot = false,
+  explicitRoot?: Element,
 ): RangeCorpusResult & { segments: TextNodeSegment[] } {
   const segments: TextNodeSegment[] = [];
   const empty = { corpus: '', prefixLength: 0, segments };
-  if (range.collapsed) {
+  if (!fullRoot && (!range || range.collapsed)) {
     return empty;
   }
 
-  const root = range.commonAncestorContainer;
+  const root = explicitRoot ?? range!.commonAncestorContainer;
   const rootElement = root.nodeType === ELEMENT_NODE ? (root as Element) : root.parentElement;
   if (!rootElement) {
     return empty;
@@ -351,8 +357,9 @@ function scanDomCorpus(
   };
 
   const intersectsRange = (node: Node): boolean => {
+    if (fullRoot) return true;
     try {
-      return range.intersectsNode(node);
+      return range!.intersectsNode(node);
     } catch {
       return false;
     }
@@ -362,8 +369,10 @@ function scanDomCorpus(
     const data = text.data;
     let start = 0;
     let end = data.length;
-    if (text === range.startContainer) start = Math.min(Math.max(range.startOffset, 0), end);
-    if (text === range.endContainer) end = Math.max(start, Math.min(range.endOffset, end));
+    if (!fullRoot && range) {
+      if (text === range.startContainer) start = Math.min(Math.max(range.startOffset, 0), end);
+      if (text === range.endContainer) end = Math.max(start, Math.min(range.endOffset, end));
+    }
     if (end <= start) return;
 
     if (!boundaryRecorded && prefixBoundary !== undefined && text === prefixBoundary.node) {
@@ -374,7 +383,7 @@ function scanDomCorpus(
       return;
     }
     writeText(data.slice(start, end));
-    if (collectNodes) {
+    if (fullRoot) {
       segments.push({ node: text, start: corpus.length - (end - start), end: corpus.length });
     }
   };
@@ -410,7 +419,7 @@ function scanDomCorpus(
           pendingBlock = false;
         } else if (isRenderDecorationElement(element, format)) {
           if (boundaryInside(element)) recordBoundary();
-        } else if (BLOCK_TAGS.has(element.tagName.toLowerCase())) {
+        } else if (BLOCK_TAGS.has(tag)) {
           if (hasText) pendingBlock = true;
           walk(element);
           if (hasText && activeProtection === null) pendingBlock = true;
@@ -431,6 +440,8 @@ function scanDomCorpus(
 
   // A boundary exactly at the range start means an empty prefix corpus.
   if (
+    !fullRoot &&
+    range &&
     prefixBoundary !== undefined &&
     prefixBoundary.node === range.startContainer &&
     prefixBoundary.offset === range.startOffset

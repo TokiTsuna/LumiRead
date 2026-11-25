@@ -18,14 +18,13 @@ before(async () => {
  * rewritten by the highlight / wikilink / math / footnote passes.
  */
 
+import { JSDOM } from 'jsdom';
+
 function extractCodePayloads(html: string): string[] {
-  const payloads: string[] = [];
-  const regex = /data-code="([^"]*)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(html)) !== null) {
-    payloads.push(decodeURIComponent(match[1]));
-  }
-  return payloads;
+  const fragment = JSDOM.fragment(html);
+  return Array.from(fragment.querySelectorAll('.code-block-wrapper pre > code')).map(
+    el => el.textContent ?? '',
+  );
 }
 
 test('[F-D06-08] 四个预处理模块复用共享保护：各种围栏内的 ==/[[/$/[^1] 原文逐字保留', async () => {

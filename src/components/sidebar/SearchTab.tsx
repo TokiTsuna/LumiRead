@@ -1,4 +1,5 @@
 import React from 'react';
+import { VirtualSidebarList } from './VirtualSidebarList';
 import type { SearchMatch } from '../../types/reader';
 
 export interface SearchTabProps {
@@ -27,7 +28,7 @@ export const SearchTab: React.FC<SearchTabProps> = ({
   isSearching,
   onSelectResult,
 }) => (
-  <div className="space-y-3">
+  <div className="flex min-h-0 flex-1 flex-col gap-3">
     <form onSubmit={onSearchSubmit} className="relative">
       <input
         ref={searchInputRef}
@@ -64,31 +65,36 @@ export const SearchTab: React.FC<SearchTabProps> = ({
         正在搜索书籍…
       </div>
     ) : searchResults.length > 0 ? (
-      <div className="space-y-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
         <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
           {searchTruncated
             ? `显示前 ${searchResults.length} 条（共 ${searchTotal} 条，未覆盖全部章节）`
             : `找到 ${searchResults.length} 条匹配结果`}
         </div>
-        {searchResults.map(match => (
-          <div
-            key={match.id}
-            className="border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all text-xs"
-          >
-            <button
-              type="button"
-              onClick={() => onSelectResult(match)}
-              className="w-full p-2 text-left cursor-pointer"
-            >
-              {match.chapterTitle && (
-                <span className="block font-mono text-[10px] opacity-50 mb-1 truncate">
-                  {match.chapterTitle}
+        <VirtualSidebarList
+          items={searchResults}
+          label="搜索结果"
+          rowHeight={76}
+          variableHeight
+          renderRow={match => (
+            <div className="border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all text-xs">
+              <button
+                type="button"
+                onClick={() => onSelectResult(match)}
+                className="w-full p-2 text-left cursor-pointer"
+              >
+                {match.chapterTitle && (
+                  <span className="block font-mono text-[10px] opacity-50 mb-1 truncate">
+                    {match.chapterTitle}
+                  </span>
+                )}
+                <span className="line-clamp-2 leading-relaxed opacity-90 block">
+                  {match.snippet}
                 </span>
-              )}
-              <span className="line-clamp-2 leading-relaxed opacity-90 block">{match.snippet}</span>
-            </button>
-          </div>
-        ))}
+              </button>
+            </div>
+          )}
+        />
       </div>
     ) : searchQuery ? (
       <div className="py-12 text-center text-xs opacity-40">未找到匹配内容</div>

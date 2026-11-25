@@ -258,6 +258,7 @@ test('EpubViewer 在惰性章节加载期间显示骨架，空书不显示节数
   };
   const loadedChapter = { ...chapter, htmlContent: '<p>章节正文</p>' };
   const session: EpubResourceSession = {
+    readChapterText: async () => null,
     readChapter: async () => loadedChapter,
     retainChapter: () => {},
     dispose: () => {},

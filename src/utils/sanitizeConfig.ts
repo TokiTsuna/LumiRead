@@ -484,6 +484,16 @@ function sanitizeEpubCssDeclarations(declarations: string): string {
 export function sanitizeAndScopeEpubCss(rawCss: string, scopeSelector = '.epub-content'): string {
   const scope = scopeSelector.trim();
   if (!scope.startsWith('.') || !isSimpleEpubSelector(scope) || scope.includes('>')) return '';
+  return compileEpubCss(rawCss, scope);
+}
+
+export const EPUB_CSS_SCOPE = '{{SCOPE}}';
+
+export function createEpubCssTemplate(rawCss: string): string {
+  return compileEpubCss(rawCss, EPUB_CSS_SCOPE);
+}
+
+function compileEpubCss(rawCss: string, scope: string): string {
   const rules: string[] = [];
   for (const { selector, declarations } of epubCssRules(rawCss)) {
     const selectors = splitCssSelectorsOutsideParens(selector)
@@ -507,14 +517,21 @@ export const EPUB_ALLOWED_URI_REGEXP =
  * previously duplicated verbatim in both files, which caused config drift regressions.
  */
 export const MARKDOWN_ALLOWED_URI_REGEXP =
-  /^(?:(?:https?|mailto|tel|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:lumiread-asset:\/\/md\/[a-f0-9]{64}\/|(?:https?|mailto|tel|blob):|data:image\/[a-z0-9.+-]+(?:;[\w.+-]+)*,|#|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 /**
  * Shared DOMPurify config for the markdown pipeline (parseMarkdown and the
  * documentStream re-sanitization). Single Source of Truth (M10): both call
  * sites must import this object instead of keeping their own copies.
  */
-export const MARKDOWN_DOMPURIFY_CONFIG = {
+function freezeSanitizeConfig<T extends Record<string, unknown>>(config: T): T {
+  for (const value of Object.values(config)) {
+    if (Array.isArray(value)) Object.freeze(value);
+  }
+  return Object.freeze(config);
+}
+
+export const MARKDOWN_DOMPURIFY_CONFIG = freezeSanitizeConfig({
   ADD_TAGS: SANITIZE_EXTRAS.ADD_TAGS,
   ADD_ATTR: [
     'id',
@@ -560,9 +577,21 @@ export const MARKDOWN_DOMPURIFY_CONFIG = {
   // inset/z-index and other overlay properties are dropped. Mermaid config has no flag
   // and keeps its own SVG styling pipeline untouched.
   SANITIZE_STYLE_ATTRS: true,
-};
+});
 
-export const EPUB_DOMPURIFY_CONFIG = {
+export const MARKDOWN_NO_MATH_DOMPURIFY_CONFIG = freezeSanitizeConfig({
+  ...MARKDOWN_DOMPURIFY_CONFIG,
+  ALLOW_KATEX_LAYOUT: false,
+});
+
+export const TXT_DOMPURIFY_CONFIG = freezeSanitizeConfig({
+  ALLOWED_TAGS: ['p', 'h1', 'h2'],
+  ALLOWED_ATTR: ['id', 'class', 'data-heading-level', 'data-heading-id'],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+});
+
+export const EPUB_DOMPURIFY_CONFIG = freezeSanitizeConfig({
   ADD_TAGS: [
     'svg',
     'image',
@@ -605,10 +634,23 @@ export const EPUB_DOMPURIFY_CONFIG = {
   // (color/font/text-indent/border-left/background-color/padding/margin/...)
   // while stripping fixed/absolute positioning and inset/z-index overlay attempts.
   SANITIZE_STYLE_ATTRS: true,
-};
+});
+
+export const EPUB_TEXT_ONLY_DOMPURIFY_CONFIG = freezeSanitizeConfig({
+  ...EPUB_DOMPURIFY_CONFIG,
+  FORBID_ATTR: [
+    ...SHARED_FORBID_ATTR,
+    'src',
+    'srcset',
+    'poster',
+    'background',
+    'href',
+    'xlink:href',
+  ],
+});
 
 /** Re-sanitize chapter markup whose styles have already passed the CSS allowlist. */
-export const EPUB_SANITIZE_CONFIG = {
+export const EPUB_SANITIZE_CONFIG = freezeSanitizeConfig({
   ...EPUB_DOMPURIFY_CONFIG,
   ADD_TAGS: [...EPUB_DOMPURIFY_CONFIG.ADD_TAGS, 'style', 'mark'],
   ADD_ATTR: [
@@ -621,4 +663,4 @@ export const EPUB_SANITIZE_CONFIG = {
   // Keep a leading scoped <style> in the fragment instead of parsing it into
   // an implicit <head> and discarding it. Raw EPUB styles are removed by parseEpub.
   FORCE_BODY: true,
-};
+});

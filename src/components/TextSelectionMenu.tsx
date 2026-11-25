@@ -256,9 +256,9 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
       onClick={e => e.stopPropagation()}
       onKeyDown={handleMenuKeyDown}
     >
-      <div className="bg-neutral-950 text-white border-2 border-white px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
+      <div className="bg-surface text-fg border-2 border-line px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
         {/* Colors */}
-        <div className="flex items-center gap-1 pr-1.5 border-r border-white/30">
+        <div className="flex items-center gap-1 pr-1.5 border-r border-fg/30">
           {colors.map(c => (
             <button
               key={c.id}
@@ -273,8 +273,8 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
         {/* Note button */}
         <button
           onClick={() => setIsNoteInputOpen(!isNoteInputOpen)}
-          className={`p-1 hover:bg-white/20 transition-colors cursor-pointer ${
-            isNoteInputOpen ? 'bg-swiss-red text-white' : 'text-neutral-200'
+          className={`p-1 hover:bg-current/10 transition-colors cursor-pointer ${
+            isNoteInputOpen ? 'bg-accent text-on-accent' : 'text-fg/90'
           }`}
           title="写批注"
           aria-label="写批注"
@@ -285,7 +285,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
         {/* Copy button */}
         <button
           onClick={handleCopy}
-          className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
+          className="p-1 hover:bg-current/10 transition-colors text-fg/90 cursor-pointer"
           title="复制文本"
           aria-label="复制文本"
         >
@@ -302,7 +302,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
             onSpeakText(text);
             onClose();
           }}
-          className="p-1 hover:bg-white/20 transition-colors text-neutral-200 cursor-pointer"
+          className="p-1 hover:bg-current/10 transition-colors text-fg/90 cursor-pointer"
           title="朗读选中文字"
           aria-label="朗读选中文字"
         >
@@ -312,7 +312,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
         {/* Close toolbar */}
         <button
           onClick={onClose}
-          className="p-1 hover:bg-white/20 transition-colors text-neutral-400 hover:text-white cursor-pointer ml-0.5"
+          className="p-1 hover:bg-current/10 transition-colors text-fg/65 hover:text-fg cursor-pointer ml-0.5"
           title="关闭"
           aria-label="关闭"
         >
@@ -322,9 +322,9 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
 
       {/* Note input popup */}
       {isNoteInputOpen && (
-        <div className="mt-1 bg-neutral-950 text-white border-2 border-white p-2 shadow-2xl w-64 max-h-[60vh] overflow-y-auto">
-          <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-white/20">
-            <span className="text-[10px] uppercase font-bold text-neutral-400">选择高亮颜色：</span>
+        <div className="mt-1 bg-surface text-fg border-2 border-line p-2 shadow-2xl w-64 max-h-[60vh] overflow-y-auto">
+          <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-fg/20">
+            <span className="text-[10px] uppercase font-bold text-fg/65">选择高亮颜色：</span>
             <div className="flex items-center gap-1">
               {colors.map(c => (
                 <button
@@ -332,7 +332,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
                   onClick={() => setSelectedColor(c.id)}
                   className={`w-3 h-3 ${c.bg} border ${
                     selectedColor === c.id
-                      ? 'border-white scale-125 ring-1 ring-white'
+                      ? 'border-line scale-125 ring-1 ring-white'
                       : 'border-black/40'
                   } transition-transform cursor-pointer`}
                   aria-label={`选择 ${c.id} 颜色`}
@@ -344,19 +344,19 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
             value={noteText}
             onChange={e => setNoteText(e.target.value)}
             placeholder="输入阅读批注与灵感..."
-            className="w-full h-16 bg-neutral-900 border border-white/30 text-white text-xs p-1.5 outline-none focus:border-white font-sans resize-none"
+            className="w-full h-16 bg-current/5 border border-fg/30 text-fg text-xs p-1.5 outline-none focus:border-line font-sans resize-none"
             autoFocus
           />
           <div className="flex justify-end gap-1.5 mt-1.5">
             <button
               onClick={() => setIsNoteInputOpen(false)}
-              className="px-2 py-0.5 border border-white/30 hover:bg-white/10 text-[10px] cursor-pointer"
+              className="px-2 py-0.5 border border-fg/30 hover:bg-white/10 text-[10px] cursor-pointer"
             >
               取消
             </button>
             <button
               onClick={handleSaveNote}
-              className="px-2.5 py-0.5 bg-swiss-red border border-swiss-red hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer"
+              className="px-2.5 py-0.5 bg-accent border border-accent hover:bg-accent/85 text-on-accent text-[10px] font-bold cursor-pointer"
             >
               保存高亮
             </button>

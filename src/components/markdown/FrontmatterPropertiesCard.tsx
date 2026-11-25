@@ -92,7 +92,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
 
             return (
               <div key={key} className="flex items-start justify-between gap-4 pt-2 first:pt-0">
-                <span className="font-mono text-[11px] uppercase tracking-wider opacity-60 min-w-[90px] select-none pt-0.5">
+                <span className="font-mono text-[11px] uppercase tracking-wider opacity-80 min-w-[90px] select-none pt-0.5">
                   {key}
                 </span>
                 <div className="flex-1 text-right flex flex-wrap justify-end gap-1.5">
@@ -102,9 +102,9 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                       return (
                         <span
                           key={itemKey}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium text-[11px] select-all"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-300 font-medium text-[11px] select-all"
                         >
-                          <span className="opacity-60">#</span>
+                          <span className="opacity-80">#</span>
                           {formatFrontmatterValue(t)}
                         </span>
                       );

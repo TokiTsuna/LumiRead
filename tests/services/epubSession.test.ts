@@ -82,6 +82,82 @@ test('EPUB 打开仅建立章节索引，按需解压正文并在切章后释放
   }
 });
 
+test('EPUB 后台读取被交互章抢占，随后重启并按原请求交付', async () => {
+  const { createEpubReadQueue } = await import('@/services/epubSession');
+  const queue = createEpubReadQueue();
+  const events: string[] = [];
+  let calls = 0;
+  const background = queue.run(
+    async signal => {
+      events.push('background:start');
+      if (++calls === 1) {
+        await new Promise<never>((_, reject) =>
+          signal.addEventListener(
+            'abort',
+            () => {
+              events.push('background:preempted');
+              reject(signal.reason);
+            },
+            { once: true },
+          ),
+        );
+      }
+      events.push('background:finished');
+      return 'text';
+    },
+    { priority: 'background' },
+  );
+  const interactive = queue.run(async () => {
+    events.push('interactive:finished');
+    return 'chapter';
+  });
+  assert.equal(await interactive, 'chapter');
+  assert.equal(await background, 'text');
+  assert.deepEqual(events, [
+    'background:start',
+    'background:preempted',
+    'interactive:finished',
+    'background:start',
+    'background:finished',
+  ]);
+  queue.dispose();
+});
+
+test('EPUB 搜索只净化候选章，并复用精确语料保持搜索坐标', async () => {
+  const env = await installDomGlobals();
+  const purifier = createPurifier();
+  let sanitized = 0;
+  const count = (node: Node) => {
+    if (node.nodeName === 'P') sanitized++;
+  };
+  purifier.addHook('beforeSanitizeElements', count);
+  try {
+    const { bytes } = await fixture(
+      '<p>公式 &notit;；&am<!--分段-->p;，读<strong>者</strong></p>',
+      '<p>其他章节</p>',
+    );
+    const { chapters, session } = await parseEpub(bytes, { lazyChapters: true });
+    assert.ok(session);
+    try {
+      const empty = await searchEpubSessionOutcome(chapters, session, '没有出现的字');
+      assert.equal(empty.totalMatched, 0);
+      assert.equal(sanitized, 0);
+      for (const query of ['读者', '¬it;', '&amp;']) {
+        const outcome = await searchEpubSessionOutcome(chapters, session, query);
+        assert.equal(outcome.totalMatched, 1, query);
+        assert.equal(outcome.matches[0]?.chapterIndex, 0);
+        assert.equal(outcome.matches[0]?.matchIndex, 0);
+      }
+      assert.equal(sanitized, 1);
+    } finally {
+      session.dispose();
+    }
+  } finally {
+    purifier.removeHook('beforeSanitizeElements', count);
+    env.restore();
+  }
+});
+
 test('按需章节读取累计真实解压预算，重复阅读不重复记账，超限后中止会话', async () => {
   const env = await installDomGlobals();
   try {

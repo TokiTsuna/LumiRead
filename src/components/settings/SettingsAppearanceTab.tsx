@@ -32,7 +32,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
                 className={`p-4 rounded-none border text-left transition-all cursor-pointer flex items-center justify-between group ${t.bg} ${t.text} ${
                   isSelected
                     ? 'ring-2 ring-swiss-red border-swiss-red shadow-none'
-                    : 'border-current/20 hover:border-current/30 opacity-95 hover:opacity-100'
+                    : 'border-current/20 hover:border-current/40'
                 }`}
               >
                 <div className="space-y-1">
@@ -44,7 +44,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] opacity-75 font-sans">{t.desc}</p>
+                  <p className="text-[11px] opacity-85 font-sans">{t.desc}</p>
                 </div>
 
                 {/* Theme Swatch Dot */}
@@ -73,7 +73,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
             <div id={mermaidToggleLabelId} className="font-bold text-xs text-current">
               Mermaid 矢量图表引擎
             </div>
-            <div className="text-[10px] text-current/80">
+            <div className="text-[10px] text-current/85">
               自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表
             </div>
           </div>

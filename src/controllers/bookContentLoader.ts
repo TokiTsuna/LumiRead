@@ -6,13 +6,16 @@ import type {
   TocItem,
 } from '@/types/reader';
 import type { MarkdownParseResult } from '@/services/markdownParser';
-import type { EpubParseResult } from '@/services/epubParser';
+import type { EpubInput, EpubParseResult } from '@/services/epubParser';
 import { clearChapterSearchCache } from '@/services/search';
 import { clearMermaidCache } from '@/services/mermaidService';
 import { clearEpubPlainTextCache } from '@/utils/htmlUtils';
 import { showToast } from '@/utils/toastBus';
 import { cleanupEpubBlobUrls, type EpubResourceSession } from '@/services/epubSession';
 import { isTextBook, withoutBookContent } from '@/utils/bookMetadata';
+import { releaseBookSession } from '@/services/bookSource';
+import { StorageService } from '@/services/storage';
+import type { PlainTextParseOptions } from '@/services/engine/documentWorkerProtocol';
 
 /** B-18：解析期间由滚动/点击产生的最新进度（bookMeta 已落库的更新值）。 */
 export interface LatestBookProgress {
@@ -98,17 +101,10 @@ export interface UseBookContentLoaderOptions {
   progress?: { resolveLatestProgress?: ResolveLatestProgress };
 }
 
-interface LoadedPlainText {
-  bookId: string;
-  rawText: string;
-  parse: typeof import('@/services/textParser').parsePlainText;
-  heuristicUnwrap: boolean;
-  cjkCornerQuotes: boolean;
-}
-
 export interface BookLoadOptions {
   keepPendingAnchor?: boolean;
   signal?: AbortSignal;
+  sourceSessionId?: string;
 }
 
 function yieldToReader(signal: AbortSignal): Promise<void> {
@@ -157,7 +153,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   dispose(): void;
   syncReaderState(state: UseBookContentLoaderOptions['readerState']): void;
   loadEpubBlob(
-    blob: Blob | ArrayBuffer | Uint8Array,
+    blob: EpubInput,
     metadata: BookMetadata,
     explicitSeq?: number,
     opts?: BookLoadOptions,
@@ -168,8 +164,15 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
     stateActions: { beginContentLoad, finishContentLoad, commitBookOpen, replaceTextContent },
   } = options;
   const resolveLatestProgress = options.progress?.resolveLatestProgress;
-  let textSettings = { heuristicUnwrap: true, cjkCornerQuotes: false };
-  let loadedPlainText: LoadedPlainText | null = null;
+  let textSettings: PlainTextParseOptions = { heuristicUnwrap: true, cjkCornerQuotes: false };
+  let loadedTxt: {
+    book: TextBookMetadata;
+    settings: PlainTextParseOptions;
+    rawText: string;
+    sourceSessionId?: string;
+  } | null = null;
+  let activeSourceId: string | undefined;
+  let pendingTxtReflow: AbortController | null = null;
   let activeSession: EpubResourceSession | null = null;
   let pendingTextLoad: AbortController | null = null;
   let mounted = true;
@@ -181,29 +184,85 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   function dispose(): void {
     mounted = false;
     pendingTextLoad?.abort();
+    pendingTxtReflow?.abort();
     activeSession?.dispose();
     activeSession = null;
+    loadedTxt = null;
+    releaseBookSession(activeSourceId);
+    activeSourceId = undefined;
   }
 
   function syncReaderState(state: UseBookContentLoaderOptions['readerState']): void {
     const currentBookId = state?.currentBookId;
     const heuristicUnwrap = state?.settings?.txtHeuristicUnwrap ?? true;
     const cjkCornerQuotes = state?.settings?.cjkCornerQuotes ?? false;
-    textSettings = { heuristicUnwrap, cjkCornerQuotes };
+    if (
+      heuristicUnwrap !== textSettings.heuristicUnwrap ||
+      cjkCornerQuotes !== textSettings.cjkCornerQuotes
+    ) {
+      textSettings = { heuristicUnwrap, cjkCornerQuotes };
+      pendingTxtReflow?.abort();
+      pendingTxtReflow = null;
+    }
     if (currentBookId === null) {
       activeSession?.dispose();
       activeSession = null;
-      loadedPlainText = null;
+      loadedTxt = null;
+      releaseBookSession(activeSourceId);
+      activeSourceId = undefined;
+    }
+    const source = loadedTxt;
+    if (!source || (currentBookId !== undefined && currentBookId !== source.book.id)) {
+      pendingTxtReflow?.abort();
+      pendingTxtReflow = null;
       return;
     }
-    const source = loadedPlainText;
-    if (!source || (currentBookId !== undefined && currentBookId !== source.bookId)) return;
-    if (source.heuristicUnwrap === heuristicUnwrap && source.cjkCornerQuotes === cjkCornerQuotes) {
-      return;
-    }
-    const result = source.parse(source.rawText, textSettings);
-    loadedPlainText = { ...source, ...textSettings };
-    replaceTextContent(result);
+    if (source.settings === textSettings || pendingTxtReflow) return;
+    const controller = new AbortController();
+    pendingTxtReflow = controller;
+    const settings = textSettings;
+    const sequence = loadSeqRef.current;
+    void reflowTxt(source, settings, controller.signal)
+      .then(result => {
+        if (!mounted || controller.signal.aborted || sequence !== loadSeqRef.current) return;
+        loadedTxt = { ...source, settings };
+        replaceTextContent(
+          source.sourceSessionId ? { ...result, sourceSessionId: source.sourceSessionId } : result,
+        );
+      })
+      .catch(error => {
+        if (controller.signal.aborted || sequence !== loadSeqRef.current) return;
+        console.warn('无法重新排版 TXT', error);
+        showToast('无法重新读取 TXT，请从书架或本地文件重新打开');
+      })
+      .finally(() => {
+        if (pendingTxtReflow === controller) pendingTxtReflow = null;
+      });
+  }
+
+  async function reflowTxt(
+    source: NonNullable<typeof loadedTxt>,
+    settings: PlainTextParseOptions,
+    signal: AbortSignal,
+  ): Promise<MarkdownParseResult> {
+    const stored = source.sourceSessionId
+      ? undefined
+      : await StorageService.getBook(source.book.id);
+    signal.throwIfAborted();
+    const { parsePlainTextAsync } = await import('@/services/textParser');
+    return parsePlainTextAsync(stored?.rawContent ?? source.rawText, settings, signal);
+  }
+
+  function activateSource(id?: string, watch = false): void {
+    if (activeSourceId === id) return;
+    activeSourceId = id;
+    const api = window.electronAPI;
+    void api
+      ?.activateBookSession?.(id ?? null)
+      .then(() => {
+        if (watch && id && activeSourceId === id) return api.watchSource?.(id);
+      })
+      .catch(error => console.warn('无法启动本地书籍会话', error));
   }
 
   const loadMarkdownContent = async (
@@ -216,6 +275,8 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
     const seq = explicitSeq ?? ++loadSeqRef.current;
     if (seq !== loadSeqRef.current) return false;
     pendingTextLoad?.abort();
+    pendingTxtReflow?.abort();
+    pendingTxtReflow = null;
     const controller = new AbortController();
     pendingTextLoad = controller;
     const signal = opts?.signal
@@ -235,11 +296,16 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
           ? await import('@/services/textParser')
           : await import('@/services/markdownParser');
       if (!isCurrent()) return false;
-      const parseSettings = textSettings;
-      const result =
-        'parsePlainText' in parser
-          ? parser.parsePlainText(rawText, parseSettings)
-          : await parser.parseMarkdown(rawText, signal);
+      let parseSettings = textSettings;
+      let result: MarkdownParseResult;
+      if ('parsePlainTextAsync' in parser) {
+        do {
+          parseSettings = textSettings;
+          result = await parser.parsePlainTextAsync(rawText, parseSettings, signal);
+        } while (isCurrent() && parseSettings !== textSettings);
+      } else {
+        result = await parser.parseMarkdown(rawText, signal, opts?.sourceSessionId);
+      }
       if (!isCurrent()) return false;
 
       activeSession?.dispose();
@@ -273,17 +339,19 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
         committedMetadata = { ...committedMetadata, currentChapterIndex: committedChapterIndex };
       }
 
-      loadedPlainText =
-        'parsePlainText' in parser
-          ? { bookId: textBook.id, rawText, parse: parser.parsePlainText, ...parseSettings }
+      const sourceSessionId = opts?.sourceSessionId;
+      loadedTxt =
+        textBook.format === 'txt'
+          ? { book: textBook, settings: parseSettings, rawText, sourceSessionId }
           : null;
       commitBookOpen({
         format: 'text',
-        result,
+        result: sourceSessionId ? { ...result, sourceSessionId } : result,
         book: committedMetadata,
         chapterIndex: committedChapterIndex,
         sequence: seq,
       });
+      activateSource(sourceSessionId, true);
       return true;
     } catch (err) {
       if (isCurrent()) {
@@ -300,7 +368,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   };
 
   const loadEpubBlob = async (
-    blob: Blob | ArrayBuffer | Uint8Array,
+    blob: EpubInput,
     metadata: BookMetadata,
     explicitSeq?: number,
     opts?: BookLoadOptions,
@@ -310,15 +378,21 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
     const seq = explicitSeq ?? ++loadSeqRef.current;
     if (seq !== loadSeqRef.current || opts?.signal?.aborted || !mounted) return null;
     pendingTextLoad?.abort();
-    pendingTextLoad = null;
-    const isCurrent = () => !opts?.signal?.aborted && seq === loadSeqRef.current && mounted;
+    pendingTxtReflow?.abort();
+    pendingTxtReflow = null;
+    const controller = new AbortController();
+    pendingTextLoad = controller;
+    const signal = opts?.signal
+      ? AbortSignal.any([controller.signal, opts.signal])
+      : controller.signal;
+    const isCurrent = () => !signal.aborted && seq === loadSeqRef.current && mounted;
     beginContentLoad(opts?.keepPendingAnchor ?? false);
     let pendingResult: EpubParseResult | undefined;
     try {
       // 1. Parse first so failure doesn't destroy existing active reader assets
       const { parseEpub } = await import('@/services/epubParser');
       if (!isCurrent()) return null;
-      const result = await parseEpub(blob, { lazyChapters: true });
+      const result = await parseEpub(blob, { lazyChapters: true, signal });
       pendingResult = result;
 
       // Check if a newer load request arrived during async parsing
@@ -342,7 +416,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       );
 
       if (result.session) {
-        result.activeChapter = await result.session.readChapter(initialChapter);
+        result.activeChapter = await result.session.readChapter(initialChapter, { signal });
         result.session.retainChapter(initialChapter);
       }
       if (!isCurrent()) {
@@ -373,7 +447,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       clearChapterSearchCache();
       clearMermaidCache();
       clearEpubPlainTextCache();
-      loadedPlainText = null;
+      loadedTxt = null;
       commitBookOpen({
         format: 'epub',
         result,
@@ -381,6 +455,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
         chapterIndex: initialChapter,
         sequence: seq,
       });
+      activateSource('sessionId' in blob ? blob.sessionId : undefined);
 
       return mergedMetadata;
     } catch (err) {
@@ -396,6 +471,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       }
       return null;
     } finally {
+      if (pendingTextLoad === controller) pendingTextLoad = null;
       if (seq === loadSeqRef.current && mounted) {
         finishContentLoad();
       }

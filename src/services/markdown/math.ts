@@ -3,7 +3,7 @@
  * 避免公式内容与 Markdown 语法互相干扰。围栏/行内代码先被保护。
  *
  * 同步预处理遇到公式时要求 KaTeX 已加载。Markdown 解析器捕获未就绪错误，
- * 按需加载公式渲染器和样式后重试。
+ * 按需加载公式渲染器后重试。
  */
 import { escapeHtml } from '../../utils/htmlUtils';
 import { makeProtectSpan } from '../../utils/protectTokens';
@@ -27,8 +27,8 @@ export class KatexNotReadyError extends Error {
 /** 动态 import KaTeX 并缓存模块；并发调用共享同一个 Promise。 */
 export function preloadKatex(): Promise<void> {
   if (katexApi) return Promise.resolve();
-  katexLoadPromise ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')])
-    .then(([mod]) => {
+  katexLoadPromise ??= import('katex')
+    .then(mod => {
       katexApi = mod.default;
       return mod.default;
     })

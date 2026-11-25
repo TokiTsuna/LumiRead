@@ -9,6 +9,7 @@ import type { Root } from 'react-dom/client';
 import type { UIContextType } from '../../src/contexts/UIContext';
 import type { TTSContextType } from '../../src/contexts/TTSContext';
 import type { TextSelectionData } from '../../src/types/reader';
+import { createReaderViewportHandle } from '../../src/types/viewport';
 
 interface ScrollCall {
   top: number;
@@ -173,6 +174,15 @@ async function mountHotkeysHarness(): Promise<HotkeysHarness> {
     useHotkeys();
     uiValue = useUI();
     ttsValue = useTTS();
+    React.useEffect(() => {
+      const handle = createReaderViewportHandle({
+        format: 'markdown',
+        readingMode: 'scroll',
+        containerRef: { current: scrollContainer },
+        contentRef: { current: null },
+      });
+      return uiValue.registerViewport(handle);
+    }, []);
     return React.createElement(DeleteConfirmDialog, {
       open: deleteDialogOpen,
       title: '删除书籍',
@@ -456,10 +466,16 @@ test('分页模式 J/K、方向键与 PageUp/PageDown 只触发一次分页导�
     const reader = document.getElementById('reader-scroll-container')!;
     reader.dataset.readingMode = 'paginated';
     const directions: string[] = [];
-    const unregister = harness.ui().registerPageNavigator({
-      goPrevPage: () => directions.push('prev'),
-      goNextPage: () => directions.push('next'),
-    });
+    const unregister = harness.ui().registerViewport(
+      createReaderViewportHandle({
+        format: 'markdown',
+        readingMode: 'paginated',
+        containerRef: { current: reader },
+        contentRef: { current: null },
+        goPrevPage: () => directions.push('prev'),
+        goNextPage: () => directions.push('next'),
+      }),
+    );
 
     for (const key of ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown']) {
       const event = await harness.press(key);
@@ -546,10 +562,16 @@ for (const readingMode of ['paginated', 'scroll'] as const) {
       const reader = harness.dom.window.document.getElementById('reader-scroll-container')!;
       reader.dataset.readingMode = readingMode;
       const pages: string[] = [];
-      harness.ui().registerPageNavigator({
-        goPrevPage: () => pages.push('prev'),
-        goNextPage: () => pages.push('next'),
-      });
+      harness.ui().registerViewport(
+        createReaderViewportHandle({
+          format: 'markdown',
+          readingMode,
+          containerRef: { current: reader },
+          contentRef: { current: null },
+          goPrevPage: () => pages.push('prev'),
+          goNextPage: () => pages.push('next'),
+        }),
+      );
       for (const modalId of ['settings', 'help', 'mermaid', 'other-modal']) {
         let unregister = () => {};
         await harness.React.act(async () => {
@@ -585,17 +607,29 @@ for (const readingMode of ['paginated', 'scroll'] as const) {
 test('分页动作只分发给活跃 Viewer，旧注册的清理不会移除新注册', async () => {
   const harness = await mountHotkeysHarness();
   try {
-    harness.dom.window.document.getElementById('reader-scroll-container')!.dataset.readingMode =
-      'paginated';
+    const reader = harness.dom.window.document.getElementById('reader-scroll-container')!;
+    reader.dataset.readingMode = 'paginated';
     const pages: string[] = [];
-    const oldRegistration = harness.ui().registerPageNavigator({
-      goPrevPage: () => pages.push('old-prev'),
-      goNextPage: () => pages.push('old-next'),
-    });
-    const activeRegistration = harness.ui().registerPageNavigator({
-      goPrevPage: () => pages.push('active-prev'),
-      goNextPage: () => pages.push('active-next'),
-    });
+    const oldRegistration = harness.ui().registerViewport(
+      createReaderViewportHandle({
+        format: 'markdown',
+        readingMode: 'paginated',
+        containerRef: { current: reader },
+        contentRef: { current: null },
+        goPrevPage: () => pages.push('old-prev'),
+        goNextPage: () => pages.push('old-next'),
+      }),
+    );
+    const activeRegistration = harness.ui().registerViewport(
+      createReaderViewportHandle({
+        format: 'markdown',
+        readingMode: 'paginated',
+        containerRef: { current: reader },
+        contentRef: { current: null },
+        goPrevPage: () => pages.push('active-prev'),
+        goNextPage: () => pages.push('active-next'),
+      }),
+    );
     oldRegistration();
     await harness.press('J');
     await harness.press('K');

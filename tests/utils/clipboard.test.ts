@@ -225,14 +225,15 @@ test('代码块与 Mermaid 复制按钮：成功出现 COPIED 视觉反馈，失
       await import('../../src/hooks/useMarkdownContentEvents.ts');
 
     const toasts: string[] = [];
-    const codeEncoded = encodeURIComponent('console.log("hi");');
+    const codeSource = 'console.log("hi");';
     const mermaidEncoded = encodeURIComponent('graph TD;\nA-->B;');
     const contentHtml = `
       <div class="code-block-wrapper">
-        <button type="button" class="copy-code-btn" data-code="${codeEncoded}"><span>COPY</span></button>
+        <button type="button" class="copy-code-btn"><span>COPY</span></button>
+        <pre><code>${codeSource}</code></pre>
       </div>
       <div class="lumi-mermaid-container" data-mermaid-code="${mermaidEncoded}">
-        <button type="button" class="lumi-mermaid-copy-btn" data-code="${mermaidEncoded}"><span>COPY</span></button>
+        <button type="button" class="lumi-mermaid-copy-btn"><span>COPY</span></button>
       </div>
     `;
 
@@ -350,7 +351,8 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       registerModal: () => () => {},
       isTopModal: () => true,
       isAnyModalOpen: false,
-      registerPageNavigator: () => () => {},
+      registerViewport: () => () => {},
+      getViewport: () => null,
       navigatePage: () => {},
     };
 

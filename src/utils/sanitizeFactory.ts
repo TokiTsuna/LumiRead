@@ -16,6 +16,7 @@ export type DOMPurifyInstance = typeof DOMPurify;
 export type LumiSanitizeConfig = Config & {
   BLOCK_REMOTE_RESOURCES?: boolean;
   SANITIZE_STYLE_ATTRS?: boolean;
+  ALLOW_KATEX_LAYOUT?: boolean;
 };
 
 let cachedPurifier: DOMPurifyInstance | null = null;
@@ -114,11 +115,12 @@ function blockRemoteAutoLoadHook(node: Element): void {
  * Registered only when the config sets SANITIZE_STYLE_ATTRS, so the Mermaid SVG
  * config (no flag) keeps its own styling pipeline untouched.
  */
-function sanitizeStyleAttributesHook(node: Element): void {
+function sanitizeStyleAttributes(node: Element, allowKatex: boolean): void {
   const styleValue = node.getAttribute('style');
   if (styleValue === null) return;
   // katex 类名只限定兼容范围，不构成可信标记：每条布局声明仍需受限值校验。
   const katexLayout =
+    allowKatex &&
     node.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
     node.tagName.toLowerCase() === 'span' &&
     node.closest('span.katex') !== null;
@@ -129,6 +131,10 @@ function sanitizeStyleAttributesHook(node: Element): void {
     node.removeAttribute('style');
   }
 }
+
+const sanitizeStyleAttributesHook = (node: Element): void => sanitizeStyleAttributes(node, true);
+const sanitizeBasicStyleAttributesHook = (node: Element): void =>
+  sanitizeStyleAttributes(node, false);
 
 /**
  * Creates or retrieves a typed DOMPurify instance.
@@ -202,18 +208,20 @@ export function sanitizeSafe(dirty: string, config?: LumiSanitizeConfig): string
     if (blockRemote) {
       purifier.addHook('afterSanitizeAttributes', blockRemoteAutoLoadHook);
     }
+    const styleHook =
+      config?.ALLOW_KATEX_LAYOUT === false
+        ? sanitizeBasicStyleAttributesHook
+        : sanitizeStyleAttributesHook;
     if (sanitizeStyleAttrs) {
-      purifier.addHook('afterSanitizeAttributes', sanitizeStyleAttributesHook);
+      purifier.addHook('afterSanitizeAttributes', styleHook);
     }
     try {
-      let safeConfig: Config | undefined;
-      if (config) {
+      // DOMPurify may normalize names in provided arrays in place.
+      let safeConfig = config;
+      if (config && !Object.isFrozen(config)) {
         safeConfig = { ...config };
-        for (const key of Object.keys(config) as (keyof Config)[]) {
-          const val = config[key];
-          if (Array.isArray(val)) {
-            Reflect.set(safeConfig, key, [...val]);
-          }
+        for (const [key, value] of Object.entries(config)) {
+          if (Array.isArray(value)) Reflect.set(safeConfig, key, [...value]);
         }
       }
       return purifier.sanitize(dirty, safeConfig) as string;
@@ -222,7 +230,7 @@ export function sanitizeSafe(dirty: string, config?: LumiSanitizeConfig): string
         purifier.removeHook('afterSanitizeAttributes', blockRemoteAutoLoadHook);
       }
       if (sanitizeStyleAttrs) {
-        purifier.removeHook('afterSanitizeAttributes', sanitizeStyleAttributesHook);
+        purifier.removeHook('afterSanitizeAttributes', styleHook);
       }
     }
   } catch (err) {

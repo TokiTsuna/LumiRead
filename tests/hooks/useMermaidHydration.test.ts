@@ -671,3 +671,105 @@ for (const supersession of ['同主题重试', '主题往返', '禁用', '卸载
     }
   });
 }
+
+test('paper <-> sepia 浅色主题切换触发 0 次 Mermaid innerHTML 重写', async () => {
+  const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'paper' });
+  const seam = await installControllableMermaidRender();
+  clearMermaidCache();
+  try {
+    const container = buildMermaidContainer(harness.contentEl.ownerDocument);
+    harness.contentEl.appendChild(container);
+
+    await harness.rerender({ enableMermaid: true, theme: 'paper', contentVersion: 'v1' });
+    const lightCall = await waitForRenderCall(seam.calls, 'light');
+    lightCall.result.resolve({ svg: svgForTheme('light') });
+    await waitFor(
+      () => container.getAttribute('data-mermaid-rendered') === 'rendered',
+      'paper render to complete',
+    );
+    assert.equal(container.getAttribute('data-mermaid-theme'), 'light');
+
+    const body = container.querySelector<HTMLElement>('.lumi-mermaid-body')!;
+    const svgBefore = body.querySelector('svg');
+    let innerHtmlWrites = 0;
+    const protoDesc = Object.getOwnPropertyDescriptor(
+      harness.contentEl.ownerDocument.defaultView!.Element.prototype,
+      'innerHTML',
+    )!;
+    Object.defineProperty(body, 'innerHTML', {
+      configurable: true,
+      get: () => protoDesc.get!.call(body),
+      set: (val: string) => {
+        innerHtmlWrites++;
+        protoDesc.set!.call(body, val);
+      },
+    });
+
+    await harness.rerender({ enableMermaid: true, theme: 'sepia', contentVersion: 'v1' });
+    await harness.rerender({ enableMermaid: true, theme: 'paper', contentVersion: 'v1' });
+    assert.equal(innerHtmlWrites, 0, 'paper <-> sepia 切换不得重写 Mermaid body innerHTML');
+    assert.equal(body.querySelector('svg'), svgBefore, '已渲染 SVG 节点实例必须保持不变');
+    assert.equal(seam.calls.length, 1, '同档位主题切换不得再次触发 mermaid.render');
+  } finally {
+    await seam.restore();
+    clearMermaidCache();
+    await harness.cleanup();
+  }
+});
+
+test('视口外 Mermaid 容器延迟至 IntersectionObserver 相交才渲染', async () => {
+  const observed: Element[] = [];
+  let triggerIntersect!: (target: Element, isIntersecting: boolean) => void;
+  class MockIntersectionObserver {
+    private callback: IntersectionObserverCallback;
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      triggerIntersect = (target, isIntersecting) => {
+        this.callback(
+          [{ target, isIntersecting } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      };
+    }
+    observe(target: Element) {
+      observed.push(target);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+
+  const prevIO = (globalThis as Record<string, unknown>).IntersectionObserver;
+  (globalThis as Record<string, unknown>).IntersectionObserver = MockIntersectionObserver;
+  const harness = await renderMermaidHarness({ enableMermaid: true, theme: 'paper' });
+  const seam = await installControllableMermaidRender();
+  clearMermaidCache();
+  try {
+    const container = buildMermaidContainer(harness.contentEl.ownerDocument);
+    harness.contentEl.appendChild(container);
+
+    await harness.rerender({ enableMermaid: true, theme: 'paper', contentVersion: 'lazy-1' });
+    assert.equal(observed.includes(container), true, '容器必须注册到 IntersectionObserver');
+    assert.equal(seam.calls.length, 0, '未进入视口前不得启动 Mermaid 渲染');
+    assert.equal(container.getAttribute('data-mermaid-rendered'), 'false');
+
+    // 非相交回调不触发渲染
+    triggerIntersect(container, false);
+    assert.equal(seam.calls.length, 0);
+
+    // 进入视口后才水合渲染
+    triggerIntersect(container, true);
+    const call = await waitForRenderCall(seam.calls, 'light');
+    call.result.resolve({ svg: svgForTheme('light') });
+    await waitFor(
+      () => container.getAttribute('data-mermaid-rendered') === 'rendered',
+      'lazy diagram to render after intersection',
+    );
+    assert.ok(container.querySelector('[data-lumi-diagram] svg'));
+  } finally {
+    await seam.restore();
+    clearMermaidCache();
+    await harness.cleanup();
+    if (prevIO === undefined) delete (globalThis as Record<string, unknown>).IntersectionObserver;
+    else (globalThis as Record<string, unknown>).IntersectionObserver = prevIO;
+  }
+});

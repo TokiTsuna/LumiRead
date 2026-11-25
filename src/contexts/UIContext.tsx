@@ -4,15 +4,11 @@ import { createSettingsController } from '@/controllers/settingsController';
 import { DEFAULT_SETTINGS } from '@/services/storage';
 import { createStore, useStoreSelector } from '@/state/createStore';
 import type { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '@/types/reader';
+import type { ReaderViewportHandle } from '@/types/viewport';
 import { applyCodeTheme } from '@/utils/codeTheme';
 
 export { nextThemeInCycle } from '@/controllers/settingsController';
 export { isEqualSettings } from '@/schemas/reader';
-
-export interface PageNavigator {
-  goPrevPage: () => void;
-  goNextPage: () => void;
-}
 
 export interface UIContextType {
   settings: ReaderSettings;
@@ -42,8 +38,9 @@ export interface UIContextType {
   registerModal: (id: string, onEscape?: () => void) => () => void;
   isTopModal: (id: string) => boolean;
   isAnyModalOpen: boolean;
-  /** 活跃 Viewer 注册分页动作，退出分页或卸载时注销。 */
-  registerPageNavigator: (navigator: PageNavigator) => () => void;
+  /** 活跃 Viewer 注册受控视口句柄，卸载或替换时注销（取代 #reader-scroll-container 查找）。 */
+  registerViewport: (handle: ReaderViewportHandle) => () => void;
+  getViewport: () => ReaderViewportHandle | null;
   navigatePage: (direction: 'prev' | 'next') => void;
 }
 
@@ -85,7 +82,7 @@ function createUIScope() {
     value => set('settings', value),
   );
   const modals = new Map<string, { onEscape?: () => void }>();
-  let pageNavigator: PageNavigator | undefined;
+  let activeViewport: ReaderViewportHandle | null = null;
 
   function syncModals(): void {
     const topModalId = Array.from(modals.keys()).at(-1);
@@ -137,16 +134,17 @@ function createUIScope() {
       };
     },
     isTopModal: id => id === store.getState().topModalId,
-    registerPageNavigator(navigator) {
-      const registration = { ...navigator };
-      pageNavigator = registration;
+    registerViewport(handle) {
+      activeViewport = handle;
       return () => {
-        if (pageNavigator === registration) pageNavigator = undefined;
+        if (activeViewport === handle) activeViewport = null;
       };
     },
+    getViewport: () => activeViewport,
     navigatePage(direction) {
-      if (direction === 'prev') pageNavigator?.goPrevPage();
-      else pageNavigator?.goNextPage();
+      if (!activeViewport || activeViewport.readingMode !== 'paginated') return;
+      if (direction === 'prev') activeViewport.goPrevPage();
+      else activeViewport.goNextPage();
     },
   };
 
@@ -181,15 +179,19 @@ function applyTheme(theme: ThemeMode): void {
 
   const allThemes = ['theme-paper', 'theme-sepia', 'theme-dark', 'theme-forest', 'theme-amber'];
   allThemes.forEach(t => document.body.classList.remove(t));
-  document.body.classList.add(
-    themeClasses[theme],
-    'antialiased',
-    'transition-colors',
-    'duration-150',
-  );
-
-  // 代码高亮样式表随主题切换（浅色→github，暗色→github-dark）。
+  document.body.classList.add(themeClasses[theme], 'antialiased');
   applyCodeTheme(theme);
+}
+
+function syncDesktopBackground(theme: ThemeMode): void {
+  const api = window.electronAPI;
+  if (api?.setWindowBackground) {
+    const color = getComputedStyle(document.body).getPropertyValue(`--color-${theme}-bg`).trim();
+    if (color)
+      void api
+        .setWindowBackground(color)
+        .catch(error => console.warn('无法保存窗口主题背景', error));
+  }
 }
 
 function UICompatibility({
@@ -215,20 +217,23 @@ export function UIProvider({ children }: { children: ReactNode }): ReactNode {
   const scope = useProviderScope(createUIScope);
 
   useEffect(() => {
-    const request = new AbortController();
-    void scope.settings.load(request.signal);
-    return () => request.abort();
-  }, [scope]);
-
-  useEffect(() => {
     const { store, settings, actions, handleEscape } = scope;
+    const request = new AbortController();
+    let settingsReady = false;
     let theme = store.getState().settings.theme;
     applyTheme(theme);
+    void settings.load(request.signal).then(() => {
+      if (request.signal.aborted) return;
+      settingsReady = true;
+      syncDesktopBackground(theme);
+    });
     const unsubscribe = store.subscribe(() => {
       const next = store.getState().settings.theme;
       if (next === theme) return;
       theme = next;
+      if (settingsReady) document.body.classList.add('transition-colors', 'duration-150');
       applyTheme(next);
+      if (settingsReady) syncDesktopBackground(next);
     });
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') settings.flush();
@@ -250,6 +255,7 @@ export function UIProvider({ children }: { children: ReactNode }): ReactNode {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => {
+      request.abort();
       unsubscribe();
       unsubscribeModals();
       settings.flush();

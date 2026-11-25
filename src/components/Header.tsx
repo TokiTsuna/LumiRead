@@ -73,28 +73,23 @@ const HeaderComponent: React.FC = () => {
       label: '关闭窗口',
       action: () => window.electronAPI?.closeWindow(),
       icon: X,
-      color: 'bg-[#ff5f56] hover:bg-[#e0443e] text-[#4c0002]',
     },
     minimize: {
       label: '最小化窗口',
       action: () => window.electronAPI?.minimizeWindow(),
       icon: Minus,
-      color: 'bg-[#ffbd2e] hover:bg-[#dea123] text-[#5c3c00]',
     },
     maximize: {
       label: isMaximized ? '还原窗口' : '最大化窗口',
       action: () => window.electronAPI?.maximizeWindow(),
       icon: isMaximized ? Copy : Square,
-      color: 'bg-[#27c93f] hover:bg-[#1aab29] text-[#004d0d]',
     },
   };
-  const controlOrder: (keyof typeof windowControls)[] = isMac
-    ? ['close', 'minimize', 'maximize']
-    : ['minimize', 'maximize', 'close'];
+  const controlOrder = ['minimize', 'maximize', 'close'] as const;
 
   return (
     <header
-      className="h-12 border-b border-current/15 px-4 flex items-center justify-between transition-colors duration-150 select-none z-30 relative shrink-0 bg-inherit font-sans"
+      className={`h-12 border-b border-current/15 flex items-center justify-between transition-colors duration-150 select-none z-30 relative shrink-0 bg-inherit font-sans ${isMac ? 'pl-24 pr-4' : 'px-4'}`}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Left section: Logo & File Action */}
@@ -182,7 +177,7 @@ const HeaderComponent: React.FC = () => {
           onClick={cycleTheme}
           title={`当前主题: ${currentTheme?.name} (快捷键 T)`}
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[10px]"
-          aria-label="Switch Theme"
+          aria-label={`Switch Theme: ${theme}`}
         >
           {theme === 'dark' || theme === 'forest' || theme === 'amber' ? (
             <Moon className="w-3.5 h-3.5" />
@@ -202,7 +197,7 @@ const HeaderComponent: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {isElectron && (
+        {isElectron && !isMac && (
           <div className="flex items-center gap-2 pl-3 ml-1.5 border-l border-current/20 [-webkit-app-region:no-drag]">
             {controlOrder.map(action => {
               const control = windowControls[action];
@@ -215,22 +210,13 @@ const HeaderComponent: React.FC = () => {
                   title={control.label}
                   aria-label={control.label}
                   className={
-                    isMac
-                      ? 'group w-3 h-3 rounded-full flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ' +
-                        control.color
-                      : 'h-8 w-10 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current ' +
-                        (action === 'close'
-                          ? 'hover:bg-red-600 hover:text-white'
-                          : 'hover:bg-current/10')
+                    'h-8 w-10 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current ' +
+                    (action === 'close'
+                      ? 'hover:bg-red-600 hover:text-white'
+                      : 'hover:bg-current/10')
                   }
                 >
-                  <Icon
-                    className={
-                      isMac
-                        ? 'w-2 h-2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
-                        : 'w-3.5 h-3.5'
-                    }
-                  />
+                  <Icon className="w-3.5 h-3.5" />
                 </button>
               );
             })}

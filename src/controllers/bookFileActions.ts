@@ -20,9 +20,11 @@ import { WriteTimeoutError } from '@/utils/writeQueue';
 import {
   LOCAL_BOOK_CACHE_LIMIT_BYTES,
   readStoredBookSource,
+  releaseBookSession,
   shouldCacheBookContent,
   type BookSource,
 } from '@/services/bookSource';
+import type { DiskEpubSource } from '../../shared/ipcContract';
 
 /** M1：落在 bookMeta 的进度优先，旧 books 中未迁移的可选字段保留。 */
 export function applyBookMetaProgress(
@@ -80,7 +82,22 @@ type OpenOptions = { keepPendingAnchor?: boolean };
 export interface HandleFileLoadedOptions {
   source?: 'drop' | 'input';
 }
-type ResolvedBookContent = { kind: 'text'; text: string } | { kind: 'epub'; bytes: ArrayBuffer };
+type ResolvedBookContent =
+  | { kind: 'text'; text: string }
+  | { kind: 'epub'; bytes: ArrayBuffer }
+  | { kind: 'disk-epub'; data: DiskEpubSource; offlineArchive?: ArrayBuffer };
+
+function resolvedContentSize(content: ResolvedBookContent): number {
+  if (content.kind === 'text') return content.text.length;
+  return content.kind === 'epub' ? content.bytes.byteLength : content.data.fileSize;
+}
+
+function fingerprintContent(content: ResolvedBookContent, name: string): Promise<string> {
+  if (content.kind === 'epub') return computeBufferFingerprint(content.bytes);
+  if (content.kind === 'text')
+    return computeTextFingerprintForFile(content.text, name, content.text.length);
+  throw new Error('磁盘 EPUB 缺少内容指纹');
+}
 
 interface BookFileInput {
   name: string;
@@ -91,6 +108,7 @@ interface BookFileInput {
   persistence?: ElectronFilePayload['persistence'];
   isBinary?: boolean;
   fileSize?: number;
+  sessionId?: string;
   readContent(isEpub: boolean): Promise<ResolvedBookContent | null>;
 }
 
@@ -105,6 +123,8 @@ interface BookOpenRequest {
   isCurrent(): boolean;
   canConfirmSave(): boolean;
   bindBookId(bookId: string): boolean;
+  trackSession(id: string | undefined): void;
+  keepSession(): void;
 }
 
 interface DeletedBook {
@@ -119,11 +139,18 @@ function inputFromPayload(payload: ElectronFilePayload): BookFileInput {
     sourcePath: payload.path,
     sourceToken: payload.sourceToken,
     fileSize: payload.fileSize,
+    sessionId: payload.sessionId,
     contentFingerprint: payload.contentFingerprint,
     legacyTextFingerprint: payload.isBinary ? undefined : payload.legacyTextFingerprint,
     persistence: payload.persistence,
     isBinary: payload.isBinary,
     async readContent(isEpub) {
+      if (isEpub && payload.isBinary && payload.diskEpub)
+        return {
+          kind: 'disk-epub',
+          data: payload.diskEpub,
+          offlineArchive: payload.offlineArchive,
+        };
       if (isEpub && payload.isBinary && payload.data !== undefined)
         return { kind: 'epub', bytes: payload.data };
       if (!isEpub && !payload.isBinary && typeof payload.content === 'string')
@@ -255,10 +282,13 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       bookId,
       reopen = false,
       opts,
-    }: { bookId?: string; reopen?: boolean; opts?: OpenOptions } = {},
+      sessionId,
+    }: { bookId?: string; reopen?: boolean; opts?: OpenOptions; sessionId?: string } = {},
   ): Promise<void> => {
-    if (bookId && (deletingIds.has(bookId) || (!reopen && deletedBookIdsRef.current.has(bookId))))
+    if (bookId && (deletingIds.has(bookId) || (!reopen && deletedBookIdsRef.current.has(bookId)))) {
+      releaseBookSession(sessionId);
       return;
+    }
     const seq = ++loadSeqRef.current;
     activeContentLoad?.abort();
     const contentLoad = new AbortController();
@@ -273,6 +303,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           seq > (deletedBooks.get(entry.bookId)?.through ?? -1) &&
           (reopen || !deletedBookIdsRef.current.has(entry.bookId))));
     const isCurrent = () => seq === loadSeqRef.current && canConfirmSave();
+    let pendingSessionId = sessionId;
     try {
       await flushPendingProgress(bookId);
       if (isCurrent())
@@ -285,8 +316,15 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
             entry.bookId = id;
             return isCurrent();
           },
+          trackSession(id) {
+            pendingSessionId = id;
+          },
+          keepSession() {
+            pendingSessionId = undefined;
+          },
         });
     } finally {
+      releaseBookSession(pendingSessionId);
       if (activeContentLoad === contentLoad) activeContentLoad = null;
       inFlightRequests.delete(seq);
       if (seq === loadSeqRef.current && !entry.controller.signal.aborted) finishContentLoad?.();
@@ -386,11 +424,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       const resolved = await input.readContent(isEpub);
       if (!resolved || !request.isCurrent()) return;
       content = resolved;
-      fingerprint =
-        input.contentFingerprint ??
-        (content.kind === 'epub'
-          ? await computeBufferFingerprint(content.bytes)
-          : await computeTextFingerprintForFile(content.text, input.name, content.text.length));
+      fingerprint = input.contentFingerprint ?? (await fingerprintContent(content, input.name));
     } catch (error) {
       if (request.isCurrent()) {
         console.error('Failed to read or fingerprint file:', error);
@@ -434,9 +468,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
         id: bookId,
         title: input.name.replace(/\.[^/.]+$/, ''),
         format,
-        fileSize:
-          input.fileSize ??
-          (content.kind === 'epub' ? content.bytes.byteLength : content.text.length),
+        fileSize: input.fileSize ?? resolvedContentSize(content),
         existing: reconciledExisting,
         sourcePath: input.sourcePath,
       }),
@@ -447,9 +479,10 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           ? reconciledExisting?.sourceToken
           : undefined),
     };
-    const contentBytes =
-      content.kind === 'epub' ? content.bytes.byteLength : content.text.length * 2;
-    const cacheCopy = shouldKeepOfflineCopy(metadata, contentBytes, input.persistence);
+    const contentBytes = resolvedContentSize(content) * (content.kind === 'text' ? 2 : 1);
+    const cacheCopy =
+      (content.kind !== 'disk-epub' || content.offlineArchive !== undefined) &&
+      shouldKeepOfflineCopy(metadata, contentBytes, input.persistence);
     const preserveExisting = !cacheCopy && input.persistence === 'session';
     const policyMatches =
       reconciledExisting?.contentFingerprint === fingerprint &&
@@ -470,24 +503,32 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       ? { ...preserveSource, lastReadAt: metadata.lastReadAt }
       : metadata;
     let bookData: BookData;
-    if (content.kind === 'epub') {
-      const loaded = await loadEpubBlob(content.bytes, bookToOpen, request.seq, {
-        signal: request.signal,
-      });
-      if (!loaded || !request.isCurrent()) return;
-      bookData =
-        cacheCopy && !metaOnly
-          ? { ...loaded, epubBlob: new Blob([content.bytes], { type: 'application/epub+zip' }) }
-          : loaded;
-    } else {
-      if (
-        !request.isCurrent() ||
-        !(await loadMarkdownContent(content.text, bookToOpen, request.seq, {
+    if (content.kind !== 'text') {
+      // Preserve the offline copy before transferring ownership of the ZIP to the Worker.
+      const offlineBytes = content.kind === 'epub' ? content.bytes : content.offlineArchive;
+      const epubBlob =
+        offlineBytes && cacheCopy && !metaOnly
+          ? new Blob([offlineBytes], { type: 'application/epub+zip' })
+          : undefined;
+      const loaded = await loadEpubBlob(
+        content.kind === 'epub' ? content.bytes : content.data,
+        bookToOpen,
+        request.seq,
+        {
           signal: request.signal,
-        })) ||
-        !request.isCurrent()
-      )
-        return;
+        },
+      );
+      if (loaded) request.keepSession();
+      if (!loaded || !request.isCurrent()) return;
+      bookData = epubBlob ? { ...loaded, epubBlob } : loaded;
+    } else {
+      if (!request.isCurrent()) return;
+      const loaded = await loadMarkdownContent(content.text, bookToOpen, request.seq, {
+        signal: request.signal,
+        ...(input.sessionId ? { sourceSessionId: input.sessionId } : {}),
+      });
+      if (loaded) request.keepSession();
+      if (!loaded || !request.isCurrent()) return;
       bookData = cacheCopy && !metaOnly ? { ...bookToOpen, rawContent: content.text } : bookToOpen;
     }
     if (!cacheCopy && input.persistence === 'session' && !preserveSource) {
@@ -501,7 +542,10 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
   };
 
   const openFilePayload = (payload: ElectronFilePayload): Promise<void> =>
-    runOpen(request => ingestResolvedBook(inputFromPayload(payload), request), { reopen: true });
+    runOpen(request => ingestResolvedBook(inputFromPayload(payload), request), {
+      reopen: true,
+      sessionId: payload.sessionId,
+    });
 
   const handleFileLoaded = (file: File, opts?: HandleFileLoadedOptions): Promise<void> =>
     runOpen(
@@ -512,7 +556,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           source === 'drop' &&
           file.size > LOCAL_BOOK_CACHE_LIMIT_BYTES &&
           openDroppedFile !== undefined;
-        if (needsTrustedDrop) {
+        if (source === 'drop' && openDroppedFile) {
           let payload: ElectronFilePayload | null;
           try {
             payload = await openDroppedFile(file);
@@ -523,6 +567,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
             }
             return;
           }
+          request.trackSession(payload?.sessionId);
           if (!request.isCurrent()) return;
           if (payload) return ingestResolvedBook(inputFromPayload(payload), request);
         }
@@ -662,6 +707,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
             triedDisk = true;
             try {
               source = await readDiskSource(latestMeta);
+              request.trackSession(source?.sessionId);
             } catch (error) {
               if (request.isCurrent())
                 showToast(error instanceof Error ? error.message : '读取书籍失败，请重新定位文件');
@@ -710,6 +756,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           source ??= await readStoredBookSource(
             triedDisk ? { ...book, sourceToken: undefined } : book,
           );
+          request.trackSession(source.sessionId);
         } catch (error) {
           if (request.isCurrent())
             showToast(error instanceof Error ? error.message : '读取书籍失败，请重新定位文件');
@@ -720,20 +767,19 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           showToast('原文件无法访问，已使用离线缓存；可重新打开文件更新位置');
         }
         if (source.kind === 'text') {
-          if (
-            !request.isCurrent() ||
-            !(await loadMarkdownContent(source.text, book, request.seq, {
-              ...opts,
-              signal: request.signal,
-            })) ||
-            !request.isCurrent()
-          )
-            return;
+          const loaded = await loadMarkdownContent(source.text, book, request.seq, {
+            ...opts,
+            signal: request.signal,
+            ...(source.sessionId ? { sourceSessionId: source.sessionId } : {}),
+          });
+          if (loaded) request.keepSession();
+          if (!loaded || !request.isCurrent()) return;
         } else {
           const loaded = await loadEpubBlob(source.data, book, request.seq, {
             ...opts,
             signal: request.signal,
           });
+          if (loaded) request.keepSession();
           if (!loaded || !request.isCurrent()) return;
           book = loaded;
         }
@@ -803,6 +849,49 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     return true;
   };
 
+  async function reloadTextSource(sessionId: string, bookId: string): Promise<boolean> {
+    let reloaded = false;
+    await runOpen(
+      async request => {
+        const book = currentBookRef.current;
+        if (!book || book.id !== bookId || book.format === 'epub') return;
+        try {
+          const payload = await window.electronAPI?.reloadSource?.(sessionId);
+          request.trackSession(payload?.sessionId);
+          if (!request.isCurrent()) return;
+          if (!payload?.sessionId || payload.isBinary || payload.path !== book.sourcePath) {
+            showToast('原文件暂时无法读取，请稍后重试');
+            return;
+          }
+          const updated = {
+            ...book,
+            fileSize: payload.fileSize,
+            contentFingerprint: payload.contentFingerprint,
+          };
+          reloaded = await loadMarkdownContent(payload.content, updated, request.seq, {
+            sourceSessionId: payload.sessionId,
+            signal: request.signal,
+          });
+          if (!reloaded) return;
+          request.keepSession();
+          await persistLoadedBook(
+            request,
+            shouldKeepOfflineCopy(updated, payload.content.length * 2, payload.persistence)
+              ? { ...updated, rawContent: payload.content }
+              : updated,
+          );
+        } catch (error) {
+          if (request.isCurrent()) {
+            console.warn('重新加载本地来源失败', error);
+            showToast('原文件暂时无法读取，请稍后重试');
+          }
+        }
+      },
+      { bookId },
+    );
+    return reloaded;
+  }
+
   return {
     dispose,
     openFilePayload,
@@ -812,5 +901,6 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     handleOpenSampleEpub,
     handleSelectBook,
     handleDeleteBook,
+    reloadTextSource,
   };
 }

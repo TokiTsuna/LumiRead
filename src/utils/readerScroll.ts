@@ -10,8 +10,18 @@ interface ScrollState {
 const states = new WeakMap<HTMLElement, ScrollState>();
 const USER_SCROLL_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const;
 const SETTLED_EVENT = 'lumi-reader-scroll-settled';
+export const READER_LAYOUT_CHANGE_EVENT = 'lumi-layout-change';
 /** A quiet-period watchdog for engines that omit scrollend; never a DOM-readiness delay. */
 export const SCROLL_IDLE_FALLBACK_MS = 180;
+
+/** 仅由 Mermaid 水合、标题折叠等明确影响排版的变更派发，供分页测量监听。 */
+export function dispatchReaderLayoutChange(target: Element | null | undefined): void {
+  if (!target) return;
+  const EventConstructor = target.ownerDocument?.defaultView?.Event;
+  if (EventConstructor) {
+    target.dispatchEvent(new EventConstructor(READER_LAYOUT_CHANGE_EVENT, { bubbles: true }));
+  }
+}
 
 function scrollState(container: HTMLElement): ScrollState {
   let state = states.get(container);
@@ -60,7 +70,7 @@ export function observeReaderScroll(
     interrupt(container);
     onUserInput();
   };
-  container.addEventListener('scroll', handleScroll);
+  container.addEventListener('scroll', handleScroll, { passive: true });
   container.addEventListener(SETTLED_EVENT, handleScroll);
   for (const event of USER_SCROLL_EVENTS)
     container.addEventListener(event, handleInput, { passive: true });
@@ -116,7 +126,7 @@ function programmaticScroll(
     else armWatchdog();
   };
   state.active = transaction;
-  container.addEventListener('scroll', onScroll);
+  container.addEventListener('scroll', onScroll, { passive: true });
   container.addEventListener('scrollend', onEnd);
   for (const event of USER_SCROLL_EVENTS)
     container.addEventListener(event, onInput, { passive: true });
@@ -160,7 +170,8 @@ export function scrollReaderElement(
   options: ScrollIntoViewOptions = { behavior: 'smooth', block: 'center' },
   scrollContainer?: HTMLElement | null,
 ): void {
-  const container = scrollContainer ?? element.closest?.<HTMLElement>('#reader-scroll-container');
+  const container =
+    scrollContainer ?? element.closest?.<HTMLElement>('[data-reader-viewport="true"]');
   if (!container) {
     element.scrollIntoView(options);
     return;

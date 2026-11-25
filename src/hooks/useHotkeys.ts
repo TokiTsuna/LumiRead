@@ -32,10 +32,11 @@ export function useHotkeys() {
       requestSearchFocus,
       toggleFullscreen,
       navigatePage,
+      getViewport,
     } = uiActions;
     const { isSettingsOpen, isHelpOpen, isAnyModalOpen } = uiState;
     if (e.defaultPrevented) return;
-    const reader = document.getElementById('reader-scroll-container');
+    const viewport = getViewport?.() ?? null;
     // UIContext handles Escape for the top modal. All reader shortcuts pause while it is present.
     if (isAnyModalOpen) return;
 
@@ -67,16 +68,14 @@ export function useHotkeys() {
       : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
         ? 'prev'
         : null;
-    if (reader && navigationDirection && !hasModifiers) {
+    if (viewport && navigationDirection && !hasModifiers) {
       e.preventDefault();
-      if (reader.dataset.readingMode === 'paginated') {
+      if (viewport.readingMode === 'paginated') {
         navigatePage(navigationDirection);
+      } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+        viewport.scrollByViewport(navigationDirection, true);
       } else {
-        const distance = e.key === 'PageUp' || e.key === 'PageDown' ? reader.clientHeight : 120;
-        reader.scrollBy({
-          top: navigationDirection === 'next' ? distance : -distance,
-          behavior: 'smooth',
-        });
+        viewport.scrollBy(navigationDirection === 'next' ? 120 : -120, true);
       }
       return;
     }

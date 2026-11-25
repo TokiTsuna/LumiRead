@@ -9,7 +9,8 @@ export interface TocTabProps {
   filteredToc: TocItem[];
   activeFlags: Map<string, TocActiveState>;
   spoilerFreeToc: boolean;
-  unreadTocIds: ReadonlySet<string>;
+  isUnread(id: string): boolean;
+  isFiltering: boolean;
   onToggleSpoilerFreeToc: () => void;
   collapsedItems: Record<string, boolean>;
   filterQuery: string;
@@ -24,7 +25,8 @@ export const TocTab: React.FC<TocTabProps> = ({
   filteredToc,
   activeFlags,
   spoilerFreeToc,
-  unreadTocIds,
+  isUnread,
+  isFiltering,
   onToggleSpoilerFreeToc,
   collapsedItems,
   filterQuery,
@@ -32,10 +34,8 @@ export const TocTab: React.FC<TocTabProps> = ({
   onToggleCollapse,
   onSelect,
 }) => {
-  const isFiltering = filterQuery.trim().length > 0;
-
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-1.5">
         <div className="relative min-w-0 flex-1">
           <input
@@ -78,7 +78,7 @@ export const TocTab: React.FC<TocTabProps> = ({
           items={filteredToc}
           activeFlags={activeFlags}
           spoilerFreeToc={spoilerFreeToc}
-          unreadTocIds={unreadTocIds}
+          isUnread={isUnread}
           collapsedItems={collapsedItems}
           filtering={isFiltering}
           onToggleCollapse={onToggleCollapse}

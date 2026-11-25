@@ -12,6 +12,8 @@ import type { EpubParseResult } from '../../src/services/epubParser';
 import { applyLatestProgress, useBookContentLoader } from '../../src/hooks/useBookContentLoader';
 import type { BookOpenCommit, LatestBookProgress } from '../../src/hooks/useBookContentLoader';
 import { subscribeToast } from '../../src/utils/toastBus';
+import { flushAsyncWork } from '../helpers/async';
+import { StorageService } from '@/services/storage';
 import { createPurifier } from '../../src/utils/sanitizeFactory';
 
 const { act } = React;
@@ -351,7 +353,7 @@ test('useBookContentLoader 分组动作只提交成功且未过期的完整阅�
   }
 });
 
-test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读会话与进度', async () => {
+test('TXT 设置变更重新读取已存来源，保留阅读会话与进度', async t => {
   const dom = (
     await installDomGlobals({ globals: false, html: '<!doctype html><html><body></body></html>' })
   ).dom;
@@ -380,10 +382,19 @@ test('loadMarkdownContent 使用当前 TXT 设置并即时重排，保留阅读�
     assert.ok(harness.recorder.mdParseResult?.html.includes('「到了」'));
     assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 「起点」');
 
+    const savedSource = t.mock.method(StorageService, 'getBook', async () => ({
+      ...metadata,
+      rawContent: rawText.replace('夏天', '新夏天'),
+    }));
     options.settings = { txtHeuristicUnwrap: true, cjkCornerQuotes: false };
     await harness.rerender();
+    await act(flushAsyncWork);
+    assert.equal(savedSource.mock.callCount(), 1);
     const updatedResult = harness.recorder.mdParseResult;
-    assert.ok(updatedResult?.html.includes(`${'春'.repeat(35)}夏天“到了”。`), updatedResult?.html);
+    assert.ok(
+      updatedResult?.html.includes(`${'春'.repeat(35)}新夏天“到了”。`),
+      updatedResult?.html,
+    );
     assert.equal(harness.recorder.toc[0].children?.[0].title, '第一章 “起点”');
     assert.equal(harness.recorder.currentBook, metadata);
     assert.deepEqual(harness.recorder.openSequences, [1], '重排不重开阅读会话');

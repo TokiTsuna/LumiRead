@@ -1,3 +1,10 @@
+function themeColor(variable) {
+  return ({ opacityValue }) =>
+    opacityValue === undefined
+      ? `var(${variable})`
+      : `color-mix(in srgb, var(${variable}) calc(${opacityValue} * 100%), transparent)`;
+}
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
@@ -5,6 +12,12 @@ export default {
   theme: {
     extend: {
       colors: {
+        surface: themeColor('--theme-surface'),
+        fg: themeColor('--theme-fg'),
+        line: themeColor('--theme-border'),
+        accent: themeColor('--accent'),
+        'on-accent': themeColor('--theme-on-accent'),
+
         // B-13：Tailwind 3.4 不会为 currentColor 生成 /NN 透明度工具类。
         // 显式注册 current 颜色函数后，bg-current/10、border-current/15、
         // text-current/80、divide-current/10 等才会出现在构建产物中。

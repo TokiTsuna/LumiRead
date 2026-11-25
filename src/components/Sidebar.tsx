@@ -1,4 +1,12 @@
-import React, { useState, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  useDeferredValue,
+  useId,
+} from 'react';
 import { X } from 'lucide-react';
 import { BookMetadata, Highlight, SidebarTab } from '../types/reader';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
@@ -12,11 +20,11 @@ import { LibraryTab } from './sidebar/LibraryTab';
 import { SearchTab } from './sidebar/SearchTab';
 import { HighlightsTab } from './sidebar/HighlightsTab';
 import { BookmarksTab } from './sidebar/BookmarksTab';
-import { SidebarTabNav } from './sidebar/SidebarTabNav';
+import { SIDEBAR_TABS, SidebarTabNav } from './sidebar/SidebarTabNav';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
 import {
   buildTocActiveMap,
-  computeUnreadTocIds,
+  buildTocIndex,
   filterTocTree,
   formatTocNumber,
   isTocItemDirectActive,
@@ -83,11 +91,17 @@ const SidebarComponent: React.FC = () => {
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const idPrefix = useId();
+  const deferredFilter = useDeferredValue(tocFilter);
+  const previousFocusRequest = useRef(searchFocusRequest);
 
   // Conditional children have attached their refs before the parent's layout effect.
   // Prevent focus from scrolling the reader while the sidebar is transitioning.
   useLayoutEffect(() => {
+    const requested = previousFocusRequest.current !== searchFocusRequest;
+    previousFocusRequest.current = searchFocusRequest;
     if (!isSidebarOpen || sidebarTab !== 'search') return;
+    if (!requested && document.activeElement?.getAttribute('role') === 'tab') return;
     searchInputRef.current?.focus({ preventScroll: true });
     searchInputRef.current?.select();
   }, [isSidebarOpen, sidebarTab, searchFocusRequest, shouldRenderSidebar]);
@@ -120,16 +134,20 @@ const SidebarComponent: React.FC = () => {
     setSearchResults(results);
   };
 
-  const { filteredToc, tocActiveMap } = useMemo(() => {
-    const filtered = filterTocTree(toc, tocFilter);
-    // B-29: one post-order pass over the visible tree; render only does O(1) lookups.
-    return { filteredToc: filtered, tocActiveMap: buildTocActiveMap(filtered, activeTocId) };
-  }, [toc, tocFilter, activeTocId]);
-
-  // 未读边界由完整目录决定，不能被搜索过滤掉的当前章节改变。
-  const unreadTocIds = useMemo(
-    () => computeUnreadTocIds(toc, activeTocId ?? ''),
-    [toc, activeTocId],
+  const filteredToc = useMemo(() => filterTocTree(toc, deferredFilter), [toc, deferredFilter]);
+  const tocIndex = useMemo(() => buildTocIndex(toc), [toc]);
+  const visibleIndex = useMemo(
+    () => (filteredToc === toc ? tocIndex : buildTocIndex(filteredToc)),
+    [filteredToc, toc, tocIndex],
+  );
+  const tocActiveMap = useMemo(
+    () => visibleIndex.activeFlags(activeTocId),
+    [visibleIndex, activeTocId],
+  );
+  const readThrough = tocIndex.unreadAfter(activeTocId);
+  const isUnread = useCallback(
+    (id: string) => tocIndex.isUnread(id, readThrough),
+    [tocIndex, readThrough],
   );
 
   const filteredHighlights = useMemo(() => {
@@ -221,17 +239,41 @@ const SidebarComponent: React.FC = () => {
         </button>
       </div>
 
-      <SidebarTabNav activeTab={sidebarTab} onSelectTab={(tab: SidebarTab) => setSidebarTab(tab)} />
+      <SidebarTabNav
+        activeTab={sidebarTab}
+        idPrefix={idPrefix}
+        onSelectTab={(tab: SidebarTab) => setSidebarTab(tab)}
+      />
 
-      {/* Tab Contents */}
-      <div className="flex-1 overflow-y-auto p-3">
+      {SIDEBAR_TABS.filter(tab => tab.id !== sidebarTab).map(tab => (
+        <div
+          key={tab.id}
+          role="tabpanel"
+          hidden
+          id={`${idPrefix}-panel-${tab.id}`}
+          aria-labelledby={`${idPrefix}-tab-${tab.id}`}
+        />
+      ))}
+      <div
+        key={sidebarTab}
+        role="tabpanel"
+        id={`${idPrefix}-panel-${sidebarTab}`}
+        aria-labelledby={`${idPrefix}-tab-${sidebarTab}`}
+        tabIndex={0}
+        className={
+          sidebarTab === 'library'
+            ? 'flex-1 overflow-y-auto p-3'
+            : 'flex min-h-0 flex-1 flex-col p-3'
+        }
+      >
         {sidebarTab === 'toc' && (
           <TocTab
             toc={toc}
             filteredToc={filteredToc}
             activeFlags={tocActiveMap}
             spoilerFreeToc={spoilerFreeToc ?? false}
-            unreadTocIds={unreadTocIds}
+            isUnread={isUnread}
+            isFiltering={deferredFilter.trim().length > 0}
             onToggleSpoilerFreeToc={toggleSpoilerFreeToc}
             collapsedItems={collapsedItems}
             filterQuery={tocFilter}

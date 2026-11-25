@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import { useMarkdownBookState } from '@/hooks/useMarkdownBookState';
 import { registerHeadingUnfolder } from '@/utils/readerNavigation';
+import { dispatchReaderLayoutChange } from '@/utils/readerScroll';
 
 function isHeadingId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -108,6 +109,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
         foldIcon?.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
         headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
       }
+      dispatchReaderLayoutChange(headingEl);
     },
     [getFoldedSections],
   );

@@ -1,4 +1,5 @@
 import React from 'react';
+import { VirtualSidebarList } from './VirtualSidebarList';
 import { Download, Trash2 } from 'lucide-react';
 import type { Highlight } from '../../types/reader';
 import { formatSidebarDate, highlightColorDotClass } from './tocUtils';
@@ -23,7 +24,7 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
   onSelectHighlight,
   onRequestDeleteHighlight,
 }) => (
-  <div className="space-y-3">
+  <div className="flex min-h-0 flex-1 flex-col gap-3">
     <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/15">
       <select
         value={colorFilter}
@@ -53,12 +54,13 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
     </div>
 
     {filteredHighlights.length > 0 ? (
-      <div className="space-y-2.5">
-        {filteredHighlights.map(highlight => (
-          <div
-            key={highlight.id}
-            className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all group text-xs relative"
-          >
+      <VirtualSidebarList
+        items={filteredHighlights}
+        label="高亮笔记"
+        rowHeight={110}
+        variableHeight
+        renderRow={highlight => (
+          <div className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all group text-xs relative">
             <div className="flex items-start justify-between gap-2">
               <button
                 type="button"
@@ -91,8 +93,8 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
               </button>
             </div>
           </div>
-        ))}
-      </div>
+        )}
+      />
     ) : (
       <div className="py-12 text-center text-xs opacity-40">
         {highlights.length === 0 ? '划词文本即可快速添加荧光高亮与笔记' : '无该颜色高亮'}

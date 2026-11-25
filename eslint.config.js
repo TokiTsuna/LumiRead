@@ -7,7 +7,16 @@ export default tseslint.config(
   {
     // .audit/ holds local probe scripts and logs (gitignored); ESLint does not
     // read .gitignore, so it must be ignored explicitly to keep lint green.
-    ignores: ['dist/**', 'dist-electron/**', 'release/**', 'node_modules/**', '.audit/**', '*.log'],
+    ignores: [
+      'dist/**',
+      'dist-electron/**',
+      'release/**',
+      'node_modules/**',
+      '.audit/**',
+      'playwright-report/**',
+      'test-results/**',
+      '*.log',
+    ],
   },
   ...tseslint.configs.recommended,
   {

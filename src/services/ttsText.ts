@@ -21,6 +21,7 @@ export interface TtsChapterSource {
   id: string;
   href?: string;
   htmlContent: string;
+  plainText?: string;
 }
 
 export interface TtsChapterRange {
@@ -171,7 +172,7 @@ export function buildRemainingBookText(
 
   while (cursor < chapters.length) {
     const chapter = chapters[cursor];
-    const text = getEpubChapterPlainText(chapter, options.bookId);
+    const text = chapter.plainText ?? getEpubChapterPlainText(chapter, options.bookId);
 
     if (text.length > 0) {
       // 首章即便超预算也保留，避免超大单章得到空文本；后续章节在越界前停止。

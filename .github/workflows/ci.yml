@@ -11,12 +11,11 @@ on:
     - cron: '0 4 * * 1'
 
 jobs:
-  quality:
-    # 质量门禁：lint / 格式 / 类型检查 / 测试 / 构建。
-    # 构建后再断言 preload 产物为 CJS（B-56），并只读校验已提交图标资产（B-54）。
+  static-checks:
+    # 静态门禁：图标资产只读校验（B-54）、ESLint、Prettier、全项目 TypeScript 类型检查。
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -86,10 +85,65 @@ jobs:
       - name: Type-check
         run: npm run type-check
 
-      - name: Test
+  unit-ubuntu:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & regression suite
         run: npm test
 
-      - name: Build
+  unit-windows:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & regression suite
+        run: npm test
+
+  build-and-budgets:
+    # 生产构建、首屏与主进程体积预算门禁、preload CJS 断言（B-56）。
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer & electron main
         run: npm run build
 
       - name: Assert first-screen and Electron main budgets
@@ -109,40 +163,137 @@ jobs:
             exit 1
           fi
 
-  windows-test:
+      - name: Upload built app for Electron E2E
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-app
+          path: |
+            dist/
+            dist-electron/
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e-electron:
+    # 真实 Electron Chromium E2E、5 主题 axe-core 无障碍与 20 次开合书内存/Blob 泄漏门禁。
+    needs: [build-and-budgets]
     if: github.event_name != 'schedule'
-    runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-full
+            os: ubuntu-latest
+            electron_cache: ~/.cache/electron
+          - name: windows-smoke
+            os: windows-latest
+            electron_cache: ~\AppData\Local\electron\Cache
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm test
 
-  dependency-audit:
-    if: github.event_name == 'schedule'
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.electron_cache }}
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download built app
+        uses: actions/download-artifact@v4
+        with:
+          name: built-app
+          path: .
+
+      - name: Run full Electron E2E suite on Linux (Xvfb)
+        if: matrix.name == 'linux-full'
+        env:
+          LUMIREAD_E2E_NO_SANDBOX: '1'
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" npm run test:e2e
+
+      - name: Run Windows Electron E2E smoke
+        if: matrix.name == 'windows-smoke'
+        run: npx playwright test tests/e2e/app-security-and-boot.spec.ts tests/e2e/markdown-and-epub-flows.spec.ts
+
+      - name: Upload Playwright failure report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.name }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  package-smoke:
+    # 三平台（Linux / Windows / macOS）--dir 解包冒烟，并校验 app.asar 无 production node_modules（B-57）及 Electron Fuses。
+    if: github.event_name != 'schedule'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            os: ubuntu-latest
+            builder_flag: --linux --dir
+            electron_cache: ~/.cache/electron
+          - platform: win
+            os: windows-latest
+            builder_flag: --win --dir
+            electron_cache: ~\AppData\Local\electron\Cache
+          - platform: mac
+            os: macos-latest
+            builder_flag: --mac --dir
+            electron_cache: ~/Library/Caches/electron
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.electron_cache }}
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer & electron main
+        run: npm run build
+
+      - name: Package unpacked dir (${{ matrix.platform }})
+        run: npx electron-builder ${{ matrix.builder_flag }}
+
+      # B-57 + Fuses 复核：确认可执行产物存在、app.asar 不含 production node_modules 且关键 Electron Fuses 已写入。
+      - name: Assert app.asar & Electron Fuses (${{ matrix.platform }})
+        run: node scripts/verify-package-smoke.mjs ${{ matrix.platform }}
+
+  audit-advisory:
+    # 非阻断安全审计：定时巡检与主分支推送均只作告警，不阻断合并。
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'))
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm audit --audit-level=high
-
-  package-smoke:
-    # Linux 解包目录冒烟（仅 push）：只验证 electron-builder 能产出 linux-unpacked 解包目录，
-    # 不生成任何 Linux 安装包；并断言 app.asar 不含 production node_modules（B-57）。
-    # Windows 解包目录与 NSIS/portable 安装包分别由 windows-dir / windows-installer 验证。
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: github.event_name == 'push'
-    steps:
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -152,88 +303,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Cache Electron binaries
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build renderer & electron main
-        run: npm run build
-
-      - name: Package Linux unpacked dir
-        run: npx electron-builder --linux --dir
-
-      # B-57：dist/ 与 dist-electron/ 已完全打包，app.asar 里不应再出现 production node_modules。
-      - name: Assert app.asar has no production node_modules (B-57)
-        run: |
-          if [ ! -f release/linux-unpacked/resources/app.asar ]; then
-            echo "release/linux-unpacked/resources/app.asar is missing"
-            exit 1
-          fi
-          entries="$(npx --no-install asar list release/linux-unpacked/resources/app.asar)"
-          if printf '%s\n' "$entries" | grep -qE '^/?node_modules(/|$)'; then
-            echo "app.asar must not contain production node_modules"
-            exit 1
-          fi
-          echo "app.asar contains no node_modules entries"
-
-  windows-dir:
-    # Windows 解包目录冒烟（push 与 PR 都跑）：验证 electron-builder --win --dir 能产出
-    # win-unpacked/LumiRead.exe，并断言 app.asar 不含 production node_modules（B-57）。
-    # 不生成安装包，因此不执行 makensis / installer.nsh。
-    runs-on: windows-latest
-    if: github.event_name != 'schedule'
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Cache Electron binaries
-        uses: actions/cache@v4
-        with:
-          path: ~\AppData\Local\electron\Cache
-          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build renderer & electron main
-        run: npm run build
-
-      - name: Package Windows unpacked dir
-        run: npx electron-builder --win --dir
-
-      - name: Assert win-unpacked executable exists
-        shell: pwsh
-        run: |
-          if (-not (Test-Path 'release/win-unpacked/LumiRead.exe')) {
-            throw 'release/win-unpacked/LumiRead.exe is missing'
-          }
-
-      - name: Assert app.asar has no production node_modules (B-57)
-        shell: pwsh
-        run: |
-          $asarPath = 'release/win-unpacked/resources/app.asar'
-          if (-not (Test-Path $asarPath)) {
-            throw "$asarPath is missing"
-          }
-          $entries = npx --no-install asar list $asarPath
-          if ($LASTEXITCODE -ne 0) {
-            throw 'asar list failed'
-          }
-          if ($entries | Select-String -Pattern '^[\\/]?node_modules[\\/]' -Quiet) {
-            throw 'app.asar must not contain production node_modules'
-          }
+      - name: Advisory npm audit
+        run: npm audit --audit-level=high
 
   windows-installer:
     # Windows 安装包冒烟（push main/dev 或 tag）：实际执行 makensis 生成 NSIS 安装包与 portable 包，
@@ -289,8 +360,17 @@ jobs:
           if-no-files-found: error
 
   github-release:
-    # Tag 推送（v*）且质量门禁与 Windows 安装包均通过后，自动生成校验和并发布 GitHub Release。
-    needs: [quality, windows-installer]
+    # Tag 推送（v*）且全部并行质量/E2E/打包门禁与 Windows 安装包均通过后，自动生成校验和并发布 GitHub Release。
+    needs:
+      [
+        static-checks,
+        unit-ubuntu,
+        unit-windows,
+        build-and-budgets,
+        e2e-electron,
+        package-smoke,
+        windows-installer,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

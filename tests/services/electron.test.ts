@@ -599,7 +599,7 @@ test('app:rendererReady 只接受存活主窗口的主帧', () => {
   assert.equal(harness.calls.ready, 1);
 });
 
-test('preload 拖拽守卫跨 contextBridge 克隆 File 仍可单次授权，并拒绝合成、非 File、小文件与过期路径', () => {
+test('preload 拖拽守卫跨 contextBridge 单次授权本地书，并拒绝合成、非 File 与过期路径', () => {
   const largeBytes = new ArrayBuffer(LOCAL_BOOK_CACHE_LIMIT_BYTES + 1);
   const isolatedLarge = new File([largeBytes], 'book.md');
   const clonedLarge = new File([largeBytes], 'book.md');
@@ -635,7 +635,7 @@ test('preload 拖拽守卫跨 contextBridge 克隆 File 仍可单次授权，并
 
   // 可信 drop 捕获隔离世界 File，contextBridge 克隆后的不同 File 包装仍可单次消费
   guard.capture({ isTrusted: true, dataTransfer: { files: [isolatedLarge, small, synthetic] } });
-  assert.equal(guard.takePath(small), null, '≤10 MiB 小文件不走主进程拖拽读取');
+  assert.equal(guard.takePath(small), path.resolve('books', 'small.md'));
   assert.equal(guard.takePath(synthetic), null, '无磁盘路径的合成 File 必须被拒绝');
   assert.notEqual(clonedLarge, isolatedLarge);
   assert.equal(guard.takePath(clonedLarge), localTextPath);
@@ -962,7 +962,7 @@ test('index.html CSP 性质断言：object-src/img-src/connect-src/script-src/fr
     );
 
     // img-src 只允许本地资源（EPUB 资源走 blob:），不得放行任何远程源
-    assert.deepEqual(tokens('img-src'), ["'self'", 'data:', 'blob:']);
+    assert.deepEqual(tokens('img-src'), ["'self'", 'data:', 'blob:', 'lumiread-asset:']);
 
     // font-src 不得放行远程源
     assert.ok(tokens('font-src').includes("'self'"));
@@ -972,8 +972,7 @@ test('index.html CSP 性质断言：object-src/img-src/connect-src/script-src/fr
       'font-src 不得放行远程字体源',
     );
 
-    // connect-src 必须是 'self'，且不得包含 http/https/ws/wss 许可
-    assert.deepEqual(tokens('connect-src'), ["'self'"]);
+    assert.deepEqual(tokens('connect-src'), ["'self'", 'lumiread-asset:']);
     assert.equal(
       tokens('connect-src').some(token => /^(?:https?|wss?):$/i.test(token)),
       false,

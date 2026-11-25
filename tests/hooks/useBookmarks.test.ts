@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { renderHookWithAct } from '../helpers/renderHook.ts';
 import { flushAsyncWork } from '../helpers/async.ts';
 import { libraryWriteQueue } from '@/utils/writeQueue';
+import { createReaderViewportHandle, type ReaderViewportHandle } from '@/types/viewport';
 import type { BookMetadata, Bookmark, EpubChapter } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
 
@@ -64,16 +65,24 @@ function makeBookmark(bookId: string, overrides: Partial<Bookmark> = {}): Bookma
   };
 }
 
+let activeTestViewport: ReaderViewportHandle | null = null;
+
 /**
- * 挂载真实的 #reader-scroll-container。jsdom 默认 scrollHeight/clientHeight 为 0，
+ * 挂载并注册受控视口容器。jsdom 默认 scrollHeight/clientHeight 为 0，
  * 在正文提交前定义尺寸，才能验证真实的书签偏移。
  */
 function attachScrollContainer(scrollHeight = 1000, clientHeight = 500): HTMLElement {
   const container = document.createElement('div');
-  container.id = 'reader-scroll-container';
+  container.dataset.readerViewport = 'true';
   Object.defineProperty(container, 'scrollHeight', { value: scrollHeight, configurable: true });
   Object.defineProperty(container, 'clientHeight', { value: clientHeight, configurable: true });
   document.body.appendChild(container);
+  activeTestViewport = createReaderViewportHandle({
+    format: 'markdown',
+    readingMode: 'scroll',
+    containerRef: { current: container },
+    contentRef: { current: null },
+  });
   return container;
 }
 
@@ -111,6 +120,8 @@ async function renderBookmarksHarness(
   const onProgress = (progress: number): void => {
     options.setReadingProgress?.(progress);
   };
+  activeTestViewport = null;
+  const getViewport = () => activeTestViewport;
   let props = { book: initialBook, chapter: options.currentChapterIndex ?? 0 };
   const hook = await renderHookWithAct(
     ({ book, chapter }: typeof props) =>
@@ -120,6 +131,7 @@ async function renderBookmarksHarness(
         currentChapterIndex: chapter,
         setCurrentChapterIndex: onChapterChange,
         setReadingProgress: options.setReadingProgress ? onProgress : undefined,
+        getViewport,
       }),
     { initialProps: props, overrides: frames.overrides },
   );

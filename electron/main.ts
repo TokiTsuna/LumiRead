@@ -4,7 +4,9 @@ import {
   dialog,
   ipcMain,
   Menu,
+  protocol,
   safeStorage,
+  screen,
   session,
   shell,
   type WebContents,
@@ -14,25 +16,47 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  LOCAL_BOOK_CACHE_LIMIT_BYTES,
+  BOOK_ASSET_SCHEME,
   type ElectronFilePayload,
+  type FileContentPayload,
   type IpcPushEvents,
   type PersistentFilePayload,
   type SessionFilePayload,
 } from '../shared/ipcContract';
 import { createSourceFileToken, verifySourceFileToken, loadSourceFileKey } from './sourceFiles';
-import { readFilePayload } from './filePayload';
 import { extractFilePathFromArgv } from './fileArguments';
 import { createPendingOpenFileQueue } from './openFileDispatcher';
+import { createBookSessions } from './bookSessions';
+import { createDesktopLogger } from './logger';
+import {
+  loadWindowState,
+  saveWindowState,
+  WINDOW_MIN_WIDTH,
+  WINDOW_MIN_HEIGHT,
+} from './windowState';
 import {
   applySessionSecurityPolicy,
   createIpcHandlers,
+  desktopContentSecurityPolicy,
   getErrorMessage,
   isAllowedSourcePath,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
   isMainWindowSender,
 } from './policy';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: BOOK_ASSET_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
@@ -43,6 +67,27 @@ let canCreateWindow = false;
 let readyFrame: WebFrameMain | null = null;
 let sourceFileKey: Buffer | undefined;
 let reportedKeyFailure = false;
+let logDesktop: ReturnType<typeof createDesktopLogger> = console.error;
+let setBackground: ((color: string) => void) | undefined;
+
+const bookSessions = createBookSessions({
+  devOrigin: devServerUrl ? new URL(devServerUrl).origin : undefined,
+  onError: error => logDesktop('本地会话错误', error),
+  onChanged(id) {
+    if (readyFrame && !readyFrame.isDestroyed()) sendPush(readyFrame, 'source:changed', id);
+  },
+  onBudgetExceeded(id, error) {
+    if (readyFrame && !readyFrame.isDestroyed()) {
+      sendPush(readyFrame, 'book:epubBudgetExceeded', id, {
+        scope: error.scope,
+        entryLabel: error.entryLabel,
+        bytes: error.bytes,
+        limitBytes: error.limitBytes,
+        trigger: error.trigger,
+      });
+    }
+  },
+});
 
 function getSourceFileKey(): Buffer | undefined {
   if (sourceFileKey) return sourceFileKey;
@@ -67,13 +112,16 @@ function getSourceFileKey(): Buffer | undefined {
   return sourceFileKey;
 }
 
-/** 只有 OS 文件关联或原生对话框选中的文件可以签发新凭证。 */
-async function readNativeFilePayload(filePath: string): Promise<ElectronFilePayload> {
-  const payload = await readFilePayload(filePath);
+function signNativePayload(payload: FileContentPayload): ElectronFilePayload {
   const key = getSourceFileKey();
   return key
     ? { ...payload, persistence: 'source', sourceToken: createSourceFileToken(payload.path, key) }
     : { ...payload, persistence: 'session' };
+}
+
+/** 系统传入、原生对话框和已授权的相对 Markdown 跳转可签发路径凭证。 */
+async function readNativeFilePayload(filePath: string): Promise<ElectronFilePayload> {
+  return signNativePayload(await bookSessions.open(filePath, { cacheSmallEpub: true }));
 }
 
 async function readSourcePayload(
@@ -82,16 +130,14 @@ async function readSourcePayload(
 ): Promise<PersistentFilePayload | null> {
   const key = getSourceFileKey();
   if (!key || !verifySourceFileToken(filePath, token, key)) return null;
-  const payload = await readFilePayload(filePath, {
+  const payload = await bookSessions.open(filePath, {
     authorizePath: realPath => verifySourceFileToken(realPath, token, key),
   });
   return { ...payload, persistence: 'source', sourceToken: token };
 }
 
 async function readDroppedPayload(filePath: string): Promise<SessionFilePayload> {
-  const payload = await readFilePayload(filePath, {
-    minimumSize: LOCAL_BOOK_CACHE_LIMIT_BYTES + 1,
-  });
+  const payload = await bookSessions.open(filePath, { cacheSmallEpub: true });
   return { ...payload, persistence: 'session' };
 }
 
@@ -105,6 +151,9 @@ function sendPush<K extends keyof IpcPushEvents>(
 
 const openFiles = createPendingOpenFileQueue({
   readFilePayload: readNativeFilePayload,
+  releasePayload: async payload => {
+    if (payload.sessionId) await bookSessions.release(payload.sessionId);
+  },
   onError: error => {
     console.error('打开系统传入的文件失败:', error);
     dialog.showErrorBox('打开文件失败', getErrorMessage(error));
@@ -138,6 +187,7 @@ function clearRendererReady(window: BrowserWindow): void {
   if (mainWindow !== window) return;
   readyFrame = null;
   openFiles.clearRendererReady();
+  void bookSessions.clear().catch(error => logDesktop('关闭本地会话失败', error));
 }
 
 function restoreOrCreateWindow(): void {
@@ -196,30 +246,63 @@ function registerWindowEvents(window: BrowserWindow): void {
   });
   contents.on('render-process-gone', (_event, details) => {
     clearRendererReady(window);
-    console.error(`[LumiRead] 渲染进程已退出：${details.reason} (exitCode=${details.exitCode})`);
+    logDesktop('渲染进程已退出', details);
+    if (window.isDestroyed() || details.reason === 'clean-exit') return;
+    void dialog
+      .showMessageBox(window, {
+        type: 'error',
+        title: 'LumiRead 阅读窗口已退出',
+        message: '阅读窗口意外退出，是否重新加载？',
+        buttons: ['重新加载', '关闭窗口'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      .then(({ response }) => {
+        if (window.isDestroyed()) return;
+        if (response === 0) contents.reload();
+        else window.close();
+      })
+      .catch(error => logDesktop('无法显示恢复对话框', error));
+  });
+  window.on('unresponsive', () => logDesktop('阅读窗口无响应'));
+  contents.on('did-fail-load', (_event, errorCode, errorDescription, url, isMainFrame) => {
+    if (errorCode !== -3)
+      logDesktop('页面资源加载失败', { errorCode, errorDescription, url, isMainFrame });
   });
   window.on('closed', () => {
     clearRendererReady(window);
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow === window) {
+      mainWindow = null;
+      setBackground = undefined;
+    }
   });
 }
 
 function showStartupFailure(error: unknown): void {
-  console.error('启动失败:', error);
+  logDesktop('启动失败', error);
   dialog.showErrorBox('启动失败', getErrorMessage(error));
   app.quit();
 }
 
 function createWindow(): void {
-  const iconPath = path.join(__dirname, '../build/icon.ico');
+  const displays = screen.getAllDisplays().map(display => display.workArea);
+  const stateFile = path.join(app.getPath('userData'), 'window-state.json');
+  const restored = loadWindowState(stateFile, screen.getPrimaryDisplay().workArea, displays);
+  const iconPath = path.join(
+    app.getAppPath(),
+    'build',
+    process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+  );
+  const isMac = process.platform === 'darwin';
   const window = new BrowserWindow({
-    width: 1260,
-    height: 860,
-    minWidth: 840,
-    minHeight: 580,
-    frame: false,
+    ...restored.bounds,
+    minWidth: Math.min(WINDOW_MIN_WIDTH, restored.bounds.width),
+    minHeight: Math.min(WINDOW_MIN_HEIGHT, restored.bounds.height),
+    show: false,
+    frame: isMac,
     titleBarStyle: 'hidden',
-    backgroundColor: '#09090b',
+    ...(isMac ? { trafficLightPosition: { x: 14, y: 16 } } : {}),
+    backgroundColor: restored.backgroundColor,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -229,13 +312,75 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
+  let readyToShow = false;
+  let themeReady = false;
+  let shown = false;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  const show = () => {
+    if (!readyToShow || !themeReady || shown || window.isDestroyed()) return;
+    shown = true;
+    clearTimeout(fallback);
+    if (restored.maximized) window.maximize();
+    window.show();
+  };
+  const markThemeReady = () => {
+    themeReady = true;
+    show();
+  };
+  persistWindow(window, stateFile, restored.backgroundColor, markThemeReady);
   registerWindowEvents(window);
+  window.once('ready-to-show', () => {
+    readyToShow = true;
+    if (!themeReady) fallback = setTimeout(markThemeReady, 2_000);
+    show();
+  });
+  window.once('closed', () => clearTimeout(fallback));
   const load = devServerUrl
     ? window.loadURL(devServerUrl)
     : window.loadFile(navigationPolicy.appIndexPath);
   void load.catch(error => {
     if (!window.isDestroyed()) showStartupFailure(error);
   });
+}
+
+function persistWindow(
+  window: BrowserWindow,
+  file: string,
+  initialColor: string,
+  onThemeReady: () => void,
+): void {
+  let backgroundColor = initialColor;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const save = () => {
+    clearTimeout(timer);
+    try {
+      saveWindowState(file, {
+        bounds: window.getNormalBounds(),
+        maximized: window.isMaximized(),
+        backgroundColor,
+      });
+    } catch (error) {
+      logDesktop('无法保存窗口状态', error);
+    }
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(save, 300);
+  };
+  setBackground = color => {
+    if (color !== backgroundColor) {
+      backgroundColor = color;
+      window.setBackgroundColor(color);
+      schedule();
+    }
+    onThemeReady();
+  };
+  window.on('move', schedule);
+  window.on('resize', schedule);
+  window.on('maximize', schedule);
+  window.on('unmaximize', schedule);
+  window.on('close', save);
+  window.on('closed', () => clearTimeout(timer));
 }
 
 function configureProductionMenu(): void {
@@ -248,6 +393,11 @@ function configureProductionMenu(): void {
 }
 
 function startPrimaryInstance(): void {
+  app.setAppLogsPath();
+  logDesktop = createDesktopLogger(app.getPath('logs'));
+  process.on('uncaughtExceptionMonitor', error => logDesktop('主进程未捕获异常', error));
+  process.on('unhandledRejection', error => logDesktop('主进程未处理的 Promise 错误', error));
+  app.on('child-process-gone', (_event, details) => logDesktop('Electron 子进程已退出', details));
   registerNavigationPolicy();
   createIpcHandlers({
     isTrustedSender: event => isMainWindowSender(event, mainWindow),
@@ -259,7 +409,19 @@ function startPrimaryInstance(): void {
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
     openExternal: url => shell.openExternal(url),
-    logError: (message, error) => console.error(message, error),
+    logError: (message, error) => logDesktop(message, error),
+    setWindowBackground: color => setBackground?.(color),
+    localBooks: {
+      ...bookSessions,
+      async openRelativeMarkdown(id, relPath) {
+        const payload = await bookSessions.openRelativeMarkdown(id, relPath);
+        return payload ? signNativePayload(payload) : null;
+      },
+      async reload(id) {
+        const payload = await bookSessions.reload(id);
+        return payload ? { ...payload, persistence: 'session' } : null;
+      },
+    },
   }).register(ipcMain);
 
   app.on('second-instance', (_event, commandLine, workingDirectory) => {
@@ -290,7 +452,35 @@ function startPrimaryInstance(): void {
   void app
     .whenReady()
     .then(() => {
-      applySessionSecurityPolicy(session.defaultSession, isMainWindowContents);
+      const desktop = session.defaultSession;
+      applySessionSecurityPolicy(desktop, isMainWindowContents);
+      desktop.protocol.handle(BOOK_ASSET_SCHEME, request =>
+        bookSessions.handleAsset(
+          request.url,
+          request.headers.get('Origin') ?? undefined,
+          request.method,
+        ),
+      );
+      desktop.webRequest.onHeadersReceived((details, done) => {
+        if (
+          (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') ||
+          !isAllowedNavigationUrl(details.url, navigationPolicy)
+        ) {
+          done({});
+          return;
+        }
+        const headers = { ...details.responseHeaders };
+        const existing = Object.keys(headers).find(
+          key => key.toLowerCase() === 'content-security-policy',
+        );
+        if (existing) delete headers[existing];
+        done({
+          responseHeaders: {
+            ...headers,
+            'Content-Security-Policy': [desktopContentSecurityPolicy(devServerUrl)],
+          },
+        });
+      });
       configureProductionMenu();
       canCreateWindow = true;
       restoreOrCreateWindow();

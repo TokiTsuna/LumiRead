@@ -1,4 +1,5 @@
 import React from 'react';
+import { VirtualSidebarList } from './VirtualSidebarList';
 import { Trash2 } from 'lucide-react';
 import type { Bookmark } from '../../types/reader';
 import { formatBookmarkProgress, formatSidebarDate } from './tocUtils';
@@ -22,12 +23,13 @@ export const BookmarksTab: React.FC<BookmarksTabProps> = ({
   }
 
   return (
-    <div className="space-y-2">
-      {bookmarks.map(bookmark => (
-        <div
-          key={bookmark.id}
-          className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all group flex items-start justify-between gap-2 text-xs"
-        >
+    <VirtualSidebarList
+      items={bookmarks}
+      label="书签"
+      rowHeight={60}
+      variableHeight
+      renderRow={bookmark => (
+        <div className="p-2.5 border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all group flex items-start justify-between gap-2 text-xs">
           <button
             type="button"
             onClick={() => onSelectBookmark(bookmark)}
@@ -51,7 +53,7 @@ export const BookmarksTab: React.FC<BookmarksTabProps> = ({
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
-      ))}
-    </div>
+      )}
+    />
   );
 };

@@ -1,16 +1,21 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { use, useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useOptionalReaderActions, useOptionalReaderSelector } from '@/hooks/useReader';
+import { useOptionalUIActions } from '@/hooks/useUI';
 import {
   createHighlightActions,
   type HighlightReaderState,
 } from '@/controllers/annotationsController';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+} from '@/controllers/navigationCoordinator';
+import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import type { EpubParseResult } from '../services/epubParser';
 import { matchEpubHref } from '@/utils/epubPaths';
 import { createBookGuard, type BookMutation, type BookSession } from '@/utils/withBookGuard';
-import { queryHighlightElement, scrollToReaderTarget } from '@/utils/readerNavigation';
-import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 
 export interface UseHighlightsOptions {
@@ -22,6 +27,7 @@ export interface UseHighlightsOptions {
   getSelection?: () => TextSelectionData | null;
   getReader?: () => HighlightReaderState;
   setTextSelection: (sel: TextSelectionData | null) => void;
+  navigation?: NavigationCoordinator;
 }
 
 export function useHighlights({
@@ -33,8 +39,15 @@ export function useHighlights({
   getSelection,
   getReader,
   setTextSelection,
+  navigation: suppliedNavigation,
 }: UseHighlightsOptions) {
   const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const uiActions = useOptionalUIActions();
+  const [fallbackNavigation] = useState(createNavigationCoordinator);
+  const navigation =
+    suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
 
   const currentBookId = currentBook?.id;
   const readerEpoch = useOptionalReaderSelector(state => state.sessionEpoch);
@@ -62,10 +75,14 @@ export function useHighlights({
 
   const chapterReady =
     !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
-  const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
+  useNavigationExecutor({
+    coordinator: navigation,
+    format: currentBook?.format === 'epub' ? 'epub' : 'markdown',
     bookId: currentBookId,
     chapterIndex: currentChapterIndex,
     contentReady: chapterReady,
+    getViewport: uiActions?.getViewport,
+    primary: false,
   });
 
   const runHighlightMutation = useCallback(
@@ -156,7 +173,6 @@ export function useHighlights({
 
   const handleSelectHighlight = useCallback(
     (hl: Highlight) => {
-      cancelPendingScroll();
       const chapterHref = hl.chapterHref;
       const targetChapter =
         chapterHref && epubParseResult
@@ -165,27 +181,27 @@ export function useHighlights({
             )
           : currentChapterIndex;
       if (targetChapter === -1) {
+        navigation.cancel();
         showToast('该标注所属章节已不存在');
         return;
       }
-      navigate(() => {
-        scrollToReaderTarget(
-          () =>
-            queryHighlightElement(hl.id) ||
-            (hl.targetId ? document.getElementById(hl.targetId) : null),
-          { onMissing: () => showToast('未找到目标位置，原文可能已变更') },
-        );
-      }, targetChapter);
+      navigation.dispatch({
+        type: 'highlight',
+        bookId: currentBookId,
+        highlightId: hl.id,
+        targetId: hl.targetId,
+        chapterIndex: targetChapter,
+      });
       if (targetChapter !== currentChapterIndex || !chapterReady)
         setCurrentChapterIndex(targetChapter);
     },
     [
+      currentBookId,
       epubParseResult,
       currentChapterIndex,
       chapterReady,
       setCurrentChapterIndex,
-      navigate,
-      cancelPendingScroll,
+      navigation,
     ],
   );
 

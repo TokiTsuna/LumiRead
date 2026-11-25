@@ -486,9 +486,9 @@ test('Markdown 无语言或未知语言代码块安全转义为纯文本并保�
     assert.equal(code.childElementCount, 0, '纯文本代码不得生成语法高亮 span 或 HTML 元素');
     assert.equal(code.textContent, source, 'HTML、引号与 & 必须作为原始代码显示');
     assert.equal(
-      decodeURIComponent(fragment.querySelector('.copy-code-btn')?.getAttribute('data-code') ?? ''),
-      source,
-      '复制按钮保留原始代码',
+      fragment.querySelector('.copy-code-btn')?.hasAttribute('data-code'),
+      false,
+      '复制按钮不得冗余塞入双份 URI 编码的 data-code 属性',
     );
   }
 });
@@ -949,8 +949,8 @@ test('[复审-1] callout 的 <p> 探测锚定在当前 blockquote 内：无 <p> 
     'hello world 只能出现一次，不得被前一个引用块窃取',
   );
   assert.ok(
-    res.html.includes('data-code="code%20line"'),
-    '代码引用块内容必须完整保留（代码块 data-code 负载）',
+    res.html.includes('>code line</code>'),
+    '代码引用块内容必须完整保留（pre > code 正文）',
   );
   assert.ok(res.html.includes('<blockquote>'), '无 <p> 的引用块必须原样透传');
   assert.equal(

@@ -238,6 +238,7 @@ await describe('Book file actions integration', async () => {
 
   interface HarnessActions {
     openFilePayload(payload: ElectronFilePayload): Promise<void>;
+    reloadTextSource(sessionId: string, bookId: string): Promise<boolean>;
     handleFileLoaded(file: File, opts?: { source?: 'drop' | 'input' }): Promise<void>;
     handleOpenFilePicker(): Promise<void>;
     handleOpenSampleMd(): Promise<void>;
@@ -651,7 +652,71 @@ await describe('Book file actions integration', async () => {
     });
   });
 
-  test('Electron 拖拽在 10 MiB 边界以内直接读取，大文件只为书架保存重定位元数据', async () => {
+  test('手动重载本地 Markdown 更新正文与图片会话，保留书籍身份、进度和划词', async () => {
+    await runHarness(async ({ harness }) => {
+      const before = {
+        ...buildTextPayload('/books/local.md', '# Before\n\nKeep this highlight.'),
+        sessionId: 'a'.repeat(64),
+        persistence: 'source' as const,
+        sourceToken: 'signed-local',
+      };
+      await actRun(() => harness.actions.openFilePayload(before));
+      const book = harness.state().currentBook;
+      assert.ok(book);
+      harness.refs().currentBookRef.current = {
+        ...book,
+        readingProgress: 37,
+        currentLocation: '37',
+      };
+      await StorageService.saveHighlight({
+        id: 'keep-highlight',
+        bookId: book.id,
+        text: 'Keep this highlight.',
+        color: 'yellow',
+        createdAt: 1,
+      });
+      const updated = {
+        ...buildTextPayload(before.path, '# After\n\nKeep this highlight.\n\n![Local](./pic.png)'),
+        sessionId: 'b'.repeat(64),
+        persistence: 'session' as const,
+      };
+      Object.defineProperty(dom.window, 'electronAPI', {
+        configurable: true,
+        value: {
+          reloadSource: async (id: string) => {
+            assert.equal(id, before.sessionId);
+            return updated;
+          },
+        },
+      });
+      try {
+        await actRun(async () => {
+          assert.equal(await harness.actions.reloadTextSource(before.sessionId, book.id), true);
+        });
+        assert.equal(harness.state().currentBook?.id, book.id);
+        assert.equal(harness.state().currentBook?.readingProgress, 37);
+        assert.equal(harness.state().currentBook?.currentLocation, '37');
+        assert.match(harness.state().mdParseResult?.html ?? '', /After/);
+        assert.ok(
+          harness
+            .state()
+            .mdParseResult?.html.includes(`lumiread-asset://md/${updated.sessionId}/pic.png`),
+        );
+        assert.equal(
+          (await StorageService.getBook(book.id))?.contentFingerprint,
+          updated.contentFingerprint,
+        );
+        assert.deepEqual(
+          (await StorageService.getHighlights(book.id)).map(item => item.id),
+          ['keep-highlight'],
+        );
+      } finally {
+        Reflect.deleteProperty(dom.window, 'electronAPI');
+      }
+    });
+  });
+
+  test('Electron 拖拽优先使用本地会话，小文件可回退，大文件只保存重定位元数据', async () => {
     await runHarness(async ({ harness, toasts }) => {
       const large = {
         ...mdPayload('large.md', '# Large'),
@@ -675,14 +740,14 @@ await describe('Book file actions integration', async () => {
           async () => new TextEncoder().encode('# Small').buffer,
         );
         await actRun(() => harness.actions.handleFileLoaded(smallFile));
-        assert.deepEqual(requested, []);
+        assert.deepEqual(requested, [smallFile]);
         const smallId = harness.state().currentBook!.id;
         assert.equal((await StorageService.getBook(smallId))?.rawContent, '# Small');
 
         const noRendererRead = async () => assert.fail('大文件不得回退到 renderer 读盘');
         const largeFile = fakeFile('large.md', large.fileSize, noRendererRead);
         await actRun(() => harness.actions.handleFileLoaded(largeFile));
-        assert.deepEqual(requested, [largeFile]);
+        assert.deepEqual(requested, [smallFile, largeFile]);
         const largeId = harness.state().currentBook!.id;
         const largeBook = await StorageService.getBook(largeId);
         assert.equal(largeBook?.sourcePath, large.path);

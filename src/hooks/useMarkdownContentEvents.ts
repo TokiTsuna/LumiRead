@@ -1,14 +1,14 @@
-import { scrollReaderElement } from '@/utils/readerScroll';
-import { useEffect, useRef } from 'react';
+import { use, useContext, useEffect, useEffectEvent, useRef } from 'react';
 import type { RefObject } from 'react';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
+import { scrollReaderElement } from '@/utils/readerScroll';
 import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
-import {
-  getHrefScheme,
-  isExternalHref,
-  isBlockedEmbeddedHref,
-  safeDecodeURIComponent,
-} from '../utils/linkUtils';
+import { handleReaderLinkClick } from '@/utils/linkNavigation';
+import { safeDecodeURIComponent } from '../utils/linkUtils';
+import { relativeMarkdownReference } from '../../shared/bookAssetPaths';
+import { releaseBookSession } from '@/services/bookSource';
 import { useSafeTimeout } from './useSafeTimeout';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { revealFoldScope } from '@/utils/readerNavigation';
@@ -26,22 +26,40 @@ export interface UseMarkdownContentEventsOptions {
   onSelectBook: (bookId: string, opts?: { keepPendingAnchor?: boolean }) => Promise<void>;
   setPendingAnchor: (anchor: string | null) => void;
   settings: { theme: string; enableMermaid: boolean };
-  hydrateMermaidContainers(): Promise<void>;
+  hydrateMermaidContainers(targetContainer?: HTMLElement): Promise<void>;
   openMermaidModal(svgHtml: string, code: string): void;
   showToast(msg: string): void;
   toggleFold(headingEl: HTMLElement): void;
   handleTaskChange(e: Event): void;
+  navigation?: NavigationCoordinator;
 }
 
 const COPIED_BUTTON_HTML =
   '<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>';
+
+const ANCHOR_FLASH_CLASSES = ['ring-2', 'ring-swiss-red', 'rounded', 'transition-shadow'] as const;
+
+function readCopyCodeText(button: HTMLElement): string {
+  if (button.classList.contains('lumi-mermaid-copy-btn')) {
+    const container = button.closest('.lumi-mermaid-container');
+    const encoded =
+      container?.getAttribute('data-mermaid-code') ?? button.getAttribute('data-code');
+    return encoded ? safeDecodeURIComponent(encoded) : '';
+  }
+  const codeEl = button.closest('.code-block-wrapper')?.querySelector('pre code');
+  if (codeEl?.textContent) {
+    return codeEl.textContent;
+  }
+  const fallback = button.getAttribute('data-code');
+  return fallback ? safeDecodeURIComponent(fallback) : '';
+}
 
 async function copyCodeButtonWithFeedback(
   button: HTMLElement,
   safeSetTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>,
   showToast: (msg: string) => void,
 ): Promise<void> {
-  const code = safeDecodeURIComponent(button.getAttribute('data-code') || '');
+  const code = readCopyCodeText(button);
   if (!code) return;
 
   const copied = await copyTextToClipboard(code);
@@ -81,8 +99,59 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     showToast,
     toggleFold,
     handleTaskChange,
+    navigation: suppliedNavigation,
   } = options;
   const { safeSetTimeout } = useSafeTimeout();
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const navigation = suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation;
+
+  const openRelativeMarkdown = useEffectEvent(async (href: string): Promise<void> => {
+    const ref = relativeMarkdownReference(href);
+    if (!ref || !/\.(?:md|markdown)$/i.test(ref.segments.at(-1) ?? '')) return;
+    const api = window.electronAPI;
+    const getDocument = () => readerScope?.store.getState().session.document;
+    const opened = getDocument();
+    const id =
+      opened?.kind === 'text'
+        ? opened.result.sourceSessionId
+        : legacyReader?.mdParseResult?.sourceSessionId;
+    const openFile = readerScope?.actions.openFilePayload ?? legacyReader?.openFilePayload;
+    if (!id || !openFile || !api?.openRelativeMarkdown) return;
+    try {
+      const payload = await api.openRelativeMarkdown(id, ref.encodedPath);
+      const latest = getDocument();
+      if (latest?.kind === 'text' && latest.result.sourceSessionId !== id) {
+        releaseBookSession(payload?.sessionId);
+        return;
+      }
+      if (opened && latest?.kind !== 'text') {
+        releaseBookSession(payload?.sessionId);
+        return;
+      }
+      if (!payload) {
+        showToast('无法打开相对 Markdown 链接');
+        return;
+      }
+      await openFile(payload);
+      const current = getDocument();
+      if (
+        ref.hash &&
+        current?.kind === 'text' &&
+        current.result.sourceSessionId === payload.sessionId
+      ) {
+        navigation?.dispatch({
+          type: 'anchor',
+          bookId: current.book.id,
+          anchor: safeDecodeURIComponent(ref.hash),
+          highlightFlash: true,
+        });
+      }
+    } catch (error) {
+      console.warn('无法打开相对 Markdown 链接', error);
+      showToast('无法打开相对 Markdown 链接');
+    }
+  });
 
   // B-30：books/currentBook 随每次进度落库重建、其余回调随 Context 值重建。
   // 这些高频身份走 ref，内容区 click/change 监听只在挂载时绑定一次，避免
@@ -98,6 +167,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     showToast,
     toggleFold,
     handleTaskChange,
+    navigation,
   });
   useEffect(() => {
     delegatedRef.current = {
@@ -111,6 +181,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       showToast,
       toggleFold,
       handleTaskChange,
+      navigation,
     };
   }, [
     books,
@@ -123,11 +194,13 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     showToast,
     toggleFold,
     handleTaskChange,
+    navigation,
   ]);
 
   // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
   useEffect(() => {
-    if (!contentRef.current) return;
+    const contentEl = contentRef.current;
+    if (!contentEl) return;
 
     const handleClick = async (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -171,11 +244,11 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       // 4. Retry button for failed Mermaid diagrams
       const mermaidRetryBtn = target.closest('.lumi-mermaid-retry-btn') as HTMLButtonElement | null;
       if (mermaidRetryBtn) {
-        const container = mermaidRetryBtn.closest('.lumi-mermaid-container');
+        const container = mermaidRetryBtn.closest<HTMLElement>('.lumi-mermaid-container');
         if (container) {
           container.removeAttribute('data-mermaid-rendered');
           container.removeAttribute('data-mermaid-theme');
-          latest.hydrateMermaidContainers();
+          void latest.hydrateMermaidContainers(container);
         }
         return;
       }
@@ -192,7 +265,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         return;
       }
 
-      // 5. Obsidian WikiLinks [[Doc#Heading|Alias]] Click Resolution
+      // 6. Obsidian WikiLinks [[Doc#Heading|Alias]] Click Resolution
       const wikiLink = target.closest('.obsidian-wikilink') as HTMLAnchorElement | null;
       if (wikiLink) {
         e.preventDefault();
@@ -210,6 +283,16 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
             normalizeWikiDocName(targetDoc) ===
               normalizeWikiDocName(latest.currentBook?.title ?? ''))
         ) {
+          if (latest.navigation?.hasExecutor()) {
+            latest.navigation.dispatch({
+              type: 'anchor',
+              bookId: latest.currentBook?.id,
+              anchor: targetHeading,
+              highlightFlash: true,
+              notFoundToast: `本篇未找到对应章节: "${targetHeading}"`,
+            });
+            return;
+          }
           const content = contentRef.current;
           const matchedEl = content
             ? (findMarkdownHeading(content, targetHeading) ??
@@ -220,9 +303,9 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
           if (matchedEl) {
             revealFoldScope(matchedEl);
             scrollReaderElement(matchedEl, { behavior: 'smooth' });
-            matchedEl.classList.add('ring-2', 'ring-swiss-red', 'rounded', 'p-1', 'transition-all');
+            matchedEl.classList.add(...ANCHOR_FLASH_CLASSES);
             safeSetTimeout(() => {
-              matchedEl?.classList.remove('ring-2', 'ring-swiss-red', 'rounded', 'p-1');
+              matchedEl.classList.remove(...ANCHOR_FLASH_CLASSES);
             }, 1600);
           } else {
             latest.showToast(`本篇未找到对应章节: "${targetHeading}"`);
@@ -242,7 +325,14 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
             // Publish the anchor only after loading, so the old document cannot consume it.
             await latest.onSelectBook(matchedBook.id, { keepPendingAnchor: true });
             if (targetHeading) {
-              latest.setPendingAnchor(normalizeHeadingSlug(targetHeading));
+              const slug = normalizeHeadingSlug(targetHeading);
+              latest.setPendingAnchor(slug);
+              latest.navigation?.dispatch({
+                type: 'anchor',
+                bookId: matchedBook.id,
+                anchor: slug,
+                highlightFlash: true,
+              });
             }
           } else {
             latest.showToast(`未在本地书架找到文档: "${targetDoc}"`);
@@ -251,21 +341,30 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         }
       }
 
-      // 6. Task list checkboxes are handled by a native `change` listener below;
-      // native toggling is left intact so the checkbox always stays interactive.
-
       // 7. Footnotes References & Backreferences
       const fnRef = target.closest('.footnote-ref') as HTMLAnchorElement | null;
       if (fnRef) {
         e.preventDefault();
         e.stopPropagation();
         const id = fnRef.getAttribute('data-footnote-ref');
-        const targetEl = document.getElementById(`fn-${id}`);
+        if (!id) return;
+        const targetId = `fn-${id}`;
+        if (latest.navigation?.hasExecutor()) {
+          latest.navigation.dispatch({
+            type: 'footnote',
+            bookId: latest.currentBook?.id,
+            targetId,
+            flashVariant: 'ref',
+          });
+          return;
+        }
+        const targetEl = document.getElementById(targetId);
         if (targetEl) {
+          revealFoldScope(targetEl);
           scrollReaderElement(targetEl, { behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/15', 'rounded', 'px-1', 'transition-colors');
+          targetEl.classList.add('bg-swiss-red/15', 'rounded', 'transition-colors');
           safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'px-1');
+            targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'transition-colors');
           }, 1800);
         }
         return;
@@ -276,39 +375,32 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         e.preventDefault();
         e.stopPropagation();
         const id = fnBackref.getAttribute('data-footnote-backref');
-        const targetEl = document.getElementById(`fnref-${id}`);
+        if (!id) return;
+        const targetId = `fnref-${id}`;
+        if (latest.navigation?.hasExecutor()) {
+          latest.navigation.dispatch({
+            type: 'footnote',
+            bookId: latest.currentBook?.id,
+            targetId,
+            flashVariant: 'backref',
+          });
+          return;
+        }
+        const targetEl = document.getElementById(targetId);
         if (targetEl) {
+          revealFoldScope(targetEl);
           scrollReaderElement(targetEl, { behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/25', 'rounded', 'px-1', 'transition-colors');
+          targetEl.classList.add('bg-swiss-red/25', 'rounded', 'transition-colors');
           safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'px-1');
+            targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'transition-colors');
           }, 1800);
         }
         return;
       }
-    };
 
-    const contentEl = contentRef.current;
-    // B-30：change 也走 ref 转发，handleTaskChange 身份变化同样不应重绑监听。
-    const handleChange = (e: Event) => delegatedRef.current.handleTaskChange(e);
-    contentEl.addEventListener('click', handleClick);
-    contentEl.addEventListener('change', handleChange);
-    return () => {
-      contentEl.removeEventListener('click', handleClick);
-      contentEl.removeEventListener('change', handleChange);
-    };
-  }, [contentRef, safeSetTimeout]);
-
-  // Intercept standard external and internal anchor links
-  useEffect(() => {
-    if (!contentRef.current) return;
-
-    const handleLinkClick = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest('a');
+      // 8. Standard external / embedded / internal anchor links
+      const anchor = target.closest('a');
       if (!anchor) return;
-      const latest = delegatedRef.current;
-
-      // Skip custom-handled links
       if (
         anchor.classList.contains('obsidian-wikilink') ||
         anchor.classList.contains('footnote-ref') ||
@@ -316,23 +408,10 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       ) {
         return;
       }
-
       const href = anchor.getAttribute('href');
       if (!href) return;
 
-      if (isExternalHref(href)) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (window.electronAPI?.openExternal) {
-          void window.electronAPI.openExternal(href).catch(() => {});
-        } else {
-          const scheme = getHrefScheme(href);
-          if (scheme === 'mailto' || scheme === 'tel') {
-            window.location.href = href;
-          } else {
-            window.open(href, '_blank', 'noopener,noreferrer');
-          }
-        }
+      if (handleReaderLinkClick(e, href, { showToast: latest.showToast }) !== 'unhandled') {
         return;
       }
 
@@ -341,6 +420,14 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         e.stopPropagation();
         const targetId = safeDecodeURIComponent(href.slice(1).trim());
         if (!targetId) return;
+        if (latest.navigation?.hasExecutor()) {
+          latest.navigation.dispatch({
+            type: 'anchor',
+            bookId: latest.currentBook?.id,
+            anchor: targetId,
+          });
+          return;
+        }
         const content = contentRef.current;
         const targetEl =
           document.getElementById(targetId) ??
@@ -353,21 +440,18 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         return;
       }
 
-      // Block data: and blob: links with user notification
-      if (isBlockedEmbeddedHref(href)) {
-        e.preventDefault();
-        e.stopPropagation();
-        latest.showToast('该链接类型不支持打开');
-        return;
-      }
-
-      // Block relative and file:// links to prevent in-app navigation away
       e.preventDefault();
       e.stopPropagation();
+      await openRelativeMarkdown(href);
     };
 
-    const el = contentRef.current;
-    el.addEventListener('click', handleLinkClick);
-    return () => el.removeEventListener('click', handleLinkClick);
-  }, [contentRef]);
+    // B-30：change 也走 ref 转发，handleTaskChange 身份变化同样不应重绑监听。
+    const handleChange = (e: Event) => delegatedRef.current.handleTaskChange(e);
+    contentEl.addEventListener('click', handleClick);
+    contentEl.addEventListener('change', handleChange);
+    return () => {
+      contentEl.removeEventListener('click', handleClick);
+      contentEl.removeEventListener('change', handleChange);
+    };
+  }, [contentRef, safeSetTimeout]);
 }
