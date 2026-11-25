@@ -1,4 +1,4 @@
-import { usePageNavigation } from '@/hooks/usePageNavigation';
+import { usePageNavigationController } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import React, {
   use,
@@ -20,7 +20,7 @@ import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import { useReaderTextSelection } from '@/hooks/reader/useReaderTextSelection';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import { MermaidModal } from './MermaidModal';
-import { PageNavigationBar } from './PageNavigationBar';
+import { ReaderPageNavigationBar } from './PageNavigationBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
@@ -178,7 +178,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     resetKey: currentBook?.id,
   });
 
-  const pageNavigation = usePageNavigation({
+  const pageNavigation = usePageNavigationController({
     containerRef,
     contentRef,
     enabled: isPaginated,
@@ -296,14 +296,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
           navigation={navigation}
         />
       ) : null}
-      {isPaginated ? (
-        <PageNavigationBar
-          currentPage={pageNavigation.currentPage}
-          pageCount={pageNavigation.pageCount}
-          onPrevPage={goPrevPage}
-          onNextPage={goNextPage}
-        />
-      ) : null}
+      {isPaginated ? <ReaderPageNavigationBar controller={pageNavigation} /> : null}
     </div>
   );
 };

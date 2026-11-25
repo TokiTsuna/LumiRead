@@ -1,9 +1,11 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   protocol,
   safeStorage,
   screen,
@@ -411,6 +413,12 @@ function startPrimaryInstance(): void {
     openExternal: url => shell.openExternal(url),
     logError: (message, error) => logDesktop(message, error),
     setWindowBackground: color => setBackground?.(color),
+    writeClipboardPng: png => {
+      const image = nativeImage.createFromBuffer(Buffer.from(png));
+      if (image.isEmpty()) return false;
+      clipboard.writeImage(image);
+      return true;
+    },
     localBooks: {
       ...bookSessions,
       async openRelativeMarkdown(id, relPath) {

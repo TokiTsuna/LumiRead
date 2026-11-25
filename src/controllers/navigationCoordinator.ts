@@ -1,7 +1,7 @@
 import { safeDecodeURIComponent } from '@/utils/linkUtils';
 import { findMarkdownHeading } from '@/utils/wikiLinks';
 
-export type NavigationIntent =
+export type NavigationIntent = { recordHistory?: boolean } & (
   | {
       type: 'toc';
       bookId?: string;
@@ -43,7 +43,8 @@ export type NavigationIntent =
       bookId?: string;
       targetId: string;
       flashVariant: 'ref' | 'backref';
-    };
+    }
+);
 
 export interface NavigationSnapshot {
   readonly token: number;
@@ -54,7 +55,7 @@ export interface NavigationCoordinator {
   getSnapshot(): NavigationSnapshot;
   subscribe(listener: () => void): () => void;
   /** 原子递增 token 并写入新意图，自动使所有尚未执行的旧导航意图失效。 */
-  dispatch(intent: NavigationIntent): number;
+  dispatch(intent: NavigationIntent, onConsume?: () => void): number;
   /** 取消当前待执行意图；若提供 expectedToken，仅在令牌匹配时取消。 */
   cancel(expectedToken?: number): void;
   /** 消费并清空与 token 匹配的意图；若已被更新意图取代则返回 null。 */
@@ -63,11 +64,15 @@ export interface NavigationCoordinator {
   registerExecutor(): () => void;
   hasExecutor(): boolean;
   hasPendingIntent(): boolean;
+  /** Record a departure once, even when a jump also crosses a book or chapter boundary. */
+  recordDeparture(snapshot?: { token: number; intent: NavigationIntent }): void;
 }
 
-export function createNavigationCoordinator(): NavigationCoordinator {
+export function createNavigationCoordinator(onDeparture?: () => void): NavigationCoordinator {
   let snapshot: NavigationSnapshot = { token: 0, intent: null };
   let activeExecutors = 0;
+  let recordedToken: number | undefined;
+  let onConsume: (() => void) | undefined;
   const listeners = new Set<() => void>();
 
   function emit(): void {
@@ -84,14 +89,16 @@ export function createNavigationCoordinator(): NavigationCoordinator {
         listeners.delete(listener);
       };
     },
-    dispatch(intent) {
+    dispatch(intent, callback) {
       const token = snapshot.token + 1;
+      onConsume = callback;
       snapshot = { token, intent };
       emit();
       return token;
     },
     cancel(expectedToken) {
       if (expectedToken !== undefined && snapshot.token !== expectedToken) return;
+      onConsume = undefined;
       if (snapshot.intent === null && expectedToken === undefined) {
         snapshot = { token: snapshot.token + 1, intent: null };
         emit();
@@ -103,7 +110,10 @@ export function createNavigationCoordinator(): NavigationCoordinator {
     consume(token) {
       if (snapshot.token !== token || !snapshot.intent) return null;
       const intent = snapshot.intent;
+      const callback = onConsume;
+      onConsume = undefined;
       snapshot = { token, intent: null };
+      callback?.();
       emit();
       return intent;
     },
@@ -115,6 +125,14 @@ export function createNavigationCoordinator(): NavigationCoordinator {
     },
     hasExecutor: () => activeExecutors > 0,
     hasPendingIntent: () => snapshot.intent !== null,
+    recordDeparture(departure) {
+      if (!onDeparture) return;
+      if (departure) {
+        if (departure.intent.recordHistory === false || departure.token === recordedToken) return;
+        recordedToken = departure.token;
+      }
+      onDeparture();
+    },
   };
 }
 

@@ -322,16 +322,17 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
 
           if (matchedBook) {
             latest.showToast(`正在跳转至书架笔记: "${matchedBook.title}"...`);
-            // Publish the anchor only after loading, so the old document cannot consume it.
+            const slug = targetHeading ? normalizeHeadingSlug(targetHeading) : null;
+            // Publish after the new book opens. The session already records the cross-book departure.
             await latest.onSelectBook(matchedBook.id, { keepPendingAnchor: true });
-            if (targetHeading) {
-              const slug = normalizeHeadingSlug(targetHeading);
+            if (slug) {
               latest.setPendingAnchor(slug);
               latest.navigation?.dispatch({
                 type: 'anchor',
                 bookId: matchedBook.id,
                 anchor: slug,
                 highlightFlash: true,
+                recordHistory: false,
               });
             }
           } else {

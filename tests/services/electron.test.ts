@@ -428,7 +428,9 @@ interface HandlerHarness {
   invoke(channel: string, event: IpcSenderEvent, ...args: unknown[]): Promise<unknown>;
 }
 
-function createHandlerHarness(): HandlerHarness {
+function createHandlerHarness(
+  writeClipboardPng?: IpcHandlerDependencies['writeClipboardPng'],
+): HandlerHarness {
   const window = createFakeWindow();
   const mainFrame = { role: 'main-frame' };
   const senderWindow = { ...window, webContents: { isDestroyed: () => false, mainFrame } };
@@ -482,6 +484,7 @@ function createHandlerHarness(): HandlerHarness {
       calls.openExternal.push(url);
     },
     logError: () => {},
+    writeClipboardPng,
   };
 
   const ipc = new FakeIpcRegistrar();
@@ -520,6 +523,28 @@ function createHandlerHarness(): HandlerHarness {
     },
   };
 }
+
+test('图片剪贴板只转交受信主帧提交且尺寸有界的 PNG', async t => {
+  const writePng = t.mock.fn(() => true);
+  const harness = createHandlerHarness(writePng);
+  const png = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRkQAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  ).buffer;
+  const invoke = (event: IpcSenderEvent, payload: unknown) =>
+    harness.invoke('clipboard:writePng', event, payload);
+  assert.equal(await invoke(harness.untrustedEvent, png), false);
+  assert.equal(await invoke(harness.childFrameEvent, png), false);
+  assert.equal(await invoke(harness.trustedEvent, new ArrayBuffer(33)), false);
+  const oversized = png.slice(0);
+  new DataView(oversized).setUint32(16, 0xffffffff);
+  new DataView(oversized).setUint32(20, 0xffffffff);
+  assert.equal(await invoke(harness.trustedEvent, oversized), false);
+  assert.equal(await invoke(harness.trustedEvent, png), true);
+  assert.equal(writePng.mock.callCount(), 1);
+});
 
 test('createIpcHandlers 注册窗口、对话框和受控本地源读取通道', () => {
   const harness = createHandlerHarness();

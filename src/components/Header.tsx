@@ -13,11 +13,13 @@ import {
   Copy,
   Maximize,
   Minimize,
+  Scan,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
-import { shallowEqual } from '@/state/createStore';
+import { shallowEqual, useStoreSelector } from '@/state/createStore';
+import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
@@ -37,12 +39,55 @@ function SidebarToggle() {
   );
 }
 
+function HistoryButtons({ hasBook }: { hasBook: boolean }) {
+  const reader = React.useContext(ReaderStoreContext);
+  const canBack = useStoreSelector(
+    reader?.history.availability,
+    state => state.canBack,
+    undefined,
+    () => false,
+  );
+  const canForward = useStoreSelector(
+    reader?.history.availability,
+    state => state.canForward,
+    undefined,
+    () => false,
+  );
+  if (!hasBook && !canBack && !canForward) return null;
+  const className = 'px-1 text-sm leading-none enabled:hover:text-accent disabled:opacity-30';
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        className={className}
+        disabled={!canBack}
+        aria-label="后退阅读位置"
+        title="后退阅读位置 (Alt + ←)"
+        onClick={() => void reader?.actions.navigateHistory('back')}
+      >
+        ←
+      </button>
+      <button
+        type="button"
+        className={className}
+        disabled={!canForward}
+        aria-label="前进阅读位置"
+        title="前进阅读位置 (Alt + →)"
+        onClick={() => void reader?.actions.navigateHistory('forward')}
+      >
+        →
+      </button>
+    </div>
+  );
+}
+
 const HeaderComponent: React.FC = () => {
-  const { cycleTheme, setIsSettingsOpen, toggleFullscreen } = useUIActions();
-  const { theme, isFullscreen } = useUISelector(
+  const { cycleTheme, setIsSettingsOpen, toggleFullscreen, toggleZenMode } = useUIActions();
+  const { theme, isFullscreen, isZenMode } = useUISelector(
     state => ({
       theme: state.settings.theme,
       isFullscreen: state.isFullscreen,
+      isZenMode: state.isZenMode,
     }),
     shallowEqual,
   );
@@ -87,9 +132,9 @@ const HeaderComponent: React.FC = () => {
   };
   const controlOrder = ['minimize', 'maximize', 'close'] as const;
 
-  return (
+  const header = (
     <header
-      className={`h-12 border-b border-current/15 flex items-center justify-between transition-colors duration-150 select-none z-30 relative shrink-0 bg-inherit font-sans ${isMac ? 'pl-24 pr-4' : 'px-4'}`}
+      className={`h-12 border-b border-current/15 flex items-center justify-between transition-opacity duration-150 select-none z-30 relative shrink-0 bg-[var(--theme-bg)] font-sans ${isMac ? 'pl-24 pr-4' : 'px-4'} ${isZenMode ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100' : ''}`}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Left section: Logo & File Action */}
@@ -98,6 +143,7 @@ const HeaderComponent: React.FC = () => {
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <SidebarToggle />
+        <HistoryButtons hasBook={Boolean(currentBook)} />
 
         {/* Swiss Brand Mark */}
         <div className="flex items-center gap-1.5 font-bold tracking-tighter text-xs uppercase">
@@ -189,6 +235,19 @@ const HeaderComponent: React.FC = () => {
 
         {/* Settings button */}
         <button
+          type="button"
+          aria-label="禅模式"
+          aria-pressed={Boolean(isZenMode)}
+          title="切换禅模式 (Z)"
+          onClick={event => {
+            if (!isZenMode) event.currentTarget.blur();
+            toggleZenMode?.();
+          }}
+          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors cursor-pointer"
+        >
+          <Scan aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+        <button
           onClick={() => setIsSettingsOpen(true)}
           title="排版与阅读设置"
           className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
@@ -239,6 +298,16 @@ const HeaderComponent: React.FC = () => {
         )}
       </div>
     </header>
+  );
+
+  return (
+    <div
+      data-zen-bar="top"
+      data-zen-mode={isZenMode || undefined}
+      className={isZenMode ? 'group absolute inset-x-0 top-0 z-[45] h-6' : 'shrink-0'}
+    >
+      {header}
+    </div>
   );
 };
 

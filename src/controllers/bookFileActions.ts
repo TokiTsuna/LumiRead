@@ -169,14 +169,14 @@ function getInputFormat({ name, isBinary }: BookFileInput): BookFormat | null {
   return null;
 }
 
-async function resolveBookIdentity(input: BookFileInput, fingerprint: string) {
+async function resolveBookIdentity(input: BookFileInput, fingerprint: string, format: BookFormat) {
   const identityFingerprint = input.legacyTextFingerprint ?? fingerprint;
   const bookId = 'book-' + identityFingerprint;
   if (input.sourcePath) {
     const byPath = await StorageService.getBookMetaByPath(input.sourcePath);
     // 内容变化时不继承其他书的进度和标注。
     if (
-      byPath &&
+      byPath?.format === format &&
       (byPath.contentFingerprint === fingerprint ||
         byPath.contentFingerprint === identityFingerprint ||
         (byPath.contentFingerprint === undefined && byPath.id === bookId))
@@ -184,7 +184,20 @@ async function resolveBookIdentity(input: BookFileInput, fingerprint: string) {
       return { bookId: byPath.id, existing: byPath };
     }
   }
-  return { bookId, existing: await StorageService.getBookMeta(bookId) };
+  const existing = await StorageService.getBookMeta(bookId);
+  if (
+    existing &&
+    existing.format === format &&
+    (!existing.contentFingerprint ||
+      existing.contentFingerprint === fingerprint ||
+      existing.contentFingerprint === identityFingerprint)
+  )
+    return { bookId, existing };
+  const portable = await StorageService.findPortableBookByFingerprint(format, [
+    fingerprint,
+    identityFingerprint,
+  ]);
+  return portable ? { bookId: portable.id, existing: portable } : { bookId, existing };
 }
 
 function shouldKeepOfflineCopy(
@@ -210,6 +223,7 @@ async function readDiskSource(meta: BookMetadata): Promise<BookSource | undefine
 }
 
 export interface UseBookFileActionsOptions {
+  isRestoringBackup?(): boolean;
   sessionRefs: {
     loadSeqRef: { current: number };
     deletedBookIdsRef: { current: Set<string> };
@@ -285,7 +299,10 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       sessionId,
     }: { bookId?: string; reopen?: boolean; opts?: OpenOptions; sessionId?: string } = {},
   ): Promise<void> => {
-    if (bookId && (deletingIds.has(bookId) || (!reopen && deletedBookIdsRef.current.has(bookId)))) {
+    if (
+      options.isRestoringBackup?.() ||
+      (bookId && (deletingIds.has(bookId) || (!reopen && deletedBookIdsRef.current.has(bookId))))
+    ) {
       releaseBookSession(sessionId);
       return;
     }
@@ -433,7 +450,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       return;
     }
     if (!request.isCurrent()) return;
-    const { bookId, existing } = await resolveBookIdentity(input, fingerprint);
+    const { bookId, existing } = await resolveBookIdentity(input, fingerprint, format);
     if (!request.bindBookId(bookId)) return;
     // by-sourcePath 可能在读指纹期间被级联删除，不能因此把原书改用默认 id 复活。
     if (input.sourcePath) {
@@ -696,6 +713,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
         let book: BookData | undefined;
         let source: BookSource | undefined;
         let triedDisk = false;
+        let requiresSource = false;
         try {
           latestMeta = await StorageService.getBookMeta(bookId);
           if (!request.isCurrent()) return;
@@ -716,6 +734,8 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
             if (!request.isCurrent()) return;
           }
           book = source ? latestMeta : await StorageService.getBook(bookId);
+          if (!book && latestMeta)
+            requiresSource = await StorageService.needsPortableBookSource(bookId);
         } catch (error) {
           if (!request.isCurrent()) return;
           console.error('Failed to load book from storage:', error);
@@ -728,6 +748,10 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
         }
         if (!request.isCurrent()) return;
         if (!book) {
+          if (requiresSource) {
+            showToast('已恢复书籍资料，请使用“打开文件”重新关联原文件');
+            return;
+          }
           try {
             await enqueueBookSave(async signal => {
               if (request.isCurrent()) await StorageService.deleteBook(bookId, signal);
@@ -792,7 +816,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     );
 
   const handleDeleteBook = async (bookId: string): Promise<boolean> => {
-    if (deletingIds.has(bookId)) return false;
+    if (options.isRestoringBackup?.() || deletingIds.has(bookId)) return false;
     const live = currentBookRef.current;
     const known = live?.id === bookId ? live : getShelfBooks?.()?.find(book => book.id === bookId);
     const deletion: DeletedBook = {

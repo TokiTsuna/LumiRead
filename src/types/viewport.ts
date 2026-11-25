@@ -1,5 +1,10 @@
 import type { RefObject } from 'react';
-import { scrollReaderElement, scrollReaderToRatio } from '@/utils/readerScroll';
+import {
+  getReaderScrollMetrics,
+  normalizeScrollRatio,
+  scrollReaderElement,
+  scrollReaderToRatio,
+} from '@/utils/readerScroll';
 
 export type ViewportReadingMode = 'scroll' | 'paginated';
 
@@ -12,6 +17,7 @@ export interface ReaderViewportHandle {
   readonly readingMode: ViewportReadingMode;
   getScrollContainer(): HTMLElement | null;
   getContentElement(): HTMLElement | null;
+  getScrollRatio(): number;
   scrollToTop(smooth?: boolean): void;
   scrollToRatio(ratio: number): void;
   scrollBy(delta: number, smooth?: boolean): void;
@@ -46,6 +52,15 @@ export function createReaderViewportHandle({
     readingMode,
     getScrollContainer: () => containerRef.current,
     getContentElement: () => contentRef.current,
+    getScrollRatio() {
+      const container = containerRef.current;
+      if (!container) return 0;
+      const { extent, offset } = getReaderScrollMetrics(
+        container,
+        readingMode === 'paginated' ? 'horizontal' : 'vertical',
+      );
+      return extent > 0 ? normalizeScrollRatio(offset / extent) : 0;
+    },
     scrollToTop(smooth = true) {
       const container = containerRef.current;
       if (!container) return;

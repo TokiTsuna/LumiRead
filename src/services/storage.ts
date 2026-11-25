@@ -1,5 +1,14 @@
 import { unrefTimer } from '@/utils/timers';
 import { prepareBookForStorage } from '@/services/bookSource';
+import {
+  isCompatibleBook,
+  mergeBackupAnnotations,
+  mergeBackupBooks,
+  parseLibraryBackup,
+  portableBookMetadata,
+  type LibraryBackupMode,
+} from '@/services/libraryBackup';
+import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
 import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import {
@@ -8,10 +17,16 @@ import {
   parseHighlight,
   parseSettings,
   stagedBookProgressSchema,
+  type LibraryBackup,
   type StagedBookProgress,
 } from '@/schemas/reader';
 
 export type { PendingProgressSnapshot, StagedBookProgress } from '@/schemas/reader';
+
+interface StoredBookMetadata extends BookMetadata {
+  // A metadata-only restore must survive a shelf open until the original is linked.
+  portableSourceRequired?: true;
+}
 
 interface LumiReadDB extends DBSchema {
   books: {
@@ -21,7 +36,7 @@ interface LumiReadDB extends DBSchema {
   };
   bookMeta: {
     key: string;
-    value: BookMetadata;
+    value: StoredBookMetadata;
     indexes: { 'by-lastRead': number; 'by-sourcePath': string };
   };
   highlights: {
@@ -355,6 +370,102 @@ async function withWriteTx<Names extends StoreNames<LumiReadDB>[], T>(
   });
 }
 
+type BackupTransaction = IDBPTransaction<
+  LumiReadDB,
+  ['books', 'bookMeta', 'highlights', 'bookmarks', 'settings'],
+  'readwrite'
+>;
+
+async function replaceBackupBooks(tx: BackupTransaction, backup: LibraryBackup): Promise<void> {
+  const metaStore = tx.objectStore('bookMeta');
+  const payloadStore = tx.objectStore('books');
+  const [localBooks, payloadIds] = await Promise.all([
+    metaStore.getAll(),
+    payloadStore.getAllKeys(),
+  ]);
+  const localById = new Map(localBooks.map(book => [book.id, parseBookMetadata(book)]));
+  const payloadKeys = new Set(payloadIds);
+  const retainedPayloadIds = new Set<string>();
+  const books = backup.books.map((raw): StoredBookMetadata => {
+    const incoming = portableBookMetadata(raw);
+    const local = localById.get(incoming.id);
+    if (!local || !isCompatibleBook(local, incoming)) {
+      return { ...incoming, portableSourceRequired: true };
+    }
+    retainedPayloadIds.add(incoming.id);
+    return {
+      ...incoming,
+      sourcePath: local.sourcePath,
+      sourceToken: local.sourceToken,
+      portableSourceRequired: payloadKeys.has(incoming.id) || local.sourceToken ? undefined : true,
+    };
+  });
+  await metaStore.clear();
+  await Promise.all([
+    ...payloadIds.filter(id => !retainedPayloadIds.has(id)).map(id => payloadStore.delete(id)),
+    ...books.map(book => metaStore.put(book)),
+  ]);
+}
+
+async function restoreBackup(
+  tx: BackupTransaction,
+  backup: LibraryBackup,
+  mode: LibraryBackupMode,
+): Promise<void> {
+  const highlights = tx.objectStore('highlights');
+  const bookmarks = tx.objectStore('bookmarks');
+  const settings = tx.objectStore('settings');
+  const metaStore = tx.objectStore('bookMeta');
+  if (mode === 'replace') {
+    await Promise.all([
+      replaceBackupBooks(tx, backup),
+      highlights.clear(),
+      bookmarks.clear(),
+      settings.clear(),
+    ]);
+    await Promise.all([
+      ...backup.highlights.map(row => highlights.put(row)),
+      ...backup.bookmarks.map(row => bookmarks.put(row)),
+      backup.settings && settings.put({ ...DEFAULT_SETTINGS, ...backup.settings }, 'current'),
+    ]);
+    return;
+  }
+
+  const [localBooks, payloadIds, localHighlights, localBookmarks, localSettings] =
+    await Promise.all([
+      metaStore.getAll(),
+      tx.objectStore('books').getAllKeys(),
+      backup.highlights.length ? highlights.getAll() : [],
+      backup.bookmarks.length ? bookmarks.getAll() : [],
+      backup.settings && settings.get('current'),
+    ]);
+  const { books, bookIds } = mergeBackupBooks(
+    localBooks.map(parseBookMetadata).filter(book => book !== null),
+    backup.books,
+    new Set([...payloadIds, ...localBooks.map(book => book.id)]),
+  );
+  const payloadKeys = new Set(payloadIds);
+  await Promise.all([
+    ...books.map(book =>
+      metaStore.put({
+        ...book,
+        portableSourceRequired: payloadKeys.has(book.id) || book.sourceToken ? undefined : true,
+      }),
+    ),
+    ...mergeBackupAnnotations(localHighlights, backup.highlights, bookIds).map(row =>
+      highlights.put(row),
+    ),
+    ...mergeBackupAnnotations(localBookmarks, backup.bookmarks, bookIds).map(row =>
+      bookmarks.put(row),
+    ),
+    backup.settings &&
+      settings.put(
+        { ...DEFAULT_SETTINGS, ...parseSettings(localSettings), ...backup.settings },
+        'current',
+      ),
+  ]);
+}
+
 export const StorageService = {
   async saveBook(book: BookData, signal?: AbortSignal): Promise<void> {
     book = prepareBookForStorage(book);
@@ -410,6 +521,30 @@ export const StorageService = {
     return parseBookMetadata(await db.get('bookMeta', id)) ?? undefined;
   },
 
+  async needsPortableBookSource(id: string): Promise<boolean> {
+    const db = await getDB();
+    return (await db.get('bookMeta', id))?.portableSourceRequired === true;
+  },
+
+  async findPortableBookByFingerprint(
+    format: BookMetadata['format'],
+    fingerprints: readonly string[],
+  ): Promise<BookMetadata | undefined> {
+    const db = await getDB();
+    const candidates = await db.getAll('bookMeta');
+    for (const book of candidates) {
+      if (
+        book.portableSourceRequired &&
+        book.format === format &&
+        book.contentFingerprint &&
+        fingerprints.includes(book.contentFingerprint)
+      ) {
+        const parsed = parseBookMetadata(book);
+        if (parsed) return parsed;
+      }
+    }
+  },
+
   /** 按绝对路径直查书架条目（v3 by-sourcePath 索引），供 Electron 打开路径复用 id。 */
   async getBookMetaByPath(sourcePath: string): Promise<BookMetadata | undefined> {
     const db = await getDB();
@@ -437,6 +572,70 @@ export const StorageService = {
         return parsed;
       })
       .filter((b): b is BookMetadata => b !== null);
+  },
+
+  async exportLibraryBackup(): Promise<LibraryBackup> {
+    await Promise.all([settingsWriteQueue.flushBarrier(), libraryWriteQueue.flushBarrier()]);
+    const db = await getDB();
+    await finishLegacyMigration(db);
+    const tx = db.transaction(['bookMeta', 'highlights', 'bookmarks', 'settings']);
+    const [metas, highlights, bookmarks, settings] = await Promise.all([
+      tx.objectStore('bookMeta').getAll(),
+      tx.objectStore('highlights').getAll(),
+      tx.objectStore('bookmarks').getAll(),
+      tx.objectStore('settings').get('current'),
+      tx.done,
+    ]);
+    const books = metas
+      .map(parseBookMetadata)
+      .filter(book => book !== null)
+      .map(portableBookMetadata);
+    const bookIds = new Set(books.map(book => book.id));
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      books,
+      highlights: highlights
+        .map(parseHighlight)
+        .filter((row): row is Highlight => row !== null && bookIds.has(row.bookId)),
+      bookmarks: bookmarks
+        .map(parseBookmark)
+        .filter((row): row is Bookmark => row !== null && bookIds.has(row.bookId)),
+      ...(settings === undefined ? {} : { settings: parseSettings(settings) }),
+    };
+  },
+
+  async importLibraryBackup(
+    raw: unknown,
+    mode: LibraryBackupMode,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted();
+    const backup = parseLibraryBackup(raw);
+    if (mode !== 'merge' && mode !== 'replace') throw new Error('备份恢复模式无效');
+    await settingsWriteQueue.flushBarrier();
+    signal?.throwIfAborted();
+    await libraryWriteQueue.run(async librarySignal => {
+      const libraryRestoreSignal = signal
+        ? AbortSignal.any([signal, librarySignal])
+        : librarySignal;
+      libraryRestoreSignal.throwIfAborted();
+      const startedAt = performance.now();
+      await finishLegacyMigration(await getDB());
+      libraryRestoreSignal.throwIfAborted();
+      // Reserve the settings queue as well while the cross-store transaction runs.
+      await settingsWriteQueue.run(settingsSignal =>
+        withWriteTx(
+          ['books', 'bookMeta', 'highlights', 'bookmarks', 'settings'],
+          STORAGE_WRITE_TIMEOUT_MS,
+          tx => restoreBackup(tx, backup, mode),
+          {
+            signal: AbortSignal.any([libraryRestoreSignal, settingsSignal]),
+            initialElapsedMs: performance.now() - startedAt,
+          },
+        ),
+      );
+    });
   },
 
   async deleteBook(id: string, signal?: AbortSignal): Promise<void> {
@@ -538,6 +737,19 @@ export const StorageService = {
       console.warn('LumiRead storage: failed to access pending progress', error);
     }
     return snapshots;
+  },
+
+  clearAllPendingProgress(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const storage = window.localStorage;
+      for (let index = storage.length - 1; index >= 0; index--) {
+        const key = storage.key(index);
+        if (key?.startsWith(PENDING_PROGRESS_PREFIX)) storage.removeItem(key);
+      }
+    } catch (error) {
+      console.warn('LumiRead storage: failed to clear pending progress', error);
+    }
   },
 
   clearPendingProgress(bookId: string, acknowledged?: StagedBookProgress): void {
@@ -675,6 +887,13 @@ export const StorageService = {
     return rows.map(parseHighlight).filter((h): h is Highlight => h !== null);
   },
 
+  async getAllHighlights(): Promise<Highlight[]> {
+    const db = await getDB();
+    return (await db.getAll('highlights'))
+      .map(parseHighlight)
+      .filter(highlight => highlight !== null);
+  },
+
   async deleteHighlight(id: string, signal?: AbortSignal): Promise<void> {
     await withWriteTx(
       ['highlights'],
@@ -710,6 +929,11 @@ export const StorageService = {
     const db = await getDB();
     const rows = await db.getAllFromIndex('bookmarks', 'by-bookId', bookId);
     return rows.map(parseBookmark).filter((b): b is Bookmark => b !== null);
+  },
+
+  async getAllBookmarks(): Promise<Bookmark[]> {
+    const db = await getDB();
+    return (await db.getAll('bookmarks')).map(parseBookmark).filter(bookmark => bookmark !== null);
   },
 
   async deleteBookmark(id: string, signal?: AbortSignal): Promise<void> {
@@ -755,6 +979,16 @@ export const StorageService = {
       }
     } catch (error) {
       console.warn('LumiRead storage: failed to clear pending settings', error);
+    }
+  },
+
+  discardPendingSettings(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.removeItem(PENDING_SETTINGS_KEY);
+      window.localStorage.removeItem(PENDING_SETTINGS_VERSION_KEY);
+    } catch (error) {
+      console.warn('LumiRead storage: failed to discard pending settings', error);
     }
   },
 

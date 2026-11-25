@@ -1,6 +1,7 @@
 import { use, useContext, useEffect, useEffectEvent } from 'react';
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { TTSContext, TTSStoreContext } from '@/contexts/TTSContext';
+import { useOptionalReaderActions } from '@/hooks/useReader';
 
 function isInputControl(target: EventTarget | null): boolean {
   return (
@@ -17,6 +18,7 @@ export function useHotkeys() {
   const tts = useContext(TTSStoreContext);
   const legacyUI = ui ? undefined : use(UIContext);
   const legacyTts = tts ? undefined : use(TTSContext);
+  const navigateHistory = useOptionalReaderActions()?.navigateHistory;
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     const uiState = ui?.store.getState() ?? legacyUI;
@@ -31,11 +33,18 @@ export function useHotkeys() {
       setTextSelection,
       requestSearchFocus,
       toggleFullscreen,
+      toggleZenMode,
+      setIsZenMode,
       navigatePage,
       getViewport,
     } = uiActions;
-    const { isSettingsOpen, isHelpOpen, isAnyModalOpen } = uiState;
+    const { isSettingsOpen, isHelpOpen, isAnyModalOpen, isZenMode } = uiState;
     if (e.defaultPrevented) return;
+    if (e.key === 'Escape' && isZenMode) {
+      e.preventDefault();
+      if (!e.repeat) setIsZenMode?.(false);
+      return;
+    }
     const viewport = getViewport?.() ?? null;
     // UIContext handles Escape for the top modal. All reader shortcuts pause while it is present.
     if (isAnyModalOpen) return;
@@ -46,6 +55,19 @@ export function useHotkeys() {
       setIsSidebarOpen(true);
       setSidebarTab('search');
       requestSearchFocus();
+      return;
+    }
+
+    if (
+      navigateHistory &&
+      e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+    ) {
+      e.preventDefault();
+      if (!e.repeat) void navigateHistory(e.key === 'ArrowLeft' ? 'back' : 'forward');
       return;
     }
 
@@ -62,7 +84,6 @@ export function useHotkeys() {
 
     // Ignore navigation keys if modifier keys (Ctrl/Alt/Meta) are pressed (e.g. system shortcuts or text selection)
     const hasModifiers = e.ctrlKey || e.metaKey || e.altKey;
-
     const navigationDirection = ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
       ? 'next'
       : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
@@ -93,6 +114,21 @@ export function useHotkeys() {
         if (!hasModifiers) {
           e.preventDefault();
           cycleTheme();
+        }
+        break;
+      case 'z':
+      case 'Z':
+        if (!hasModifiers) {
+          e.preventDefault();
+          if (!e.repeat) {
+            if (
+              !isZenMode &&
+              document.activeElement instanceof HTMLElement &&
+              document.activeElement.closest('[data-zen-bar]')
+            )
+              document.activeElement.blur();
+            toggleZenMode?.();
+          }
         }
         break;
       case 'Escape':
@@ -128,9 +164,27 @@ export function useHotkeys() {
     }
   });
 
+  const onSideButton = useEffectEvent((event: MouseEvent) => {
+    if (!navigateHistory || (event.button !== 3 && event.button !== 4)) return;
+    event.preventDefault();
+    const uiState = ui?.store.getState() ?? legacyUI;
+    if (event.type === 'mouseup' && !uiState?.isAnyModalOpen) {
+      void navigateHistory(event.button === 3 ? 'back' : 'forward');
+    }
+  });
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => onKeyDown(event);
+    const handleSideButton = (event: MouseEvent) => onSideButton(event);
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousedown', handleSideButton, true);
+    window.addEventListener('mouseup', handleSideButton, true);
+    window.addEventListener('auxclick', handleSideButton, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleSideButton, true);
+      window.removeEventListener('mouseup', handleSideButton, true);
+      window.removeEventListener('auxclick', handleSideButton, true);
+    };
   }, []);
 }

@@ -41,6 +41,9 @@ function makeMockUi(settings: ReaderSettings): UIContextType {
     isFullscreen: false,
     setIsFullscreen: () => {},
     toggleFullscreen: () => {},
+    isZenMode: false,
+    setIsZenMode: () => {},
+    toggleZenMode: () => {},
     textSelection: null,
     setTextSelection: () => {},
     searchFocusRequest: 0,
@@ -227,10 +230,11 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     assertSameElement(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');
 
     // Tab 选中态与当前设置面板对应
-    const tabButtons = Array.from(panel.querySelectorAll('[role=tablist] [role=tab]')).filter(b =>
-      /排版与版式|外观与主题|语音与朗读|快捷键指南/.test(b.textContent ?? ''),
+    const tabButtons = Array.from(panel.querySelectorAll('[role=tablist] [role=tab]'));
+    assert.deepEqual(
+      tabButtons.map(button => button.textContent?.trim()),
+      ['排版与版式', '外观与主题', '语音与朗读', '快捷键指南', '数据与备份'],
     );
-    assert.equal(tabButtons.length, 4, '设置应有 4 个 Tab');
     const activeTabButton = tabButtons.find(b => b.getAttribute('aria-selected') === 'true');
     assert.ok(activeTabButton, '当前 tab 必须是唯一选中的 tab');
     assert.match(activeTabButton.textContent ?? '', /排版与版式/);

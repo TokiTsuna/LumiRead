@@ -25,7 +25,7 @@ import { shallowEqual } from '@/state/createStore';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useEpubScrollProgress } from '../hooks/useEpubScrollProgress';
 import { useEpubNavigation } from '../hooks/useEpubNavigation';
-import { usePageNavigation } from '@/hooks/usePageNavigation';
+import { usePageNavigationController } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import { EpubChapterHeader } from './epub/EpubChapterHeader';
 import { EpubChapterPagination } from './epub/EpubChapterPagination';
@@ -169,7 +169,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   }, [readingMode, settings.readingMode, captureReadingRatio]);
 
   // Paginated reading tracks the current page along horizontal columns.
-  const pageNavigation = usePageNavigation({
+  const pageNavigation = usePageNavigationController({
     containerRef,
     contentRef,
     enabled: isPaginated && contentReady && Boolean(currentChapter),
@@ -273,16 +273,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       onChapterChange={onChapterChange}
       maxWidth={settings.maxWidth}
       compact={isPaginated}
-      pageNavigation={
-        isPaginated && contentReady
-          ? {
-              currentPage: pageNavigation.currentPage,
-              pageCount: pageNavigation.pageCount,
-              onPrevPage: goPrevPage,
-              onNextPage: goNextPage,
-            }
-          : undefined
-      }
+      pageNavigation={isPaginated && contentReady ? pageNavigation : undefined}
     />
   ) : null;
 

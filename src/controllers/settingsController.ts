@@ -14,6 +14,8 @@ export function nextThemeInCycle(current: ThemeMode): ThemeMode {
 interface SettingsController {
   load(signal: AbortSignal): Promise<void>;
   flush(): void;
+  prepareForBackupRestore(): () => void;
+  refreshAfterBackupRestore(): Promise<void>;
   updateSettings(partial: Partial<ReaderSettings>): void;
   resetSettings(): void;
   cycleTheme(): void;
@@ -29,6 +31,8 @@ export function createSettingsController(
   let lastPersisted = DEFAULT_SETTINGS;
   let lastSubmitted = DEFAULT_SETTINGS;
   let settingsWriteVersion = 0;
+  let loadRevision = 0;
+  let restoringBackup = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function clearTimer(): void {
@@ -65,7 +69,7 @@ export function createSettingsController(
       isEqualSettings(next, lastSubmitted) && isEqualSettings(next, lastPersisted)
         ? undefined
         : next;
-    if (!isEqualSettings(next, lastSubmitted)) {
+    if (!restoringBackup && !isEqualSettings(next, lastSubmitted)) {
       timer = setTimeout(() => submit(next), SETTINGS_SAVE_DEBOUNCE_MS);
     }
   }
@@ -85,11 +89,25 @@ export function createSettingsController(
     showToast('设置读取失败，本次修改可能不会保存');
   }
 
+  function flush(): void {
+    if (restoringBackup) return;
+    clearTimer();
+    if (loadStatus === 'pending' && pendingPatch) {
+      StorageService.stagePendingSettings({
+        ...StorageService.getPendingSettings(),
+        ...pendingPatch,
+      });
+    }
+    if (pendingSettings && !isEqualSettings(pendingSettings, lastSubmitted))
+      submit(pendingSettings);
+  }
+
   return {
     async load(signal) {
+      const revision = ++loadRevision;
       try {
         const result = await StorageService.getSettingsResult();
-        if (signal.aborted) return;
+        if (signal.aborted || revision !== loadRevision) return;
         if (result.status === 'error') {
           reportReadFailure();
           return;
@@ -107,21 +125,34 @@ export function createSettingsController(
         }
         if (!isEqualSettings(getSettings(), merged)) setSettings(merged);
       } catch (error) {
-        if (signal.aborted) return;
+        if (signal.aborted || revision !== loadRevision) return;
         console.error('Failed to load settings:', error);
         reportReadFailure();
       }
     },
-    flush() {
+    flush,
+    prepareForBackupRestore() {
+      flush();
+      restoringBackup = true;
+      return () => {
+        restoringBackup = false;
+        if (loadStatus === 'ok' && pendingSettings) schedule(pendingSettings);
+      };
+    },
+    async refreshAfterBackupRestore() {
+      loadRevision++;
       clearTimer();
-      if (loadStatus === 'pending' && pendingPatch) {
-        StorageService.stagePendingSettings({
-          ...StorageService.getPendingSettings(),
-          ...pendingPatch,
-        });
+      pendingPatch = undefined;
+      pendingSettings = undefined;
+      StorageService.discardPendingSettings();
+      const result = await StorageService.getSettingsResult();
+      if (result.status === 'error') {
+        reportReadFailure();
+        throw result.error;
       }
-      if (pendingSettings && !isEqualSettings(pendingSettings, lastSubmitted))
-        submit(pendingSettings);
+      loadStatus = 'ok';
+      lastPersisted = lastSubmitted = result.settings;
+      if (!isEqualSettings(getSettings(), result.settings)) setSettings(result.settings);
     },
     updateSettings,
     resetSettings: () =>

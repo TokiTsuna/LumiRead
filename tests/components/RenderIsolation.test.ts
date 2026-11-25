@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import type { TestContext } from 'node:test';
+import { before, type TestContext } from 'node:test';
 import { createElement, Profiler } from 'react';
 import JSZip from 'jszip';
 import { App } from '@/App';
@@ -12,11 +12,15 @@ import { StorageService } from '@/services/storage';
 import { TtsService, ttsService } from '@/services/tts';
 import type { BookMetadata } from '@/types/reader';
 import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
+import { createPurifier } from '@/utils/sanitizeFactory';
 import { createClockedTest, flushAsyncWork } from '../helpers/async';
 import { createAnimationFrames } from '../helpers/animationFrames';
 import { createDomHarness } from '../helpers/jsdomHarness';
 
 const { test, clock } = createClockedTest();
+before(() => {
+  createPurifier();
+});
 
 interface Fiber {
   type: unknown;
@@ -206,6 +210,37 @@ for (const format of ['markdown', 'epub'] as const) {
       await dom.run(() => ui.actions.updateSettings({ fontSize }));
       assert.equal(onOpenFile.mock.callCount(), 1, '滑块修改期间 IPC 监听只绑定一次');
       assert.ok(trace.renders(viewer) > beforeSlider, '排版设置改变应触发 Viewer 渲染');
+
+      async function expectZenIsolation(resize?: () => void): Promise<void> {
+        await dom.run(() => ui.actions.setIsSidebarOpen(true));
+        const before = trace.renders(viewer);
+        await dom.run(() => {
+          ui.actions.toggleZenMode();
+          resize?.();
+        });
+        assert.equal(ui.store.getState().isZenMode, true);
+        assert.equal(ui.store.getState().isSidebarOpen, false);
+        await dom.run(() => ui.actions.setIsZenMode(false));
+        assert.equal(ui.store.getState().isSidebarOpen, true);
+        assert.equal(trace.renders(viewer), before, '禅模式切换不应触发 Viewer 渲染');
+      }
+      await expectZenIsolation();
+      const originalMode = ui.store.getState().settings.readingMode;
+      await dom.run(() => ui.actions.updateSettings({ readingMode: 'paginated' }));
+      await expectZenIsolation(() => {
+        const viewport = dom.container.querySelector<HTMLElement>('[data-reader-viewport]')!;
+        Object.defineProperties(viewport, {
+          clientWidth: { value: 500, configurable: true },
+          scrollWidth: { value: 1500, configurable: true },
+        });
+        dom.window.dispatchEvent(new dom.window.Event('resize'));
+        frames.flush();
+      });
+      assert.match(
+        dom.container.querySelector('[aria-label="分页导航"]')?.textContent ?? '',
+        /1 \/ 3/,
+      );
+      await dom.run(() => ui.actions.updateSettings({ readingMode: originalMode }));
     } finally {
       try {
         await dom.unmount();

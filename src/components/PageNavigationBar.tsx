@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
+import type { PageNavigationController } from '@/hooks/usePageNavigation';
+import { useStoreSelector } from '@/state/createStore';
 
 export interface PageNavigationControls {
   currentPage: number;
@@ -58,5 +60,24 @@ export function PageNavigationBar({
         <ChevronsRight aria-hidden="true" className="w-3.5 h-3.5" />
       </button>
     </nav>
+  );
+}
+
+export function ReaderPageNavigationBar({
+  controller,
+  testIdPrefix,
+}: {
+  controller: PageNavigationController;
+  testIdPrefix?: string;
+}): ReactNode {
+  const { currentPage, pageCount } = useStoreSelector(controller.metrics, state => state);
+  return (
+    <PageNavigationBar
+      currentPage={currentPage}
+      pageCount={pageCount}
+      onPrevPage={controller.goPrevPage}
+      onNextPage={controller.goNextPage}
+      testIdPrefix={testIdPrefix}
+    />
   );
 }

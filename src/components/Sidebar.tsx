@@ -22,6 +22,7 @@ import { HighlightsTab } from './sidebar/HighlightsTab';
 import { BookmarksTab } from './sidebar/BookmarksTab';
 import { SIDEBAR_TABS, SidebarTabNav } from './sidebar/SidebarTabNav';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
+import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
 import {
   buildTocActiveMap,
   buildTocIndex,
@@ -76,7 +77,6 @@ const SidebarComponent: React.FC = () => {
   const {
     handleSelectHighlight,
     handleDeleteHighlight,
-    handleExportHighlights,
     handleSelectBookmark,
     handleDeleteBookmark,
     handleSearch,
@@ -88,6 +88,7 @@ const SidebarComponent: React.FC = () => {
   const [searchInputVal, setSearchInputVal] = useState('');
   const [tocFilter, setTocFilter] = useState('');
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
+  const [exportOpen, setExportOpen] = useState(false);
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -313,7 +314,7 @@ const SidebarComponent: React.FC = () => {
             filteredHighlights={filteredHighlights}
             colorFilter={highlightColorFilter}
             onColorFilterChange={setHighlightColorFilter}
-            onExport={handleExportHighlights}
+            onExport={() => setExportOpen(true)}
             onSelectHighlight={handleSelectHighlight}
             onRequestDeleteHighlight={requestDeleteHighlight}
           />
@@ -337,6 +338,20 @@ const SidebarComponent: React.FC = () => {
         onConfirm={handleConfirmDelete}
         onCancel={cancelDelete}
       />
+      {exportOpen ? (
+        <ExportHighlightsModal
+          highlights={highlights}
+          filtered={filteredHighlights}
+          initialScope={
+            !currentBook || !highlights.length
+              ? 'library'
+              : highlightColorFilter === 'all'
+                ? 'book'
+                : 'filtered'
+          }
+          onClose={() => setExportOpen(false)}
+        />
+      ) : null}
     </aside>
   );
 };

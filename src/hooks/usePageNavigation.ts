@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { RefObject } from 'react';
 import { waitForFontsReady } from '../utils/fonts';
 import { READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
+import { createStore, useStoreSelector, type Store } from '@/state/createStore';
 
 /**
  * 水平多列分页的页宽/页数/当前页状态。
@@ -35,6 +36,10 @@ export interface UsePageNavigationResult extends PageMetrics {
   goToPage(page: number): void;
   goPrevPage(): void;
   goNextPage(): void;
+}
+
+export interface PageNavigationController extends Omit<UsePageNavigationResult, keyof PageMetrics> {
+  metrics: Store<PageMetrics>;
 }
 
 const INITIAL_METRICS: PageMetrics = { currentPage: 0, pageCount: 1, pageWidth: 0 };
@@ -87,14 +92,14 @@ function metricsEqual(a: PageMetrics, b: PageMetrics): boolean {
   );
 }
 
-export function usePageNavigation({
+export function usePageNavigationController({
   containerRef,
   contentRef,
   enabled,
   contentVersion,
   chapterIndex,
-}: UsePageNavigationOptions): UsePageNavigationResult {
-  const [metrics, setMetrics] = useState<PageMetrics>(INITIAL_METRICS);
+}: UsePageNavigationOptions): PageNavigationController {
+  const [metrics] = useState(() => createStore(INITIAL_METRICS));
   const rafRef = useRef<number | null>(null);
 
   const measure = useCallback(() => {
@@ -106,8 +111,8 @@ export function usePageNavigation({
       pageCount: next.pageCount,
       pageWidth: next.pageWidth,
     };
-    setMetrics(prev => (metricsEqual(prev, visible) ? prev : visible));
-  }, [containerRef, contentRef]);
+    metrics.setState(prev => (metricsEqual(prev, visible) ? prev : visible));
+  }, [containerRef, contentRef, metrics]);
 
   const scheduleMeasure = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -176,9 +181,9 @@ export function usePageNavigation({
       );
       const page = Math.min(pageCount - 1, Math.max(0, Math.round(targetPage)));
       container.scrollLeft = page * pageStep;
-      setMetrics({ currentPage: page, pageCount, pageWidth });
+      metrics.setState(() => ({ currentPage: page, pageCount, pageWidth }));
     },
-    [containerRef, contentRef],
+    [containerRef, contentRef, metrics],
   );
 
   const goPrevPage = useCallback(() => {
@@ -195,14 +200,16 @@ export function usePageNavigation({
     if (currentPage < pageCount - 1) goToPage(currentPage + 1);
   }, [containerRef, contentRef, goToPage]);
 
-  if (!enabled) {
-    return {
-      ...INITIAL_METRICS,
-      goToPage,
-      goPrevPage,
-      goNextPage,
-    };
-  }
+  return { metrics, goToPage, goPrevPage, goNextPage };
+}
 
-  return { ...metrics, goToPage, goPrevPage, goNextPage };
+export function usePageNavigation(options: UsePageNavigationOptions): UsePageNavigationResult {
+  const { metrics, ...commands } = usePageNavigationController(options);
+  const visible = useStoreSelector(
+    options.enabled ? metrics : undefined,
+    state => state,
+    undefined,
+    () => INITIAL_METRICS,
+  );
+  return { ...visible, ...commands };
 }

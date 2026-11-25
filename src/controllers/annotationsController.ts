@@ -9,10 +9,76 @@ import type {
   TextSelectionData,
 } from '@/types/reader';
 import { MAX_HIGHLIGHT_TEXT_LENGTH } from '@/utils/documentStream';
-import { exportHighlightsToMarkdown } from '@/utils/exporter';
+import { downloadText, exportHighlightsToMarkdown } from '@/utils/exporter';
+import {
+  exportFormatters,
+  type HighlightExportFormat,
+  type HighlightExportGroup,
+} from '@/utils/exportFormatters';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import { sanitizeFilename } from '@/utils/htmlUtils';
+import { libraryWriteQueue } from '@/utils/writeQueue';
 import { planHighlightUpdate } from '@/utils/highlightUpdates';
 import { showToast } from '@/utils/toastBus';
 import { createBookGuard, isSameBookSession, type BookSession } from '@/utils/withBookGuard';
+
+export type HighlightExportScope = 'filtered' | 'book' | 'library';
+
+interface HighlightsExportRequest {
+  format: HighlightExportFormat;
+  scope: HighlightExportScope;
+  action: 'download' | 'copy';
+  current?: HighlightExportGroup;
+  filtered: readonly Highlight[];
+}
+
+async function getLibraryExportGroups(
+  current?: HighlightExportGroup,
+): Promise<HighlightExportGroup[]> {
+  await libraryWriteQueue.flushBarrier();
+  const [books, highlights] = await Promise.all([
+    StorageService.getAllBooks(),
+    StorageService.getAllHighlights(),
+  ]);
+  const highlightsByBook = new Map<string, Highlight[]>();
+  for (const highlight of highlights) {
+    const entries = highlightsByBook.get(highlight.bookId);
+    if (entries) entries.push(highlight);
+    else highlightsByBook.set(highlight.bookId, [highlight]);
+  }
+  return books.flatMap(book => {
+    const entries = highlightsByBook.get(book.id);
+    if (!entries?.length) return [];
+    return [
+      {
+        book,
+        highlights: entries,
+        chapters: book.id === current?.book.id ? current.chapters : undefined,
+      },
+    ];
+  });
+}
+
+export async function exportHighlights(request: HighlightsExportRequest): Promise<boolean> {
+  const { format, scope, action, current, filtered } = request;
+  const groups =
+    scope === 'library'
+      ? await getLibraryExportGroups(current)
+      : current
+        ? [{ ...current, highlights: scope === 'filtered' ? filtered : current.highlights }]
+        : [];
+  if (!groups.some(group => group.highlights.length > 0)) return false;
+  const formatter = exportFormatters[format];
+  const text = formatter.format({ groups, exportedAt: new Date() });
+  if (action === 'copy') {
+    if (!(await copyTextToClipboard(text))) throw new Error('无法复制到剪贴板');
+  } else {
+    const title = scope === 'library' ? 'LumiRead_全库' : sanitizeFilename(groups[0].book.title);
+    const suffix = format === 'obsidian' || format === 'logseq' ? `_${format}` : '';
+    downloadText(text, `${title}_读书笔记${suffix}.${formatter.extension}`, formatter.mimeType);
+  }
+  return true;
+}
 
 export interface HighlightReaderState {
   currentBook: BookMetadata | null;

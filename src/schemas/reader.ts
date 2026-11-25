@@ -80,6 +80,16 @@ export const bookmarkSchema = z.object({
   createdAt: z.number(),
 });
 
+export const libraryBackupSchema = z.object({
+  schemaVersion: z.literal(1),
+  exportedAt: z.iso.datetime(),
+  books: z.array(bookMetadataSchema),
+  highlights: z.array(highlightSchema),
+  bookmarks: z.array(bookmarkSchema),
+  settings: settingsSchema.optional(),
+});
+export type LibraryBackup = z.infer<typeof libraryBackupSchema>;
+
 export type BookMetadata = z.infer<typeof bookMetadataSchema>;
 export const bookDataSchema = bookMetadataSchema.extend({
   rawContent: z.string().optional(),

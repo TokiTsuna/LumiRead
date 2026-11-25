@@ -107,9 +107,6 @@ export function selectReaderTocItem(options: UseTocNavigationOptions, item: TocI
     if (!jump) return;
 
     const targetChapter = jump.chapterIndex ?? currentChapterIndex;
-    if (jump.chapterIndex !== undefined && jump.chapterIndex !== currentChapterIndex) {
-      setCurrentChapterIndex(jump.chapterIndex);
-    }
     // 无 hash 的 EPUB TOC 跳转必须清空旧 pendingAnchor，避免残留锚点劫持新章节定位。
     setPendingAnchor(jump.hash ?? null);
     navigation?.dispatch({
@@ -118,5 +115,6 @@ export function selectReaderTocItem(options: UseTocNavigationOptions, item: TocI
       chapterIndex: targetChapter,
       anchor: jump.hash ?? null,
     });
+    if (targetChapter !== currentChapterIndex) setCurrentChapterIndex(targetChapter);
   }
 }

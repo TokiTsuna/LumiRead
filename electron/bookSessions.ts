@@ -202,7 +202,11 @@ function watchSource(
   };
 }
 
-async function serveMarkdownImage(session: BookSession, segments: string[]): Promise<Response> {
+async function serveMarkdownImage(
+  session: BookSession,
+  segments: string[],
+  corsHeaders: Record<string, string>,
+): Promise<Response> {
   if (!session.realPath) return new Response(null, { status: 404 });
   const baseDir = path.dirname(session.realPath);
   const realPath = await resolveScopedPath(baseDir, segments);
@@ -216,6 +220,7 @@ async function serveMarkdownImage(session: BookSession, segments: string[]): Pro
     if (stat.size > MAX_IMAGE_BYTES) return new Response(null, { status: 404 });
     session.lifetime.signal.throwIfAborted();
     const headers = {
+      ...corsHeaders,
       'Content-Type': mime,
       'Content-Length': String(stat.size),
       'X-Content-Type-Options': 'nosniff',
@@ -357,8 +362,12 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
     const source = sessions.get(id);
     const segments = decodeRelativeAssetPath(relPath);
     if (!source || !segments || source.kind !== kind) return new Response(null, { status: 404 });
+    const corsHeaders: Record<string, string> =
+      origin && (origin === 'null' || origin === options.devOrigin)
+        ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
+        : {};
     try {
-      if (kind === 'md') return await serveMarkdownImage(source, segments);
+      if (kind === 'md') return await serveMarkdownImage(source, segments, corsHeaders);
       const stream = await source.epub?.read(segments.join('/'));
       if (!stream) return new Response(null, { status: 404 });
       return new Response(stream, {
@@ -367,9 +376,7 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
           'Content-Security-Policy': IMAGE_SANDBOX,
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-store',
-          ...(origin && (origin === 'null' || origin === options.devOrigin)
-            ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
-            : {}),
+          ...corsHeaders,
         },
       });
     } catch {

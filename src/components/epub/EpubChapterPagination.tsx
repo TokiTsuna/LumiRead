@@ -1,7 +1,12 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EpubChapter } from '../../types/reader';
-import { PageNavigationBar, type PageNavigationControls } from '@/components/PageNavigationBar';
+import {
+  PageNavigationBar,
+  ReaderPageNavigationBar,
+  type PageNavigationControls,
+} from '@/components/PageNavigationBar';
+import type { PageNavigationController } from '@/hooks/usePageNavigation';
 
 export type EpubPageNavigationControls = PageNavigationControls;
 
@@ -11,7 +16,7 @@ export interface EpubChapterPaginationProps {
   onChapterChange(index: number): void;
   maxWidth: number;
   /** 仅 EPUB 双栏分页模式传入：在章节导航上方渲染「上一页 / 第 x / y 页 / 下一页」。 */
-  pageNavigation?: EpubPageNavigationControls;
+  pageNavigation?: EpubPageNavigationControls | PageNavigationController;
   /** 分页模式的底栏空间有限，压缩上边距（不改章节切换行为）。 */
   compact?: boolean;
 }
@@ -38,7 +43,12 @@ export const EpubChapterPagination: React.FC<EpubChapterPaginationProps> = ({
       className={`mx-auto ${compact ? 'mt-2 pt-3' : 'mt-16 pt-8'} border-t border-current/10 select-none w-full`}
       style={{ maxWidth: maxWidth >= 1400 ? '100%' : `${maxWidth}px` }}
     >
-      {pageNavigation ? <PageNavigationBar {...pageNavigation} testIdPrefix="epub-page" /> : null}
+      {pageNavigation &&
+        ('metrics' in pageNavigation ? (
+          <ReaderPageNavigationBar controller={pageNavigation} testIdPrefix="epub-page" />
+        ) : (
+          <PageNavigationBar {...pageNavigation} testIdPrefix="epub-page" />
+        ))}
 
       <div className="flex items-center justify-between gap-4">
         <button

@@ -12,12 +12,14 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isWindowBackground } from './windowState';
-import type {
-  ElectronFilePayload,
-  IpcInvokeChannels,
-  IpcSendChannels,
-  PersistentFilePayload,
-  SessionFilePayload,
+import {
+  CLIPBOARD_PNG_MAX_BYTES,
+  CLIPBOARD_PNG_MAX_PIXELS,
+  type ElectronFilePayload,
+  type IpcInvokeChannels,
+  type IpcSendChannels,
+  type PersistentFilePayload,
+  type SessionFilePayload,
 } from '../shared/ipcContract';
 
 /** File extensions the reader is allowed to open (dialog, argv, macOS open-file). */
@@ -271,6 +273,7 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
     release(id: string): Promise<void>;
   };
   setWindowBackground?(color: string): void;
+  writeClipboardPng?(png: ArrayBuffer): boolean;
 }
 
 export interface IpcHandlers {
@@ -418,6 +421,26 @@ function registerBookSessionChannels(ipc: IpcRegistrar, deps: IpcHandlerDependen
   });
 }
 
+function isClipboardPng(value: unknown): value is ArrayBuffer {
+  if (
+    !(value instanceof ArrayBuffer) ||
+    value.byteLength < 33 ||
+    value.byteLength > CLIPBOARD_PNG_MAX_BYTES
+  )
+    return false;
+  const header = new DataView(value);
+  if (
+    header.getUint32(0) !== 0x89504e47 ||
+    header.getUint32(4) !== 0x0d0a1a0a ||
+    header.getUint32(8) !== 13 ||
+    header.getUint32(12) !== 0x49484452
+  )
+    return false;
+  const width = header.getUint32(16);
+  const height = header.getUint32(20);
+  return width > 0 && height > 0 && width * height <= CLIPBOARD_PNG_MAX_PIXELS;
+}
+
 /** 集中校验 IPC 发送者和运行时参数；main.ts 只绑定 Electron 适配器。 */
 export function createIpcHandlers<W extends IpcWindow>(
   deps: IpcHandlerDependencies<W>,
@@ -428,6 +451,13 @@ export function createIpcHandlers<W extends IpcWindow>(
       registerExternalUrlChannel(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
       registerBookSessionChannels(ipc, deps);
+      ipc.handle(
+        'clipboard:writePng',
+        (event, png) =>
+          deps.isTrustedSender(event) &&
+          isClipboardPng(png) &&
+          (deps.writeClipboardPng?.(png) ?? false),
+      );
       ipc.on('app:rendererReady', event => withTrustedWindow(deps, event, deps.rendererReady));
       ipc.handle('file:readSource', async (event, filePath, token) => {
         if (

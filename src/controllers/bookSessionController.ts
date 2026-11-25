@@ -25,10 +25,13 @@ import type {
 } from '@/types/reader';
 import type { EpubChapter } from '@/types/reader';
 import type { BookSession } from '@/utils/withBookGuard';
+import { createNavigationCoordinator } from '@/controllers/navigationCoordinator';
 import {
-  createNavigationCoordinator,
-  type NavigationCoordinator,
-} from '@/controllers/navigationCoordinator';
+  createNavigationHistory,
+  type HistoryDirection,
+  type NavigationPosition,
+} from '@/controllers/navigationHistory';
+import type { ReaderViewportHandle } from '@/types/viewport';
 import { isEpubBook, isTextBook } from '@/utils/bookMetadata';
 import { selectReaderTocItem } from '@/utils/tocNavigation';
 import { showToast } from '@/utils/toastBus';
@@ -178,7 +181,10 @@ export function readReaderState({ session, ...state }: ReaderState) {
 type Update<T> = T | ((prev: T) => T);
 type TextSettings = Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
 
-export function createBookSessionController(progressStore = createProgressStore()) {
+export function createBookSessionController(
+  progressStore = createProgressStore(),
+  getViewport?: () => ReaderViewportHandle | null,
+) {
   const store = createStore<ReaderState>({
     session: { document: null, epoch: 0, openSequence: 0 },
     books: [],
@@ -186,8 +192,29 @@ export function createBookSessionController(progressStore = createProgressStore(
     pendingAnchor: null,
     isLoading: false,
   });
-  const navigation: NavigationCoordinator = createNavigationCoordinator();
   const getState = () => readReaderState(store.getState());
+  const history = createNavigationHistory();
+  const navigation = createNavigationCoordinator(() => {
+    const origin = capturePosition();
+    if (origin) history.push(origin);
+  });
+  function capturePosition(): NavigationPosition | undefined {
+    const { activeDocument, currentChapterIndex } = getState();
+    if (!activeDocument || activeDocument.kind === 'unavailable') return undefined;
+    if (activeDocument.kind === 'epub' && activeDocument.chapterState !== 'ready') return undefined;
+    const viewport = getViewport?.();
+    if (!viewport?.getScrollContainer()) return undefined;
+    return {
+      bookId: activeDocument.book.id,
+      chapterIndex: activeDocument.kind === 'epub' ? currentChapterIndex : 0,
+      ratio: viewport.getScrollRatio(),
+      label:
+        activeDocument.kind === 'epub'
+          ? activeDocument.result.chapters[currentChapterIndex]?.title || activeDocument.book.title
+          : activeDocument.book.title,
+      timestamp: Date.now(),
+    };
+  }
   const persistedProgress = (bookId: string) => progressStore.getState().persistedByBookId[bookId];
   let shelfRevision = 0;
   function set<K extends keyof ReaderState>(key: K, value: ReaderState[K]): void {
@@ -200,16 +227,45 @@ export function createBookSessionController(progressStore = createProgressStore(
     set('books', books);
   }
   function send(event: BookSessionEvent, resetToc = false): void {
-    store.setState(state => {
-      const session = transitionBookSession(state.session, event);
-      return session === state.session
-        ? state
-        : {
-            ...state,
-            session,
-            activeTocId: resetToc ? null : state.activeTocId,
-          };
-    });
+    const previous = store.getState().session;
+    const session = transitionBookSession(previous, event);
+    if (session === previous) return;
+    const origin = previous.document;
+    const destination = session.document;
+    if (origin && destination && destination.kind !== 'unavailable') {
+      const crossBook = event.type === 'open' && origin.book.id !== destination.book.id;
+      const crossChapter =
+        event.type === 'selectChapter' &&
+        event.source === 'user' &&
+        origin.kind === 'epub' &&
+        origin.chapterIndex !== destination.chapterIndex;
+      if (crossBook || crossChapter) {
+        const { token, intent } = navigation.getSnapshot();
+        const matches =
+          intent &&
+          (crossBook
+            ? intent.bookId === destination.book.id
+            : (intent.bookId === undefined || intent.bookId === destination.book.id) &&
+              'chapterIndex' in intent &&
+              intent.chapterIndex === destination.chapterIndex);
+        navigation.recordDeparture(matches ? { token, intent } : undefined);
+      }
+    }
+    store.setState(state => ({
+      ...state,
+      session,
+      activeTocId: resetToc ? null : state.activeTocId,
+    }));
+    if (event.type === 'chapterFailed') {
+      const { token, intent } = navigation.getSnapshot();
+      if (
+        intent?.recordHistory === false &&
+        intent.bookId === origin?.book.id &&
+        'chapterIndex' in intent &&
+        intent.chapterIndex === event.target.chapterIndex
+      )
+        navigation.cancel(token);
+    }
   }
 
   const hiddenFileInputRef: { current: HTMLInputElement | null } = { current: null };
@@ -223,7 +279,9 @@ export function createBookSessionController(progressStore = createProgressStore(
   };
   const deletedBookIdsRef = { current: new Set<string>() };
   let mounted = true;
+  let restoringBackup = false;
   const getBookSession = (): BookSession | undefined => {
+    if (restoringBackup) return undefined;
     const { currentBook, sessionEpoch } = getState();
     return currentBook ? { bookId: currentBook.id, sessionEpoch } : undefined;
   };
@@ -417,7 +475,7 @@ export function createBookSessionController(progressStore = createProgressStore(
 
   const persistProgress = (progress: number, currentLocation?: string, chapterIndex?: number) => {
     const activeBook = currentBookRef.current;
-    if (!activeBook || deletedBookIdsRef.current.has(activeBook.id)) return;
+    if (restoringBackup || !activeBook || deletedBookIdsRef.current.has(activeBook.id)) return;
     const bookId = activeBook.id;
     const roundedProgress = Number.isFinite(progress)
       ? Math.max(0, Math.min(100, Math.round(progress * 100) / 100))
@@ -528,6 +586,7 @@ export function createBookSessionController(progressStore = createProgressStore(
   }
 
   const { dispose: disposeFiles, ...fileActions } = createBookFileActions({
+    isRestoringBackup: () => restoringBackup,
     sessionRefs: {
       loadSeqRef,
       deletedBookIdsRef,
@@ -551,6 +610,89 @@ export function createBookSessionController(progressStore = createProgressStore(
       maxWebTextSizeBytes: MAX_WEB_TEXT_SIZE_BYTES,
     },
   });
+
+  let replayingHistory = false;
+  async function navigateHistory(direction: HistoryDirection): Promise<void> {
+    if (replayingHistory || navigation.getSnapshot().intent?.recordHistory === false) return;
+    const origin = capturePosition();
+    const { currentBook, books } = getState();
+    const currentBookId = currentBook?.id;
+    const bookExists = (bookId: string) =>
+      !deletedBookIdsRef.current.has(bookId) &&
+      (bookId === currentBookId || books.some(book => book.id === bookId));
+    let target = history.peek(direction);
+    let skipped = false;
+    while (target && !bookExists(target.bookId)) {
+      history.clearForBook(target.bookId);
+      target = history.peek(direction);
+      skipped = true;
+    }
+    if (skipped) showToast('已跳过不存在的书籍');
+    if (!target) return;
+
+    const { bookId, chapterIndex, ratio } = target;
+    const commitReplay = () => {
+      if (history.peek(direction) === target) history[direction](origin);
+    };
+    const dispatchReplay = (index: number) =>
+      navigation.dispatch(
+        { type: 'bookmark', bookId, chapterIndex: index, ratio, recordHistory: false },
+        commitReplay,
+      );
+    clearPendingAnchor();
+    let token = dispatchReplay(chapterIndex);
+    replayingHistory = true;
+    try {
+      if (currentBookId !== bookId)
+        await fileActions.handleSelectBook(bookId, { keepPendingAnchor: true });
+      if (navigation.getSnapshot().token !== token) return;
+      const { currentBook, epubParseResult } = getState();
+      if (currentBook?.id !== bookId) {
+        navigation.cancel(token);
+        return;
+      }
+      if (epubParseResult) {
+        const index = Math.min(chapterIndex, Math.max(0, epubParseResult.chapters.length - 1));
+        if (index !== chapterIndex) token = dispatchReplay(index);
+        setCurrentChapterIndex(index);
+      }
+    } catch (error) {
+      navigation.cancel(token);
+      console.warn('阅读位置回跳失败', error);
+      showToast('无法返回该阅读位置');
+    } finally {
+      replayingHistory = false;
+    }
+  }
+
+  async function prepareForBackupRestore(): Promise<() => void> {
+    restoringBackup = true;
+    loadSeqRef.current++;
+    disposeFiles();
+    cancelBookLoad();
+    await flushPendingProgress();
+    return () => {
+      restoringBackup = false;
+    };
+  }
+
+  async function refreshAfterBackupRestore(): Promise<void> {
+    shelfRevision++;
+    loadSeqRef.current++;
+    disposeFiles();
+    cancelBookLoad();
+    if (persistTimer !== null) clearTimeout(persistTimer);
+    persistTimer = null;
+    pendingProgressRef.current = null;
+    progressWrites.clear();
+    deletedBookIdsRef.current.clear();
+    lastActualSaveAt = 0;
+    lastProgressIntentAt = 0;
+    StorageService.clearAllPendingProgress();
+    clearReaderSession();
+    progressStore.setState(() => ({ currentPercent: 0, persistedByBookId: {} }));
+    updateBookList(await StorageService.getAllBooks());
+  }
 
   function syncTextSettings(settings: TextSettings | undefined): void {
     if (
@@ -651,6 +793,7 @@ export function createBookSessionController(progressStore = createProgressStore(
     setCurrentChapterIndex,
     setCurrentBook,
     resetReaderSession,
+    navigateHistory,
     getBookSession,
     persistProgress,
     selectTocItem: (item: TocItem) =>
@@ -669,8 +812,12 @@ export function createBookSessionController(progressStore = createProgressStore(
     store,
     progressStore,
     navigation,
+    history,
     getState,
     actions,
+    prepareForBackupRestore,
+    refreshAfterBackupRestore,
+    flushPendingProgress,
     loadShelf,
     start,
     syncTextSettings,

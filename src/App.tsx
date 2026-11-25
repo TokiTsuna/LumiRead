@@ -17,10 +17,16 @@ import { BottomBar } from './components/BottomBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
+import {
+  MediaLightboxModal,
+  getReaderLightboxImage,
+  type LightboxImage,
+} from '@/components/MediaLightboxModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { showToast, subscribeToast } from './utils/toastBus';
 import { DEFAULT_SETTINGS } from '@/services/storage';
 import { shallowEqual } from '@/state/createStore';
+import { useProgressSelector } from '@/hooks/useProgress';
 
 interface ParseUnavailableNoticeProps {
   format: 'markdown' | 'txt' | 'epub';
@@ -171,6 +177,9 @@ function ToastBoundary(): React.ReactNode {
 
 function ReaderModals(): React.ReactNode {
   const theme = useUISelector(state => state.settings.theme);
+  const mediaSessionKey = useReaderSelector(
+    state => `${state.openSequence}:${state.currentBook?.id}:${state.currentChapterIndex}`,
+  );
   return (
     <>
       <ErrorBoundary resetKey={theme}>
@@ -179,19 +188,79 @@ function ReaderModals(): React.ReactNode {
       <ErrorBoundary resetKey={theme}>
         <HelpModal />
       </ErrorBoundary>
+      <ErrorBoundary resetKey={mediaSessionKey}>
+        <ReaderMediaLightbox key={mediaSessionKey} />
+      </ErrorBoundary>
     </>
   );
 }
 
+function ReaderMediaLightbox(): React.ReactNode {
+  const { getViewport } = useUIActions();
+  const [media, setMedia] = React.useState<LightboxImage | null>(null);
+
+  React.useEffect(() => {
+    const openImage = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
+      const content = getViewport()?.getContentElement() ?? null;
+      const image = getReaderLightboxImage(event.target, content);
+      if (image) setMedia(image);
+    };
+    document.addEventListener('click', openImage);
+    return () => document.removeEventListener('click', openImage);
+  }, [getViewport]);
+
+  return (
+    <MediaLightboxModal isOpen={media !== null} media={media} onClose={() => setMedia(null)} />
+  );
+}
+
+function ZenProgress(): React.ReactNode {
+  const percent = useProgressSelector(state => Math.min(100, Math.max(0, state.currentPercent)));
+  return (
+    <progress
+      aria-label="禅模式阅读进度"
+      value={percent}
+      max={100}
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 w-full appearance-none border-0 bg-current/10 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-accent [&::-moz-progress-bar]:bg-accent"
+    />
+  );
+}
+
 function BottomBarBoundary(): React.ReactNode {
+  const isZenMode = useUISelector(state => state.isZenMode);
   const chapterKey = useReaderSelector(
     state => `${state.currentBook?.id}-${state.currentChapterIndex}`,
   );
+  const hasBook = useReaderSelector(state => Boolean(state.currentBook));
   const { resetReaderSession } = useReaderActions();
   return (
-    <WidgetBoundary label="底栏" resetKey={chapterKey} onReturnToShelf={resetReaderSession}>
-      <BottomBar />
-    </WidgetBoundary>
+    <div
+      data-zen-bar="bottom"
+      data-zen-mode={isZenMode || undefined}
+      className={isZenMode ? 'group absolute inset-x-0 bottom-0 z-[45] h-6' : 'shrink-0'}
+    >
+      <div
+        className={
+          isZenMode
+            ? 'pointer-events-none absolute inset-x-0 bottom-0 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 bg-[var(--theme-bg)]'
+            : ''
+        }
+      >
+        <WidgetBoundary label="底栏" resetKey={chapterKey} onReturnToShelf={resetReaderSession}>
+          <BottomBar />
+        </WidgetBoundary>
+      </div>
+      {isZenMode && hasBook ? <ZenProgress /> : null}
+    </div>
   );
 }
 
@@ -319,7 +388,7 @@ function ReaderLayout(): React.ReactNode {
 
   return (
     <div
-      className="flex h-screen w-screen flex-col overflow-hidden font-sans"
+      className="relative flex h-screen w-screen flex-col overflow-hidden font-sans"
       onDragEnterCapture={event => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();

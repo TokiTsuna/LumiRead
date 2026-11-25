@@ -26,6 +26,9 @@ export interface UIContextType {
   isFullscreen: boolean;
   setIsFullscreen: (full: boolean | ((prev: boolean) => boolean)) => void;
   toggleFullscreen: () => void;
+  isZenMode: boolean;
+  setIsZenMode: (enabled: boolean) => void;
+  toggleZenMode: () => void;
   textSelection: TextSelectionData | null;
   setTextSelection: (selection: TextSelectionData | null) => void;
   /** Ctrl/Cmd+F 触发的搜索框聚焦请求计数；Sidebar 监听其变化后聚焦搜索输入。 */
@@ -52,6 +55,7 @@ export type UIState = Pick<
   | 'isSettingsOpen'
   | 'isHelpOpen'
   | 'isFullscreen'
+  | 'isZenMode'
   | 'searchFocusRequest'
   | 'isAnyModalOpen'
 > & { selection: TextSelectionData | null; topModalId?: string };
@@ -70,6 +74,7 @@ function createUIScope() {
     isSettingsOpen: false,
     isHelpOpen: false,
     isFullscreen: false,
+    isZenMode: false,
     selection: null,
     searchFocusRequest: 0,
     isAnyModalOpen: false,
@@ -83,6 +88,15 @@ function createUIScope() {
   );
   const modals = new Map<string, { onEscape?: () => void }>();
   let activeViewport: ReaderViewportHandle | null = null;
+  let sidebarBeforeZen = false;
+
+  function setIsZenMode(enabled: boolean): void {
+    store.setState(state => {
+      if (state.isZenMode === enabled) return state;
+      if (enabled) sidebarBeforeZen = state.isSidebarOpen;
+      return { ...state, isZenMode: enabled, isSidebarOpen: !enabled && sidebarBeforeZen };
+    });
+  }
 
   function syncModals(): void {
     const topModalId = Array.from(modals.keys()).at(-1);
@@ -98,11 +112,15 @@ function createUIScope() {
     resetSettings: settings.resetSettings,
     cycleTheme: settings.cycleTheme,
     setSidebarTab: tab => set('sidebarTab', tab),
-    setIsSidebarOpen: open =>
-      set(
-        'isSidebarOpen',
-        typeof open === 'function' ? open(store.getState().isSidebarOpen) : open,
-      ),
+    setIsSidebarOpen(open) {
+      const state = store.getState();
+      const next = typeof open === 'function' ? open(state.isSidebarOpen) : open;
+      if (next && state.isZenMode) {
+        store.setState(current => ({ ...current, isSidebarOpen: true, isZenMode: false }));
+      } else {
+        set('isSidebarOpen', next);
+      }
+    },
     setIsSettingsOpen: open => set('isSettingsOpen', open),
     setIsHelpOpen: open => set('isHelpOpen', open),
     setIsFullscreen: full =>
@@ -120,6 +138,8 @@ function createUIScope() {
           .catch(() => {});
       }
     },
+    setIsZenMode,
+    toggleZenMode: () => setIsZenMode(!store.getState().isZenMode),
     setTextSelection: selection => set('selection', selection),
     requestSearchFocus: () => set('searchFocusRequest', store.getState().searchFocusRequest + 1),
     registerModal(id, onEscape) {
@@ -149,11 +169,18 @@ function createUIScope() {
   };
 
   const handleEscape = (event: KeyboardEvent) => {
-    const topModalId = store.getState().topModalId;
-    if (topModalId === undefined || event.key !== 'Escape' || event.defaultPrevented) return;
+    const { topModalId, isZenMode } = store.getState();
+    if (
+      (!isZenMode && topModalId === undefined) ||
+      event.key !== 'Escape' ||
+      event.defaultPrevented
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) modals.get(topModalId)?.onEscape?.();
+    if (event.repeat) return;
+    if (isZenMode) setIsZenMode(false);
+    else if (topModalId !== undefined) modals.get(topModalId)?.onEscape?.();
   };
 
   return { store, actions, settings, handleEscape };
@@ -242,7 +269,8 @@ export function UIProvider({ children }: { children: ReactNode }): ReactNode {
       actions.setIsFullscreen(Boolean(document.fullscreenElement));
     let interceptingEscape = false;
     const syncModalListener = () => {
-      const open = store.getState().isAnyModalOpen;
+      const { isAnyModalOpen, isZenMode } = store.getState();
+      const open = isAnyModalOpen || isZenMode;
       if (open === interceptingEscape) return;
       interceptingEscape = open;
       if (open) window.addEventListener('keydown', handleEscape, true);

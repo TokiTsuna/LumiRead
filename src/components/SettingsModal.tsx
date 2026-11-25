@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Check,
   Sparkles,
+  Database,
 } from 'lucide-react';
 import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
@@ -22,6 +23,7 @@ import { SettingsTypographyTab } from './settings/SettingsTypographyTab';
 import { SettingsAppearanceTab } from './settings/SettingsAppearanceTab';
 import { SettingsSpeechTab } from './settings/SettingsSpeechTab';
 import { SettingsShortcutsTab } from './settings/SettingsShortcutsTab';
+import { SettingsDataTab } from '@/components/settings/SettingsDataTab';
 
 interface SettingsModalProps {
   isOpen?: boolean;
@@ -31,7 +33,7 @@ interface SettingsModalProps {
   onResetSettings?: () => void;
 }
 
-type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts';
+type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts' | 'data';
 
 interface TabConfig {
   id: TabType;
@@ -44,6 +46,7 @@ const SETTINGS_TABS: TabConfig[] = [
   { id: 'appearance', label: '外观与主题', Icon: Palette },
   { id: 'speech', label: '语音与朗读', Icon: Volume2 },
   { id: 'shortcuts', label: '快捷键指南', Icon: Keyboard },
+  { id: 'data', label: '数据与备份', Icon: Database },
 ];
 
 const NOOP_UPDATE_SETTINGS = (): void => {};
@@ -59,9 +62,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const onResetSettings = props.onResetSettings ?? ui?.resetSettings;
 
   const [activeTab, setActiveTab] = useState<TabType>('typography');
+  const [restoring, setRestoring] = useState(false);
   const { resetToast, handleReset } = useSettingsReset(onResetSettings);
 
   const titleId = useId();
+  function closeSettings(): void {
+    if (!restoring) onClose();
+  }
 
   const previewTextStyle: React.CSSProperties = {
     fontSize: `${settings.fontSize}px`,
@@ -76,7 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
     <ModalShell
       modalId="settings"
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={closeSettings}
       onExited={() => setActiveTab('typography')}
       titleId={titleId}
       overlayClassName="p-3 sm:p-6"
@@ -107,7 +114,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         </div>
 
         <button
-          onClick={onClose}
+          onClick={closeSettings}
+          disabled={restoring}
           className="w-8 h-8 rounded-none border border-current/20 hover:border-current/30 hover:bg-current/10 flex items-center justify-center text-current/90 hover:text-current transition-all cursor-pointer"
           title="关闭（Esc）"
           aria-label="关闭设置"
@@ -121,7 +129,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         role="tablist"
         aria-label="阅读器设置"
         onKeyDown={handleTabListKeyDown}
-        className="grid grid-cols-4 border-b border-current/25 font-mono text-[11px] flex-shrink-0"
+        className="grid grid-cols-5 border-b border-current/25 font-mono text-[11px] flex-shrink-0"
       >
         {SETTINGS_TABS.map(tab => {
           const isActive = activeTab === tab.id;
@@ -135,6 +143,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
               aria-controls={`${titleId}-panel-${tab.id}`}
               aria-selected={isActive}
               tabIndex={isActive ? 0 : -1}
+              disabled={restoring}
               onClick={() => setActiveTab(tab.id)}
               className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
                 isActive
@@ -142,7 +151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
                   : 'text-current/80 hover:text-current hover:bg-current/10'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="hidden h-3.5 w-3.5 sm:block" />
               <span>{tab.label}</span>
             </button>
           );
@@ -234,6 +243,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
           )}
 
           {activeTab === 'shortcuts' && <SettingsShortcutsTab />}
+          {activeTab === 'data' ? (
+            <SettingsDataTab restoring={restoring} setRestoring={setRestoring} />
+          ) : null}
         </div>
       </div>
 
@@ -241,6 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
       <div className="px-5 py-3.5 border-t border-current/20 bg-current/10 flex items-center justify-between flex-shrink-0">
         <button
           onClick={handleReset}
+          disabled={restoring}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-none border border-current/25 hover:border-current/30 bg-current/10 hover:bg-current/15 text-current/90 hover:text-current text-xs transition-all cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -248,7 +261,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         </button>
 
         <button
-          onClick={onClose}
+          onClick={closeSettings}
+          disabled={restoring}
           className="flex items-center gap-1.5 px-5 py-1.5 rounded-none bg-swiss-red hover:bg-swiss-red/90 text-white font-bold text-xs transition-all cursor-pointer"
         >
           <Check className="w-3.5 h-3.5" />

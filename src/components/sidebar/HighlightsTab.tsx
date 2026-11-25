@@ -40,17 +40,15 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
         <option value="purple">罗兰紫</option>
       </select>
 
-      {highlights.length > 0 && (
-        <button
-          type="button"
-          onClick={onExport}
-          title="导出笔记为 Markdown"
-          className="flex items-center gap-1 px-2 py-1 border border-current/20 hover:bg-current/10 text-xs cursor-pointer font-mono"
-        >
-          <Download className="w-3 h-3" />
-          <span>导出</span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onExport}
+        title="导出高亮与批注"
+        className="flex items-center gap-1 px-2 py-1 border border-current/20 hover:bg-current/10 text-xs cursor-pointer font-mono"
+      >
+        <Download className="w-3 h-3" />
+        <span>导出</span>
+      </button>
     </div>
 
     {filteredHighlights.length > 0 ? (

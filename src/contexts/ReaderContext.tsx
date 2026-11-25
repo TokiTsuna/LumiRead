@@ -14,6 +14,7 @@ import {
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { createBookSessionController, readReaderState } from '@/controllers/bookSessionController';
 import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
+import type { HistoryDirection } from '@/controllers/navigationHistory';
 import type { BookLoadOptions } from '@/controllers/bookContentLoader';
 import type { ElectronFilePayload } from '@/types/electron';
 import type { BookMetadata, ChapterChangeSource, TocItem } from '@/types/reader';
@@ -81,6 +82,7 @@ export interface ReaderContextType {
   pendingAnchor: string | null;
   setPendingAnchor: (anchor: string | null) => void;
   navigation?: NavigationCoordinator;
+  navigateHistory?: (direction: HistoryDirection) => Promise<void>;
   openSequence: number;
 }
 
@@ -98,9 +100,9 @@ export async function settleQueueFailureForBarrier(
 export type ReaderState = ReturnType<typeof readReaderState>;
 export type ReaderActions = Omit<
   ReturnType<typeof createBookSessionController>['actions'],
-  'reloadTextSource'
+  'reloadTextSource' | 'navigateHistory'
 > &
-  Pick<ReaderContextType, 'reloadTextSource'>;
+  Pick<ReaderContextType, 'reloadTextSource' | 'navigateHistory'>;
 type ReaderScope = ReturnType<typeof createBookSessionController>;
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
@@ -135,8 +137,10 @@ function ReaderCompatibility({ scope, children }: { scope: ReaderScope; children
 }
 
 export function ReaderProvider({ children }: { children: ReactNode }): ReactNode {
-  const scope = useProviderScope(createBookSessionController);
   const ui = useContext(UIStoreContext);
+  const scope = useProviderScope(() =>
+    createBookSessionController(undefined, ui?.actions.getViewport),
+  );
   const legacySettings = ui ? undefined : use(UIContext)?.settings;
   const legacyUnwrap = legacySettings?.txtHeuristicUnwrap;
   const legacyQuotes = legacySettings?.cjkCornerQuotes;

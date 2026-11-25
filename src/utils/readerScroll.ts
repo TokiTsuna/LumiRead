@@ -140,19 +140,25 @@ function programmaticScroll(
   }
 }
 
+export function getReaderScrollMetrics(container: HTMLElement, axis?: ScrollAxis) {
+  const horizontal = axis ? axis === 'horizontal' : isHorizontalScrollContainer(container);
+  const size = horizontal ? container.clientWidth : container.clientHeight;
+  const extent = Math.max(0, (horizontal ? container.scrollWidth : container.scrollHeight) - size);
+  const offset = horizontal ? container.scrollLeft : container.scrollTop;
+  return { horizontal, size, extent, offset };
+}
+
+export function normalizeScrollRatio(ratio: number): number {
+  return Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+}
+
 export function scrollReaderToRatio(
   container: HTMLElement,
   ratio: number,
   axis?: ScrollAxis,
 ): void {
-  const horizontal = axis ? axis === 'horizontal' : isHorizontalScrollContainer(container);
-  const extent = Math.max(
-    0,
-    horizontal
-      ? container.scrollWidth - container.clientWidth
-      : container.scrollHeight - container.clientHeight,
-  );
-  const target = extent * Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  const { horizontal, extent } = getReaderScrollMetrics(container, axis);
+  const target = extent * normalizeScrollRatio(ratio);
   programmaticScroll(
     container,
     horizontal ? 'horizontal' : 'vertical',
@@ -164,11 +170,28 @@ export function scrollReaderToRatio(
   );
 }
 
+export function getReaderElementScrollOffset(
+  element: Element,
+  container: HTMLElement,
+  block?: ScrollLogicalPosition,
+): number {
+  const { horizontal, offset, extent } = getReaderScrollMetrics(container);
+  const rect = element.getBoundingClientRect();
+  const viewport = container.getBoundingClientRect();
+  let target = offset + (horizontal ? rect.left - viewport.left : rect.top - viewport.top);
+  if (horizontal) {
+    if (rect.left >= viewport.left && rect.right <= viewport.right) target = offset;
+    else if (rect.right > viewport.right) target = offset + rect.right - viewport.right;
+  } else if (block === 'center') target -= (container.clientHeight - rect.height) / 2;
+  return Math.max(0, Math.min(extent, target));
+}
+
 /** Call only after the owning Viewer has committed the matching body version. */
 export function scrollReaderElement(
   element: Element,
   options: ScrollIntoViewOptions = { behavior: 'smooth', block: 'center' },
   scrollContainer?: HTMLElement | null,
+  beforeScroll?: (container: HTMLElement, target: number) => void,
 ): void {
   const container =
     scrollContainer ?? element.closest?.<HTMLElement>('[data-reader-viewport="true"]');
@@ -177,21 +200,8 @@ export function scrollReaderElement(
     return;
   }
   const horizontal = isHorizontalScrollContainer(container);
-  const rect = element.getBoundingClientRect();
-  const viewport = container.getBoundingClientRect();
-  const offset = horizontal ? container.scrollLeft : container.scrollTop;
-  const extent = Math.max(
-    0,
-    horizontal
-      ? container.scrollWidth - container.clientWidth
-      : container.scrollHeight - container.clientHeight,
-  );
-  let target = offset + (horizontal ? rect.left - viewport.left : rect.top - viewport.top);
-  if (horizontal) {
-    if (rect.left >= viewport.left && rect.right <= viewport.right) target = offset;
-    else if (rect.right > viewport.right) target = offset + rect.right - viewport.right;
-  } else if (options.block === 'center') target -= (container.clientHeight - rect.height) / 2;
-  target = Math.max(0, Math.min(extent, target));
+  const target = getReaderElementScrollOffset(element, container, options.block);
+  beforeScroll?.(container, target);
   programmaticScroll(
     container,
     horizontal ? 'horizontal' : 'vertical',

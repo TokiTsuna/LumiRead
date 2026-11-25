@@ -63,6 +63,8 @@ const electronAPI = {
     return filePath ? invoke('file:openDropped', filePath) : null;
   },
   openExternal: url => invoke('shell:openExternal', url),
+  writeClipboardPng: png =>
+    navigator.userActivation.isActive ? invoke('clipboard:writePng', png) : Promise.resolve(false),
 } satisfies IElectronAPI;
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

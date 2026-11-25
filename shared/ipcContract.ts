@@ -1,6 +1,8 @@
 /** ADR-0003 的离线副本上限。 */
 export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
 export const BOOK_ASSET_SCHEME = 'lumiread-asset';
+export const CLIPBOARD_PNG_MAX_BYTES = 64 * 1024 * 1024;
+export const CLIPBOARD_PNG_MAX_PIXELS = 32 * 1024 * 1024;
 
 interface FileContentBase {
   name: string;
@@ -72,6 +74,7 @@ export interface IpcInvokeChannels {
   'book:release': { args: [sessionId: string]; result: void };
   'window:setBackground': { args: [color: string]; result: void };
   'shell:openExternal': { args: [url: string]; result: void };
+  'clipboard:writePng': { args: [png: ArrayBuffer]; result: boolean };
 }
 
 export interface IpcSendChannels {
@@ -122,4 +125,5 @@ export interface IElectronAPI {
   onSourceChanged?: Subscribe<'source:changed'>;
   onEpubBudgetExceeded?: Subscribe<'book:epubBudgetExceeded'>;
   openExternal: Invoke<'shell:openExternal'>;
+  writeClipboardPng?: Invoke<'clipboard:writePng'>;
 }

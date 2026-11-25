@@ -9,9 +9,13 @@ import {
   queryHighlightElement,
   querySearchHighlightElement,
   revealFoldScope,
-  scrollToReaderTarget,
 } from '@/utils/readerNavigation';
-import { scrollReaderElement, scrollReaderToRatio } from '@/utils/readerScroll';
+import {
+  getReaderScrollMetrics,
+  normalizeScrollRatio,
+  scrollReaderElement,
+  scrollReaderToRatio,
+} from '@/utils/readerScroll';
 import { showToast } from '@/utils/toastBus';
 
 export interface UseNavigationExecutorOptions {
@@ -122,12 +126,27 @@ export function useNavigationExecutor({
     return coordinator.registerExecutor();
   }, [coordinator, primary]);
 
-  const executeIntent = (intent: NavigationIntent): void => {
+  const executeIntent = (token: number, intent: NavigationIntent): void => {
     const latest = latestRef.current;
     const viewport = latest.getViewport?.() ?? null;
     const container = latest.containerRef?.current ?? viewport?.getScrollContainer() ?? null;
     const content = latest.contentRef?.current ?? viewport?.getContentElement() ?? null;
     const doc = content?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    const recordLongJump = (scrollContainer: HTMLElement, target: number): void => {
+      const { offset, size } = getReaderScrollMetrics(scrollContainer);
+      if (size > 0 && Math.abs(target - offset) > size)
+        coordinator.recordDeparture({ token, intent });
+    };
+    const jumpToRatio = (ratio: number): void => {
+      if (!container) return;
+      const { extent } = getReaderScrollMetrics(container);
+      recordLongJump(container, extent * normalizeScrollRatio(ratio));
+      scrollReaderToRatio(container, ratio);
+    };
+    const jumpToElement = (element: Element, block?: ScrollLogicalPosition): void => {
+      revealFoldScope(element);
+      scrollReaderElement(element, { behavior: 'smooth', block }, container, recordLongJump);
+    };
 
     switch (intent.type) {
       case 'toc': {
@@ -136,60 +155,45 @@ export function useNavigationExecutor({
             resolveAnchorElement(content, intent.targetId, latest.format) ??
             doc?.getElementById(intent.targetId) ??
             null;
-          if (el) {
-            revealFoldScope(el);
-            scrollReaderElement(el, { behavior: 'smooth', block: 'start' }, container);
-          }
+          if (el) jumpToElement(el, 'start');
           return;
         }
         if (intent.anchor) {
           const target = resolveAnchorElement(content, intent.anchor, latest.format);
-          if (target) {
-            revealFoldScope(target);
-            scrollReaderElement(target, { behavior: 'smooth', block: 'start' }, container);
-          } else if (container) {
-            scrollReaderToRatio(container, 0);
-          }
+          if (target) jumpToElement(target, 'start');
+          else jumpToRatio(0);
           latest.onPendingAnchorCleared?.();
           return;
         }
         if (intent.anchor === null) {
-          if (container) scrollReaderToRatio(container, 0);
+          jumpToRatio(0);
           latest.onPendingAnchorCleared?.();
         }
         return;
       }
       case 'search': {
-        scrollToReaderTarget(() => querySearchHighlightElement(intent.matchIndex, content), {
-          scrollContainer: container,
-          onMissing: () => showToast('未找到目标位置，原文可能已变更'),
-        });
+        const target = querySearchHighlightElement(intent.matchIndex, content);
+        if (target) jumpToElement(target, 'center');
+        else showToast('未找到目标位置，原文可能已变更');
         return;
       }
       case 'highlight': {
-        scrollToReaderTarget(
-          () =>
-            queryHighlightElement(intent.highlightId, content) ||
-            (intent.targetId ? (doc?.getElementById(intent.targetId) ?? null) : null),
-          {
-            scrollContainer: container,
-            onMissing: () => showToast('未找到目标位置，原文可能已变更'),
-          },
-        );
+        const target =
+          queryHighlightElement(intent.highlightId, content) ??
+          (intent.targetId ? doc?.getElementById(intent.targetId) : null);
+        if (target) jumpToElement(target, 'center');
+        else showToast('未找到目标位置，原文可能已变更');
         return;
       }
       case 'bookmark': {
-        if (container) {
-          scrollReaderToRatio(container, intent.ratio);
-        }
+        jumpToRatio(intent.ratio);
         return;
       }
       case 'footnote': {
         const target = doc?.getElementById(intent.targetId) ?? null;
         if (!target) return;
         // 脚注跳转必须先展开折叠作用域，防止目标位于折叠标题或闭合 details 内时无反应。
-        revealFoldScope(target);
-        scrollReaderElement(target, { behavior: 'smooth' }, container);
+        jumpToElement(target);
         const classes =
           intent.flashVariant === 'ref'
             ? FOOTNOTE_REF_FLASH_CLASSES
@@ -203,19 +207,18 @@ export function useNavigationExecutor({
           if (intent.anchor) {
             const target = resolveAnchorElement(content, intent.anchor, latest.format);
             if (target) {
-              revealFoldScope(target);
-              scrollReaderElement(target, { behavior: 'smooth', block: 'start' }, container);
+              jumpToElement(target, 'start');
               if (intent.highlightFlash) {
                 target.classList.add(...ANCHOR_FLASH_CLASSES);
                 scheduleFlashRemoval(target, ANCHOR_FLASH_CLASSES, 1600, latest.safeSetTimeout);
               }
             } else if (intent.fallbackToTop && container) {
-              scrollReaderToRatio(container, 0);
+              jumpToRatio(0);
             } else if (intent.notFoundToast) {
               showToast(intent.notFoundToast);
             }
           } else if (intent.fallbackToTop && container) {
-            scrollReaderToRatio(container, 0);
+            jumpToRatio(0);
           }
         } catch (error) {
           console.warn('Reader anchor jump failed:', error);
@@ -281,7 +284,7 @@ export function useNavigationExecutor({
       const consumed = coordinator.consume(token);
       if (!consumed) return;
       originChapterRef.current = null;
-      executeIntent(consumed);
+      executeIntent(token, consumed);
     });
     pendingFrameRef.current = {
       token,
