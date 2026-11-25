@@ -11,7 +11,7 @@ import { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '../typ
 import { StorageService, DEFAULT_SETTINGS } from '../services/storage';
 import { applyCodeTheme } from '../utils/codeTheme';
 import { showToast } from '../utils/toastBus';
-import { serializedWriteQueue } from '@/utils/writeQueue';
+import { settingsWriteQueue } from '@/utils/writeQueue';
 
 export interface PageNavigator {
   goPrevPage: () => void;
@@ -100,8 +100,8 @@ let settingsWriteVersion = 0;
 function persistSettings(settings: ReaderSettings): Promise<void> {
   const version = ++settingsWriteVersion;
   StorageService.stagePendingSettings(settings);
-  return serializedWriteQueue
-    .run(() => StorageService.saveSettings(settings))
+  return settingsWriteQueue
+    .run(signal => StorageService.saveSettings(settings, signal))
     .then(() => {
       // B→C→B 或 Provider 重挂载时，旧 B 已落库也不能确认最后一笔 B。
       if (version === settingsWriteVersion) StorageService.clearPendingSettings(settings);

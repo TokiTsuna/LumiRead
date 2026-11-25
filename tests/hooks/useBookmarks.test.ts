@@ -4,6 +4,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderHookWithAct } from '../helpers/renderHook.ts';
 import { flushAsyncWork } from '../helpers/async.ts';
+import { libraryWriteQueue } from '@/utils/writeQueue';
 import type { BookMetadata, Bookmark, EpubChapter } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
 
@@ -263,6 +264,7 @@ test('saveBookmark 抛错时提示保存书签失败，且不落库、不进入�
     );
     assert.equal((await StorageService.getBookmarks(book.id)).length, 0, '写库失败不得落库');
     assert.equal(harness.api().bookmarks.length, 0, '写库失败不得进入书签状态');
+    await assert.rejects(libraryWriteQueue.flush(), /disk full/);
   } finally {
     saveBookmark.mock.restore();
     consoleError.mock.restore();
@@ -309,6 +311,7 @@ test('deleteBookmark 抛错时提示删除书签失败，且库中记录保留',
         '删除失败时库中记录必须保留',
       );
       assert.equal(harness.api().bookmarks.length, 1, '删除失败不得把书签从状态中移除');
+      await assert.rejects(libraryWriteQueue.flush(), /idb delete failed/);
     } finally {
       deleteBookmark.mock.restore();
       consoleError.mock.restore();
@@ -596,6 +599,30 @@ test('C-04 并发添加同一位置书签只落库一条并提示已有书签', 
     assert.equal(harness.api().bookmarks.length, 1, '书签状态也必须只有一条');
   } finally {
     unsubscribeToast();
+    await harness.cleanup();
+  }
+});
+
+test('Bookmark 去重以队列内 IndexedDB 的位置为准，而非 React 列表', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage');
+  const book = makeBook('bookmark-db-dedup');
+  await StorageService.saveBook(book);
+  const harness = await renderBookmarksHarness(book);
+  const existing = makeBookmark(book.id);
+  try {
+    assert.deepEqual(harness.api().bookmarks, []);
+    await StorageService.saveBookmark(existing);
+    await harness.run(() => harness.api().handleAddBookmark());
+    assert.deepEqual(await StorageService.getBookmarks(book.id), [existing]);
+    assert.deepEqual(harness.api().bookmarks, [existing]);
+
+    await StorageService.deleteBookmark(existing.id);
+    await harness.run(() => harness.api().handleAddBookmark());
+    const stored = await StorageService.getBookmarks(book.id);
+    assert.equal(stored.length, 1, 'React 中旧 Bookmark 不应拦截新写入');
+    assert.notEqual(stored[0].id, existing.id);
+  } finally {
     await harness.cleanup();
   }
 });

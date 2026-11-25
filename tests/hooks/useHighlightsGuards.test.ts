@@ -26,6 +26,7 @@ interface GuardsHarness {
   api: () => HighlightsApi;
   run(fn: () => Promise<void>): Promise<void>;
   setChapterIndex(index: number): Promise<void>;
+  switchBook(book: BookMetadata): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -112,11 +113,12 @@ async function renderHarness(
   const { useHighlights } = await import('../../src/hooks/useHighlights.ts');
 
   let chapterIndex = initialChapterIndex;
+  let currentBook = book;
   let currentApi: HighlightsApi | null = null;
   const Harness = () => {
     const [textSelection, setTextSelection] = React.useState<TextSelectionData | null>(null);
     const api = useHighlights({
-      currentBook: book,
+      currentBook,
       epubParseResult,
       currentChapterIndex: chapterIndex,
       setCurrentChapterIndex: index => {
@@ -155,6 +157,10 @@ async function renderHarness(
       await act(async () => {
         await clock.advance(20);
       });
+    },
+    async switchBook(book) {
+      currentBook = book;
+      await rerender();
     },
     async cleanup() {
       await act(async () => {
@@ -374,6 +380,35 @@ test('[B-12] EPUB 跨章同文本不误判重叠', async () => {
       'same text in a different EPUB chapter must not be treated as overlap',
     );
     assert.equal((await StorageService.getHighlights(book.id)).length, 2);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('A → B → A 后旧 Highlight 回调不写入，新会话可正常保存', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage');
+  const a = makeBook('highlight-session-a');
+  const b = makeBook('highlight-session-b');
+  await StorageService.saveBook(a);
+  await StorageService.saveBook(b);
+  const harness = await renderHarness(a, null);
+  const addFromOldA = harness.api().handleAddHighlight;
+  try {
+    await harness.switchBook(b);
+    await harness.switchBook(a);
+    await harness.run(async () => {
+      assert.equal(await addFromOldA('yellow', undefined, makeSelection('旧会话')), false);
+      assert.deepEqual(await StorageService.getHighlights(a.id), []);
+      assert.equal(
+        await harness.api().handleAddHighlight('blue', undefined, makeSelection('新会话')),
+        true,
+      );
+    });
+    assert.deepEqual(
+      harness.api().highlights.map(highlight => highlight.text),
+      ['新会话'],
+    );
   } finally {
     await harness.cleanup();
   }

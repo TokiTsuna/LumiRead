@@ -7,6 +7,7 @@ import { showToast } from '../utils/toastBus';
 
 interface DropZoneProps {
   onFileLoaded?: (file: File) => void;
+  onOpenFilePicker?: () => Promise<void> | void;
   onOpenSampleMd?: () => void;
   onOpenSampleEpub?: () => void;
   recentBooks?: BookMetadata[];
@@ -15,7 +16,7 @@ interface DropZoneProps {
 
 export const DropZone: React.FC<DropZoneProps> = props => {
   const reader = useReader();
-  const onFileLoaded = props.onFileLoaded || reader.handleFileLoaded;
+  const onOpenFilePicker = props.onOpenFilePicker || reader.handleOpenFilePicker;
   const onOpenSampleMd = props.onOpenSampleMd || reader.handleOpenSampleMd;
   const onOpenSampleEpub = props.onOpenSampleEpub || reader.handleOpenSampleEpub;
   const recentBooks = props.recentBooks || reader.books;
@@ -23,6 +24,24 @@ export const DropZone: React.FC<DropZoneProps> = props => {
 
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadFile = (file: File, source: 'drop' | 'input') =>
+    props.onFileLoaded ? props.onFileLoaded(file) : reader.handleFileLoaded(file, { source });
+
+  const handleOpenZone = () => {
+    if (
+      !props.onFileLoaded &&
+      typeof window !== 'undefined' &&
+      window.electronAPI?.openNativeFileDialog
+    ) {
+      Promise.resolve(onOpenFilePicker()).catch(err => {
+        console.error('Failed to open file picker:', err);
+        showToast('打开文件失败，请重试');
+      });
+      return;
+    }
+    fileInputRef.current?.click();
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -44,7 +63,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
     if (files.length > 1) {
       showToast('一次仅支持打开一个文件，已打开第一个');
     }
-    Promise.resolve(onFileLoaded(files[0])).catch(err => {
+    Promise.resolve(loadFile(files[0], 'drop')).catch(err => {
       console.error('Failed to load dropped file:', err);
       showToast('文件读取失败，请重试');
     });
@@ -52,7 +71,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      Promise.resolve(onFileLoaded(e.target.files[0])).catch(err => {
+      Promise.resolve(loadFile(e.target.files[0], 'input')).catch(err => {
         console.error('Failed to load selected file:', err);
         showToast('文件读取失败，请重试');
       });
@@ -81,11 +100,11 @@ export const DropZone: React.FC<DropZoneProps> = props => {
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={handleOpenZone}
           onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              fileInputRef.current?.click();
+              handleOpenZone();
             }
           }}
           className={`p-10 sm:p-14 border-2 transition-all duration-150 cursor-pointer flex flex-col items-center justify-center text-center group ${

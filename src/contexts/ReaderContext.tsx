@@ -9,12 +9,20 @@ import React, {
   useLayoutEffect,
   ReactNode,
 } from 'react';
-import { BookMetadata, TocItem } from '../types/reader';
+import { BookData, BookMetadata, TocItem } from '../types/reader';
 import { ElectronFilePayload } from '../types/electron';
-import { StorageService, StorageUnavailableError } from '../services/storage';
+import {
+  computeBookWriteTimeoutMs,
+  StorageService,
+  StorageUnavailableError,
+  type StagedBookProgress,
+} from '@/services/storage';
 import type { MarkdownParseResult } from '../services/markdownParser';
 import { cleanupEpubBlobUrls, type EpubParseResult } from '../services/epubParser';
-import { serializedWriteQueue } from '../utils/writeQueue';
+import { clearChapterSearchCache } from '@/services/search';
+import { clearMermaidCache } from '@/services/mermaidService';
+import { libraryWriteQueue } from '@/utils/writeQueue';
+import type { BookSession } from '@/utils/withBookGuard';
 import { showToast } from '../utils/toastBus';
 import { useTocNavigation } from '../hooks/useTocNavigation';
 import {
@@ -48,7 +56,7 @@ export interface ReaderContextType {
     opts?: { keepPendingAnchor?: boolean },
   ) => Promise<BookMetadata | null>;
   openFilePayload: (payload: ElectronFilePayload) => Promise<void>;
-  handleFileLoaded: (file: File) => Promise<void>;
+  handleFileLoaded: (file: File, opts?: { source?: 'drop' | 'input' }) => Promise<void>;
   handleOpenFilePicker: () => Promise<void>;
   handleOpenSampleMd: () => Promise<void>;
   handleOpenSampleEpub: () => Promise<void>;
@@ -65,6 +73,9 @@ export interface ReaderContextType {
    * 而不必重载整个页面。传入 null 即退出当前阅读会话。
    */
   setCurrentBook: React.Dispatch<React.SetStateAction<BookMetadata | null>>;
+  resetReaderSession: () => void;
+  sessionEpoch: number;
+  getBookSession: () => BookSession | undefined;
   persistProgress: (progress: number, currentLocation?: string, chapterIndex?: number) => void;
   selectTocItem: (item: TocItem) => void;
   pendingAnchor: string | null;
@@ -77,34 +88,51 @@ export const MAX_WEB_TEXT_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export const ReaderContext = createContext<ReaderContextType | undefined>(undefined);
 
-/**
- * C-67：等待全局写队列排空，同时吞掉“最近一次失败”的重复上报。
- *
- * serializedWriteQueue 的 failure 与来源无关：高亮/书签/整书保存失败后，
- * 若在 pagehide/换书时用 flush().catch(reportWriteFailure) 消费，用户会看到
- * 误导性的“阅读进度保存失败”。进度写入自己的失败由
- * `run(writePendingProgress).catch(reportWriteFailure)` 上报一次；本屏障只负责
- * 等待与消费，因此既不 reject 也不触发 toast。
- *
- * 导出以便单测（真实队列 + 订阅 toastBus 断言零提示）。
- */
+/** 兼容旧调用者：显式确认 flush 的失败，不用于新代码的纯屏障。 */
 export async function settleQueueFailureForBarrier(
-  queue: Pick<typeof serializedWriteQueue, 'flush'> = serializedWriteQueue,
+  queue: Pick<typeof libraryWriteQueue, 'flush'> = libraryWriteQueue,
 ): Promise<void> {
   try {
     await queue.flush();
-  } catch (err) {
-    console.warn(
-      'serializedWriteQueue.flush() consumed a failure that was already reported by its task:',
-      err,
-    );
+  } catch (error) {
+    console.warn('A library write failure was already reported by its task:', error);
   }
+}
+
+interface ProgressWrite {
+  snapshot: StagedBookProgress;
+  sessionEpoch: number;
+}
+
+function applySavedProgress(book: BookMetadata, snapshot: StagedBookProgress): BookMetadata {
+  if (book.id !== snapshot.bookId) return book;
+  const currentLocation = snapshot.currentLocation ?? book.currentLocation;
+  const currentChapterIndex = snapshot.chapterIndex ?? book.currentChapterIndex;
+  if (
+    book.readingProgress === snapshot.progress &&
+    book.currentLocation === currentLocation &&
+    book.currentChapterIndex === currentChapterIndex
+  )
+    return book;
+  return {
+    ...book,
+    readingProgress: snapshot.progress,
+    currentLocation,
+    currentChapterIndex,
+    lastReadAt: Math.max(book.lastReadAt, snapshot.updatedAt),
+  };
 }
 
 export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const settings = useContext(UIContext)?.settings;
   const [books, setBooks] = useState<BookMetadata[]>([]);
-  const [currentBook, setCurrentBook] = useState<BookMetadata | null>(null);
+  const shelfRevision = useRef(0);
+  const updateBookList = useCallback((next: React.SetStateAction<BookMetadata[]>) => {
+    shelfRevision.current++;
+    setBooks(next);
+  }, []);
+  const [currentBook, setCurrentBookState] = useState<BookMetadata | null>(null);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const [mdParseResult, setMdParseResult] = useState<MarkdownParseResult | null>(null);
   const [epubParseResult, setEpubParseResult] = useState<EpubParseResult | null>(null);
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(0);
@@ -119,20 +147,29 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   const loadSeqRef = useRef<number>(0);
   const lastActualSaveAtRef = useRef<number>(0);
   const currentBookRef = useRef<BookMetadata | null>(null);
+  const sessionEpochRef = useRef(0);
   const deletedBookIdsRef = useRef<Set<string>>(new Set());
 
-  // Pending progress throttle state
-  const pendingProgressRef = useRef<{
-    bookId: string;
-    progress: number;
-    currentLocation?: string;
-    chapterIndex?: number;
-  } | null>(null);
+  const pendingProgressRef = useRef<StagedBookProgress | null>(null);
+  // 已入队不等于已提交；关闭页面时也要暂存被慢写阻塞的进度。
+  const progressWritesRef = useRef(new Map<string, ProgressWrite>());
+  // 每本书至多保持一个在途排空任务，执行时读取最新快照，避免高频滚动灌满写队列。
+  const inFlightProgressBooksRef = useRef(new Set<string>());
+  const recoveringProgressIds = useRef(new Set<string>());
+  const lastProgressIntentAt = useRef(0);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // M5：进度写失败 toast 节流（IDB 持续故障时防止滚动期间刷屏）
+  const mountedRef = useRef(true);
   const lastProgressFailToastAtRef = useRef<number>(0);
-  // H1：全部 IndexedDB 写共用 serializedWriteQueue 单例（含高亮/书签/删书），
-  // 保证“先写后删”时删除级联必然看到该写入，避免孤儿数据在重开同一文件时复活。
+
+  const updateCurrentBook = useCallback((book: BookMetadata | null) => {
+    currentBookRef.current = book;
+    setCurrentBookState(book);
+  }, []);
+  const advanceSessionEpoch = useCallback(() => setSessionEpoch(++sessionEpochRef.current), []);
+  const getBookSession = useCallback((): BookSession | undefined => {
+    const bookId = currentBookRef.current?.id;
+    return bookId ? { bookId, sessionEpoch: sessionEpochRef.current } : undefined;
+  }, []);
 
   const reportWriteFailure = useCallback((err: unknown) => {
     console.error('Failed to persist reading data:', err);
@@ -143,108 +180,158 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  const writePendingProgress = useCallback(async () => {
-    const pending = pendingProgressRef.current;
-    if (!pending) return;
-    pendingProgressRef.current = null;
+  const writePendingProgress = useCallback(
+    async (bookId: string, signal: AbortSignal): Promise<ProgressWrite | undefined> => {
+      const writes = progressWritesRef.current;
+      const write = writes.get(bookId);
+      if (!write || deletedBookIdsRef.current.has(bookId)) return undefined;
+      const snapshot = write.snapshot;
+      const { progress, currentLocation, chapterIndex, updatedAt } = snapshot;
 
-    try {
-      await StorageService.updateProgress(
-        pending.bookId,
-        pending.progress,
-        pending.currentLocation,
-        pending.chapterIndex,
-      );
-      lastActualSaveAtRef.current = Date.now();
-      // B-21 / B-30：进度落库只在 readingProgress / currentLocation /
-      // currentChapterIndex 真正变化时才重建 state 对象（比较不看 lastReadAt）。
-      // 否则每 ≤1.5s 一次的快照会让 26 字段的 contextValue 重建、两个 Viewer
-      // 及其监听器全树重渲染。值未变的 updater 返回原引用。
-      const savedAt = Date.now();
-      setCurrentBook(prev => {
-        if (!prev || prev.id !== pending.bookId) return prev;
-        const nextLocation =
-          pending.currentLocation !== undefined ? pending.currentLocation : prev.currentLocation;
-        const nextChapterIndex =
-          pending.chapterIndex !== undefined ? pending.chapterIndex : prev.currentChapterIndex;
-        if (
-          prev.readingProgress === pending.progress &&
-          prev.currentLocation === nextLocation &&
-          prev.currentChapterIndex === nextChapterIndex
-        ) {
-          return prev;
+      try {
+        await StorageService.updateProgress(bookId, progress, currentLocation, chapterIndex, {
+          updatedAt,
+          signal,
+        });
+        signal.throwIfAborted();
+        if (deletedBookIdsRef.current.has(bookId)) return write;
+        StorageService.clearPendingProgress(bookId, snapshot);
+        lastActualSaveAtRef.current = Date.now();
+        if (writes.get(bookId) === write) {
+          writes.delete(bookId);
+          if (pendingProgressRef.current === snapshot) pendingProgressRef.current = null;
+          if (writes.size === 0 && persistTimerRef.current !== null) {
+            clearTimeout(persistTimerRef.current);
+            persistTimerRef.current = null;
+          }
         }
-        return {
-          ...prev,
-          readingProgress: pending.progress,
-          lastReadAt: savedAt,
-          currentLocation: nextLocation,
-          currentChapterIndex: nextChapterIndex,
-        };
-      });
-      setBooks(prev => {
-        const index = prev.findIndex(book => book.id === pending.bookId);
-        if (index === -1) return prev;
-        const book = prev[index];
-        const nextLocation =
-          pending.currentLocation !== undefined ? pending.currentLocation : book.currentLocation;
-        const nextChapterIndex =
-          pending.chapterIndex !== undefined ? pending.chapterIndex : book.currentChapterIndex;
-        if (
-          book.readingProgress === pending.progress &&
-          book.currentLocation === nextLocation &&
-          book.currentChapterIndex === nextChapterIndex
-        ) {
-          return prev;
+
+        const live = currentBookRef.current;
+        if (live && write.sessionEpoch === sessionEpochRef.current) {
+          const updated = applySavedProgress(live, snapshot);
+          if (updated !== live) updateCurrentBook(updated);
         }
-        const nextBooks = prev.slice();
-        nextBooks[index] = {
-          ...book,
-          readingProgress: pending.progress,
-          lastReadAt: savedAt,
-          currentLocation: nextLocation,
-          currentChapterIndex: nextChapterIndex,
-        };
-        return nextBooks;
-      });
-    } catch (err) {
-      // Retry failed progress on a later flush without replacing newer updates
-      // or resurrecting a deleted book.
-      if (
-        !pendingProgressRef.current &&
-        currentBookRef.current?.id === pending.bookId &&
-        !deletedBookIdsRef.current.has(pending.bookId)
-      ) {
-        pendingProgressRef.current = pending;
+        setBooks(prev => {
+          const index = prev.findIndex(book => book.id === bookId);
+          if (index === -1) return prev;
+          const updated = applySavedProgress(prev[index], snapshot);
+          if (updated === prev[index]) return prev;
+          const next = prev.slice();
+          next[index] = updated;
+          return next;
+        });
+        return write;
+      } catch (error) {
+        if (writes.get(bookId) === write && !deletedBookIdsRef.current.has(bookId)) {
+          StorageService.stagePendingProgress(snapshot);
+        }
+        throw error;
       }
-      throw err;
-    }
-  }, []);
+    },
+    [updateCurrentBook],
+  );
 
-  const flushPendingProgress = useCallback((): Promise<void> => {
-    if (persistTimerRef.current) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
-    // 进度自身的失败在此处上报一次（run 的 catch）。
-    void serializedWriteQueue.run(writePendingProgress).catch(reportWriteFailure);
-    // C-67：flush 只做等待屏障。全局队列的 failure 与来源无关（高亮/书签/整书
-    // 保存失败也会被记录），若在这里 .catch(reportWriteFailure) 就会在 pagehide
-    // /换书时把“进度保存失败”误报给用户。失败已在产生它的任务处上报，这里只
-    // 消费队列 failure 并 console.warn，绝不弹 toast。
-    return settleQueueFailureForBarrier();
+  const submitPendingProgress = useCallback(() => {
+    const submit = () => {
+      if (persistTimerRef.current !== null) {
+        clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      const inFlight = inFlightProgressBooksRef.current;
+      for (const [bookId] of progressWritesRef.current) {
+        if (inFlight.has(bookId) || deletedBookIdsRef.current.has(bookId)) continue;
+        inFlight.add(bookId);
+        const snapshotAtEnqueue = progressWritesRef.current.get(bookId);
+        let attempted: ProgressWrite | undefined;
+        void libraryWriteQueue
+          .run(async signal => {
+            attempted = progressWritesRef.current.get(bookId);
+            await writePendingProgress(bookId, signal);
+          })
+          .catch(reportWriteFailure)
+          .finally(() => {
+            inFlight.delete(bookId);
+            const latest = progressWritesRef.current.get(bookId);
+            const baseline = attempted ?? snapshotAtEnqueue;
+            // 写入期间 200ms 防抖已到期且有更新快照时立即补写一次，未到期则等待现有定时器。
+            if (
+              mountedRef.current &&
+              latest &&
+              latest !== baseline &&
+              !deletedBookIdsRef.current.has(bookId) &&
+              persistTimerRef.current === null
+            ) {
+              submit();
+            }
+          });
+      }
+    };
+    submit();
   }, [writePendingProgress, reportWriteFailure]);
 
-  // Whole-book saves share the same serialized queue as progress writes, so a
-  // full BookData write can never overtake or be overtaken by a newer progress
-  // update for the same book.
-  const enqueueBookSave = useCallback((save: () => Promise<void>): Promise<void> => {
-    return serializedWriteQueue.run(save);
+  const flushPendingProgress = useCallback(async (): Promise<void> => {
+    const before = new Map(progressWritesRef.current);
+    submitPendingProgress();
+    await libraryWriteQueue.flushBarrier();
+    // 若首轮写入期间有新快照到达，再排空一轮，确保换书/退出前全部落库而不重跑失败项。
+    const hasNewerWrite = Array.from(progressWritesRef.current.entries()).some(
+      ([bookId, write]) => !deletedBookIdsRef.current.has(bookId) && before.get(bookId) !== write,
+    );
+    if (hasNewerWrite) {
+      submitPendingProgress();
+      await libraryWriteQueue.flushBarrier();
+    }
+  }, [submitPendingProgress]);
+
+  const discardPendingProgress = useCallback((bookId: string) => {
+    if (pendingProgressRef.current?.bookId === bookId) pendingProgressRef.current = null;
+    progressWritesRef.current.delete(bookId);
+    StorageService.clearPendingProgress(bookId);
   }, []);
 
-  useEffect(() => {
-    currentBookRef.current = currentBook;
-  }, [currentBook]);
+  const recoverPendingProgress = useCallback(
+    (targetBookId?: string) => {
+      for (const snapshot of StorageService.getPendingProgress(targetBookId)) {
+        const { bookId } = snapshot;
+        const recovering = recoveringProgressIds.current;
+        if (
+          recovering.has(bookId) ||
+          deletedBookIdsRef.current.has(bookId) ||
+          progressWritesRef.current.has(bookId)
+        )
+          continue;
+        recovering.add(bookId);
+        void libraryWriteQueue
+          .run(async signal => {
+            if (!deletedBookIdsRef.current.has(bookId) && !progressWritesRef.current.has(bookId)) {
+              await StorageService.consumePendingProgress(snapshot, signal);
+            }
+          })
+          .catch(reportWriteFailure)
+          .finally(() => recovering.delete(bookId));
+      }
+    },
+    [reportWriteFailure],
+  );
+
+  const prepareBookOpen = useCallback(
+    (bookId?: string) => {
+      if (bookId) recoverPendingProgress(bookId);
+      return flushPendingProgress();
+    },
+    [flushPendingProgress, recoverPendingProgress],
+  );
+
+  // 整书与进度、标注、删除共用 libraryWriteQueue；事务期限先到才可安全释放顺序锁。
+  const enqueueBookSave = useCallback(
+    (save: (signal?: AbortSignal) => Promise<void>, book?: BookData): Promise<void> => {
+      return libraryWriteQueue.run(
+        save,
+        book ? { timeoutMs: computeBookWriteTimeoutMs(book) + 5_000 } : undefined,
+      );
+    },
+    [],
+  );
 
   /**
    * B-18：解析期间可能已产生更新进度（persistProgress → pendingProgressRef，或
@@ -252,8 +339,8 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
    * 该回调覆盖点击时的快照，避免 Viewer 按旧位置重挂载并再次写回旧进度。
    */
   const resolveLatestProgress = useCallback((bookId: string): LatestBookProgress | null => {
-    const pending = pendingProgressRef.current;
-    if (pending && pending.bookId === bookId) {
+    const pending = progressWritesRef.current.get(bookId)?.snapshot;
+    if (pending && !deletedBookIdsRef.current.has(bookId)) {
       return {
         readingProgress: pending.progress,
         currentLocation: pending.currentLocation,
@@ -280,23 +367,31 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   // Cleanup Blob URLs and pending timers on unmount & flush on pagehide/beforeunload/visibilitychange
   useEffect(() => {
+    mountedRef.current = true;
     const handleUnload = () => {
-      flushPendingProgress();
+      for (const [bookId, write] of progressWritesRef.current) {
+        if (!deletedBookIdsRef.current.has(bookId))
+          StorageService.stagePendingProgress(write.snapshot);
+      }
+      void flushPendingProgress();
     };
     const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        flushPendingProgress();
-      }
+      if (document.visibilityState === 'hidden') handleUnload();
     };
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      flushPendingProgress();
+      handleUnload();
+      if (persistTimerRef.current !== null) {
+        clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
       releaseActiveBlobUrls();
     };
   }, [flushPendingProgress, releaseActiveBlobUrls]);
@@ -304,13 +399,13 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   // Initialize books from IndexedDB
   useEffect(() => {
     let cancelled = false;
-    const initialSeq = loadSeqRef.current;
+    const initialRevision = shelfRevision.current;
     const initBooks = async () => {
       try {
+        recoverPendingProgress();
+        await libraryWriteQueue.flushBarrier();
         const allBooks = await StorageService.getAllBooks();
-        if (!cancelled && initialSeq === loadSeqRef.current) {
-          setBooks(allBooks.filter(book => !deletedBookIdsRef.current.has(book.id)));
-        }
+        if (!cancelled && initialRevision === shelfRevision.current) setBooks(allBooks);
       } catch (err) {
         // B-09：存储不可用（开库超时等）与普通读取失败区分提示，避免书架永远空白而
         // 用户不知道原因；StorageService 其余方法的行为不变。
@@ -327,62 +422,60 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [recoverPendingProgress]);
 
   const persistProgress = useCallback(
     (progress: number, currentLocation?: string, chapterIndex?: number) => {
-      // B-21 / B-30：从 ref 读取当前书，而不是把 currentBook 对象放进依赖。
-      // 依赖对象会让 persistProgress 在每次进度落库后换身份，进而重建
-      // 26 字段的 contextValue 并让两个 Viewer 的滚动监听被反复重绑。
       const activeBook = currentBookRef.current;
-      if (!activeBook) return;
+      if (!activeBook || deletedBookIdsRef.current.has(activeBook.id)) return;
       const bookId = activeBook.id;
-      const numericProgress = Number(progress);
-      const roundedProgress = Number.isFinite(numericProgress)
-        ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
+      const roundedProgress = Number.isFinite(progress)
+        ? Math.max(0, Math.min(100, Math.round(progress * 100) / 100))
         : 0;
       const now = Date.now();
-
-      pendingProgressRef.current = {
+      const updatedAt = Math.max(now, activeBook.lastReadAt + 1, lastProgressIntentAt.current + 1);
+      lastProgressIntentAt.current = updatedAt;
+      const previous = progressWritesRef.current.get(bookId)?.snapshot;
+      const snapshot = {
         bookId,
         progress: roundedProgress,
-        currentLocation,
-        chapterIndex,
+        currentLocation: currentLocation ?? previous?.currentLocation,
+        chapterIndex: chapterIndex ?? previous?.chapterIndex,
+        updatedAt,
       };
+      pendingProgressRef.current = snapshot;
+      progressWritesRef.current.set(bookId, {
+        snapshot,
+        sessionEpoch: sessionEpochRef.current,
+      });
 
-      const scheduleSave = () => {
-        if (persistTimerRef.current) {
-          clearTimeout(persistTimerRef.current);
-          persistTimerRef.current = null;
-        }
-        void serializedWriteQueue.run(writePendingProgress).catch(reportWriteFailure);
-      };
-
-      // Throttling: if continuous scrolling lasts >= 1500ms, force flush.
-      // All writes are serialized through the write queue so a newer progress
-      // value can never be overwritten by an older in-flight write.
-      if (now - lastActualSaveAtRef.current >= 1500) {
-        scheduleSave();
+      if (
+        !inFlightProgressBooksRef.current.has(bookId) &&
+        now - lastActualSaveAtRef.current >= 1500
+      ) {
+        submitPendingProgress();
       } else {
-        if (persistTimerRef.current) {
-          clearTimeout(persistTimerRef.current);
-        }
-        persistTimerRef.current = setTimeout(scheduleSave, 200);
+        if (persistTimerRef.current !== null) clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = setTimeout(submitPendingProgress, 200);
       }
     },
-    [writePendingProgress, reportWriteFailure],
+    [submitPendingProgress],
   );
 
   // Loaders submit a complete session instead of coordinating independent reader setters.
-  const commitBookOpen = useCallback((commit: BookOpenCommit) => {
-    setCurrentBook(commit.book);
-    setMdParseResult(commit.format === 'text' ? commit.result : null);
-    setEpubParseResult(commit.format === 'epub' ? commit.result : null);
-    setToc(commit.result.toc);
-    setActiveTocId(null);
-    setCurrentChapterIndex(commit.chapterIndex);
-    setOpenSequence(commit.sequence);
-  }, []);
+  const commitBookOpen = useCallback(
+    (commit: BookOpenCommit) => {
+      advanceSessionEpoch();
+      updateCurrentBook(commit.book);
+      setMdParseResult(commit.format === 'text' ? commit.result : null);
+      setEpubParseResult(commit.format === 'epub' ? commit.result : null);
+      setToc(commit.result.toc);
+      setActiveTocId(null);
+      setCurrentChapterIndex(commit.chapterIndex);
+      setOpenSequence(commit.sequence);
+    },
+    [advanceSessionEpoch, updateCurrentBook],
+  );
 
   const replaceTextContent = useCallback((result: MarkdownParseResult) => {
     setMdParseResult(result);
@@ -399,23 +492,50 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     setIsLoading(false);
     setPendingAnchor(null);
   }, []);
-  const resetReaderSession = useCallback(() => {
-    setCurrentBook(null);
+  const clearReaderSession = useCallback(() => {
+    advanceSessionEpoch();
+    updateCurrentBook(null);
+    releaseActiveBlobUrls();
+    clearChapterSearchCache();
+    clearMermaidCache();
     setMdParseResult(null);
     setEpubParseResult(null);
     setToc([]);
     setActiveTocId(null);
     setCurrentChapterIndex(0);
-  }, []);
+  }, [advanceSessionEpoch, releaseActiveBlobUrls, updateCurrentBook]);
+
+  const resetReaderSession = useCallback(() => {
+    loadSeqRef.current++;
+    cancelBookLoad();
+    void flushPendingProgress();
+    clearReaderSession();
+  }, [cancelBookLoad, clearReaderSession, flushPendingProgress]);
+
+  const setCurrentBook = useCallback<ReaderContextType['setCurrentBook']>(
+    action => {
+      const prev = currentBookRef.current;
+      const next = typeof action === 'function' ? action(prev) : action;
+      if (next === prev) return;
+      if (!next) {
+        resetReaderSession();
+        return;
+      }
+      if (next.id !== prev?.id) advanceSessionEpoch();
+      updateCurrentBook(next);
+    },
+    [advanceSessionEpoch, resetReaderSession, updateCurrentBook],
+  );
 
   const epubSession = epubParseResult?.session;
   useEffect(
     () =>
       epubSession?.onFatalError(error => {
+        if (getBookSession()?.sessionEpoch !== sessionEpoch) return;
         resetReaderSession();
         showToast(error.message);
       }),
-    [epubSession, resetReaderSession],
+    [epubSession, getBookSession, resetReaderSession, sessionEpoch],
   );
 
   useEffect(() => {
@@ -469,13 +589,15 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     handleDeleteBook,
   } = useBookFileActions({
     sessionRefs,
-    persistence: { flushPendingProgress, enqueueBookSave },
+    shelfBooks: books,
+    persistence: { flushPendingProgress: prepareBookOpen, enqueueBookSave, discardPendingProgress },
     loaderActions: { loadMarkdownContent, loadEpubBlob },
     stateActions: {
-      updateBookList: setBooks,
+      updateBookList,
       clearPendingAnchor,
       cancelBookLoad,
-      resetReaderSession,
+      finishContentLoad,
+      resetReaderSession: clearReaderSession,
     },
     limits: {
       maxWebEpubSizeBytes: MAX_WEB_EPUB_SIZE_BYTES,
@@ -517,6 +639,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setCurrentChapterIndex,
       setActiveTocId,
       setCurrentBook,
+      resetReaderSession,
+      sessionEpoch,
+      getBookSession,
       persistProgress,
       selectTocItem,
       openSequence,
@@ -546,6 +671,9 @@ export const ReaderProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setCurrentChapterIndex,
       setActiveTocId,
       setCurrentBook,
+      resetReaderSession,
+      sessionEpoch,
+      getBookSession,
       persistProgress,
       selectTocItem,
     ],

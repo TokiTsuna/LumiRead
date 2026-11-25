@@ -7,7 +7,7 @@ import type { ContextType } from 'react';
 import type { JSDOM } from 'jsdom';
 import type { ReaderSettings, ThemeMode } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
-import { serializedWriteQueue } from '../../src/utils/writeQueue';
+import { libraryWriteQueue, settingsWriteQueue } from '../../src/utils/writeQueue';
 
 async function resetDatabase(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -284,7 +284,7 @@ test('连续 updateSettings 在防抖窗口内只落库一次且最终值为最�
   }
 });
 
-test('ReaderSettings 常规持久化等待 serializedWriteQueue 中的在途写入', async () => {
+test('ReaderSettings 等待自己的在途写入，但不被 libraryWriteQueue 阻塞', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
   const env = await installDomEnvironment();
@@ -298,7 +298,12 @@ test('ReaderSettings 常规持久化等待 serializedWriteQueue 中的在途写�
   const gate = new Promise<void>(resolve => {
     release = resolve;
   });
-  const blocker = serializedWriteQueue.run(() => gate);
+  const blocker = settingsWriteQueue.run(() => gate);
+  let releaseLibrary!: () => void;
+  const libraryGate = new Promise<void>(resolve => {
+    releaseLibrary = resolve;
+  });
+  const libraryBlocker = libraryWriteQueue.run(() => libraryGate);
   let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
   try {
     harness = await renderUiProvider(env.dom);
@@ -308,13 +313,18 @@ test('ReaderSettings 常规持久化等待 serializedWriteQueue 中的在途写�
     await clock.advance(300);
     assert.equal(saved.length, 0, '设置不得绕过在途写入直接落库');
     release();
-    await serializedWriteQueue.flush();
-    assert.equal((await StorageService.getSettings()).fontSize, 23);
+    await settingsWriteQueue.flush();
+    assert.equal(
+      (await StorageService.getSettings()).fontSize,
+      23,
+      '书库任务仍未释放，设置应已提交',
+    );
   } finally {
     release();
-    await blocker;
+    releaseLibrary();
+    await Promise.all([blocker, libraryBlocker]);
     if (harness) await harness.unmount();
-    await serializedWriteQueue.flush();
+    await settingsWriteQueue.flush();
     StorageService.saveSettings = originalSaveSettings;
     env.restore();
   }
@@ -377,7 +387,7 @@ test('ReaderSettings 在途 B→C→B 写入中旧 B 确认不能清空最后一
     }
     await originalSaveSettings(snapshot);
   };
-  const blocker = serializedWriteQueue.run(() => queueGate);
+  const blocker = settingsWriteQueue.run(() => queueGate);
   let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
   try {
     harness = await renderUiProvider(env.dom);
@@ -394,7 +404,7 @@ test('ReaderSettings 在途 B→C→B 写入中旧 B 确认不能清空最后一
     assert.ok(staged, '旧 B 虽与最终快照等值，但中间 C 仍会覆盖它，必须保留兜底');
     assert.equal(JSON.parse(staged).fontSize, 21);
     releaseFinal();
-    await serializedWriteQueue.flush();
+    await settingsWriteQueue.flush();
     assert.equal((await StorageService.getSettings()).fontSize, 21);
     assert.equal(env.dom.window.localStorage.getItem('lumiread:pending-settings'), null);
   } finally {
@@ -402,7 +412,7 @@ test('ReaderSettings 在途 B→C→B 写入中旧 B 确认不能清空最后一
     releaseQueue();
     releaseFinal();
     await blocker;
-    await serializedWriteQueue.flush();
+    await settingsWriteQueue.flush();
     StorageService.saveSettings = originalSaveSettings;
     env.restore();
   }
@@ -468,7 +478,7 @@ for (const action of ['updateSettings', 'resetSettings', 'cycleTheme'] as const)
       });
     } finally {
       if (harness) await harness.unmount();
-      await serializedWriteQueue.flush();
+      await settingsWriteQueue.flush();
       env.restore();
     }
   });
@@ -484,7 +494,7 @@ for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    const blocker = serializedWriteQueue.run(() => gate);
+    const blocker = settingsWriteQueue.run(() => gate);
     let harness: Awaited<ReturnType<typeof renderUiProvider>> | null = null;
     try {
       harness = await renderUiProvider(env.dom);
@@ -515,7 +525,7 @@ for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
       );
       release();
       await clock.advance(300);
-      await serializedWriteQueue.flush();
+      await settingsWriteQueue.flush();
       assert.equal((await StorageService.getSettings()).fontSize, 21);
       assert.equal((await StorageService.getSettings()).theme, 'forest');
       assert.equal(env.dom.window.localStorage.getItem('lumiread:pending-settings'), null);
@@ -523,7 +533,7 @@ for (const eventName of ['beforeunload', 'pagehide', 'unmount']) {
       if (harness) await harness.unmount();
       release();
       await blocker;
-      await serializedWriteQueue.flush();
+      await settingsWriteQueue.flush();
       env.restore();
     }
   });

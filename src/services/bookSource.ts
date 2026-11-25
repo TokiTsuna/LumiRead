@@ -1,45 +1,49 @@
-import type { BookData } from '@/types/reader';
-import type { ElectronFilePayload } from '@/types/electron';
-import { computeBufferFingerprint, computeTextFingerprintForFile } from '@/utils/fileFingerprint';
+import type { BookData, BookMetadata } from '@/types/reader';
+import { LOCAL_BOOK_CACHE_LIMIT_BYTES, type ElectronFilePayload } from '../../shared/ipcContract';
 
-export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
+export { LOCAL_BOOK_CACHE_LIMIT_BYTES };
 
 export type BookSource = (
   { kind: 'text'; text: string } | { kind: 'epub'; data: Blob | ArrayBuffer | Uint8Array }
 ) & { cachedFallback?: boolean };
 
-/** Keep v3 records compatible while omitting large bodies backed by a trusted local source. */
+/** 会话级载荷只为大文件保存重定位元数据；历史无凭证记录不受影响。 */
+export function shouldCacheBookContent(
+  book: Pick<BookMetadata, 'sourcePath' | 'sourceToken' | 'fileSize'>,
+  persistence?: ElectronFilePayload['persistence'],
+): boolean {
+  return !(
+    book.sourcePath &&
+    book.fileSize > LOCAL_BOOK_CACHE_LIMIT_BYTES &&
+    (book.sourceToken || persistence === 'session')
+  );
+}
+
+/** 继续使用 v3 记录，大文件的可信来源可替代离线正文。 */
 export function prepareBookForStorage(book: BookData): BookData {
   const { rawContent, epubBlob, ...metadata } = book;
   const bytes = Math.max(book.fileSize, epubBlob?.size ?? (rawContent?.length ?? 0) * 2);
-  return book.sourcePath && book.sourceToken && bytes > LOCAL_BOOK_CACHE_LIMIT_BYTES
-    ? metadata
-    : book;
+  return shouldCacheBookContent({ ...metadata, fileSize: bytes }) ? book : metadata;
 }
 
-async function sourceFromPayload(
-  payload: ElectronFilePayload,
-  book: BookData,
-): Promise<BookSource> {
-  let source: BookSource;
-  let fingerprint: string;
-  if (book.format === 'epub' && payload.data) {
-    source = { kind: 'epub', data: payload.data };
-    fingerprint = payload.contentFingerprint ?? (await computeBufferFingerprint(payload.data));
-  } else if (book.format !== 'epub' && payload.content !== undefined) {
-    source = { kind: 'text', text: payload.content };
-    fingerprint = await computeTextFingerprintForFile(
-      payload.content,
-      payload.name,
-      payload.content.length,
-    );
-  } else {
+function sourceFromPayload(payload: ElectronFilePayload, book: BookData): BookSource {
+  if (
+    (book.format === 'epub') !== payload.isBinary ||
+    (payload.isBinary ? !payload.data : typeof payload.content !== 'string')
+  ) {
     throw new Error('本地文件读取不完整，请重新打开该文件');
   }
-  if (book.contentFingerprint && book.contentFingerprint !== fingerprint) {
+  const legacyFingerprint = payload.isBinary ? undefined : payload.legacyTextFingerprint;
+  if (
+    book.contentFingerprint &&
+    book.contentFingerprint !== payload.contentFingerprint &&
+    book.contentFingerprint !== legacyFingerprint
+  ) {
     throw new Error('本地文件内容已变化，请重新打开文件，避免混用阅读进度和批注');
   }
-  return source;
+  return payload.isBinary
+    ? { kind: 'epub', data: payload.data }
+    : { kind: 'text', text: payload.content };
 }
 
 /** Prefer disk without cloning IndexedDB payloads; small cached files can still open offline. */

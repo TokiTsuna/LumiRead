@@ -1,83 +1,159 @@
-import path from 'path';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
+import path from 'node:path';
+import type { BinaryFileContent, FileContentPayload, TextFileContent } from '../shared/ipcContract';
+import { decodeTextBuffer } from '../shared/textEncoding';
+import { checkFileSizeLimit, isAllowedSourcePath } from './policy';
 
-export interface BinaryPayloadResult {
-  name: string;
-  path: string;
-  data: ArrayBuffer;
-  isBinary: true;
-  sourceToken?: string;
-  fileSize?: number;
-  contentFingerprint?: string;
+interface FileFingerprint {
+  fileSize: number;
+  contentFingerprint: string;
 }
 
-export interface TextPayloadResult {
-  name: string;
-  path: string;
-  content: string;
-  isBinary: false;
-  sourceToken?: string;
-  fileSize?: number;
+function sha256(bytes: Buffer | string): string {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
-export type FilePayloadResult = BinaryPayloadResult | TextPayloadResult;
+function isEpubPath(filePath: string): boolean {
+  return path.extname(filePath).toLowerCase() === '.epub';
+}
 
-/**
- * Construct binary file payload with ArrayBuffer for Electron IPC.
- *
- * - Exclusive Buffer (covers its whole backing store): hands off `buffer.buffer`
- *   directly as a zero-copy ArrayBuffer handoff. Note that Electron IPC still
- *   copies the bytes once via the structured clone algorithm when the payload
- *   crosses process boundaries, so "zero-copy" only covers this function.
- * - Pooled / non-exclusive Buffer: copies only this view, so the rest of the
- *   shared pool is never transferred and later mutations to the pool cannot
- *   leak into the payload.
- */
-export function buildBinaryPayload(filePath: string, buffer: Buffer): BinaryPayloadResult {
-  const name = path.basename(filePath);
-  // Only a Buffer spanning its entire backing ArrayBuffer can be handed off
-  // without revealing unrelated bytes or observing later pool mutations.
-  const isExclusive = buffer.byteOffset === 0 && buffer.byteLength === buffer.buffer.byteLength;
-  const data = isExclusive
-    ? (buffer.buffer as ArrayBuffer)
-    : (buffer.buffer.slice(
-        buffer.byteOffset,
-        buffer.byteOffset + buffer.byteLength,
-      ) as ArrayBuffer);
+/** 独占 Buffer 直接交出 backing ArrayBuffer；共享视图只复制当前文件字节。 */
+export function buildBinaryPayload(
+  filePath: string,
+  buffer: Buffer,
+  contentFingerprint = sha256(buffer),
+): BinaryFileContent {
+  const backing = buffer.buffer;
+  const isExclusive = buffer.byteOffset === 0 && buffer.byteLength === backing.byteLength;
   return {
-    name,
+    name: path.basename(filePath),
     path: filePath,
-    data,
+    fileSize: buffer.byteLength,
+    contentFingerprint,
+    data: isExclusive && backing instanceof ArrayBuffer ? backing : new Uint8Array(buffer).buffer,
     isBinary: true,
   };
 }
 
-/**
- * Construct text file payload for Electron IPC
- */
-export function buildTextPayload(filePath: string, content: string): TextPayloadResult {
+export function buildTextPayload(
+  filePath: string,
+  content: string,
+  fingerprint: FileFingerprint = {
+    fileSize: Buffer.byteLength(content),
+    contentFingerprint: sha256(content),
+  },
+  decodedBytesDiffer = false,
+): TextFileContent {
   const name = path.basename(filePath);
+  const legacyTextFingerprint = !content.trim()
+    ? sha256(`${name}:${content.length}`)
+    : decodedBytesDiffer
+      ? sha256(content)
+      : undefined;
   return {
     name,
     path: filePath,
     content,
     isBinary: false,
+    ...fingerprint,
+    ...(legacyTextFingerprint !== undefined ? { legacyTextFingerprint } : {}),
   };
 }
 
-/**
- * Construct payload from disk file buffer or text content based on file extension
- */
-export function createFilePayload(filePath: string, rawData: Buffer | string): FilePayloadResult {
-  const ext = path.extname(filePath).toLowerCase();
-  const isBinary = ext === '.epub';
-  if (isBinary && Buffer.isBuffer(rawData)) {
-    return buildBinaryPayload(filePath, rawData);
+export function createFilePayload(
+  filePath: string,
+  rawData: Buffer | string,
+  contentFingerprint = sha256(rawData),
+): FileContentPayload {
+  if (typeof rawData === 'string') {
+    return buildTextPayload(filePath, rawData, {
+      fileSize: Buffer.byteLength(rawData),
+      contentFingerprint,
+    });
   }
-  const content =
-    typeof rawData === 'string'
-      ? rawData
-      : Buffer.isBuffer(rawData)
-        ? rawData.toString('utf-8')
-        : String(rawData);
-  return buildTextPayload(filePath, content);
+  if (isEpubPath(filePath)) return buildBinaryPayload(filePath, rawData, contentFingerprint);
+
+  const { text, isNonUtf8, hasBom } = decodeTextBuffer(rawData);
+  return buildTextPayload(
+    filePath,
+    text,
+    { fileSize: rawData.byteLength, contentFingerprint },
+    isNonUtf8 || hasBom,
+  );
+}
+
+async function statOpenedFile(fh: FileHandle, realPath: string): Promise<fs.Stats> {
+  const stat = await fh.stat();
+  if (!stat.isFile()) throw new Error('只允许读取普通文件');
+
+  // 尽量检测 realpath 到 open 之间的路径替换（包括上层目录）；
+  // 通过检查后的 FD 读取，而不是再次按路径打开。
+  const current = await fs.promises.lstat(realPath);
+  if (
+    !current.isFile() ||
+    current.dev !== stat.dev ||
+    current.ino !== stat.ino ||
+    (await fs.promises.realpath(realPath)) !== realPath
+  ) {
+    throw new Error('文件路径在打开时已变化，请重试');
+  }
+  return stat;
+}
+
+interface ReadFileOptions {
+  authorizePath?: (realPath: string) => boolean;
+  minimumSize?: number;
+}
+
+async function readOpenedFile(
+  fh: FileHandle,
+  realPath: string,
+  minimumSize: number,
+): Promise<FileContentPayload> {
+  const before = await statOpenedFile(fh, realPath);
+  checkFileSizeLimit(before.size, isEpubPath(realPath));
+  if (before.size < minimumSize) throw new Error('文件大小低于主进程读取阈值');
+  const buffer = Buffer.allocUnsafeSlow(before.size);
+  const hash = createHash('sha256');
+  let offset = 0;
+  // 额外读至多一个字节以检测增长，不因文件在读取过程中变大而突破内存上限。
+  const stream = fh.createReadStream({ autoClose: false, start: 0, end: before.size });
+  for await (const chunk of stream) {
+    if (offset + chunk.length > buffer.length) throw new Error('文件大小在读取时已变化，请重试');
+    buffer.set(chunk, offset);
+    offset += chunk.length;
+    hash.update(chunk);
+  }
+  const after = await fh.stat();
+  if (
+    offset !== before.size ||
+    after.size !== before.size ||
+    after.mtimeMs !== before.mtimeMs ||
+    after.ctimeMs !== before.ctimeMs
+  ) {
+    throw new Error('文件内容在读取时已变化，请重试');
+  }
+  return createFilePayload(realPath, buffer, hash.digest('hex'));
+}
+
+/** 先验证规范化路径及凭证，再用同一 FD 检查类型、大小并读取。 */
+export async function readFilePayload(
+  filePath: string,
+  { authorizePath, minimumSize = 0 }: ReadFileOptions = {},
+): Promise<FileContentPayload> {
+  if (!isAllowedSourcePath(filePath)) throw new Error('不允许读取此文件路径');
+  const realPath = await fs.promises.realpath(filePath);
+  if (!isAllowedSourcePath(realPath) || (authorizePath && !authorizePath(realPath))) {
+    throw new Error('本地文件路径或凭证不匹配，请重新定位文件');
+  }
+  const flags =
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fh = await fs.promises.open(realPath, flags);
+  try {
+    return await readOpenedFile(fh, realPath, minimumSize);
+  } finally {
+    await fh.close();
+  }
 }

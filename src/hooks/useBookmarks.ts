@@ -1,14 +1,14 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { ReaderContext } from '@/contexts/ReaderContext';
 import { BookMetadata, Bookmark, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { EpubParseResult } from '../services/epubParser';
-import { createBookGuard } from '../utils/withBookGuard';
+import { createBookGuard, type BookMutation, type BookSession } from '@/utils/withBookGuard';
 import {
   computeProgress,
   scrollToReaderContainer,
   resolveWeightedProgress,
 } from '../utils/readerNavigation';
-import { serializedWriteQueue } from '../utils/writeQueue';
 import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 import { getEpubChapterWeight } from '../utils/htmlUtils';
@@ -21,20 +21,7 @@ export interface UseBookmarksOptions {
   setReadingProgress?: ((progress: number) => void) | null;
 }
 
-/** Identity of "where the bookmark points", used for duplicate detection. */
-function buildBookmarkKey(
-  bookId: string,
-  format: 'epub' | 'markdown',
-  chapterIndex: number,
-  chapterLocalPercent: number,
-  currentProgress: number,
-): string {
-  if (format === 'epub') {
-    return `${bookId}|epub|${chapterIndex}|${Math.round(chapterLocalPercent)}`;
-  }
-  return `${bookId}|md|${Math.round(currentProgress)}`;
-}
-
+/** 以实际存储的位置判断重复。 */
 function bookmarkKeyOfExisting(bookmark: Bookmark): string {
   if (bookmark.chapterIndex !== undefined) {
     return `${bookmark.bookId}|epub|${bookmark.chapterIndex}|${Math.round(
@@ -54,62 +41,53 @@ export function useBookmarks({
 }: UseBookmarksOptions) {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
 
-  const currentBookRef = useRef(currentBook);
-  useEffect(() => {
-    currentBookRef.current = currentBook;
-  }, [currentBook]);
+  const currentBookId = currentBook?.id;
+  const currentBookFormat = currentBook?.format;
+  const reader = useContext(ReaderContext);
+  const readerEpoch = reader?.sessionEpoch;
+  const readSession = reader?.getBookSession;
+  const [scope, setScope] = useState({ bookId: currentBookId, sessionEpoch: readerEpoch ?? 0 });
+  if (
+    scope.bookId !== currentBookId ||
+    (readerEpoch !== undefined && scope.sessionEpoch !== readerEpoch)
+  ) {
+    setScope({ bookId: currentBookId, sessionEpoch: readerEpoch ?? scope.sessionEpoch + 1 });
+    setBookmarks([]);
+  }
+  const { sessionEpoch } = scope;
+  const sessionRef = useRef<BookSession | undefined>(undefined);
+  useLayoutEffect(() => {
+    sessionRef.current = currentBookId ? { bookId: currentBookId, sessionEpoch } : undefined;
+    return () => {
+      sessionRef.current = undefined;
+    };
+  }, [currentBookId, sessionEpoch]);
+  const getBookSession = useCallback(() => {
+    if (!sessionRef.current) return;
+    return readSession ? readSession() : sessionRef.current;
+  }, [readSession]);
 
   const chapterReady =
     !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
   const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
-    bookId: currentBook?.id,
+    bookId: currentBookId,
     chapterIndex: currentChapterIndex,
     contentReady: chapterReady,
   });
 
-  // Create the guard when a mutation runs so refs are only consumed outside render.
   const runBookmarkMutation = useCallback(
-    (mutate: () => Promise<void>) =>
+    (mutate: BookMutation, fallback?: () => void) =>
       createBookGuard({
-        getBookId: () => currentBookRef.current?.id,
-        refetch: (id: string) => StorageService.getBookmarks(id),
+        getBookSession,
+        refetch: StorageService.getBookmarks,
         setState: setBookmarks,
-      }).run(mutate),
-    [],
+      }).run(mutate, currentBookId ? { bookId: currentBookId, sessionEpoch } : undefined, fallback),
+    [currentBookId, getBookSession, sessionEpoch],
   );
 
-  // Sync bookmarks on currentBook change with race condition protection
-  const currentBookId = currentBook?.id;
-  const currentBookFormat = currentBook?.format;
-  const [bookmarksBookId, setBookmarksBookId] = useState(currentBookId);
-  if (bookmarksBookId !== currentBookId) {
-    setBookmarksBookId(currentBookId);
-    setBookmarks([]);
-  }
   useEffect(() => {
-    if (!currentBookId) return;
-
-    const bookId = currentBookId;
-    let isCancelled = false;
-
-    StorageService.getBookmarks(bookId)
-      .then(loaded => {
-        if (!isCancelled && currentBookRef.current?.id === bookId) {
-          setBookmarks(loaded);
-        }
-      })
-      .catch(err => {
-        console.error('Failed to load bookmarks:', err);
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [currentBookId]);
-
-  // In-flight duplicate guard: `bookmarks` state only refreshes after a save
-  // completes, so a rapid double click could otherwise persist two identical rows.
-  const pendingBookmarkKeysRef = useRef<Set<string>>(new Set());
+    if (currentBookId) void runBookmarkMutation(async () => {});
+  }, [currentBookId, runBookmarkMutation]);
 
   const handleAddBookmark = useCallback(async (): Promise<void> => {
     if (!currentBookId) return;
@@ -128,23 +106,6 @@ export function useBookmarks({
       currentChapterIndex,
       chapterLengths,
     );
-
-    // Duplicate guard covers both the already-loaded list and adds that are
-    // still in flight before the post-save refetch lands.
-    const bookmarkKey = buildBookmarkKey(
-      bookId,
-      format,
-      currentChapterIndex,
-      chapterLocalPercent,
-      currentProgress,
-    );
-    const isDuplicate =
-      pendingBookmarkKeysRef.current.has(bookmarkKey) ||
-      bookmarks.some(bookmark => bookmarkKeyOfExisting(bookmark) === bookmarkKey);
-    if (isDuplicate) {
-      showToast('当前位置已有书签');
-      return;
-    }
 
     const chapterTitle =
       format === 'epub' && epubParseResult
@@ -165,51 +126,38 @@ export function useBookmarks({
       createdAt: Date.now(),
     };
 
-    pendingBookmarkKeysRef.current.add(bookmarkKey);
-    try {
-      // H1：书签写入与删书级联/整书保存共用 serializedWriteQueue，同链串行。
-      let saved = true;
-      const res = await runBookmarkMutation(async () => {
-        saved = await serializedWriteQueue.run(() => StorageService.saveBookmark(newBookmark));
-      });
-      if (res.status === 'mutate_error') {
-        showToast('保存书签失败，请稍后重试');
-        return;
-      }
-      if (!saved) {
-        // 孤儿防御：书籍已删，saveBookmark 拒绝落库。
-        // 必须提示“未保存”而非误报成功。
-        showToast('书籍不存在，书签未保存');
-        return;
-      }
-      if (res.status === 'refetch_error') {
-        setBookmarks(prev => [...prev, newBookmark]);
-      }
-      showToast('已添加书签');
-    } finally {
-      pendingBookmarkKeysRef.current.delete(bookmarkKey);
-    }
-  }, [
-    currentBookId,
-    currentBookFormat,
-    epubParseResult,
-    currentChapterIndex,
-    runBookmarkMutation,
-    bookmarks,
-  ]);
+    const key = bookmarkKeyOfExisting(newBookmark);
+    let duplicate = false;
+    let saved = false;
+    const res = await runBookmarkMutation(
+      async signal => {
+        const stored = await StorageService.getBookmarks(bookId);
+        signal.throwIfAborted();
+        duplicate = stored.some(bookmark => bookmarkKeyOfExisting(bookmark) === key);
+        if (!duplicate) saved = await StorageService.saveBookmark(newBookmark, signal);
+      },
+      () => {
+        if (saved) setBookmarks(prev => [...prev, newBookmark]);
+      },
+    );
+    if (res.status === 'book_switched' || res.status === 'no_book') return;
+    if (res.status === 'mutate_error') showToast('保存书签失败，请稍后重试');
+    else if (duplicate) showToast('当前位置已有书签');
+    else if (!saved) showToast('书籍不存在，书签未保存');
+    else showToast('已添加书签');
+  }, [currentBookId, currentBookFormat, epubParseResult, currentChapterIndex, runBookmarkMutation]);
 
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
       if (!currentBookId) return;
 
-      const res = await runBookmarkMutation(() =>
-        serializedWriteQueue.run(() => StorageService.deleteBookmark(id)),
+      const res = await runBookmarkMutation(
+        signal => StorageService.deleteBookmark(id, signal),
+        () => setBookmarks(prev => prev.filter(b => b.id !== id)),
       );
       if (res.status === 'mutate_error') {
         showToast('删除书签失败，请稍后重试');
-      } else if (res.status === 'refetch_error') {
-        setBookmarks(prev => prev.filter(b => b.id !== id));
-      } else if (res.ok) {
+      } else if (res.status === 'success' || res.status === 'refetch_error') {
         // C-20：删除成功要有可见反馈（失败路径已各自提示）。
         showToast('已删除书签');
       }

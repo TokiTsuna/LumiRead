@@ -5,6 +5,22 @@ import { serializedWriteQueue } from '../../src/utils/writeQueue.ts';
 import { settleQueueFailureForBarrier } from '../../src/contexts/ReaderContext.tsx';
 import { subscribeToast } from '../../src/utils/toastBus.ts';
 
+test('纯进度屏障不消费 libraryWriteQueue 已记录的失败', async () => {
+  await serializedWriteQueue.flush().catch(() => {});
+  try {
+    await assert.rejects(
+      serializedWriteQueue.run(async () => {
+        throw new Error('unrelated Bookmark write failed');
+      }),
+      /unrelated Bookmark/,
+    );
+    await serializedWriteQueue.flushBarrier();
+    await assert.rejects(serializedWriteQueue.flush(), /unrelated Bookmark/);
+  } finally {
+    await serializedWriteQueue.flush().catch(() => {});
+  }
+});
+
 /**
  * C-67：flushPendingProgress 只做等待屏障，不得用 .catch(reportWriteFailure)
  * 消费全局写队列里“来源无关”的 failure，否则高亮/书签/整书保存失败后的

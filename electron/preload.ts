@@ -1,64 +1,57 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import { createOpenFileDispatcher } from './openFileDispatcher';
-import type { ElectronFilePayload } from './openFileDispatcher';
+import {
+  type IElectronAPI,
+  type IpcInvokeChannels,
+  type IpcPushEvents,
+  type IpcSendChannels,
+} from '../shared/ipcContract';
+import { createOpenFileDispatcher, createTrustedDropGuard } from './openFileDispatcher';
 
-// Re-exported so existing type imports from preload keep working.
-export type { ElectronFilePayload } from './openFileDispatcher';
+function invoke<K extends keyof IpcInvokeChannels>(
+  channel: K,
+  ...args: IpcInvokeChannels[K]['args']
+): Promise<IpcInvokeChannels[K]['result']> {
+  return ipcRenderer.invoke(channel, ...args);
+}
 
-// Queue/subscription semantics live in openFileDispatcher (unit-tested module);
-// preload only wires the ipcRenderer "app:openFile" primitive into it. The
-// top-level listener ensures initial open-file events are never dropped before
-// React mounts.
+function send<K extends keyof IpcSendChannels>(channel: K, ...args: IpcSendChannels[K]): void {
+  ipcRenderer.send(channel, ...args);
+}
+
+function onPush<K extends keyof IpcPushEvents>(
+  channel: K,
+  callback: (...args: IpcPushEvents[K]) => void,
+): () => void {
+  const handler = (_event: IpcRendererEvent, ...args: IpcPushEvents[K]) => callback(...args);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
 const openFileDispatcher = createOpenFileDispatcher();
-ipcRenderer.on('app:openFile', (_event, payload: ElectronFilePayload) => {
-  openFileDispatcher.dispatch(payload);
-});
+onPush('app:openFile', payload => openFileDispatcher.dispatch(payload));
 
-contextBridge.exposeInMainWorld('electronAPI', {
+const trustedDrop = createTrustedDropGuard(file => webUtils.getPathForFile(file));
+window.addEventListener('drop', trustedDrop.capture, true);
+
+const electronAPI = {
   isElectron: true,
   platform: process.platform,
-
-  minimizeWindow: () => {
-    ipcRenderer.send('window:minimize');
+  minimizeWindow: () => send('window:minimize'),
+  maximizeWindow: () => send('window:maximize'),
+  closeWindow: () => send('window:close'),
+  rendererReady: () => send('app:rendererReady'),
+  isWindowMaximized: () => invoke('window:isMaximized'),
+  onWindowStateChange: callback => onPush('window:stateChange', callback),
+  onOpenFile: callback => openFileDispatcher.subscribe(callback),
+  openNativeFileDialog: () => invoke('dialog:openFile'),
+  readSourceFile: (filePath, token) => invoke('file:readSource', filePath, token),
+  openDroppedFile: async file => {
+    const filePath = trustedDrop.takePath(file);
+    return filePath ? invoke('file:openDropped', filePath) : null;
   },
+  openExternal: url => invoke('shell:openExternal', url),
+} satisfies IElectronAPI;
 
-  maximizeWindow: () => {
-    ipcRenderer.send('window:maximize');
-  },
-
-  closeWindow: () => {
-    ipcRenderer.send('window:close');
-  },
-
-  isWindowMaximized: () => {
-    return ipcRenderer.invoke('window:isMaximized');
-  },
-
-  onWindowStateChange: (callback: (isMaximized: boolean) => void) => {
-    const handler = (_event: IpcRendererEvent, isMaximized: boolean) => callback(isMaximized);
-    ipcRenderer.on('window:stateChange', handler);
-    return () => {
-      ipcRenderer.removeListener('window:stateChange', handler);
-    };
-  },
-
-  onOpenFile: (callback: (payload: ElectronFilePayload) => void) => {
-    return openFileDispatcher.subscribe(callback);
-  },
-
-  openNativeFileDialog: () => {
-    return ipcRenderer.invoke('dialog:openFile');
-  },
-
-  readSourceFile: (filePath: string, token: string) =>
-    ipcRenderer.invoke('file:readSource', filePath, token),
-
-  openDroppedFile: (file: File) => {
-    const filePath = webUtils.getPathForFile(file);
-    return filePath ? ipcRenderer.invoke('file:openDropped', filePath) : Promise.resolve(null);
-  },
-
-  openExternal: (url: string) => {
-    return ipcRenderer.invoke('shell:openExternal', url);
-  },
-});
+contextBridge.exposeInMainWorld('electronAPI', electronAPI);

@@ -1,5 +1,85 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { flushAsyncWork } from '../helpers/async';
+import { createBookGuard } from '../../src/utils/withBookGuard';
+import { libraryWriteQueue } from '../../src/utils/writeQueue';
+
+test('A → B → A 后旧 Highlight 回调和旧 refetch 都不能提交到新会话', async () => {
+  let bookId = 'book-a';
+  let sessionEpoch = 1;
+  const state: string[] = [];
+  let release!: (value: string) => void;
+  let refetchStarted!: () => void;
+  const started = new Promise<void>(resolve => {
+    refetchStarted = resolve;
+  });
+  const guard = createBookGuard({
+    getBookSession: () => ({ bookId, sessionEpoch }),
+    refetch: () =>
+      new Promise<string>(resolve => {
+        release = resolve;
+        refetchStarted();
+      }),
+    setState: snapshot => state.push(snapshot),
+  });
+  const oldSession = { bookId, sessionEpoch };
+  let writes = 0;
+  const running = guard.run(async () => {
+    writes++;
+  }, oldSession);
+  try {
+    await started;
+    bookId = 'book-b';
+    sessionEpoch++;
+    bookId = 'book-a';
+    sessionEpoch++;
+    assert.equal(
+      (
+        await guard.run(async () => {
+          writes++;
+        }, oldSession)
+      ).status,
+      'book_switched',
+    );
+  } finally {
+    release('stale A');
+    await running;
+  }
+  assert.equal(writes, 1);
+  assert.deepEqual(state, []);
+});
+
+test('并发 Highlight 写与 refetch 按序提交，旧快照不会覆盖新快照', async () => {
+  let rows = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const snapshots: number[] = [];
+  const guard = createBookGuard({
+    getBookSession: () => ({ bookId: 'book-a', sessionEpoch: 1 }),
+    refetch: async () => {
+      const snapshot = rows;
+      if (snapshot === 1) await gate;
+      return snapshot;
+    },
+    setState: snapshot => snapshots.push(snapshot),
+  });
+  const first = guard.run(async () => {
+    rows++;
+  });
+  const second = guard.run(async () => {
+    rows++;
+  });
+  try {
+    await flushAsyncWork();
+    assert.equal(rows, 1, '第一笔 refetch 未完成时第二笔不能写入');
+  } finally {
+    release();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(snapshots, [1, 2]);
+});
 
 test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不回写旧书数据)', async () => {
   const { createBookGuard } = await import('../../src/utils/withBookGuard.ts');
@@ -8,7 +88,7 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
   const state: unknown[] = [];
 
   const guard = createBookGuard({
-    getBookId: () => currentBookId,
+    getBookSession: () => (currentBookId ? { bookId: currentBookId, sessionEpoch: 0 } : undefined),
     refetch: async (bookId: string) => `refetched:${bookId}`,
     setState: data => state.push(data),
   });
@@ -27,7 +107,7 @@ test('27. createBookGuard 竞态守卫 (mutate 或 refetch 待决期间切书不
   currentBookId = 'book-b';
 
   const guard2 = createBookGuard({
-    getBookId: () => currentBookId,
+    getBookSession: () => (currentBookId ? { bookId: currentBookId, sessionEpoch: 0 } : undefined),
     refetch: (_bookId: string) => {
       refetchCalled = true;
       return new Promise<string>(res => {
@@ -77,7 +157,7 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
   let savedHighlights: any[] = [];
 
   const guard = createBookGuard({
-    getBookId: () => currentBookId,
+    getBookSession: () => (currentBookId ? { bookId: currentBookId, sessionEpoch: 0 } : undefined),
     refetch: async () => savedHighlights,
     setState: data => {
       savedHighlights = data;
@@ -92,7 +172,8 @@ test('49. createBookGuard 存储异常返回 { ok: false } 防无感保存失败
   assert.equal(result.ok, false, 'guard.run must return { ok: false } on error');
   assert.equal(result.status, 'mutate_error', 'guard.run status must be mutate_error');
   assert.ok(result.error instanceof Error);
-  assert.equal((result.error as Error).message, 'QuotaExceededError: storage is full');
+  assert.match(result.error.message, /QuotaExceededError: storage is full/);
+  await assert.rejects(libraryWriteQueue.flush(), /QuotaExceededError/);
 
   // 2. 模拟正常存储
   const successResult = await guard.run(async () => {

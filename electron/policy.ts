@@ -11,7 +11,13 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FilePayloadResult } from './filePayload';
+import type {
+  ElectronFilePayload,
+  IpcInvokeChannels,
+  IpcSendChannels,
+  PersistentFilePayload,
+  SessionFilePayload,
+} from '../shared/ipcContract';
 
 /** File extensions the reader is allowed to open (dialog, argv, macOS open-file). */
 export const ALLOWED_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.epub', '.txt'];
@@ -67,20 +73,36 @@ export function getErrorMessage(err: unknown): string {
  * Accepts either an extension (`.md`) or a full path (`/books/Novel.MD`).
  * Comparison is case-insensitive; the allowlist is the single source of truth.
  */
-export function isAllowedExtension(extensionOrPath: string): boolean {
-  const extension = path.extname(extensionOrPath).toLowerCase();
+export function isAllowedExtension(extensionOrPath: string, platform = process.platform): boolean {
+  const pathRules = platform === 'win32' ? path.win32 : path.posix;
+  const extension = pathRules.extname(extensionOrPath).toLowerCase();
   const candidate = extension === '' ? extensionOrPath.toLowerCase() : extension;
   return ALLOWED_EXTENSIONS.includes(candidate);
 }
 
-/** Source IPC accepts absolute supported files, never URL schemes, shares or traversal segments. */
-export function isAllowedSourcePath(filePath: string): boolean {
-  if (!filePath || filePath.length > 32767 || filePath.includes('\0') || !path.isAbsolute(filePath))
+const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i;
+
+function isSafeWindowsSegment(segment: string): boolean {
+  return !/^\.\.[ .]*$/.test(segment) && !WINDOWS_DEVICE_NAME.test(segment);
+}
+
+/** 仅允许各平台的本地绝对路径，拒绝设备、共享路径和穿越。 */
+export function isAllowedSourcePath(filePath: string, platform = process.platform): boolean {
+  if (!filePath || filePath.length > 32767 || filePath.includes('\0')) return false;
+  const windows = platform === 'win32';
+  const localPath = windows && filePath.startsWith('\\\\?\\') ? filePath.slice(4) : filePath;
+  if (windows) {
+    if (!/^[a-z]:[\\/]/i.test(localPath) || localPath.indexOf(':', 2) !== -1) return false;
+    if (!localPath.slice(3).split(/[\\/]/).every(isSafeWindowsSegment)) return false;
+  } else if (!localPath.startsWith('/') || localPath.startsWith('//')) {
     return false;
-  if (/^[\\/]{2}/.test(filePath) || filePath.slice(2).includes(':')) return false;
-  let decoded = filePath;
-  for (let pass = 0; pass < 3; pass++) {
-    if (decoded.split(/[\\/]/).includes('..')) return false;
+  }
+  if (!isAllowedExtension(localPath, platform)) return false;
+
+  const separator = windows ? /[\\/]/ : /\//;
+  let decoded = localPath;
+  for (let pass = 0; pass < 4; pass++) {
+    if (decoded.split(separator).includes('..')) return false;
     try {
       const next = decodeURIComponent(decoded);
       if (next === decoded) break;
@@ -89,10 +111,7 @@ export function isAllowedSourcePath(filePath: string): boolean {
       break;
     }
   }
-  if (decoded.split(/[\\/]/).includes('..')) return false;
-  return (
-    !/^[a-z][\w+.-]*:/i.test(filePath.replace(/^[a-z]:[\\/]/i, '')) && isAllowedExtension(filePath)
-  );
+  return !decoded.split(separator).includes('..');
 }
 
 /** Only these schemes may be handed to the OS default browser / mail client. */
@@ -152,9 +171,26 @@ export function isAllowedNavigationUrl(
 // IPC handlers (electron/main.ts binds real Electron APIs into this factory)
 // ---------------------------------------------------------------------------
 
-/** Minimal IPC event shape: only the sender identity matters for the guard. */
+/** IPC 只信任存活主窗口中的主帧，不信任同一 webContents 下的子帧。 */
 export interface IpcSenderEvent {
   sender: unknown;
+  senderFrame: unknown;
+}
+
+interface SenderWindow {
+  isDestroyed(): boolean;
+  webContents: { isDestroyed(): boolean; mainFrame: unknown };
+}
+
+export function isMainWindowSender(event: IpcSenderEvent, window: SenderWindow | null): boolean {
+  return (
+    window !== null &&
+    !window.isDestroyed() &&
+    event.sender === window.webContents &&
+    !window.webContents.isDestroyed() &&
+    event.senderFrame != null &&
+    event.senderFrame === window.webContents.mainFrame
+  );
 }
 
 /** Window surface used by the window-control IPC channels. */
@@ -167,15 +203,24 @@ export interface IpcWindow {
   isDestroyed(): boolean;
 }
 
+type InvokeArgs<K extends keyof IpcInvokeChannels> = IpcInvokeChannels[K]['args'];
+type InvokeResult<K extends keyof IpcInvokeChannels> = IpcInvokeChannels[K]['result'];
+
 export interface IpcRegistrar {
-  on(channel: string, listener: (event: IpcSenderEvent) => void): void;
-  handle(channel: string, listener: (event: IpcSenderEvent, ...args: unknown[]) => unknown): void;
+  on(channel: keyof IpcSendChannels, listener: (event: IpcSenderEvent) => void): void;
+  handle<K extends keyof IpcInvokeChannels>(
+    channel: K,
+    listener: (
+      event: IpcSenderEvent,
+      ...args: unknown[]
+    ) => InvokeResult<K> | Promise<InvokeResult<K>>,
+  ): void;
 }
 
 export interface OpenDialogOptionsLike {
   title: string;
-  properties: readonly string[];
-  filters: readonly { readonly name: string; readonly extensions: readonly string[] }[];
+  properties: ['openFile'];
+  filters: { name: string; extensions: string[] }[];
 }
 
 export interface OpenDialogResultLike {
@@ -187,14 +232,16 @@ export interface OpenDialogResultLike {
  * Side-effect adapters. `isTrustedSender` + `getWindow` are the security
  * boundary; the rest exist so the handler behavior itself is unit-testable.
  */
-export interface IpcHandlerDependencies {
+export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
   isTrustedSender(event: IpcSenderEvent): boolean;
-  getWindow(): IpcWindow | null;
-  readFilePayload(filePath: string): Promise<FilePayloadResult>;
-  readSourcePayload?(filePath: string, token: string): Promise<FilePayloadResult | null>;
+  getWindow(): W | null;
+  readNativeFilePayload(filePath: string): Promise<ElectronFilePayload>;
+  readSourcePayload(...args: InvokeArgs<'file:readSource'>): Promise<PersistentFilePayload | null>;
+  readDroppedPayload(...args: InvokeArgs<'file:openDropped'>): Promise<SessionFilePayload>;
+  rendererReady(window: W): void;
   showErrorBox(title: string, content: string): void;
-  showOpenDialog(window: IpcWindow, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
-  openExternal(url: string): Promise<void>;
+  showOpenDialog(window: W, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
+  openExternal(...args: InvokeArgs<'shell:openExternal'>): Promise<void>;
   logError?(message: string, error: unknown): void;
 }
 
@@ -202,7 +249,7 @@ export interface IpcHandlers {
   register(ipc: IpcRegistrar): void;
 }
 
-const OPEN_FILE_FILTERS: readonly OpenDialogOptionsLike['filters'][number][] = [
+const OPEN_FILE_FILTERS: OpenDialogOptionsLike['filters'] = [
   { name: '所有支持格式 (*.md; *.epub; *.txt)', extensions: ['md', 'markdown', 'epub', 'txt'] },
   { name: 'Markdown 文档 (*.md; *.markdown)', extensions: ['md', 'markdown'] },
   { name: 'EPUB 电子书 (*.epub)', extensions: ['epub'] },
@@ -216,10 +263,10 @@ const OPEN_FILE_DIALOG_OPTIONS: OpenDialogOptionsLike = {
   filters: OPEN_FILE_FILTERS,
 };
 
-function withTrustedWindow(
-  deps: IpcHandlerDependencies,
+function withTrustedWindow<W extends IpcWindow>(
+  deps: IpcHandlerDependencies<W>,
   event: IpcSenderEvent,
-  action: (window: IpcWindow) => void,
+  action: (window: W) => void,
 ): void {
   if (!deps.isTrustedSender(event)) return;
   const window = deps.getWindow();
@@ -227,7 +274,10 @@ function withTrustedWindow(
   action(window);
 }
 
-function registerWindowChannels(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
+function registerWindowChannels<W extends IpcWindow>(
+  ipc: IpcRegistrar,
+  deps: IpcHandlerDependencies<W>,
+): void {
   ipc.on('window:minimize', event => {
     withTrustedWindow(deps, event, window => window.minimize());
   });
@@ -249,11 +299,14 @@ function registerWindowChannels(ipc: IpcRegistrar, deps: IpcHandlerDependencies)
   ipc.handle('window:isMaximized', event => {
     if (!deps.isTrustedSender(event)) return false;
     const window = deps.getWindow();
-    return window !== null && window.isMaximized();
+    return window !== null && !window.isDestroyed() && window.isMaximized();
   });
 }
 
-function registerExternalUrlChannel(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
+function registerExternalUrlChannel(
+  ipc: IpcRegistrar,
+  deps: Pick<IpcHandlerDependencies, 'isTrustedSender' | 'openExternal' | 'logError'>,
+): void {
   ipc.handle('shell:openExternal', async (event, url) => {
     if (!deps.isTrustedSender(event)) return;
     if (typeof url !== 'string' || !isAllowedExternalUrl(url)) return;
@@ -265,14 +318,18 @@ function registerExternalUrlChannel(ipc: IpcRegistrar, deps: IpcHandlerDependenc
   });
 }
 
-function registerOpenFileDialogChannel(ipc: IpcRegistrar, deps: IpcHandlerDependencies): void {
+function registerOpenFileDialogChannel<W extends IpcWindow>(
+  ipc: IpcRegistrar,
+  deps: IpcHandlerDependencies<W>,
+): void {
   ipc.handle('dialog:openFile', async event => {
     if (!deps.isTrustedSender(event)) return null;
     const window = deps.getWindow();
-    if (window === null) return null;
+    if (window === null || window.isDestroyed()) return null;
 
     const result = await deps.showOpenDialog(window, OPEN_FILE_DIALOG_OPTIONS);
-    if (result.canceled || result.filePaths.length === 0) return null;
+    if (!deps.isTrustedSender(event) || result.canceled || result.filePaths.length === 0)
+      return null;
 
     const selectedPath = result.filePaths[0];
     if (selectedPath === undefined) return null;
@@ -286,7 +343,8 @@ function registerOpenFileDialogChannel(ipc: IpcRegistrar, deps: IpcHandlerDepend
     }
 
     try {
-      return await deps.readFilePayload(selectedPath);
+      const payload = await deps.readNativeFilePayload(selectedPath);
+      return deps.isTrustedSender(event) ? payload : null;
     } catch (err) {
       deps.logError?.('Failed to read file from dialog:', err);
       deps.showErrorBox('打开文件失败', getErrorMessage(err));
@@ -295,17 +353,16 @@ function registerOpenFileDialogChannel(ipc: IpcRegistrar, deps: IpcHandlerDepend
   });
 }
 
-/**
- * Collects the six IPC channels into one testable factory. `main.ts` passes
- * `isTrustedSender` (only the main window's webContents) and `getWindow`
- * (the current BrowserWindow), which is the entire security model for IPC.
- */
-export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlers {
+/** 集中校验 IPC 发送者和运行时参数；main.ts 只绑定 Electron 适配器。 */
+export function createIpcHandlers<W extends IpcWindow>(
+  deps: IpcHandlerDependencies<W>,
+): IpcHandlers {
   return {
     register(ipc) {
       registerWindowChannels(ipc, deps);
       registerExternalUrlChannel(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
+      ipc.on('app:rendererReady', event => withTrustedWindow(deps, event, deps.rendererReady));
       ipc.handle('file:readSource', async (event, filePath, token) => {
         if (
           !deps.isTrustedSender(event) ||
@@ -315,7 +372,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlers {
         )
           return null;
         try {
-          return (await deps.readSourcePayload?.(filePath, token)) ?? null;
+          return await deps.readSourcePayload(filePath, token);
         } catch (error) {
           deps.logError?.('Failed to reopen local source:', error);
           return null;
@@ -329,7 +386,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlers {
         )
           return null;
         try {
-          return await deps.readFilePayload(filePath);
+          return await deps.readDroppedPayload(filePath);
         } catch (error) {
           deps.logError?.('Failed to open dropped source:', error);
           return null;

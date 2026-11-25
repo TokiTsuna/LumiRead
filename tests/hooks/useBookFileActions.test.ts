@@ -1,8 +1,10 @@
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
-import type { IElectronAPI } from '../../src/types/electron.d.ts';
+import { buildTextPayload } from '../../electron/filePayload';
+import type { ElectronFilePayload, IElectronAPI } from '../../src/types/electron.d.ts';
 type DialogWindow = { electronAPI?: Pick<IElectronAPI, 'openNativeFileDialog'> };
 import { installDomGlobals } from '../helpers/jsdom.ts';
-import test from 'node:test';
+import 'fake-indexeddb/auto';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { JSDOM as JSDOMType } from 'jsdom';
 import { BookData, BookMetadata, TocItem } from '../../src/types/reader';
@@ -15,6 +17,10 @@ import type {
   UseBookFileActionsOptions,
 } from '../../src/hooks/useBookFileActions';
 import { applyBookMetaProgress, buildBookToSave } from '../../src/hooks/useBookFileActions';
+
+function textPayload(name: string, content: string): ElectronFilePayload {
+  return { ...buildTextPayload(`/books/${name}`, content), persistence: 'session' };
+}
 
 function makeFullBook(overrides: Partial<BookData> = {}): BookData {
   return {
@@ -134,11 +140,7 @@ test('[M26] 原生对话框选中文件但加载失败时不再弹出第二个�
       // 场景 1：对话框成功返回 payload，但加载（openFilePayload 内的 flush）抛错。
       // 期望：不弹第二个选择框（click 不触发），只提示一次打开失败。
       (dom.window as unknown as DialogWindow).electronAPI = {
-        openNativeFileDialog: async () => ({
-          name: 'bad.md',
-          content: '# broken',
-          isBinary: false,
-        }),
+        openNativeFileDialog: async () => textPayload('bad.md', '# broken'),
       };
       const h1 = renderHarness(makeOptions('throw'));
       await h1.mount();
@@ -476,6 +478,308 @@ function restoreJSDOMGlobals(snapshot: Record<string, unknown>): void {
   }
 }
 
+test('重开相同 fileFingerprint 的 BookData 不触发 books.put，有凭证选书不触发 books.get', async () => {
+  const env = await installDomGlobals();
+  const harness = await renderFileActionsHarness(env.dom);
+  const payload: ElectronFilePayload = {
+    ...buildTextPayload('/books/durable-reopen.txt', 'local content'),
+    persistence: 'source',
+    sourceToken: 'signed',
+  };
+  const get = mock.method(IDBObjectStore.prototype, 'get');
+  const put = mock.method(IDBObjectStore.prototype, 'put');
+  const countBooks = (spy: typeof get | typeof put) =>
+    spy.mock.calls.filter(call => (call.this as IDBObjectStore).name === 'books').length;
+  try {
+    await harness.act(() => harness.api().openFilePayload(payload));
+    const id = harness.state.currentBook!.id;
+    put.mock.resetCalls();
+    await harness.act(() => harness.api().openFilePayload(payload));
+    assert.equal(countBooks(put), 0);
+
+    let diskReads = 0;
+    let diskPayload: ElectronFilePayload | null = payload;
+    Object.defineProperty(env.window, 'electronAPI', {
+      configurable: true,
+      value: {
+        readSourceFile: async () => {
+          diskReads++;
+          return diskPayload;
+        },
+      },
+    });
+    get.mock.resetCalls();
+    await harness.act(() => harness.api().handleSelectBook(id));
+    assert.equal(diskReads, 1);
+    assert.equal(countBooks(get), 0);
+    assert.equal(harness.state.currentBook?.id, id);
+
+    diskPayload = {
+      ...buildTextPayload(payload.path, 'changed on disk'),
+      persistence: 'source',
+      sourceToken: 'signed',
+    };
+    const openCount = harness.state.loadMarkdownCalls.length;
+    await harness.act(() => harness.api().handleSelectBook(id));
+    assert.equal(countBooks(get), 0, 'fileFingerprint 不符不能回退离线内容');
+    assert.equal(harness.state.loadMarkdownCalls.length, openCount);
+
+    diskPayload = null;
+    await harness.act(() => harness.api().handleSelectBook(id));
+    assert.equal(countBooks(get), 1, '只在磁盘不可用时读取离线正文');
+    assert.equal(diskReads, 3, '离线回退不重复调用磁盘 IPC');
+    assert.equal(harness.state.loadMarkdownCalls.length, openCount + 1);
+  } finally {
+    get.mock.restore();
+    put.mock.restore();
+    await harness.unmount();
+    env.restore();
+  }
+});
+
+test('≤10 MiB 拖拽重开已有凭证的本地书时保留 sourceToken，不降级选书磁盘直读路径', async () => {
+  const env = await installDomGlobals();
+  const harness = await renderFileActionsHarness(env.dom);
+  const content = 'signed small local book';
+  const payload: ElectronFilePayload = {
+    ...buildTextPayload('/books/signed-small.txt', content),
+    persistence: 'source',
+    sourceToken: 'signed-small-token',
+  };
+  const get = mock.method(IDBObjectStore.prototype, 'get');
+  const countBooks = () =>
+    get.mock.calls.filter(call => (call.this as IDBObjectStore).name === 'books').length;
+  try {
+    await harness.act(() => harness.api().openFilePayload(payload));
+    const id = harness.state.currentBook!.id;
+    assert.equal((await StorageService.getBookMeta(id))?.sourceToken, 'signed-small-token');
+
+    // ≤10 MiB 拖拽走 renderer 读盘分支（无 sourcePath/sourceToken），必须保留既有凭证。
+    const dropped = new File([content], 'signed-small.txt');
+    await harness.act(() => harness.api().handleFileLoaded(dropped, { source: 'drop' }));
+    const meta = await StorageService.getBookMeta(id);
+    assert.equal(meta?.sourcePath, payload.path);
+    assert.equal(meta?.sourceToken, 'signed-small-token');
+
+    let diskReads = 0;
+    Object.defineProperty(env.window, 'electronAPI', {
+      configurable: true,
+      value: {
+        readSourceFile: async () => {
+          diskReads++;
+          return payload;
+        },
+      },
+    });
+    get.mock.resetCalls();
+    await harness.act(() => harness.api().handleSelectBook(id));
+    assert.equal(diskReads, 1);
+    assert.equal(countBooks(), 0, '保留 sourceToken 后选书仍走磁盘直读，0 次 books.get');
+  } finally {
+    get.mock.restore();
+    await harness.unmount();
+    env.restore();
+  }
+});
+
+test('冷启动直接 openFilePayload 时合并 localStorage 暂存进度并清理已确认暂存', async () => {
+  const env = await installDomGlobals();
+  const harness = await renderFileActionsHarness(env.dom);
+  const content = 'cold start staged progress content';
+  const payload: ElectronFilePayload = {
+    ...buildTextPayload('/books/cold-start.txt', content),
+    persistence: 'source',
+    sourceToken: 'signed-cold',
+  };
+  const id = 'book-' + payload.contentFingerprint;
+  const initialBook = makeFullBook({
+    id,
+    title: 'cold-start',
+    format: 'txt',
+    fileSize: content.length,
+    sourcePath: payload.path,
+    sourceToken: payload.sourceToken,
+    contentFingerprint: payload.contentFingerprint,
+    readingProgress: 5,
+    currentLocation: '5.00',
+    lastReadAt: 1000,
+    rawContent: content,
+  });
+  await StorageService.saveBook(initialBook);
+  StorageService.stagePendingProgress({
+    bookId: id,
+    progress: 68.5,
+    currentLocation: '68.50',
+    chapterIndex: 0,
+    updatedAt: 5000,
+  });
+  try {
+    await harness.act(() => harness.api().openFilePayload(payload));
+    assert.equal(harness.state.currentBook?.readingProgress, 68.5);
+    assert.equal(harness.state.currentBook?.currentLocation, '68.50');
+    const savedMeta = await StorageService.getBookMeta(id);
+    assert.equal(savedMeta?.readingProgress, 68.5);
+    assert.equal(savedMeta?.currentLocation, '68.50');
+    assert.deepEqual(StorageService.getPendingProgress(id), []);
+  } finally {
+    StorageService.clearPendingProgress(id);
+    await harness.unmount();
+    env.restore();
+  }
+});
+
+test('导入尚未算出 fileFingerprint 时删除目标，旧请求不能复活 BookData，明确重导入仍可入库', async t => {
+  const env = await installDomGlobals();
+  const harness = await renderFileActionsHarness(env.dom);
+  const file = new File(['sample contents'], 'deleted-mid-import.txt');
+  await harness.act(() => harness.api().handleFileLoaded(file));
+  const id = harness.state.currentBook!.id;
+  const keys = [`lumiread:folds:${id}`, `lumiread:tasks:${id}`];
+  for (const key of keys) env.window.localStorage.setItem(key, '[[1,true]]');
+  env.window.localStorage.setItem('lumiread:tasks:other-book', '[[2,true]]');
+  harness.refs.pendingProgressRef.current = { bookId: id, progress: 25 };
+
+  let read!: () => void;
+  let release!: (data: ArrayBuffer) => void;
+  const started = new Promise<void>(resolve => {
+    read = resolve;
+  });
+  const input = new Promise<ArrayBuffer>(resolve => {
+    release = resolve;
+  });
+  const bytes = await file.arrayBuffer();
+  const readFile = t.mock.method(file, 'arrayBuffer', () => {
+    read();
+    return input;
+  });
+  let open = Promise.resolve();
+  try {
+    await harness.act(async () => {
+      open = harness.api().handleFileLoaded(file);
+      await started;
+    });
+    await harness.act(async () => {
+      assert.equal(await harness.api().handleDeleteBook(id), true);
+    });
+    await harness.act(async () => {
+      release(bytes);
+      await open;
+    });
+    assert.equal(harness.state.currentBook, null);
+    assert.equal(harness.refs.pendingProgressRef.current, null);
+    assert.equal(await StorageService.hasBook(id), false);
+    assert.equal(harness.refs.deletedBookIdsRef.current.has(id), true);
+    for (const key of keys) assert.equal(env.window.localStorage.getItem(key), null);
+    assert.equal(env.window.localStorage.getItem('lumiread:tasks:other-book'), '[[2,true]]');
+
+    readFile.mock.restore();
+    await harness.act(() => harness.api().handleFileLoaded(file));
+    assert.equal(await StorageService.hasBook(id), true);
+    assert.equal(harness.refs.deletedBookIdsRef.current.has(id), false);
+  } finally {
+    release(bytes);
+    await open;
+    await harness.unmount();
+    env.restore();
+  }
+});
+
+test('删除 by-sourcePath 复用的 BookMetadata 时，旧导入不能改用默认 id 复活', async t => {
+  const env = await installDomGlobals();
+  const payload = textPayload('legacy-stable.txt', 'stable content');
+  const book = makeFullBook({
+    id: 'legacy-stable-id',
+    format: 'txt',
+    sourcePath: payload.path,
+    contentFingerprint: payload.contentFingerprint,
+  });
+  await StorageService.saveBook(book);
+  const harness = await renderFileActionsHarness(env.dom, { initialCurrentBook: book });
+  const lookup = StorageService.getBookMetaByPath;
+  let started!: () => void;
+  let release!: () => void;
+  const reading = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  t.mock.method(StorageService, 'getBookMetaByPath', async (path: string) => {
+    started();
+    await gate;
+    return lookup(path);
+  });
+  let opening = Promise.resolve();
+  try {
+    await harness.act(async () => {
+      opening = harness.api().openFilePayload(payload);
+      await reading;
+    });
+    await harness.act(async () => {
+      assert.equal(await harness.api().handleDeleteBook(book.id), true);
+    });
+    await harness.act(async () => {
+      release();
+      await opening;
+    });
+    assert.deepEqual(harness.state.loadMarkdownCalls, []);
+    assert.equal(await lookup(payload.path), undefined);
+  } finally {
+    release();
+    await opening;
+    await harness.unmount();
+    env.restore();
+  }
+});
+
+for (const [format, id, method] of [
+  ['markdown', 'sample-lumi-markdown-guide', 'handleOpenSampleMd'],
+  ['epub', 'sample-suntzu-art-of-war', 'handleOpenSampleEpub'],
+] as const) {
+  test(`加载示例 ${format} 时删除同一本书，迟到的 BookMetadata 不能清除墓碑`, async t => {
+    const env = await installDomGlobals();
+    const harness = await renderFileActionsHarness(env.dom);
+    const book = makeFullBook({ id, format });
+    await StorageService.saveBook(book);
+    let started!: () => void;
+    let release!: (meta: BookMetadata) => void;
+    const reading = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const gate = new Promise<BookMetadata>(resolve => {
+      release = resolve;
+    });
+    const readMeta = StorageService.getBookMeta;
+    t.mock.method(StorageService, 'getBookMeta', async (key: string) => {
+      if (key !== id) return readMeta(key);
+      started();
+      return gate;
+    });
+    let open = Promise.resolve();
+    try {
+      await harness.act(async () => {
+        open = harness.api()[method]();
+        await reading;
+      });
+      await harness.act(async () => {
+        assert.equal(await harness.api().handleDeleteBook(id), true);
+      });
+      await harness.act(async () => {
+        release(book);
+        await open;
+      });
+      assert.equal(harness.state.currentBook, null);
+      assert.equal(await StorageService.hasBook(id), false);
+      assert.equal(harness.refs.deletedBookIdsRef.current.has(id), true);
+    } finally {
+      release(book);
+      await open;
+      await harness.unmount();
+      env.restore();
+    }
+  });
+}
+
 test('[C-36] Electron payload 与 Web File 两入口对同一内容生成相同 metadata 与持久化结果', async () => {
   const domEnvironment = await installDomGlobals({
     html: '<!doctype html><html><body></body></html>',
@@ -511,7 +815,7 @@ test('[C-36] Electron payload 与 Web File 两入口对同一内容生成相同 
 
       // Electron 主进程 payload 入口
       await harness.act(async () => {
-        await harness.api().openFilePayload({ name: 'same.md', content, isBinary: false });
+        await harness.api().openFilePayload(textPayload('same.md', content));
       });
       // Web File 入口（同一内容、同名校验指纹 → 同一 book id）
       const webFile = {
@@ -526,8 +830,8 @@ test('[C-36] Electron payload 与 Web File 两入口对同一内容生成相同 
       assert.equal(savedBooks.length, 2, '两个入口都必须完成一次整书保存');
       assert.deepEqual(
         savedBooks[0],
-        savedBooks[1],
-        '同一内容经 Electron payload 与 Web File 打开必须生成相同 id/metadata/持久化结果',
+        { ...savedBooks[1], sourcePath: '/books/same.md' },
+        '除 Electron 的来源路径外，两个入口应生成相同书架记录',
       );
       assert.match(savedBooks[0].id, /^book-/);
       assert.equal(savedBooks[0].rawContent, content);
@@ -613,10 +917,14 @@ test('[C-27] 打开 B 期间删除 A 不打断 B 的在途打开', async () => {
         selectDone = harness.api().handleSelectBook(bookB.id);
         await getBookStarted;
       });
-      // B 仍在途时删除无关书 A
+      // B 仍在途时删除无关书 A，不得清掉 B 的打开锚点或加载指示。
+      harness.state.pendingAnchor = 'target-in-b';
+      harness.state.isLoading = true;
       await harness.act(async () => {
         await harness.api().handleDeleteBook('book-a');
       });
+      assert.equal(harness.state.pendingAnchor, 'target-in-b');
+      assert.equal(harness.state.isLoading, true);
       await harness.act(async () => {
         releaseGate();
         await selectDone;
@@ -796,7 +1104,7 @@ test('[B-18] 打开路径整存前合并解析期间的最新进度（pending > 
       harnessRef.current = harness;
 
       await harness.act(async () => {
-        await harness.api().openFilePayload({ name: 'b18.md', content, isBinary: false });
+        await harness.api().openFilePayload(textPayload('b18.md', content));
       });
 
       assert.equal(savedBooks.length, 1, '打开路径必须完成一次整书保存');

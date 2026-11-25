@@ -4,6 +4,7 @@ import {
   prepareBookForStorage,
   LOCAL_BOOK_CACHE_LIMIT_BYTES,
   readStoredBookSource,
+  shouldCacheBookContent,
 } from '@/services/bookSource';
 import { installDomGlobals } from '../helpers/jsdom';
 import type { BookData } from '@/types/reader';
@@ -53,6 +54,9 @@ test('路径书籍按需重开，源文件丢失时保留书架并提示重新�
             name: 'book.epub',
             path: 'C:\\Books\\book.epub',
             sourceToken: 'signed',
+            persistence: 'source',
+            fileSize: 2,
+            contentFingerprint: 'raw-epub-digest',
             isBinary: true,
             data: new Uint8Array([80, 75]).buffer,
           };
@@ -77,4 +81,58 @@ test('路径书籍按需重开，源文件丢失时保留书架并提示重新�
   } finally {
     env.restore();
   }
+});
+
+test('本地文本按主进程字节指纹重开，兼容旧解码指纹并拒绝变化的内容', async () => {
+  const env = await installDomGlobals();
+  try {
+    const sourcePath = 'C:\\Books\\text.md';
+    Object.defineProperty(env.window, 'electronAPI', {
+      configurable: true,
+      value: {
+        readSourceFile: async () => ({
+          name: 'text.md',
+          path: sourcePath,
+          isBinary: false,
+          content: '中文\n',
+          persistence: 'source',
+          sourceToken: 'signed',
+          fileSize: 10,
+          contentFingerprint: '815d3b82aededdad8cffe2086e38ef387f35dc1aa64f3cdfc76a6a005fcd0034',
+          legacyTextFingerprint: 'a20758305f24aa08fdd593d564de930e95c652027327bd291c5559db3d03f76c',
+        }),
+      },
+    });
+    for (const contentFingerprint of [
+      '815d3b82aededdad8cffe2086e38ef387f35dc1aa64f3cdfc76a6a005fcd0034',
+      'a20758305f24aa08fdd593d564de930e95c652027327bd291c5559db3d03f76c',
+    ]) {
+      assert.deepEqual(
+        await readStoredBookSource(book({ format: 'markdown', sourcePath, contentFingerprint })),
+        {
+          kind: 'text',
+          text: '中文\n',
+        },
+      );
+    }
+    await assert.rejects(
+      readStoredBookSource(
+        book({ format: 'markdown', sourcePath, contentFingerprint: 'different' }),
+      ),
+      /内容已变化/,
+    );
+  } finally {
+    env.restore();
+  }
+});
+
+test('拖拽的大文件只保留重定位元数据，历史无凭证来源仍保留离线副本', async () => {
+  const dropped = book({ sourceToken: undefined });
+  assert.equal(shouldCacheBookContent(dropped, 'session'), false);
+  assert.equal(shouldCacheBookContent(dropped), true);
+  assert.equal(
+    shouldCacheBookContent({ ...dropped, fileSize: LOCAL_BOOK_CACHE_LIMIT_BYTES }, 'session'),
+    true,
+  );
+  await assert.rejects(readStoredBookSource(dropped), /打开文件.*重新定位/);
 });

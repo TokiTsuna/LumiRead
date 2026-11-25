@@ -1,9 +1,16 @@
 import { createAnimationFrames } from '../helpers/animationFrames';
 import { trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { createClockedTest } from '../helpers/async.ts';
+import { before } from 'node:test';
 const { test, clock } = createClockedTest();
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
+import { createPurifier } from '@/utils/sanitizeFactory';
+
+// The purifier owns a separate DOM lifetime because each test closes its render window.
+before(() => {
+  createPurifier();
+});
 import type { ContextType } from 'react';
 import type {
   BookMetadata,
@@ -14,7 +21,15 @@ import type {
   TextSelectionData,
 } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
-import { StorageService } from '../../src/services/storage.ts';
+import { StorageService, WriteAbortedError } from '../../src/services/storage.ts';
+import {
+  clearMermaidCache,
+  getCachedMermaidSvg,
+  renderMermaidSvgSafe,
+} from '@/services/mermaidService';
+import JSZip from 'jszip';
+import { createSampleEpubBlob } from '@/assets/sampleEpub';
+import { libraryWriteQueue } from '@/utils/writeQueue';
 import { subscribeToast } from '../../src/utils/toastBus.ts';
 import { useBookmarks } from '../../src/hooks/useBookmarks.ts';
 import { useDocumentSearch } from '../../src/hooks/useDocumentSearch.ts';
@@ -456,14 +471,16 @@ async function resetDatabase(): Promise<void> {
  * persistProgress 节流核心位于 ReaderProvider 内部（pendingProgressRef +
  * 200ms 定时器 + 1500ms 强刷），通过真实渲染验证端到端行为。
  */
-async function renderReaderHarness(): Promise<{
+async function renderReaderHarness(
+  environment?: Awaited<ReturnType<typeof installDomGlobals>>,
+): Promise<{
   api: () => NonNullable<
     ContextType<Awaited<ReturnType<typeof getReaderContextModule>>['ReaderContext']>
   >;
   unmount: () => Promise<void>;
   cleanup: () => Promise<void>;
 }> {
-  const domHandle = await installDomGlobals();
+  const domHandle = environment ?? (await installDomGlobals());
   const dom = domHandle.dom;
 
   const React = (await import('react')).default;
@@ -502,7 +519,7 @@ async function renderReaderHarness(): Promise<{
         root.unmount();
       });
       // root.unmount 后统一恢复全局并 close window（C-43）。
-      domHandle.restore();
+      if (!environment) domHandle.restore();
     },
   };
 }
@@ -611,6 +628,7 @@ test('[M5] 进度写库失败时用户收到 toast 提示且 10s 窗口内去重
       await clock.advance(100);
     });
     assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 44);
+    await assert.rejects(libraryWriteQueue.flush(), /simulated idb failure/);
   } finally {
     (StorageService as any).updateProgress = origUpdateProgress;
     unsubscribe();
@@ -761,6 +779,192 @@ test('flushPendingProgress：卸载（页面关闭语义）时待定进度立即
   }
 });
 
+test('20 MiB BookData 的 IndexedDB 写先中止，libraryWriteQueue 才启动下一笔任务', async t => {
+  await resetDatabase();
+  const zip = await JSZip.loadAsync(await (await createSampleEpubBlob()).arrayBuffer());
+  const mib = 1024 * 1024;
+  zip.file('unused-padding.bin', new Uint8Array(20 * mib - 512 * 1024), { compression: 'STORE' });
+  const bytes = await zip.generateAsync({ type: 'arraybuffer' });
+  assert.ok(bytes.byteLength > 19 * mib && bytes.byteLength <= 20 * mib);
+  const harness = await renderReaderHarness();
+  const order: string[] = [];
+  let target: IDBTransaction | undefined;
+  let hold = true;
+  let notifyWrite!: () => void;
+  const written = new Promise<void>(resolve => {
+    notifyWrite = resolve;
+  });
+  const transaction = IDBDatabase.prototype.transaction;
+  const abort = IDBTransaction.prototype.abort;
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(
+    IDBDatabase.prototype,
+    'transaction',
+    function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
+      const tx = transaction.apply(this, args);
+      if (!target && tx.mode === 'readwrite' && tx.objectStoreNames.contains('books')) {
+        target = tx;
+        const keepAlive = () => {
+          if (hold) tx.objectStore('books').getKey('__timeout_probe__').onsuccess = keepAlive;
+        };
+        keepAlive();
+      }
+      return tx;
+    },
+  );
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      const request = put.apply(this, args);
+      if (this.transaction === target && this.name === 'books')
+        request.addEventListener('success', notifyWrite);
+      return request;
+    },
+  );
+  t.mock.method(IDBTransaction.prototype, 'abort', function (this: IDBTransaction) {
+    if (this === target) order.push('abort');
+    return abort.call(this);
+  });
+
+  let opening = Promise.resolve();
+  try {
+    await actWrap(async () => {
+      opening = harness.api().handleFileLoaded(new File([bytes], 'slow.epub'));
+      await Promise.race([
+        written,
+        opening.then(() => {
+          throw new Error('BookData write never started');
+        }),
+      ]);
+    });
+    const next = libraryWriteQueue.run(async () => {
+      order.push('next');
+    });
+    const aborted = libraryWriteQueue.flush().catch((error: unknown) => error);
+    await actWrap(async () => {
+      await clock.advance(30_000);
+      assert.deepEqual(order, [], '30s 默认超时不能释放大书的顺序锁');
+      await clock.advance(5_000);
+      await Promise.all([opening, next]);
+    });
+    assert.deepEqual(order, ['abort', 'next']);
+    const error = await aborted;
+    assert.ok(error instanceof WriteAbortedError);
+    assert.equal(error.timeoutMs, 35_000);
+    assert.equal(await StorageService.hasBook(harness.api().currentBook!.id), false);
+  } finally {
+    hold = false;
+    try {
+      target?.abort();
+    } catch {
+      /* 事务已被超时取消。 */
+    }
+    await actWrap(async () => {
+      await opening;
+    });
+    await libraryWriteQueue.flush().catch(() => {});
+    await harness.cleanup();
+  }
+});
+
+test('pagehide 同步暂存尚未提交的 BookMetadata 进度，重新初始化后恢复并确认', async t => {
+  await resetDatabase();
+  const { serializedWriteQueue } = await import('../../src/utils/writeQueue');
+  const book: BookMetadata = {
+    id: 'progress-recovery',
+    title: 'Recovered',
+    format: 'txt',
+    fileSize: 7,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 5,
+  };
+  await StorageService.saveBook({ ...book, rawContent: 'content' });
+  const env = await installDomGlobals();
+  const harness = await renderReaderHarness(env);
+  const storageKey = `lumiread:pending-progress:${book.id}`;
+  const original = StorageService.updateProgress;
+  const failingWrite = t.mock.method(StorageService, 'updateProgress', async () => {
+    throw new Error('page closed before IndexedDB commit');
+  });
+  try {
+    await actWrap(async () => {
+      // 同一事件内提交会话并写进度：不等待 React 提交或 useEffect。
+      harness.api().setCurrentBook(book);
+      harness.api().persistProgress(62.5, '62.5', 0);
+      env.window.dispatchEvent(new env.window.Event('pagehide'));
+      assert.equal(
+        JSON.parse(env.window.localStorage.getItem(storageKey) ?? 'null')?.progress,
+        62.5,
+      );
+    });
+    await harness.unmount();
+    await serializedWriteQueue.flush().catch(() => {});
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 5);
+    failingWrite.mock.restore();
+    const restarted = await renderReaderHarness(env);
+    try {
+      await actWrap(() => restarted.api().handleSelectBook(book.id));
+      assert.equal(restarted.api().currentBook?.readingProgress, 62.5);
+      assert.equal(restarted.api().currentBook?.currentLocation, '62.5');
+      assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 62.5);
+      assert.equal(env.window.localStorage.getItem(storageKey), null);
+    } finally {
+      await restarted.cleanup();
+    }
+  } finally {
+    await harness.cleanup();
+    await serializedWriteQueue.flush().catch(() => {});
+    StorageService.updateProgress = original;
+    env.restore();
+  }
+});
+
+test('删除当前书丢弃已入队和暂存的进度，不让迟到写入越过墓碑', async t => {
+  await resetDatabase();
+  const book: BookMetadata = {
+    id: 'delete-pending-progress',
+    title: 'Delete progress',
+    format: 'txt',
+    fileSize: 7,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  await StorageService.saveBook({ ...book, rawContent: 'content' });
+  const harness = await renderReaderHarness();
+  const writeProgress = t.mock.method(StorageService, 'updateProgress');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const blocker = libraryWriteQueue.run(() => gate);
+  let deletion: Promise<boolean> | undefined;
+  try {
+    await actWrap(async () => {
+      harness.api().loadMarkdownContent('content', book);
+      harness.api().persistProgress(42, '42', 0);
+      window.dispatchEvent(new window.Event('pagehide'));
+      assert.equal(StorageService.getPendingProgress(book.id).length, 1);
+      deletion = harness.api().handleDeleteBook(book.id);
+      harness.api().persistProgress(55, '55', 0);
+      assert.deepEqual(StorageService.getPendingProgress(book.id), []);
+      release();
+      assert.equal(await deletion, true);
+    });
+    assert.equal(writeProgress.mock.callCount(), 0);
+    assert.equal(await StorageService.getBookMeta(book.id), undefined);
+    assert.equal(harness.api().currentBook, null);
+    assert.equal(harness.api().mdParseResult, null);
+  } finally {
+    release();
+    await blocker;
+    await deletion;
+    await harness.cleanup();
+  }
+});
+
 test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/books 引用，动作身份稳定', async () => {
   await resetDatabase();
   const { StorageService } = await import('../../src/services/storage.ts');
@@ -779,8 +983,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
 
   const harness = await renderReaderHarness();
   try {
-    // 等待初始书架快照装载完成（loadMarkdownContent 会推进 loadSeq，令迟到的
-    // initBooks 快照失效），再打开书籍。
+    // 先等待初始书架装载，再比较打开后的引用变化。
     for (let i = 0; i < 50 && harness.api().books.length === 0; i++) {
       await actWrap(async () => {
         await clock.advance(20);
@@ -794,6 +997,7 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
 
     const persistProgressBefore = harness.api().persistProgress;
     const selectTocItemBefore = harness.api().selectTocItem;
+    const handleDeleteBookBefore = harness.api().handleDeleteBook;
 
     // 首次写入：0 → 10，进度/位置/章节真正变化，会重建 currentBook/books。
     await actWrap(async () => {
@@ -816,6 +1020,11 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
       harness.api().selectTocItem,
       selectTocItemBefore,
       'selectTocItem 必须只依赖派生 primitive，身份不得随进度落库变化',
+    );
+    assert.equal(
+      harness.api().handleDeleteBook,
+      handleDeleteBookBefore,
+      'handleDeleteBook 必须通过 ref 读取书架列表，身份不得随进度落库变化',
     );
 
     // 相同进度/位置/章节再次落库（第二次调用走 200ms 节流定时器）
@@ -853,6 +1062,165 @@ test('[B-21] 相同进度/位置/章节重复写入不产生新的 currentBook/b
     );
     assert.equal(harness.api().currentBook?.readingProgress, 20);
   } finally {
+    await harness.cleanup();
+  }
+});
+
+test('libraryWriteQueue 阻塞期间连续 persistProgress 只排队一笔合并排空并落库最新进度', async t => {
+  await resetDatabase();
+  const book: BookMetadata & { rawContent: string } = {
+    id: 'progress-coalesce',
+    title: 'Coalesce Book',
+    format: 'txt',
+    fileSize: 12,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: 'coalesce text',
+  };
+  await StorageService.saveBook(book);
+  const harness = await renderReaderHarness();
+  const queueRun = t.mock.method(libraryWriteQueue, 'run');
+  const updateProgress = t.mock.method(StorageService, 'updateProgress');
+  let releaseBlocker!: () => void;
+  const blockerGate = new Promise<void>(resolve => {
+    releaseBlocker = resolve;
+  });
+  const blocker = libraryWriteQueue.run(() => blockerGate);
+  queueRun.mock.resetCalls();
+  try {
+    await actWrap(async () => {
+      harness.api().loadMarkdownContent(book.rawContent, book);
+      // 模拟 >1500ms 后连续滚动 10 帧：写队列阻塞期间应合并为单次排空任务。
+      for (let i = 1; i <= 10; i++) {
+        harness.api().persistProgress(i * 5, String(i * 5), 0);
+      }
+    });
+    assert.equal(
+      queueRun.mock.callCount(),
+      1,
+      '同一本书在途排空期间高频滚动只允许向 libraryWriteQueue 入队 1 笔任务',
+    );
+
+    releaseBlocker();
+    await actWrap(async () => {
+      await blocker;
+      await libraryWriteQueue.flushBarrier();
+    });
+    assert.equal(updateProgress.mock.callCount(), 1, '排空任务执行时只写一次最新快照');
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 50);
+
+    // 验证写入执行中途到达的新进度不会绕过 200ms 防抖，而是结算后重排并落库。
+    let releaseSlowWrite!: () => void;
+    let slowWriteStarted!: () => void;
+    const slowStarted = new Promise<void>(resolve => {
+      slowWriteStarted = resolve;
+    });
+    const slowGate = new Promise<void>(resolve => {
+      releaseSlowWrite = resolve;
+    });
+    const origUpdate = StorageService.updateProgress;
+    let intercepted = false;
+    t.mock.method(
+      StorageService,
+      'updateProgress',
+      async (
+        id: string,
+        progress: number,
+        location?: string,
+        chapterIndex?: number,
+        options?: Parameters<typeof StorageService.updateProgress>[4],
+      ) => {
+        if (!intercepted) {
+          intercepted = true;
+          slowWriteStarted();
+          await slowGate;
+        }
+        return origUpdate(id, progress, location, chapterIndex, options);
+      },
+    );
+
+    await actWrap(async () => {
+      await clock.advance(1600);
+      queueRun.mock.resetCalls();
+      harness.api().persistProgress(60, '60', 0);
+      await slowStarted;
+      harness.api().persistProgress(75, '75', 0);
+      harness.api().persistProgress(85, '85', 0);
+      assert.equal(queueRun.mock.callCount(), 1, '事务执行期间的新快照不得立即二次入队');
+      releaseSlowWrite();
+      await libraryWriteQueue.flushBarrier();
+    });
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 60);
+    await actWrap(async () => {
+      await clock.advance(250);
+      await libraryWriteQueue.flushBarrier();
+    });
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 85);
+  } finally {
+    releaseBlocker();
+    await blocker;
+    await harness.cleanup();
+  }
+});
+
+test('删除无关书籍保留当前书 Mermaid 缓存，resetReaderSession（回到书架）释放 Mermaid 缓存', async () => {
+  await resetDatabase();
+  clearMermaidCache();
+  const bookA: BookMetadata & { rawContent: string } = {
+    id: 'mermaid-keep-a',
+    title: 'Active MD',
+    format: 'markdown',
+    fileSize: 20,
+    addedAt: 1000,
+    lastReadAt: 1000,
+    readingProgress: 0,
+    rawContent: '# Active',
+  };
+  const bookB: BookMetadata & { rawContent: string } = {
+    id: 'mermaid-delete-b',
+    title: 'Other MD',
+    format: 'markdown',
+    fileSize: 20,
+    addedAt: 900,
+    lastReadAt: 900,
+    readingProgress: 0,
+    rawContent: '# Other',
+  };
+  await StorageService.saveBook(bookA);
+  await StorageService.saveBook(bookB);
+  const harness = await renderReaderHarness();
+  const code = 'graph TD; Active-->Cached;';
+  try {
+    await actWrap(async () => {
+      harness.api().loadMarkdownContent(bookA.rawContent, bookA);
+    });
+    const rendered = await renderMermaidSvgSafe(code, 'light', {
+      renderFn: async () => ({ svg: '<svg id="active-book"><g/></svg>' }),
+    });
+    assert.equal(rendered.success, true, rendered.error);
+    assert.ok(getCachedMermaidSvg(code, 'light'), 'sanity：当前书 Mermaid 缓存已写入');
+
+    await actWrap(async () => {
+      assert.equal(await harness.api().handleDeleteBook(bookB.id), true);
+    });
+    assert.ok(
+      getCachedMermaidSvg(code, 'light'),
+      '删除书架上的无关书籍不得清空当前在读 Markdown 的 Mermaid 缓存',
+    );
+
+    await actWrap(async () => {
+      harness.api().resetReaderSession();
+    });
+    assert.equal(harness.api().currentBook, null);
+    assert.equal(harness.api().mdParseResult, null);
+    assert.equal(
+      getCachedMermaidSvg(code, 'light'),
+      null,
+      '回到书架（resetReaderSession）必须释放 Mermaid 缓存',
+    );
+  } finally {
+    clearMermaidCache();
     await harness.cleanup();
   }
 });

@@ -4,13 +4,14 @@ import * as React from 'react';
 import { ReaderContext, ReaderProvider } from '@/contexts/ReaderContext';
 import { useReader } from '@/hooks/useReader';
 import { useElectronBridge } from '@/hooks/useElectronBridge';
+import { buildTextPayload } from '../../electron/filePayload';
 import type { ElectronFilePayload, IElectronAPI } from '@/types/electron';
 import { subscribeToast } from '@/utils/toastBus';
 import { renderHookWithAct } from '../helpers/renderHook';
 import { flushAsyncWork } from '../helpers/async';
 import 'fake-indexeddb/auto';
 
-test('useElectronBridge 订阅打开文件、转发 payload、失败提示并在卸载时取消订阅', async t => {
+test('useElectronBridge 先订阅再发送就绪握手，转发载荷并在卸载时取消订阅', async t => {
   let listener: ((payload: ElectronFilePayload) => void) | undefined;
   const unsubscribe = t.mock.fn(() => {
     listener = undefined;
@@ -34,6 +35,7 @@ test('useElectronBridge 订阅打开文件、转发 payload、失败提示并在
       children,
     );
   }
+  const rendererReady = t.mock.fn(() => assert.ok(listener, '必须先安装接收器'));
   const electronAPI: IElectronAPI = {
     isElectron: true,
     platform: 'win32',
@@ -42,7 +44,10 @@ test('useElectronBridge 订阅打开文件、转发 payload、失败提示并在
     closeWindow() {},
     isWindowMaximized: async () => false,
     onWindowStateChange: () => () => {},
+    rendererReady,
     openNativeFileDialog: async () => null,
+    readSourceFile: async () => null,
+    openDroppedFile: async () => null,
     openExternal: async () => {},
     onOpenFile,
   };
@@ -60,10 +65,10 @@ test('useElectronBridge 订阅打开文件、转发 payload、失败提示并在
     await hook.act(flushAsyncWork);
     assert.equal(onOpenFile.mock.callCount(), 1);
     assert.ok(listener);
+    assert.equal(rendererReady.mock.callCount(), 1);
     const payload: ElectronFilePayload = {
-      name: 'reader.md',
-      content: '# Reader',
-      isBinary: false,
+      ...buildTextPayload('/books/reader.md', '# Reader'),
+      persistence: 'session',
     };
     await hook.act(() => listener?.(payload));
     assert.equal(openFilePayload.mock.callCount(), 1);

@@ -16,6 +16,24 @@ test('flush 报告已发生的写入失败且确认后允许恢复', async () =>
   await queue.flush();
 });
 
+test('flushBarrier 等待已入队的写入，但保留 flush 的失败确认语义', async () => {
+  const queue = new SerializedWriteQueue();
+  const order: string[] = [];
+  const failed = assert.rejects(
+    queue.run(async () => {
+      await flushAsyncWork();
+      order.push('write');
+      throw new Error('library write failed');
+    }),
+    /library write failed/,
+  );
+  await queue.flushBarrier();
+  assert.deepEqual(order, ['write']);
+  await failed;
+  await assert.rejects(queue.flush(), /library write failed/);
+  await queue.flush();
+});
+
 test('SerializedWriteQueue runs tasks strictly in order', async () => {
   const queue = new SerializedWriteQueue();
   const order: string[] = [];
@@ -157,4 +175,59 @@ test('[C-28] run() 可按任务传入 timeoutMs 覆盖构造函数默认值', as
   finish('slow-ok');
   const value = await pending;
   assert.equal(value, 'slow-ok');
+});
+
+test('[C-28] run() 传入 AbortSignal：超时触发 abort 并携带 WriteTimeoutError，正常完成不触发', async () => {
+  const queue = new SerializedWriteQueue({ taskTimeoutMs: 40 });
+
+  // 1. 正常完成的任务：signal 全程未中止，即便之后时间推进也不会误触发 abort
+  let okSignal: AbortSignal | undefined;
+  let okAbortedEvents = 0;
+  const okValue = await queue.run(async signal => {
+    okSignal = signal;
+    signal.addEventListener('abort', () => {
+      okAbortedEvents++;
+    });
+    assert.equal(signal.aborted, false);
+    await flushAsyncWork();
+    return 'completed';
+  });
+  assert.equal(okValue, 'completed');
+  await clock.advance(100);
+  assert.equal(okSignal?.aborted, false, '已完成任务的计时器必须被清理，不得迟到中止 signal');
+  assert.equal(okAbortedEvents, 0);
+
+  // 2. 超时任务：超时瞬间向 signal 派发 abort，reason 为同一个 WriteTimeoutError
+  let timedOutSignal: AbortSignal | undefined;
+  let abortEventCount = 0;
+  const hangResult = queue
+    .run(signal => {
+      timedOutSignal = signal;
+      signal.addEventListener('abort', () => {
+        abortEventCount++;
+      });
+      return new Promise<never>(() => {});
+    })
+    .then(
+      () => null,
+      (err: unknown) => err,
+    );
+  await flushAsyncWork();
+  assert.equal(timedOutSignal?.aborted, false);
+
+  await clock.advance(40);
+  const hangError = await hangResult;
+  assert.ok(hangError instanceof WriteTimeoutError);
+  assert.equal(hangError.timeoutMs, 40);
+  assert.equal(timedOutSignal?.aborted, true, '队列超时必须中止传给任务的 AbortSignal');
+  assert.equal(abortEventCount, 1);
+  assert.equal(timedOutSignal?.reason, hangError, 'signal.reason 必须指向对应的 WriteTimeoutError');
+
+  // 3. 后续任务收到全新的未中止 AbortSignal 并正常完成
+  const nextResult = await queue.run(async signal => {
+    assert.notEqual(signal, timedOutSignal);
+    assert.equal(signal.aborted, false);
+    return 'recovered';
+  });
+  assert.equal(nextResult, 'recovered');
 });

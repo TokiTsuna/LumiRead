@@ -23,18 +23,14 @@ export interface SerializedWriteRunOptions {
 /**
  * C-28：队列层超时错误。
  *
- * 队列无法取消一个已经在执行的 Promise，因此超时只表示「调用方不再等待」，
- * 底层写入可能仍会迟到落库（结果未知）。可 abort 的 IndexedDB 写
- * （storage.saveBook/deleteBook）会在自己的超时定时器里调用 tx.abort()
- * 并抛 WriteAbortedError，结果确定；本错误只用于「不可取消」的任务。
+ * 超时会发出取消信号，但队列不能确认任务是否已停止或已提交，因此结果未知。
+ * 支持取消的 IndexedDB 写监听信号，并优先由更短的事务期限抛出 WriteAbortedError。
  */
 export class WriteTimeoutError extends Error {
   readonly timeoutMs: number;
 
   constructor(timeoutMs: number) {
-    super(
-      `SerializedWriteQueue task timed out after ${timeoutMs}ms (underlying write was not cancelled; result unknown)`,
-    );
+    super(`SerializedWriteQueue task timed out after ${timeoutMs}ms (result unknown)`);
     this.name = 'WriteTimeoutError';
     this.timeoutMs = timeoutMs;
   }
@@ -49,20 +45,22 @@ export class SerializedWriteQueue {
     this.taskTimeoutMs = options.taskTimeoutMs ?? DEFAULT_WRITE_TASK_TIMEOUT_MS;
   }
 
-  run<T>(task: () => Promise<T>, options: SerializedWriteRunOptions = {}): Promise<T> {
+  run<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    options: SerializedWriteRunOptions = {},
+  ): Promise<T> {
     const timeoutMs = options.timeoutMs ?? this.taskTimeoutMs;
-    // M7/C-28：任务包装超时。此前某个任务永久 pending（IDB 事务被 blocked、
-    // 磁盘故障）会让整条队列无限停摆——进度、高亮、书签全部静默丢失。
-    //
-    // C-28 语义更正：超时只把「等待者」从任务上摘下来并让链条继续前进，
-    // 并不会取消底层任务。可 abort 的 IndexedDB 写由 storage.saveBook /
-    // deleteBook 内部的 tx.abort() 定时器取消（结果确定为 WriteAbortedError）；
-    // 对不可取消的任务，超时说明「结果未知」：调用方收到 WriteTimeoutError，
-    // flush() 也会把它作为失败上报，而不是谎报成功或谎报已回滚。
+    // 事务先用自己的期限中止；如果外层先到期，则通知支持取消的任务立即停止。
+    // 忽略取消信号的任务不会堵死队列，但其结果不能在 flush() 中被报告为成功。
     const timedTask = (): Promise<T> => {
+      const controller = new AbortController();
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeout = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new WriteTimeoutError(timeoutMs)), timeoutMs);
+        timeoutId = setTimeout(() => {
+          const error = new WriteTimeoutError(timeoutMs);
+          controller.abort(error);
+          reject(error);
+        }, timeoutMs);
         unrefTimer(timeoutId);
       });
       const clear = () => {
@@ -73,7 +71,7 @@ export class SerializedWriteQueue {
       };
       let taskPromise: Promise<T>;
       try {
-        taskPromise = task();
+        taskPromise = task(controller.signal);
       } catch (err) {
         clear();
         return Promise.reject(err);
@@ -91,6 +89,11 @@ export class SerializedWriteQueue {
     return result;
   }
 
+  /** 等待当前队尾，不读取或确认其他调用者的写入失败。 */
+  flushBarrier(): Promise<void> {
+    return this.chain;
+  }
+
   flush(): Promise<void> {
     // Insert a barrier so writes enqueued after flush belong to the next
     // acknowledgement. Reporting a failure must not poison subsequent tasks.
@@ -104,15 +107,9 @@ export class SerializedWriteQueue {
   }
 }
 
-/**
- * 应用级 IndexedDB 串行写队列单例。
- *
- * 整个应用只存在一个 IndexedDB 连接，因此所有持久化写（整书保存、进度节流写、
- * 高亮/书签写入、删书级联）必须共用同一条串行链，才能保证：
- * 1. “先写后删”时删除级联必然看到并清除该写入（孤儿防御的排序层）；
- * 2. 新的进度值不会被在途的旧写覆盖。
- *
- * ReaderContext（enqueueBookSave / flushPendingProgress）、annotations hooks
- * （高亮/书签写入）与删书路径都通过本单例入队，禁止各自 new 一个队列。
- */
-export const serializedWriteQueue = new SerializedWriteQueue();
+/** 整书、进度、Highlight、Bookmark 与级联删除必须在同一队列中排序。 */
+export const libraryWriteQueue = new SerializedWriteQueue();
+export const serializedWriteQueue = libraryWriteQueue;
+
+/** settings 独占对象仓库，不必等待整书写入或级联删除。 */
+export const settingsWriteQueue = new SerializedWriteQueue();

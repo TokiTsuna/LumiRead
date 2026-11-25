@@ -1,11 +1,16 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { ReaderContext } from '@/contexts/ReaderContext';
 import { BookMetadata, Highlight, TextSelectionData, EpubChapter } from '../types/reader';
 import { StorageService } from '../services/storage';
 import { exportHighlightsToMarkdown } from '../utils/exporter';
 import { EpubParseResult, matchEpubHref } from '../services/epubParser';
-import { createBookGuard } from '../utils/withBookGuard';
+import {
+  createBookGuard,
+  isSameBookSession,
+  type BookMutation,
+  type BookSession,
+} from '@/utils/withBookGuard';
 import { queryHighlightElement, scrollToReaderTarget } from '@/utils/readerNavigation';
-import { serializedWriteQueue } from '../utils/writeQueue';
 import { useReaderNavigation } from './useReaderNavigation';
 import { showToast } from '../utils/toastBus';
 import { MAX_HIGHLIGHT_TEXT_LENGTH } from '../utils/documentStream';
@@ -30,62 +35,54 @@ export function useHighlights({
 }: UseHighlightsOptions) {
   const [highlights, setHighlights] = useState<Highlight[]>([]);
 
-  const currentBookRef = useRef(currentBook);
-  useEffect(() => {
-    currentBookRef.current = currentBook;
-  }, [currentBook]);
+  const currentBookId = currentBook?.id;
+  const currentBookFormat = currentBook?.format;
+  const reader = useContext(ReaderContext);
+  const readerEpoch = reader?.sessionEpoch;
+  const readSession = reader?.getBookSession;
+  const [scope, setScope] = useState({ bookId: currentBookId, sessionEpoch: readerEpoch ?? 0 });
+  if (
+    scope.bookId !== currentBookId ||
+    (readerEpoch !== undefined && scope.sessionEpoch !== readerEpoch)
+  ) {
+    setScope({ bookId: currentBookId, sessionEpoch: readerEpoch ?? scope.sessionEpoch + 1 });
+    setHighlights([]);
+  }
+  const { sessionEpoch } = scope;
+  const sessionRef = useRef<BookSession | undefined>(undefined);
+  useLayoutEffect(() => {
+    sessionRef.current = currentBookId ? { bookId: currentBookId, sessionEpoch } : undefined;
+    return () => {
+      sessionRef.current = undefined;
+    };
+  }, [currentBookId, sessionEpoch]);
+  const getBookSession = useCallback(() => {
+    if (!sessionRef.current) return;
+    return readSession ? readSession() : sessionRef.current;
+  }, [readSession]);
 
   const chapterReady =
     !epubParseResult?.session || epubParseResult.activeChapter?.order === currentChapterIndex;
   const { navigate, cancel: cancelPendingScroll } = useReaderNavigation({
-    bookId: currentBook?.id,
+    bookId: currentBookId,
     chapterIndex: currentChapterIndex,
     contentReady: chapterReady,
   });
 
-  // Create the guard when a mutation runs so refs are only consumed outside render.
   const runHighlightMutation = useCallback(
-    (mutate: () => Promise<void>) =>
+    (mutate: BookMutation, fallback?: () => void) =>
       createBookGuard({
-        getBookId: () => currentBookRef.current?.id,
-        refetch: (id: string) => StorageService.getHighlights(id),
+        getBookSession,
+        refetch: StorageService.getHighlights,
         setState: setHighlights,
-      }).run(mutate),
-    [],
+      }).run(mutate, currentBookId ? { bookId: currentBookId, sessionEpoch } : undefined, fallback),
+    [currentBookId, getBookSession, sessionEpoch],
   );
 
-  // In-flight duplicate guard: the `highlights` state is only refreshed after a
-  // save completes, so rapid repeated adds could otherwise both pass the check.
-  const pendingHighlightKeysRef = useRef<Set<string>>(new Set());
-
-  // Sync highlights on currentBook change with race condition protection
-  const currentBookId = currentBook?.id;
-  const currentBookFormat = currentBook?.format;
-  const [highlightsBookId, setHighlightsBookId] = useState(currentBookId);
-  if (highlightsBookId !== currentBookId) {
-    setHighlightsBookId(currentBookId);
-    setHighlights([]);
-  }
   useEffect(() => {
-    if (!currentBookId) return;
-
-    const bookId = currentBookId;
-    let isCancelled = false;
-
-    StorageService.getHighlights(bookId)
-      .then(loaded => {
-        if (!isCancelled && currentBookRef.current?.id === bookId) {
-          setHighlights(loaded);
-        }
-      })
-      .catch(err => {
-        console.error('Failed to load highlights:', err);
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [currentBookId]);
+    // 初始读取也与修改排序，避免较早的会话快照晚于保存结果提交。
+    if (currentBookId) void runHighlightMutation(async () => {});
+  }, [currentBookId, runHighlightMutation]);
 
   const handleAddHighlight = useCallback(
     async (
@@ -113,25 +110,6 @@ export function useHighlights({
         currentBookFormat === 'epub' && epubParseResult
           ? epubParseResult.chapters[currentChapterIndex]?.href
           : undefined;
-      const candidateChapterHref = effectiveSelection.chapterHref || currentChapterHref;
-      // Include chapter, range and note so recoloring/annotation updates are
-      // allowed while identical in-flight requests remain deduplicated.
-      const duplicateKey = JSON.stringify([
-        bookId,
-        textToHighlight,
-        effectiveSelection.targetId ?? '',
-        effectiveSelection.occurrenceIndex ?? '',
-        candidateChapterHref,
-        effectiveSelection.range?.startOffset,
-        effectiveSelection.range?.endOffset,
-        color,
-        note?.trim(),
-      ]);
-      if (pendingHighlightKeysRef.current.has(duplicateKey)) {
-        showToast('该段文字已存在相同颜色的高亮');
-        return false;
-      }
-
       let newHighlight: Highlight = {
         id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         bookId,
@@ -139,57 +117,46 @@ export function useHighlights({
         color,
         note: note?.trim(),
         targetId: effectiveSelection.targetId,
-        chapterHref: candidateChapterHref,
+        chapterHref: effectiveSelection.chapterHref || currentChapterHref,
         occurrenceIndex: effectiveSelection.occurrenceIndex,
         range: effectiveSelection.range,
         createdAt: Date.now(),
       };
 
-      pendingHighlightKeysRef.current.add(duplicateKey);
-      try {
-        // H1：高亮写入与删书级联/整书保存共用 serializedWriteQueue，
-        // 与 ReaderContext 的 enqueueBookSave 同链串行，避免并发写库竞态。
-        let saved = true;
-        let duplicate = false;
-        let replacedIds: string[] = [];
-        const res = await runHighlightMutation(async () => {
-          await serializedWriteQueue.run(async () => {
-            // Read inside the queue: consecutive overlapping updates must see
-            // earlier writes even before React has refreshed its state.
-            const existing = await StorageService.getHighlights(bookId);
-            const update = planHighlightUpdate(newHighlight, existing);
-            duplicate = update.duplicate;
-            if (duplicate) return;
-            newHighlight = update.highlight;
-            replacedIds = update.replacedIds;
-            saved = await StorageService.saveHighlight(newHighlight, replacedIds);
-          });
-        });
-        if (res.status === 'mutate_error') {
-          showToast('保存划线失败，请稍后重试');
-          return false;
-        }
-        if (duplicate) {
-          showToast('该段文字已存在相同颜色的高亮');
-          return false;
-        }
-        if (!saved) {
-          // 孤儿防御：书籍已删，saveHighlight 拒绝落库。
-          // 必须提示“未保存”而非误报成功（此前会静默走到成功分支）。
-          showToast('书籍不存在，高亮未保存');
-          return false;
-        }
-
-        // Mutation succeeded but the follow-up refetch failed; keep UI in sync locally
-        if (res.status === 'refetch_error') {
-          setHighlights(prev => [...prev.filter(h => !replacedIds.includes(h.id)), newHighlight]);
-        }
-
-        setTextSelection(null);
-        return true;
-      } finally {
-        pendingHighlightKeysRef.current.delete(duplicateKey);
+      let saved = false;
+      let duplicate = false;
+      let replacedIds: string[] = [];
+      const res = await runHighlightMutation(
+        async signal => {
+          const existing = await StorageService.getHighlights(bookId);
+          signal.throwIfAborted();
+          const update = planHighlightUpdate(newHighlight, existing);
+          duplicate = update.duplicate;
+          if (duplicate) return;
+          newHighlight = update.highlight;
+          replacedIds = update.replacedIds;
+          saved = await StorageService.saveHighlight(newHighlight, replacedIds, signal);
+        },
+        () => {
+          if (saved)
+            setHighlights(prev => [...prev.filter(h => !replacedIds.includes(h.id)), newHighlight]);
+        },
+      );
+      if (res.status === 'book_switched' || res.status === 'no_book') return saved;
+      if (res.status === 'mutate_error') {
+        showToast('保存划线失败，请稍后重试');
+        return false;
       }
+      if (duplicate) {
+        showToast('该段文字已存在相同颜色的高亮');
+        return false;
+      }
+      if (!saved) {
+        showToast('书籍不存在，高亮未保存');
+        return false;
+      }
+      if (isSameBookSession({ bookId, sessionEpoch }, getBookSession())) setTextSelection(null);
+      return true;
     },
     [
       currentBookId,
@@ -199,6 +166,8 @@ export function useHighlights({
       currentChapterIndex,
       setTextSelection,
       runHighlightMutation,
+      sessionEpoch,
+      getBookSession,
     ],
   );
 
@@ -206,14 +175,13 @@ export function useHighlights({
     async (id: string) => {
       if (!currentBookId) return;
 
-      const res = await runHighlightMutation(() =>
-        serializedWriteQueue.run(() => StorageService.deleteHighlight(id)),
+      const res = await runHighlightMutation(
+        signal => StorageService.deleteHighlight(id, signal),
+        () => setHighlights(prev => prev.filter(h => h.id !== id)),
       );
       if (res.status === 'mutate_error') {
         showToast('删除划线失败，请稍后重试');
-      } else if (res.status === 'refetch_error') {
-        setHighlights(prev => prev.filter(h => h.id !== id));
-      } else if (res.ok) {
+      } else if (res.status === 'success' || res.status === 'refetch_error') {
         // C-20：删除成功要有可见反馈（失败路径已各自提示）。
         showToast('已删除高亮');
       }

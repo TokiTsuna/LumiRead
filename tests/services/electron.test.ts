@@ -15,6 +15,8 @@ import {
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
   isAllowedPermission,
+  isAllowedSourcePath,
+  isMainWindowSender,
 } from '../../electron/policy.ts';
 import type {
   IpcHandlerDependencies,
@@ -25,15 +27,29 @@ import type {
   OpenDialogResultLike,
   SessionSecurityPolicyTarget,
 } from '../../electron/policy.ts';
-import type { FilePayloadResult } from '../../electron/filePayload.ts';
 import {
   buildBinaryPayload,
   buildTextPayload,
   createFilePayload,
 } from '../../electron/filePayload.ts';
-import { createOpenFileDispatcher } from '../../electron/openFileDispatcher.ts';
+import {
+  createOpenFileDispatcher,
+  createPendingOpenFileQueue,
+  createTrustedDropGuard,
+} from '../../electron/openFileDispatcher.ts';
+import {
+  LOCAL_BOOK_CACHE_LIMIT_BYTES,
+  type ElectronFilePayload,
+  type SessionFilePayload,
+} from '../../shared/ipcContract.ts';
 import { extractFilePathFromArgv } from '../../electron/fileArguments.ts';
 import { buildMatchCorpus, injectHighlightsSafely } from '../../src/utils/documentStream.ts';
+
+function payloadFor(filePath: string): SessionFilePayload {
+  return { ...createFilePayload(filePath, Buffer.from('book')), persistence: 'session' };
+}
+
+const localTextPath = path.resolve('books', 'read.md');
 
 test('extractFilePathFromArgv 按 second-instance workingDirectory 解析相对 Markdown/EPUB 路径并忽略目录', () => {
   const workingDirectory = mkdtempSync(path.join(tmpdir(), 'lumiread-argv-'));
@@ -92,8 +108,8 @@ test('Preload 启动队列在首次订阅时按顺序派发积压的打开文件
   const dispatcher = createOpenFileDispatcher();
 
   // 无订阅者时事件积压不丢弃
-  dispatcher.dispatch({ name: 'book1.epub', isBinary: true });
-  dispatcher.dispatch({ name: 'book2.md', isBinary: false });
+  dispatcher.dispatch(payloadFor('/books/book1.epub'));
+  dispatcher.dispatch(payloadFor('/books/book2.md'));
 
   const delivered: string[] = [];
   dispatcher.subscribe(payload => delivered.push(payload.name));
@@ -175,7 +191,7 @@ test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真�
   const dispatcher = createOpenFileDispatcher();
   const receivedA: string[] = [];
   const receivedB: string[] = [];
-  const payload = { name: 'book1.epub', isBinary: true };
+  const payload = payloadFor('/books/book1.epub');
 
   const unsubscribeA = dispatcher.subscribe(p => receivedA.push(p.name));
   dispatcher.subscribe(p => receivedB.push(p.name));
@@ -186,7 +202,7 @@ test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真�
 
   unsubscribeA();
   unsubscribeA(); // 幂等退订不报错
-  dispatcher.dispatch({ name: 'book2.md', isBinary: false });
+  dispatcher.dispatch(payloadFor('/books/book2.md'));
   assert.deepEqual(receivedA, ['book1.epub'], '退订后不得再收到事件');
   assert.deepEqual(receivedB, ['book1.epub', 'book2.md'], '仍在线的订阅者照常接收');
 });
@@ -194,9 +210,9 @@ test('[L13] openFileDispatcher 多订阅者分发与退订后不再接收（真�
 test('[L13] openFileDispatcher 挂载前积压事件在首个订阅时依序派发（FIFO 不丢不覆盖）', () => {
   const dispatcher = createOpenFileDispatcher();
   // 挂载前（无订阅者）事件必须积压而非丢弃
-  dispatcher.dispatch({ name: 'first.md', isBinary: false });
-  dispatcher.dispatch({ name: 'second.epub', isBinary: true });
-  dispatcher.dispatch({ name: 'third.txt', isBinary: false });
+  dispatcher.dispatch(payloadFor('/books/first.md'));
+  dispatcher.dispatch(payloadFor('/books/second.epub'));
+  dispatcher.dispatch(payloadFor('/books/third.txt'));
 
   const received: string[] = [];
   dispatcher.subscribe(p => received.push(p.name));
@@ -212,7 +228,7 @@ test('[L13] openFileDispatcher 挂载前积压事件在首个订阅时依序派�
   dispatcher.subscribe(p => lateReceived.push(p.name));
   assert.deepEqual(lateReceived, [], '积压事件不得重复派发给后来的订阅者');
 
-  dispatcher.dispatch({ name: 'fourth.md', isBinary: false });
+  dispatcher.dispatch(payloadFor('/books/fourth.md'));
   assert.deepEqual(received, ['first.md', 'second.epub', 'third.txt', 'fourth.md']);
   assert.deepEqual(lateReceived, ['fourth.md'], '有订阅者时新事件直接分发，不再入积压队列');
 });
@@ -392,52 +408,68 @@ class FakeIpcRegistrar implements IpcRegistrar {
 interface HandlerHarness {
   ipc: FakeIpcRegistrar;
   window: FakeWindow;
-  trustedEvent: IpcSenderEvent;
-  untrustedEvent: IpcSenderEvent;
+  readonly trustedEvent: IpcSenderEvent;
+  readonly untrustedEvent: IpcSenderEvent;
+  readonly childFrameEvent: IpcSenderEvent;
+  readonly senderWindow: FakeWindow & {
+    webContents: { isDestroyed(): boolean; mainFrame: object };
+  };
   calls: {
     errorBoxes: { title: string; content: string }[];
     openDialogs: OpenDialogOptionsLike[];
     openExternal: string[];
     readPaths: string[];
+    ready: number;
   };
   setDialogResult(result: OpenDialogResultLike): void;
-  setReadPayload(payload: FilePayloadResult): void;
+  setReadPayload(payload: ElectronFilePayload): void;
   setReadPayloadError(err: unknown): void;
   sendOn(channel: string, event: IpcSenderEvent): void;
   invoke(channel: string, event: IpcSenderEvent, ...args: unknown[]): Promise<unknown>;
 }
 
 function createHandlerHarness(): HandlerHarness {
-  const trustedSender = { role: 'main-window-webContents' };
-  const untrustedSender = { role: 'injected-iframe-webContents' };
   const window = createFakeWindow();
+  const mainFrame = { role: 'main-frame' };
+  const senderWindow = { ...window, webContents: { isDestroyed: () => false, mainFrame } };
+  const trustedSender = senderWindow.webContents;
+  const otherWindow = { role: 'other-window' };
+  const childFrame = { role: 'child-frame' };
   const calls: HandlerHarness['calls'] = {
     errorBoxes: [],
     openDialogs: [],
     openExternal: [],
     readPaths: [],
+    ready: 0,
   };
 
   let dialogResult: OpenDialogResultLike = { canceled: false, filePaths: ['/books/novel.md'] };
-  let readPayload: FilePayloadResult = {
-    name: 'novel.md',
-    path: '/books/novel.md',
-    content: '# title',
-    isBinary: false,
+  let readPayload: ElectronFilePayload = {
+    ...buildTextPayload(localTextPath, '# title'),
+    persistence: 'source',
+    sourceToken: 'signed',
   };
   let readPayloadError: { error: unknown } | null = null;
 
   const dependencies: IpcHandlerDependencies = {
-    isTrustedSender: event => event.sender === trustedSender,
+    isTrustedSender: event => isMainWindowSender(event, senderWindow),
     getWindow: () => window,
-    readFilePayload: async filePath => {
+    readNativeFilePayload: async filePath => {
       calls.readPaths.push(filePath);
       if (readPayloadError !== null) throw readPayloadError.error;
       return readPayload;
     },
     readSourcePayload: async (filePath, token) => {
+      if (token !== 'signed' || readPayload.persistence !== 'source') return null;
       calls.readPaths.push(filePath);
-      return token === 'signed' ? readPayload : null;
+      return readPayload;
+    },
+    readDroppedPayload: async filePath => {
+      calls.readPaths.push(filePath);
+      return { ...payloadFor(filePath), fileSize: LOCAL_BOOK_CACHE_LIMIT_BYTES + 1 };
+    },
+    rendererReady: () => {
+      calls.ready += 1;
     },
     showErrorBox: (title, content) => {
       calls.errorBoxes.push({ title, content });
@@ -455,14 +487,17 @@ function createHandlerHarness(): HandlerHarness {
   const ipc = new FakeIpcRegistrar();
   createIpcHandlers(dependencies).register(ipc);
 
-  const trustedEvent: IpcSenderEvent = { sender: trustedSender };
-  const untrustedEvent: IpcSenderEvent = { sender: untrustedSender };
+  const trustedEvent: IpcSenderEvent = { sender: trustedSender, senderFrame: mainFrame };
+  const untrustedEvent: IpcSenderEvent = { sender: otherWindow, senderFrame: childFrame };
+  const childFrameEvent: IpcSenderEvent = { sender: trustedSender, senderFrame: childFrame };
 
   return {
     ipc,
     window,
+    senderWindow,
     trustedEvent,
     untrustedEvent,
+    childFrameEvent,
     calls,
     setDialogResult(result) {
       dialogResult = result;
@@ -489,7 +524,12 @@ function createHandlerHarness(): HandlerHarness {
 test('createIpcHandlers 注册窗口、对话框和受控本地源读取通道', () => {
   const harness = createHandlerHarness();
 
-  for (const channel of ['window:minimize', 'window:maximize', 'window:close']) {
+  for (const channel of [
+    'window:minimize',
+    'window:maximize',
+    'window:close',
+    'app:rendererReady',
+  ]) {
     assert.ok(harness.ipc.onHandlers.has(channel), `必须注册 on 通道 ${channel}`);
   }
   for (const channel of [
@@ -507,30 +547,170 @@ test('本地源读取 IPC 拒绝其他窗口、路径穿越和无效参数，可
   const harness = createHandlerHarness();
   for (const channel of ['file:readSource', 'file:openDropped']) {
     assert.equal(
-      await harness.invoke(channel, harness.untrustedEvent, 'C:/Books/read.md', 'signed'),
+      await harness.invoke(channel, harness.untrustedEvent, localTextPath, 'signed'),
       null,
     );
     for (const filePath of [
-      'file:///C:/private.txt',
-      'C:/Books/../private.txt',
+      'file:///tmp/private.txt',
+      `${path.dirname(localTextPath)}/../private.txt`,
       '../private.txt',
-      'C:/private.exe',
+      path.resolve('private.exe'),
       123,
     ]) {
       assert.equal(await harness.invoke(channel, harness.trustedEvent, filePath, 'signed'), null);
     }
   }
-  assert.deepEqual(harness.calls.readPaths, []);
   assert.equal(
-    await harness.invoke('file:readSource', harness.trustedEvent, 'C:/Books/read.md', 'forged'),
+    await harness.invoke('file:readSource', harness.trustedEvent, localTextPath, 'forged'),
     null,
   );
-  assert.ok(
-    await harness.invoke('file:readSource', harness.trustedEvent, 'C:/Books/read.md', 'signed'),
-  );
+  assert.deepEqual(harness.calls.readPaths, []);
+  assert.ok(await harness.invoke('file:readSource', harness.trustedEvent, localTextPath, 'signed'));
 });
 
-test('[B-41] createIpcHandlers：非主窗口 sender 的六个通道全部被拒绝', async () => {
+test('file:openDropped 只返回会话载荷，不为拖拽文件签发 sourceToken', async () => {
+  const harness = createHandlerHarness();
+  for (const event of [harness.untrustedEvent, harness.childFrameEvent]) {
+    assert.equal(await harness.invoke('file:openDropped', event, localTextPath), null);
+  }
+  assert.deepEqual(harness.calls.readPaths, []);
+  const payload = await harness.invoke('file:openDropped', harness.trustedEvent, localTextPath);
+  assert.deepEqual(payload, {
+    ...payloadFor(localTextPath),
+    fileSize: LOCAL_BOOK_CACHE_LIMIT_BYTES + 1,
+  });
+  assert.deepEqual(harness.calls.readPaths, [localTextPath]);
+});
+
+test('app:rendererReady 只接受存活主窗口的主帧', () => {
+  const harness = createHandlerHarness();
+  const { trustedEvent, childFrameEvent, untrustedEvent, senderWindow } = harness;
+  for (const event of [childFrameEvent, untrustedEvent, { ...trustedEvent, senderFrame: null }]) {
+    assert.equal(isMainWindowSender(event, senderWindow), false);
+    harness.sendOn('app:rendererReady', event);
+  }
+  assert.equal(harness.calls.ready, 0);
+  assert.equal(isMainWindowSender(trustedEvent, senderWindow), true);
+  harness.sendOn('app:rendererReady', trustedEvent);
+  assert.equal(harness.calls.ready, 1);
+  harness.window.state.destroyed = true;
+  assert.equal(isMainWindowSender(trustedEvent, senderWindow), false);
+  harness.sendOn('app:rendererReady', trustedEvent);
+  assert.equal(harness.calls.ready, 1);
+});
+
+test('preload 拖拽守卫跨 contextBridge 克隆 File 仍可单次授权，并拒绝合成、非 File、小文件与过期路径', () => {
+  const largeBytes = new ArrayBuffer(LOCAL_BOOK_CACHE_LIMIT_BYTES + 1);
+  const isolatedLarge = new File([largeBytes], 'book.md');
+  const clonedLarge = new File([largeBytes], 'book.md');
+  const synthetic = new File([largeBytes], 'book.md');
+  const small = new File([isolatedLarge.slice(0, LOCAL_BOOK_CACHE_LIMIT_BYTES)], 'small.md');
+  const secondLarge = new File([largeBytes], 'second.md');
+  const thirdLarge = new File([largeBytes], 'third.md');
+  const secondPath = path.resolve('books', 'second.md');
+  const thirdPath = path.resolve('books', 'third.md');
+
+  const backingPaths = new Map<File, string>([
+    [isolatedLarge, localTextPath],
+    [clonedLarge, localTextPath],
+    [small, path.resolve('books', 'small.md')],
+    [secondLarge, secondPath],
+    [thirdLarge, thirdPath],
+  ]);
+  let currentTime = 1_000;
+  const guard = createTrustedDropGuard(
+    file => {
+      if (!(file instanceof File)) throw new TypeError('not a File');
+      return backingPaths.get(file) ?? '';
+    },
+    { ttlMs: 5_000, maxEntries: 2, now: () => currentTime },
+  );
+
+  // 非可信 drop、合成 File 与非 File 入参均不得授权或抛异常
+  guard.capture({ isTrusted: false, dataTransfer: { files: [isolatedLarge] } });
+  assert.equal(guard.takePath(clonedLarge), null);
+  assert.equal(guard.takePath(synthetic), null);
+  assert.equal(guard.takePath(null as unknown as File), null);
+  assert.equal(guard.takePath({} as unknown as File), null);
+
+  // 可信 drop 捕获隔离世界 File，contextBridge 克隆后的不同 File 包装仍可单次消费
+  guard.capture({ isTrusted: true, dataTransfer: { files: [isolatedLarge, small, synthetic] } });
+  assert.equal(guard.takePath(small), null, '≤10 MiB 小文件不走主进程拖拽读取');
+  assert.equal(guard.takePath(synthetic), null, '无磁盘路径的合成 File 必须被拒绝');
+  assert.notEqual(clonedLarge, isolatedLarge);
+  assert.equal(guard.takePath(clonedLarge), localTextPath);
+  assert.equal(guard.takePath(clonedLarge), null, '同一路径不得重复消费');
+
+  // 容量上限驱逐最旧路径，TTL 过期自动失效
+  guard.capture({
+    isTrusted: true,
+    dataTransfer: { files: [isolatedLarge, secondLarge, thirdLarge] },
+  });
+  assert.equal(guard.takePath(clonedLarge), null, '超出 maxEntries 时应驱逐最旧条目');
+  assert.equal(guard.takePath(secondLarge), secondPath);
+  currentTime += 5_000;
+  assert.equal(guard.takePath(thirdLarge), null, '超过 TTL 的拖拽授权必须失效');
+});
+
+test('isAllowedSourcePath 拒绝第 4 次解码后才出现的路径穿越段', () => {
+  assert.equal(isAllowedSourcePath('/tmp/%2525252e%2525252e/book.md', 'linux'), false);
+  assert.equal(isAllowedSourcePath('C:/Books/%2525252e%2525252e/book.md', 'win32'), false);
+});
+
+test('冷启动 argv、second-instance 和 macOS open-file 等待存活 renderer 的握手并按序派发', async () => {
+  const reads: string[] = [];
+  const received: string[] = [];
+  const rendererErrors: unknown[] = [];
+  const firstPath = path.resolve('cold-start.md');
+  const secondPath = path.resolve('second-instance.epub');
+  const thirdPath = path.resolve('mac-open-file.txt');
+  let startRead!: () => void;
+  const readStarted = new Promise<void>(resolve => {
+    startRead = resolve;
+  });
+  let finishRead!: (value: ElectronFilePayload) => void;
+  const blockedRead = new Promise<ElectronFilePayload>(resolve => {
+    finishRead = resolve;
+  });
+  const queue = createPendingOpenFileQueue({
+    readFilePayload: async filePath => {
+      reads.push(filePath);
+      if (reads.length === 1) {
+        startRead();
+        return blockedRead;
+      }
+      return payloadFor(filePath);
+    },
+    onError: error => rendererErrors.push(error),
+  });
+
+  await queue.enqueueOrDispatchOpenFile(firstPath);
+  await queue.enqueueOrDispatchOpenFile(secondPath);
+  assert.deepEqual(reads, [], '主帧握手前不读取文件');
+  let alive = true;
+  const firstDrain = queue.setRendererReady({
+    isAvailable: () => alive,
+    send: () => {
+      throw new Error('不得发送到已销毁的窗口');
+    },
+  });
+  await readStarted;
+  alive = false;
+  const thirdQueued = queue.enqueueOrDispatchOpenFile(thirdPath);
+  finishRead(payloadFor(firstPath));
+  await Promise.all([firstDrain, thirdQueued]);
+  assert.deepEqual(reads, [firstPath], '窗口销毁时暂停排水并保留在途路径');
+  assert.deepEqual(rendererErrors, []);
+
+  const replacement = {
+    isAvailable: () => true,
+    send: (payload: ElectronFilePayload) => received.push(payload.path),
+  };
+  await Promise.all([queue.setRendererReady(replacement), queue.setRendererReady(replacement)]);
+  assert.deepEqual(received, [firstPath, secondPath, thirdPath]);
+});
+
+test('[B-41] createIpcHandlers：非主窗口 sender 的窗口控制、链接和对话框均被拒绝', async () => {
   const harness = createHandlerHarness();
   harness.window.state.isMaximized = true;
 
@@ -634,11 +814,9 @@ test('[B-41] dialog:openFile：扩展名白名单放行 / 拒绝并给出用户�
   assert.match(harness.calls.errorBoxes[0]?.content ?? '', /\.exe/);
 
   // 白名单内（大小写不敏感）：读取并返回 payload
-  const payload: FilePayloadResult = {
+  const payload: ElectronFilePayload = {
+    ...payloadFor('C:\\books\\Novel.EPUB'),
     name: 'Novel.EPUB',
-    path: 'C:\\books\\Novel.EPUB',
-    data: new ArrayBuffer(4),
-    isBinary: true,
   };
   harness.setDialogResult({ canceled: false, filePaths: ['C:\\books\\Novel.EPUB'] });
   harness.setReadPayload(payload);
@@ -658,21 +836,16 @@ test('[B-41] dialog:openFile：扩展名白名单放行 / 拒绝并给出用户�
 });
 
 test('[B-41] isAllowedExtension：只放行 .md/.markdown/.epub/.txt（大小写与全路径）', () => {
-  for (const allowed of [
-    '.md',
-    '.markdown',
-    '.epub',
-    '.txt',
-    '.MD',
-    'C:\\books\\Novel.EPUB',
-    '/home/reader/notes.Markdown',
-  ]) {
-    assert.equal(isAllowedExtension(allowed), true, `${allowed} 应被扩展名白名单放行`);
+  for (const platform of ['win32', 'linux'] as const) {
+    for (const allowed of ['.md', '.markdown', '.epub', '.txt', '.MD', 'Novel.EPUB']) {
+      assert.equal(isAllowedExtension(allowed, platform), true, `${platform}: ${allowed} 应放行`);
+    }
+    for (const blocked of ['.pdf', '.exe', '.docx', '.epubx', '.md.exe', 'README', '']) {
+      assert.equal(isAllowedExtension(blocked, platform), false, `${platform}: ${blocked} 应拒绝`);
+    }
   }
-
-  for (const blocked of ['.pdf', '.exe', '.docx', '.epubx', '.md.exe', 'README', '']) {
-    assert.equal(isAllowedExtension(blocked), false, `${blocked} 必须被扩展名白名单拒绝`);
-  }
+  assert.equal(isAllowedExtension('C:\\books\\Novel.EPUB', 'win32'), true);
+  assert.equal(isAllowedExtension('/home/reader/notes.Markdown', 'linux'), true);
 });
 
 test('[B-41] checkFileSizeLimit：恰好等于上限放行、+1 字节拒绝（EPUB 500MB / 文本 50MB）', () => {
@@ -838,7 +1011,7 @@ test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不�
   fanOut.subscribe(p => receivedAfter.push(p.name));
 
   assert.doesNotThrow(
-    () => fanOut.dispatch({ name: 'book.md', isBinary: false }),
+    () => fanOut.dispatch(payloadFor('/books/book.md')),
     '订阅者抛异常不得穿透 dispatch',
   );
   assert.deepEqual(receivedBefore, ['book.md'], '异常前的订阅者正常接收');
@@ -846,9 +1019,9 @@ test('[复审-4] openFileDispatcher 单个订阅者抛异常不丢事件、不�
 
   // 2. 积压排水隔离：订阅者对首个事件抛异常，后续积压事件仍须全部送达
   const drain = createOpenFileDispatcher();
-  drain.dispatch({ name: 'a.md', isBinary: false });
-  drain.dispatch({ name: 'b.epub', isBinary: true });
-  drain.dispatch({ name: 'c.txt', isBinary: false });
+  drain.dispatch(payloadFor('/books/a.md'));
+  drain.dispatch(payloadFor('/books/b.epub'));
+  drain.dispatch(payloadFor('/books/c.txt'));
 
   const drained: string[] = [];
   assert.doesNotThrow(() => {

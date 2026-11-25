@@ -34,7 +34,10 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
             };
           },
           onOpenFile: () => () => {},
+          rendererReady: () => {},
           openNativeFileDialog: async () => null,
+          readSourceFile: async () => null,
+          openDroppedFile: async () => null,
           openExternal: async () => {},
         };
         Object.assign(harness.window, { electronAPI: api });

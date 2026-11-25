@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeBookWriteTimeoutMs,
   DEFAULT_SETTINGS,
   OPEN_DB_TIMEOUT_MS,
   STORAGE_WRITE_TIMEOUT_MS,
@@ -12,7 +13,11 @@ import {
 } from '../../src/services/storage';
 // 静态 import：vite-node 直跑时「测试回调内首次 await import(src 模块)」会永久挂起，
 // 因此队列单例必须在文件顶部静态载入。
-import { serializedWriteQueue } from '../../src/utils/writeQueue';
+import {
+  SerializedWriteQueue,
+  serializedWriteQueue,
+  WriteTimeoutError,
+} from '../../src/utils/writeQueue';
 import { BookData, Highlight, Bookmark } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { LOCAL_BOOK_CACHE_LIMIT_BYTES } from '@/services/bookSource';
@@ -120,6 +125,37 @@ async function resetDatabase(): Promise<void> {
     req.onblocked = () => reject(new Error('database delete blocked'));
   });
 }
+
+test('暂存的 BookMetadata 进度不能回滚较新的 IndexedDB 进度，旧确认也不能删除新暂存', async () => {
+  await resetDatabase();
+  const env = await installDomGlobals();
+  const book: BookData = {
+    id: 'pending-progress-ack',
+    title: 'Test',
+    format: 'txt',
+    fileSize: 1,
+    addedAt: 1,
+    lastReadAt: 20,
+    readingProgress: 20,
+  };
+  try {
+    await StorageService.saveBook(book);
+    const older = { bookId: book.id, progress: 10, updatedAt: 10 };
+    const newer = { bookId: book.id, progress: 35, currentLocation: '35', updatedAt: 30 };
+    StorageService.stagePendingProgress(older);
+    StorageService.stagePendingProgress(newer);
+    await StorageService.consumePendingProgress(older);
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 20);
+    const [retained] = StorageService.getPendingProgress(book.id);
+    assert.equal(retained?.progress, 35);
+    await StorageService.consumePendingProgress(retained);
+    assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 35);
+    assert.equal((await StorageService.getBookMeta(book.id))?.currentLocation, '35');
+    assert.deepEqual(StorageService.getPendingProgress(book.id), []);
+  } finally {
+    env.restore();
+  }
+});
 
 test('93. StorageService 真实 IndexedDB 保存/进度/级联删除集成测试', async () => {
   await resetDatabase();
@@ -936,6 +972,58 @@ test(
   },
 );
 
+test('getAllBooks 每个事务最多迁移 5 条 BookMetadata，完成后不再扫描 books', async t => {
+  await resetDatabase();
+  await StorageService.getBookMeta('__init__');
+  await mutateRawStore('books', store => {
+    for (let i = 0; i < 12; i++) {
+      store.put({
+        id: `legacy-batch-${i}`,
+        title: 'Legacy',
+        format: 'markdown',
+        fileSize: 1,
+        addedAt: 1,
+        lastReadAt: i + 1,
+        readingProgress: 0,
+        rawContent: '# Legacy',
+      });
+    }
+  });
+  const batchSizes = new Map<IDBTransaction, number>();
+  let keyScans = 0;
+  const put = IDBObjectStore.prototype.put;
+  const getAllKeys = IDBIndex.prototype.getAllKeys;
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'bookMeta') {
+        const tx = this.transaction;
+        batchSizes.set(tx, (batchSizes.get(tx) ?? 0) + 1);
+      }
+      return put.apply(this, args);
+    },
+  );
+  t.mock.method(
+    IDBIndex.prototype,
+    'getAllKeys',
+    function (this: IDBIndex, ...args: Parameters<typeof getAllKeys>) {
+      if (this.objectStore.name === 'books') keyScans++;
+      return getAllKeys.apply(this, args);
+    },
+  );
+
+  const [books, concurrent] = await Promise.all([
+    StorageService.getAllBooks(),
+    StorageService.getAllBooks(),
+  ]);
+  assert.equal(books.length, 12);
+  assert.deepEqual(concurrent, books);
+  assert.deepEqual([...batchSizes.values()], [5, 5, 2]);
+  assert.deepEqual(await StorageService.getAllBooks(), books);
+  assert.equal(keyScans, 1);
+});
+
 test('getAllBooks 懒迁移拒绝写入无效旧 books 记录：不落 bookMeta 且告警含 id', async () => {
   await resetDatabase();
   // 重置后先用 StorageService 重建 v2 库，再直接往 books store 塞一条 schema 校验
@@ -1310,6 +1398,498 @@ test('[B-23] saveBookMeta 只写 bookMeta，不改写含大内容的 books 记�
     undefined,
     '保存的是轻量字段（saveBookMeta 剔除大字段）',
   );
+});
+
+test(
+  'AbortSignal 预取消不开启写事务；队列超时中止信号会立即 abort 被阻塞的 IDB 写事务并回滚',
+  { timeout: 5000 },
+  async context => {
+    await resetDatabase();
+    await StorageService.saveSettings(DEFAULT_SETTINGS);
+
+    // 1. 预取消的 AbortSignal：在打开任何 readwrite 事务之前直接拒绝。
+    const originalTransaction = IDBDatabase.prototype.transaction;
+    let preAbortedReadwriteTxCount = 0;
+    const preAbortMock = context.mock.method(
+      IDBDatabase.prototype,
+      'transaction',
+      function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+        if (args[1] === 'readwrite') preAbortedReadwriteTxCount++;
+        return originalTransaction.apply(this, args);
+      },
+    );
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('pre-aborted'));
+    try {
+      await assert.rejects(
+        StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 30 }, preAborted.signal),
+        /pre-aborted/,
+      );
+      assert.equal(preAbortedReadwriteTxCount, 0, '已取消的 signal 不得创建 readwrite 事务');
+    } finally {
+      preAbortMock.mock.restore();
+    }
+    assert.deepEqual(await StorageService.getSettings(), DEFAULT_SETTINGS);
+
+    // 2. 写事务被锁阻塞时，SerializedWriteQueue 先到期并中止 signal -> 立即调用 tx.abort()。
+    const originalAbort = IDBTransaction.prototype.abort;
+    let blocker: IDBTransaction | undefined;
+    let target: IDBTransaction | undefined;
+    let abortCalls = 0;
+    let holding = true;
+    let signalBlocked: () => void = () => {};
+    const blocked = new Promise<void>(resolve => {
+      signalBlocked = resolve;
+    });
+
+    const transactionMock = context.mock.method(
+      IDBDatabase.prototype,
+      'transaction',
+      function (this: IDBDatabase, ...args: Parameters<IDBDatabase['transaction']>) {
+        if (args[1] === 'readwrite' && !blocker) {
+          const lock = originalTransaction.call(this, args[0], 'readwrite');
+          blocker = lock;
+          const keepAlive = () => {
+            if (!holding) return;
+            const request = lock.objectStore(lock.objectStoreNames[0]).get('__signal_probe__');
+            request.onsuccess = () => {
+              signalBlocked();
+              keepAlive();
+            };
+            request.onerror = event => event.preventDefault();
+          };
+          keepAlive();
+          target = originalTransaction.apply(this, args);
+          return target;
+        }
+        return originalTransaction.apply(this, args);
+      },
+    );
+    const abortMock = context.mock.method(
+      IDBTransaction.prototype,
+      'abort',
+      function (this: IDBTransaction) {
+        if (this === target) abortCalls++;
+        return originalAbort.call(this);
+      },
+    );
+
+    const queue = new SerializedWriteQueue({ taskTimeoutMs: 50 });
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const pending = queue
+      .run(signal => StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 29 }, signal))
+      .then(
+        () => ({ error: undefined }),
+        (error: unknown) => ({ error }),
+      );
+    try {
+      await blocked;
+      // 推进到队列超时（50ms << STORAGE_WRITE_TIMEOUT_MS=25000ms），验证由 AbortSignal 驱动中止。
+      context.mock.timers.tick(50);
+      await new Promise(resolve => setImmediate(resolve));
+      const outcome = await Promise.race([pending, Promise.resolve(null)]);
+      assert.ok(outcome, '队列超时后任务必须结束');
+      assert.ok(outcome.error instanceof WriteTimeoutError);
+      assert.equal(outcome.error.timeoutMs, 50);
+      assert.equal(abortCalls, 1, '队列超时派发的 AbortSignal 必须触发底层 IDBTransaction.abort()');
+    } finally {
+      context.mock.timers.reset();
+      holding = false;
+      for (const tx of [target, blocker]) {
+        try {
+          tx?.abort();
+        } catch {
+          // 已被信号中止的事务无需再次 abort。
+        }
+      }
+      await pending;
+      transactionMock.mock.restore();
+      abortMock.mock.restore();
+    }
+    assert.deepEqual(
+      await StorageService.getSettings(),
+      DEFAULT_SETTINGS,
+      '信号中止后的写事务不得迟到提交',
+    );
+    await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 26 });
+    assert.equal((await StorageService.getSettings()).fontSize, 26);
+  },
+);
+
+test('getAllBooks 部分批次迁移失败时不标记 migrationComplete，重试可补齐且重置库后重新迁移', async t => {
+  await resetDatabase();
+  await StorageService.getBookMeta('__init__');
+  const ids = Array.from({ length: 12 }, (_, i) => `legacy-retry-${i}`);
+  await mutateRawStore('books', store => {
+    ids.forEach((id, i) => {
+      store.put({
+        id,
+        title: `Legacy ${i}`,
+        format: 'markdown',
+        fileSize: 1,
+        addedAt: 1,
+        lastReadAt: i + 1,
+        readingProgress: 0,
+        rawContent: '# Legacy',
+      });
+    });
+  });
+
+  const originalPut = IDBObjectStore.prototype.put;
+  let bookMetaPuts = 0;
+  let injectedFailure = false;
+  const putMock = t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof originalPut>) {
+      if (this.name === 'bookMeta') {
+        bookMetaPuts++;
+        // 第 1 批（5 条）成功后，在第 2 批首条注入失败。
+        if (bookMetaPuts === 6 && !injectedFailure) {
+          injectedFailure = true;
+          throw new Error('simulated batch-2 put failure');
+        }
+      }
+      return originalPut.apply(this, args);
+    },
+  );
+
+  await assert.rejects(StorageService.getAllBooks(), /simulated batch-2 put failure/);
+  putMock.mock.restore();
+
+  const migratedAfterFailure = (
+    await Promise.all(ids.map(id => StorageService.getBookMeta(id)))
+  ).filter(Boolean);
+  assert.equal(migratedAfterFailure.length, 5, '仅第 1 批已提交，第 2 批及后续尚未写入');
+
+  const originalGetAllKeys = IDBIndex.prototype.getAllKeys;
+  let keyScans = 0;
+  t.mock.method(
+    IDBIndex.prototype,
+    'getAllKeys',
+    function (this: IDBIndex, ...args: Parameters<typeof originalGetAllKeys>) {
+      if (this.objectStore.name === 'books') keyScans++;
+      return originalGetAllKeys.apply(this, args);
+    },
+  );
+
+  // 未标记 migrationComplete：再次调用会重新扫描并补齐剩余 7 条。
+  const recovered = await StorageService.getAllBooks();
+  assert.equal(recovered.length, 12);
+  assert.equal(keyScans, 1);
+
+  // 全部迁移完成后才标记 migrationComplete：后续热路径不再扫描 books。
+  const cached = await StorageService.getAllBooks();
+  assert.equal(cached.length, 12);
+  assert.equal(keyScans, 1);
+
+  // 重置数据库获得新连接：WeakSet 标记随之失效，新库的旧记录仍会被迁移。
+  await resetDatabase();
+  await StorageService.getBookMeta('__init__');
+  await mutateRawStore('books', store => {
+    store.put({
+      id: 'legacy-after-reset',
+      title: 'After Reset',
+      format: 'markdown',
+      fileSize: 1,
+      addedAt: 1,
+      lastReadAt: 10,
+      readingProgress: 0,
+      rawContent: '# Reset',
+    });
+  });
+  const afterReset = await StorageService.getAllBooks();
+  assert.deepEqual(
+    afterReset.map(book => book.id),
+    ['legacy-after-reset'],
+  );
+  assert.equal(keyScans, 2);
+});
+
+test('pendingProgress 暂存/读取/清理覆盖脏数据、配额与权限异常及多书恢复', async () => {
+  await resetDatabase();
+  const env = await installDomGlobals();
+  const warnings = mock.method(console, 'warn', () => {});
+  try {
+    // 1. 损坏 JSON、越界进度与 bookId 不匹配条目：读取跳过且 clearPendingProgress 可清掉坏数据。
+    env.window.localStorage.setItem('lumiread:pending-progress:book-corrupt', '{corrupt json');
+    env.window.localStorage.setItem(
+      'lumiread:pending-progress:book-over',
+      JSON.stringify({ bookId: 'book-over', progress: 101, updatedAt: 10 }),
+    );
+    env.window.localStorage.setItem(
+      'lumiread:pending-progress:book-under',
+      JSON.stringify({ bookId: 'book-under', progress: -1, updatedAt: 10 }),
+    );
+    env.window.localStorage.setItem(
+      'lumiread:pending-progress:book-mismatch',
+      JSON.stringify({ bookId: 'other-book', progress: 50, updatedAt: 10 }),
+    );
+    env.window.localStorage.setItem(
+      'lumiread:pending-progress:book-valid',
+      JSON.stringify({
+        bookId: 'book-valid',
+        progress: 42,
+        currentLocation: '42',
+        chapterIndex: 2,
+        updatedAt: 100,
+      }),
+    );
+
+    const parsed = StorageService.getPendingProgress();
+    assert.deepEqual(parsed, [
+      {
+        bookId: 'book-valid',
+        progress: 42,
+        currentLocation: '42',
+        chapterIndex: 2,
+        updatedAt: 100,
+      },
+    ]);
+    assert.ok(warnings.mock.callCount() >= 1, '损坏 JSON 必须输出告警');
+
+    StorageService.clearPendingProgress('book-corrupt', {
+      bookId: 'book-corrupt',
+      progress: 1,
+      updatedAt: 1,
+    });
+    StorageService.clearPendingProgress('book-over', {
+      bookId: 'book-over',
+      progress: 1,
+      updatedAt: 1,
+    });
+    StorageService.clearPendingProgress('book-under', {
+      bookId: 'book-under',
+      progress: 1,
+      updatedAt: 1,
+    });
+    StorageService.clearPendingProgress('book-mismatch', {
+      bookId: 'book-mismatch',
+      progress: 1,
+      updatedAt: 1,
+    });
+    assert.equal(env.window.localStorage.getItem('lumiread:pending-progress:book-corrupt'), null);
+    assert.equal(env.window.localStorage.getItem('lumiread:pending-progress:book-over'), null);
+    assert.equal(env.window.localStorage.getItem('lumiread:pending-progress:book-under'), null);
+    assert.equal(env.window.localStorage.getItem('lumiread:pending-progress:book-mismatch'), null);
+
+    // 覆盖已有损坏暂存时也应告警并写入新快照。
+    env.window.localStorage.setItem('lumiread:pending-progress:book-replace', '{broken');
+    StorageService.stagePendingProgress({ bookId: 'book-replace', progress: 25, updatedAt: 50 });
+    assert.equal(StorageService.getPendingProgress('book-replace')[0]?.progress, 25);
+    StorageService.clearPendingProgress('book-replace');
+    StorageService.clearPendingProgress('book-valid');
+
+    // 2. 多书同时暂存与恢复：逐本确认互不干扰。
+    const book1: BookData = {
+      id: 'multi-book-1',
+      title: 'Book 1',
+      format: 'markdown',
+      fileSize: 10,
+      addedAt: 1,
+      lastReadAt: 10,
+      readingProgress: 0,
+    };
+    const book2: BookData = {
+      id: 'multi-book-2',
+      title: 'Book 2',
+      format: 'epub',
+      fileSize: 20,
+      addedAt: 1,
+      lastReadAt: 10,
+      readingProgress: 0,
+    };
+    await StorageService.saveBook(book1);
+    await StorageService.saveBook(book2);
+    const snap1 = { bookId: book1.id, progress: 33, currentLocation: '33', updatedAt: 100 };
+    const snap2 = {
+      bookId: book2.id,
+      progress: 77,
+      currentLocation: '77',
+      chapterIndex: 3,
+      updatedAt: 200,
+    };
+    StorageService.stagePendingProgress(snap1);
+    StorageService.stagePendingProgress(snap2);
+    const stagedAll = StorageService.getPendingProgress().sort((a, b) =>
+      a.bookId.localeCompare(b.bookId),
+    );
+    assert.deepEqual(stagedAll, [{ ...snap1, chapterIndex: undefined }, snap2]);
+
+    await StorageService.consumePendingProgress(snap1);
+    assert.equal((await StorageService.getBookMeta(book1.id))?.readingProgress, 33);
+    assert.deepEqual(StorageService.getPendingProgress(book1.id), []);
+    assert.deepEqual(StorageService.getPendingProgress(book2.id), [snap2]);
+
+    await StorageService.consumePendingProgress(snap2);
+    assert.equal((await StorageService.getBookMeta(book2.id))?.readingProgress, 77);
+    assert.equal((await StorageService.getBookMeta(book2.id))?.currentChapterIndex, 3);
+    assert.deepEqual(StorageService.getPendingProgress(), []);
+
+    // 3. QuotaExceededError / SecurityError 降级且不抛出。
+    const descriptor = Object.getOwnPropertyDescriptor(env.window, 'localStorage')!;
+    const quotaError = new DOMException('Quota exceeded', 'QuotaExceededError');
+    const securityError = new DOMException('Access denied', 'SecurityError');
+    try {
+      Object.defineProperty(env.window, 'localStorage', {
+        configurable: true,
+        value: {
+          length: 0,
+          key: () => null,
+          getItem: () => null,
+          setItem: () => {
+            throw quotaError;
+          },
+          removeItem: () => {
+            throw quotaError;
+          },
+        },
+      });
+      const warnBeforeQuota = warnings.mock.callCount();
+      assert.doesNotThrow(() =>
+        StorageService.stagePendingProgress({ bookId: 'quota-book', progress: 10, updatedAt: 1 }),
+      );
+      assert.doesNotThrow(() => StorageService.clearPendingProgress('quota-book'));
+      assert.equal(warnings.mock.callCount(), warnBeforeQuota + 2);
+
+      Object.defineProperty(env.window, 'localStorage', {
+        configurable: true,
+        get() {
+          throw securityError;
+        },
+      });
+      const warnBeforeSecurity = warnings.mock.callCount();
+      assert.doesNotThrow(() =>
+        StorageService.stagePendingProgress({ bookId: 'sec-book', progress: 10, updatedAt: 1 }),
+      );
+      assert.deepEqual(StorageService.getPendingProgress(), []);
+      assert.doesNotThrow(() => StorageService.clearPendingProgress('sec-book'));
+      assert.equal(warnings.mock.callCount(), warnBeforeSecurity + 3);
+    } finally {
+      Object.defineProperty(env.window, 'localStorage', descriptor);
+    }
+  } finally {
+    warnings.mock.restore();
+    env.restore();
+  }
+});
+
+test('consumePendingProgress 早于 getAllBooks 运行时先迁移旧版 books 记录再恢复进度', async () => {
+  await resetDatabase();
+  const env = await installDomGlobals();
+  try {
+    await StorageService.getBookMeta('__init__');
+    await mutateRawStore('books', store => {
+      store.put({
+        id: 'legacy-v2-pending',
+        title: 'Legacy V2 Book',
+        format: 'markdown',
+        fileSize: 16,
+        addedAt: 50,
+        lastReadAt: 100,
+        readingProgress: 10,
+        rawContent: '# Legacy V2',
+      });
+    });
+    assert.equal(await StorageService.getBookMeta('legacy-v2-pending'), undefined);
+
+    const staged = {
+      bookId: 'legacy-v2-pending',
+      progress: 68.5,
+      currentLocation: '68.5',
+      chapterIndex: 4,
+      updatedAt: 500,
+    };
+    StorageService.stagePendingProgress(staged);
+    await StorageService.consumePendingProgress(staged);
+
+    const meta = await StorageService.getBookMeta('legacy-v2-pending');
+    assert.ok(meta, '旧版书籍必须先迁移生成 bookMeta，不能把暂存进度误判为孤儿并丢弃');
+    assert.equal(meta.readingProgress, 68.5);
+    assert.equal(meta.currentLocation, '68.5');
+    assert.equal(meta.currentChapterIndex, 4);
+    assert.equal(meta.lastReadAt, 500);
+    assert.deepEqual(StorageService.getPendingProgress('legacy-v2-pending'), []);
+  } finally {
+    env.restore();
+  }
+});
+
+test('computeBookWriteTimeoutMs 体积分档与 hasBook 仅查键不读取 books 值', async t => {
+  const MiB = 1024 * 1024;
+  const baseBook: BookData = {
+    id: 'timeout-sizing',
+    title: 'Sizing',
+    format: 'markdown',
+    fileSize: 0,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  const sizedBlob = (size: number) => ({ size }) as Blob;
+
+  assert.equal(computeBookWriteTimeoutMs(baseBook), STORAGE_WRITE_TIMEOUT_MS);
+  assert.equal(
+    computeBookWriteTimeoutMs({ ...baseBook, epubBlob: new Blob([new Uint8Array(1)]) }),
+    30_000,
+  );
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(10 * MiB) }), 30_000);
+  assert.equal(
+    computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(10 * MiB + 1) }),
+    35_000,
+  );
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(20 * MiB) }), 35_000);
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(180 * MiB) }), 115_000);
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(190 * MiB) }), 120_000);
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, epubBlob: sizedBlob(500 * MiB) }), 120_000);
+  // rawContent 按 UTF-16（length * 2）计费，与 epubBlob 体积累加。
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, rawContent: 'a' }), 30_000);
+  assert.equal(computeBookWriteTimeoutMs({ ...baseBook, rawContent: 'a'.repeat(5 * MiB) }), 30_000);
+  assert.equal(
+    computeBookWriteTimeoutMs({ ...baseBook, rawContent: 'a'.repeat(5 * MiB + 1) }),
+    35_000,
+  );
+  assert.equal(
+    computeBookWriteTimeoutMs({
+      ...baseBook,
+      rawContent: 'a'.repeat(5 * MiB),
+      epubBlob: new Blob([new Uint8Array(1)]),
+    }),
+    35_000,
+  );
+
+  await resetDatabase();
+  await StorageService.saveBook({
+    ...baseBook,
+    id: 'has-book-key-only',
+    rawContent: '# Heavy body '.repeat(200),
+  });
+
+  const originalGet = IDBObjectStore.prototype.get;
+  const originalGetKey = IDBObjectStore.prototype.getKey;
+  let booksGetCalls = 0;
+  let booksGetKeyCalls = 0;
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'get',
+    function (this: IDBObjectStore, ...args: Parameters<typeof originalGet>) {
+      if (this.name === 'books') booksGetCalls++;
+      return originalGet.apply(this, args);
+    },
+  );
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'getKey',
+    function (this: IDBObjectStore, ...args: Parameters<typeof originalGetKey>) {
+      if (this.name === 'books') booksGetKeyCalls++;
+      return originalGetKey.apply(this, args);
+    },
+  );
+
+  assert.equal(await StorageService.hasBook('missing-book-id'), false);
+  assert.equal(await StorageService.hasBook('has-book-key-only'), true);
+  assert.equal(booksGetKeyCalls, 2, 'hasBook 必须通过 getKey 检查存在性');
+  assert.equal(booksGetCalls, 0, 'hasBook 不得调用 get 反序列化 books 大记录');
 });
 
 // ============================================================================

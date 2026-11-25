@@ -149,12 +149,12 @@ const ReaderLayout: React.FC = () => {
     handleFileLoaded,
     openSequence,
     currentChapterIndex,
-    setCurrentBook,
+    resetReaderSession,
   } = useReader();
 
   const { ttsState } = useTTS();
 
-  const returnToShelf = React.useCallback(() => setCurrentBook(null), [setCurrentBook]);
+  const returnToShelf = resetReaderSession;
 
   // 每次 toast 递增，供「消息提示」局部边界在下次消息到达时重试渲染。
   const [toastSequence, setToastSequence] = React.useState(0);
@@ -285,7 +285,7 @@ const ReaderLayout: React.FC = () => {
         className="hidden"
         onChange={e => {
           if (e.target.files && e.target.files.length > 0) {
-            handleFileLoaded(e.target.files[0]).catch(err => {
+            handleFileLoaded(e.target.files[0], { source: 'input' }).catch(err => {
               console.error('Failed to load file:', err);
               showToast('文件读取失败，请重试');
             });

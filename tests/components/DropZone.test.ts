@@ -80,3 +80,45 @@ test('DropZone 多文件只打开首个并提示，空 drop 不打开，加载 r
     await app.close();
   }
 });
+
+test('Electron 下点击或回车激活 DropZone 调用原生文件对话框，Web 环境回退 input[type=file]', async t => {
+  const app = await createAppHarness();
+  let nativeCalls = 0;
+  const original = Object.getOwnPropertyDescriptor(app.window, 'electronAPI');
+  try {
+    Object.defineProperty(app.window, 'electronAPI', {
+      configurable: true,
+      value: {
+        isElectron: true,
+        openNativeFileDialog: async () => {
+          nativeCalls++;
+          return null;
+        },
+      },
+    });
+    await app.render(React.createElement(DropZone));
+    const zone = app.container.querySelector<HTMLElement>('[role="button"]');
+    const input = app.container.querySelector<HTMLInputElement>('input[type="file"]');
+    assert.ok(zone && input);
+    const inputClick = t.mock.method(input, 'click', () => {});
+
+    await app.run(() => zone.click());
+    assert.equal(nativeCalls, 1, 'Electron 下点击 DropZone 必须走原生文件对话框');
+    assert.equal(inputClick.mock.callCount(), 0);
+
+    await app.run(() =>
+      zone.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    );
+    assert.equal(nativeCalls, 2, 'Electron 下回车激活 DropZone 必须走原生文件对话框');
+    assert.equal(inputClick.mock.callCount(), 0);
+
+    // Web 环境（无 openNativeFileDialog）回退到隐藏 file input。
+    Reflect.deleteProperty(app.window, 'electronAPI');
+    await app.run(() => zone.click());
+    assert.equal(inputClick.mock.callCount(), 1);
+  } finally {
+    if (original) Object.defineProperty(app.window, 'electronAPI', original);
+    else Reflect.deleteProperty(app.window, 'electronAPI');
+    await app.close();
+  }
+});

@@ -3,12 +3,20 @@ import type { JSDOM } from 'jsdom';
 import { flushAsyncWork } from '../helpers/async.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
-import test, { afterEach, beforeEach, describe } from 'node:test';
+import test, { afterEach, before, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import JSZip from 'jszip';
+import { createPurifier } from '../../src/utils/sanitizeFactory';
+
+// The purifier owns a separate DOM lifetime because afterEach closes each test's render window.
+before(() => {
+  createPurifier();
+});
 import type { BookData, Bookmark, BookMetadata, Highlight, TocItem } from '../../src/types/reader';
 import type { ElectronFilePayload } from '../../src/types/electron';
+import { buildBinaryPayload, buildTextPayload } from '../../electron/filePayload';
+import { LOCAL_BOOK_CACHE_LIMIT_BYTES, type SessionFilePayload } from '../../shared/ipcContract';
 import type { MarkdownParseResult } from '../../src/services/markdownParser';
 import type { EpubParseResult } from '../../src/services/epubParser';
 // 静态 import（vite-node 直跑限制）：测试回调/before 内的首次 await import(src 模块)
@@ -230,7 +238,7 @@ await describe('Book file actions integration', async () => {
 
   interface HarnessActions {
     openFilePayload(payload: ElectronFilePayload): Promise<void>;
-    handleFileLoaded(file: File): Promise<void>;
+    handleFileLoaded(file: File, opts?: { source?: 'drop' | 'input' }): Promise<void>;
     handleOpenFilePicker(): Promise<void>;
     handleOpenSampleMd(): Promise<void>;
     handleOpenSampleEpub(): Promise<void>;
@@ -511,9 +519,13 @@ await describe('Book file actions integration', async () => {
   function mdPayload(
     name: string,
     content: string,
-    extra: Partial<ElectronFilePayload> = {},
-  ): ElectronFilePayload {
-    return { name, content, isBinary: false, ...extra };
+    { path = `/books/${name}` }: { path?: string } = {},
+  ): SessionFilePayload {
+    return { ...buildTextPayload(path, content), name, persistence: 'session' };
+  }
+
+  function epubPayload(name: string, bytes: ArrayBuffer): SessionFilePayload {
+    return { ...buildBinaryPayload(`/books/${name}`, Buffer.from(bytes)), persistence: 'session' };
   }
 
   function fakeFile(name: string, size: number, read: () => Promise<ArrayBuffer>): File {
@@ -587,14 +599,13 @@ await describe('Book file actions integration', async () => {
   test('本地大 EPUB 按路径重开，不保存归档副本；文件丢失时提示重新定位且不删除书架', async () => {
     await runHarness(async ({ harness, toasts }) => {
       const bytes = await makeMinimalEpubBytes();
-      const payload: ElectronFilePayload = {
+      const payload = {
+        ...buildBinaryPayload('C:\\Books\\local.epub', Buffer.from(bytes)),
         name: 'local.epub',
-        path: 'C:\\Books\\local.epub',
+        persistence: 'source',
         sourceToken: 'signed-local',
         fileSize: 20 * 1024 * 1024,
-        data: bytes,
-        isBinary: true,
-      };
+      } satisfies ElectronFilePayload;
       await actRun(() => harness.actions.openFilePayload(payload));
       const id = harness.state().currentBook!.id;
       assert.equal((await StorageService.getBook(id))?.epubBlob, undefined);
@@ -640,15 +651,129 @@ await describe('Book file actions integration', async () => {
     });
   });
 
+  test('Electron 拖拽在 10 MiB 边界以内直接读取，大文件只为书架保存重定位元数据', async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const large = {
+        ...mdPayload('large.md', '# Large'),
+        fileSize: LOCAL_BOOK_CACHE_LIMIT_BYTES + 1,
+      };
+      const requested: File[] = [];
+      const original = Object.getOwnPropertyDescriptor(dom.window, 'electronAPI');
+      Object.defineProperty(dom.window, 'electronAPI', {
+        configurable: true,
+        value: {
+          openDroppedFile: async (file: File) => {
+            requested.push(file);
+            return file.name === 'large.md' ? large : null;
+          },
+        },
+      });
+      try {
+        const smallFile = fakeFile(
+          'small.md',
+          LOCAL_BOOK_CACHE_LIMIT_BYTES,
+          async () => new TextEncoder().encode('# Small').buffer,
+        );
+        await actRun(() => harness.actions.handleFileLoaded(smallFile));
+        assert.deepEqual(requested, []);
+        const smallId = harness.state().currentBook!.id;
+        assert.equal((await StorageService.getBook(smallId))?.rawContent, '# Small');
+
+        const noRendererRead = async () => assert.fail('大文件不得回退到 renderer 读盘');
+        const largeFile = fakeFile('large.md', large.fileSize, noRendererRead);
+        await actRun(() => harness.actions.handleFileLoaded(largeFile));
+        assert.deepEqual(requested, [largeFile]);
+        const largeId = harness.state().currentBook!.id;
+        const largeBook = await StorageService.getBook(largeId);
+        assert.equal(largeBook?.sourcePath, large.path);
+        assert.equal(largeBook?.contentFingerprint, large.contentFingerprint);
+        assert.equal(largeBook?.sourceToken, undefined);
+        assert.equal(largeBook?.rawContent, undefined);
+
+        await actRun(() =>
+          harness.actions.handleFileLoaded(
+            fakeFile('untrusted.md', large.fileSize, noRendererRead),
+          ),
+        );
+        assert.equal(harness.state().currentBook?.id, largeId);
+        assertToast(toasts, '无法读取此大文件，请使用“打开文件”选择本地文件');
+
+        // Electron 中 <input type="file"> 选中的 >10 MiB 文件（source: 'input'）不受拖拽门禁拦截。
+        const pickedLarge = fakeFile(
+          'picked-large.md',
+          LOCAL_BOOK_CACHE_LIMIT_BYTES + 1,
+          async () => new TextEncoder().encode('# Picked Large').buffer,
+        );
+        const requestedBeforeInput = requested.length;
+        await actRun(() => harness.actions.handleFileLoaded(pickedLarge, { source: 'input' }));
+        assert.equal(requested.length, requestedBeforeInput, 'input 来源不应触发 openDroppedFile');
+        assert.equal(harness.state().currentBook?.title, 'picked-large');
+      } finally {
+        if (original) Object.defineProperty(dom.window, 'electronAPI', original);
+        else Reflect.deleteProperty(dom.window, 'electronAPI');
+      }
+    });
+  });
+
+  test('Electron openDroppedFile 抛错时平稳吞错并提示用户', async () => {
+    await runHarness(async ({ harness, toasts }) => {
+      const original = Object.getOwnPropertyDescriptor(dom.window, 'electronAPI');
+      const origError = console.error;
+      console.error = () => {};
+      Object.defineProperty(dom.window, 'electronAPI', {
+        configurable: true,
+        value: {
+          openDroppedFile: async () => {
+            throw new Error('IPC denied');
+          },
+        },
+      });
+      try {
+        const dropped = fakeFile('blocked-drop.md', LOCAL_BOOK_CACHE_LIMIT_BYTES + 1, async () =>
+          assert.fail('IPC 失败后不得回退 renderer 读盘'),
+        );
+        await actRun(() => harness.actions.handleFileLoaded(dropped, { source: 'drop' }));
+        assert.equal(harness.state().currentBook, null);
+        assertToast(toasts, '无法读取此大文件，请使用“打开文件”选择本地文件');
+      } finally {
+        console.error = origError;
+        if (original) Object.defineProperty(dom.window, 'electronAPI', original);
+        else Reflect.deleteProperty(dom.window, 'electronAPI');
+      }
+    });
+  });
+
+  test('会话级大文件拖拽不会覆盖同一本书的历史离线副本', async () => {
+    const content = '# 已离线保存';
+    const payload = {
+      ...mdPayload('session-copy.md', content),
+      fileSize: LOCAL_BOOK_CACHE_LIMIT_BYTES + 1,
+    };
+    const id = 'book-' + payload.contentFingerprint;
+    await runHarness(
+      async ({ harness }) => {
+        await actRun(() => harness.actions.openFilePayload(payload));
+        assert.equal(harness.state().currentBook?.id, id);
+        assert.equal(
+          harness.state().currentBook?.sourcePath,
+          undefined,
+          '内存中的 currentBook 与保留的离线 bookMeta 保持一致',
+        );
+        assert.equal((await StorageService.getBook(id))?.rawContent, content);
+        assert.equal((await StorageService.getBookMeta(id))?.sourcePath, undefined);
+      },
+      () =>
+        StorageService.saveBook(makeBook({ id, fileSize: payload.fileSize, rawContent: content })),
+    );
+  });
+
   test(
     '[稳定] openFilePayload Markdown：books/bookMeta 落库且解析状态正确，无错误 toast',
     { timeout: 10000 },
     async () => {
       await runHarness(async ({ harness, toasts }) => {
         const content = '# Alpha\n\nIntro paragraph.\n\n## Beta\n\nMore text.\n';
-        await actRun(() =>
-          harness.actions.openFilePayload({ name: 'alpha.md', content, isBinary: false }),
-        );
+        await actRun(() => harness.actions.openFilePayload(mdPayload('alpha.md', content)));
 
         const state = harness.state();
         assert.ok(state.currentBook, 'currentBook must be set after a successful open');
@@ -689,9 +814,7 @@ await describe('Book file actions integration', async () => {
       await runHarness(async ({ harness, toasts }) => {
         const content =
           'Plain text line one.\n\nSecond paragraph with # hash and _underscore_ and **bold** markers.\n';
-        await actRun(() =>
-          harness.actions.openFilePayload({ name: 'notes.txt', content, isBinary: false }),
-        );
+        await actRun(() => harness.actions.openFilePayload(mdPayload('notes.txt', content)));
 
         const state = harness.state();
         assert.equal(state.currentBook?.format, 'txt');
@@ -721,11 +844,7 @@ await describe('Book file actions integration', async () => {
       const epubBytes = await makeMinimalEpubBytes();
       await runHarness(async ({ harness, toasts }) => {
         await actRun(() =>
-          harness.actions.openFilePayload({
-            name: 'minimal-epub.epub',
-            data: epubBytes,
-            isBinary: true,
-          }),
+          harness.actions.openFilePayload(epubPayload('minimal-epub.epub', epubBytes)),
         );
 
         const state = harness.state();
@@ -751,19 +870,14 @@ await describe('Book file actions integration', async () => {
 
   test('[稳定] openFilePayload 缺少内容/不支持扩展名的三种提示', { timeout: 10000 }, async () => {
     await runHarness(async ({ harness, toasts }) => {
-      await actRun(() =>
-        harness.actions.openFilePayload({ name: 'missing-content.md', isBinary: false }),
-      );
-      await actRun(() =>
-        harness.actions.openFilePayload({ name: 'missing-data.epub', isBinary: true }),
-      );
-      await actRun(() =>
-        harness.actions.openFilePayload({
-          name: 'unsupported.pdf',
-          content: 'pdf-ish',
-          isBinary: false,
-        }),
-      );
+      const missingText = mdPayload('missing-content.md', 'fixture');
+      const missingData = epubPayload('missing-data.epub', new ArrayBuffer(0));
+      // 注入不符合契约的线缆载荷，验证运行时仍给出明确错误。
+      Reflect.deleteProperty(missingText, 'content');
+      Reflect.deleteProperty(missingData, 'data');
+      await actRun(() => harness.actions.openFilePayload(missingText));
+      await actRun(() => harness.actions.openFilePayload(missingData));
+      await actRun(() => harness.actions.openFilePayload(mdPayload('unsupported.pdf', 'pdf-ish')));
 
       assert.deepEqual(toasts, [
         '无法读取文本文件内容',
@@ -874,12 +988,11 @@ await describe('Book file actions integration', async () => {
       const bytes =
         format === 'epub' ? await makeMinimalEpubBytes() : new TextEncoder().encode(text).buffer;
       await runHarness(async ({ harness, toasts }) => {
-        const payload: ElectronFilePayload =
-          format === 'epub' ? { name, data: bytes, isBinary: true } : mdPayload(name, text);
+        const payload = format === 'epub' ? epubPayload(name, bytes) : mdPayload(name, text);
         await actRun(() => harness.actions.openFilePayload(payload));
         const bookId = harness.state().currentBook!.id;
         const meta = await StorageService.getBookMeta(bookId);
-        assert.equal('book-' + meta?.contentFingerprint, bookId, '持久化内容指纹');
+        assert.equal(meta?.contentFingerprint, payload.contentFingerprint, '持久化主进程字节指纹');
         await StorageService.updateProgress(bookId, 52, '52');
         await actRun(() =>
           harness.actions.handleFileLoaded(fakeFile(name, bytes.byteLength, async () => bytes)),
@@ -889,11 +1002,7 @@ await describe('Book file actions integration', async () => {
         assert.equal(harness.state().books.length, 1);
         if (format === 'epub') {
           await actRun(() =>
-            harness.actions.openFilePayload({
-              name: 'binary-without-extension',
-              isBinary: true,
-              dataBase64: Buffer.from(bytes).toString('base64'),
-            }),
+            harness.actions.openFilePayload(epubPayload('binary-without-extension', bytes)),
           );
           assert.equal(harness.state().currentBook!.id, bookId);
           assert.equal((await StorageService.getBook(bookId))?.epubBlob?.size, bytes.byteLength);

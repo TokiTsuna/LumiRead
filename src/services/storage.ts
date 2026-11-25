@@ -1,6 +1,6 @@
 import { unrefTimer } from '@/utils/timers';
 import { prepareBookForStorage } from '@/services/bookSource';
-import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import { parseBookmark, parseBookMetadata, parseHighlight, parseSettings } from '../schemas/reader';
 
@@ -34,6 +34,57 @@ interface LumiReadDB extends DBSchema {
 const DB_NAME = 'lumiread_database';
 const DB_VERSION = 3;
 const PENDING_SETTINGS_KEY = 'lumiread:pending-settings';
+const PENDING_PROGRESS_PREFIX = 'lumiread:pending-progress:';
+
+export interface PendingProgressSnapshot {
+  bookId: string;
+  progress: number;
+  currentLocation?: string;
+  chapterIndex?: number;
+}
+
+export interface StagedBookProgress extends PendingProgressSnapshot {
+  updatedAt: number;
+}
+
+interface ProgressWriteOptions {
+  updatedAt: number;
+  recovery?: boolean;
+  signal?: AbortSignal;
+  elapsedMs?: number;
+}
+
+function parseStagedProgress(raw: string, bookId: string): StagedBookProgress | undefined {
+  const data: unknown = JSON.parse(raw);
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !('bookId' in data) ||
+    data.bookId !== bookId ||
+    !('progress' in data) ||
+    typeof data.progress !== 'number' ||
+    !Number.isFinite(data.progress) ||
+    data.progress < 0 ||
+    data.progress > 100 ||
+    !('updatedAt' in data) ||
+    typeof data.updatedAt !== 'number' ||
+    !Number.isFinite(data.updatedAt) ||
+    data.updatedAt < 0
+  )
+    return;
+  const location = 'currentLocation' in data ? data.currentLocation : undefined;
+  const chapter = 'chapterIndex' in data ? data.chapterIndex : undefined;
+  return {
+    bookId,
+    progress: data.progress,
+    updatedAt: data.updatedAt,
+    currentLocation: typeof location === 'string' ? location : undefined,
+    chapterIndex:
+      typeof chapter === 'number' && Number.isSafeInteger(chapter) && chapter >= 0
+        ? chapter
+        : undefined,
+  };
+}
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
@@ -103,66 +154,60 @@ const WRITE_TIMEOUT_PER_10MB_MS = 5000;
 /** 单次事务超时上限，避免异常体积把计时器放大到不可控。 */
 const MAX_BOOK_WRITE_TIMEOUT_MS = 120000;
 
-function bookWriteTimeoutMs(book: BookData): number {
+export function computeBookWriteTimeoutMs(book: BookData): number {
   const bytes = (book.rawContent ? book.rawContent.length * 2 : 0) + (book.epubBlob?.size ?? 0);
   const extra = Math.ceil(bytes / (10 * 1024 * 1024)) * WRITE_TIMEOUT_PER_10MB_MS;
   return Math.min(STORAGE_WRITE_TIMEOUT_MS + extra, MAX_BOOK_WRITE_TIMEOUT_MS);
 }
 
-/**
- * C-28：在超时后 abort 事务，并等待 tx.done —— 超时后拒绝 WriteAbortedError，
- * 事务本身也会被取消，不再拖住后续排队事务（“每次 30s 雪崩”的根因）。
- */
+/** C-28：先中止事务再拒绝；成功路径同时等待请求与 tx.done。 */
 async function runTransactionWithTimeout<T>(
   tx: { abort(): void; done: Promise<unknown> },
   timeoutMs: number,
   operation: () => Promise<T>,
+  { elapsedMs = 0, signal }: { elapsedMs?: number; signal?: AbortSignal } = {},
 ): Promise<T> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    const [value] = await Promise.all([Promise.resolve().then(operation), tx.done]);
-    return value;
-  }
-
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        tx.abort();
-      } catch {
-        // 事务可能已经完成/中止；此时以超时错误语义为准。
-      }
-      reject(new WriteAbortedError(timeoutMs));
-    }, timeoutMs);
-    unrefTimer(timer);
-  });
-  const clear = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-  };
-  const task = (async () => {
-    // 同时观察请求与事务的拒绝；abort 会让两者分别失败，不能漏接 tx.done。
-    const [value] = await Promise.all([Promise.resolve().then(operation), tx.done]);
-    return value;
-  })();
-
-  try {
-    return await Promise.race([task, timeout]);
-  } catch (err) {
-    // abort 会让在途请求以 AbortError 拒绝；超时语义优先，统一映射为
-    // WriteAbortedError，调用方无需区分底层异常形状。
-    if (timedOut) throw new WriteAbortedError(timeoutMs);
+  const done = tx.done;
+  const abort = (): boolean => {
     try {
       tx.abort();
+      return true;
     } catch {
-      // 事务可能已完成/中止。请求失败时仍需尽力取消，避免部分写入提交。
+      // 正在提交或已结束的事务不能中止，必须由 tx.done 报告实际结果。
+      return false;
     }
-    throw err;
+  };
+  if (signal?.aborted) {
+    void done.catch(() => {});
+    abort();
+    signal.throwIfAborted();
+  }
+  signal?.addEventListener('abort', abort, { once: true });
+
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => {
+        if (!abort()) return;
+        timedOut = true;
+        reject(new WriteAbortedError(timeoutMs));
+      },
+      Math.max(0, timeoutMs - elapsedMs),
+    );
+    unrefTimer(timer);
+  });
+  const task = Promise.all([Promise.resolve().then(operation), done]);
+  try {
+    const [value] = await Promise.race([task, timeout]);
+    return value;
+  } catch (error) {
+    if (timedOut) throw new WriteAbortedError(timeoutMs);
+    if (!signal?.aborted) abort();
+    throw error;
   } finally {
-    clear();
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -277,10 +322,67 @@ function getDB(): Promise<IDBPDatabase<LumiReadDB>> {
   return dbPromise;
 }
 
+const LEGACY_MIGRATION_BATCH_SIZE = 5;
+const migrationComplete = new WeakSet<IDBPDatabase<LumiReadDB>>();
+const pendingMigrations = new WeakMap<IDBPDatabase<LumiReadDB>, Promise<void>>();
+
+async function migrateLegacyBooks(db: IDBPDatabase<LumiReadDB>): Promise<void> {
+  const metaIds = new Set(await db.getAllKeys('bookMeta'));
+  const legacyIds = (await db.getAllKeysFromIndex('books', 'by-lastRead')).filter(
+    id => !metaIds.has(id),
+  );
+  for (let offset = 0; offset < legacyIds.length; offset += LEGACY_MIGRATION_BATCH_SIZE) {
+    const batch = legacyIds.slice(offset, offset + LEGACY_MIGRATION_BATCH_SIZE);
+    const tx = db.transaction(['bookMeta', 'books'], 'readwrite');
+    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
+      const metas = tx.objectStore('bookMeta');
+      for (const id of batch) {
+        // 两个 store 在同一事务内重查：不能复活已删除的书，也不能覆盖新写入的元数据。
+        if ((await metas.getKey(id)) !== undefined) continue;
+        const book = await tx.objectStore('books').get(id);
+        if (!book) continue;
+        const meta = parseBookMetadata(toBookMetadata(book));
+        if (meta) await metas.put(meta);
+        else
+          console.warn(
+            `LumiRead storage: skipped invalid legacy books record during migration (id=${id})`,
+          );
+      }
+    });
+  }
+  migrationComplete.add(db);
+}
+
+function finishLegacyMigration(db: IDBPDatabase<LumiReadDB>): Promise<void> | undefined {
+  if (migrationComplete.has(db)) return;
+  const pending = pendingMigrations.get(db);
+  if (pending) return pending;
+  const migration = migrateLegacyBooks(db).finally(() => pendingMigrations.delete(db));
+  pendingMigrations.set(db, migration);
+  return migration;
+}
+
+/** 统一计入开库耗时并在建事务前后检查取消信号，维持事务超时早于写队列超时的不变量。 */
+async function withWriteTx<Names extends StoreNames<LumiReadDB>[], T>(
+  storeNames: Names,
+  timeoutMs: number,
+  operation: (tx: IDBPTransaction<LumiReadDB, Names, 'readwrite'>) => Promise<T>,
+  { signal, initialElapsedMs = 0 }: { signal?: AbortSignal; initialElapsedMs?: number } = {},
+): Promise<T> {
+  signal?.throwIfAborted();
+  const startedAt = performance.now();
+  const db = await getDB();
+  signal?.throwIfAborted();
+  const tx = db.transaction(storeNames, 'readwrite');
+  return runTransactionWithTimeout(tx, timeoutMs, () => operation(tx), {
+    elapsedMs: initialElapsedMs + (performance.now() - startedAt),
+    signal,
+  });
+}
+
 export const StorageService = {
-  async saveBook(book: BookData): Promise<void> {
+  async saveBook(book: BookData, signal?: AbortSignal): Promise<void> {
     book = prepareBookForStorage(book);
-    const db = await getDB();
     // Do not persist transient blob: URLs across application restarts
     const { coverUrl, rawContent, epubBlob, ...meta } = book;
     const cleanBook: BookData =
@@ -291,11 +393,15 @@ export const StorageService = {
 
     // Persist full book data and lightweight metadata atomically so a quota or
     // I/O failure cannot leave the shelf with a full record but no metadata.
-    const tx = db.transaction(['books', 'bookMeta'], 'readwrite');
-    await runTransactionWithTimeout(tx, bookWriteTimeoutMs(book), async () => {
-      await tx.objectStore('books').put(cleanBook);
-      await tx.objectStore('bookMeta').put(cleanMeta);
-    });
+    await withWriteTx(
+      ['books', 'bookMeta'],
+      computeBookWriteTimeoutMs(book),
+      async tx => {
+        await tx.objectStore('books').put(cleanBook);
+        await tx.objectStore('bookMeta').put(cleanMeta);
+      },
+      { signal },
+    );
   },
 
   /**
@@ -305,17 +411,23 @@ export const StorageService = {
    * saveBook 会把 50MB 文本结构化克隆并整条重写，还会长时间占住全局写队列。
    * books 内的进度/lastReadAt 故意保持滞后，读取侧以 bookMeta 为准。
    */
-  async saveBookMeta(book: BookData): Promise<void> {
-    const db = await getDB();
-    const tx = db.transaction(['bookMeta'], 'readwrite');
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
-      tx.objectStore('bookMeta').put(toBookMetadata(book)),
+  async saveBookMeta(book: BookData, signal?: AbortSignal): Promise<void> {
+    await withWriteTx(
+      ['bookMeta'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      tx => tx.objectStore('bookMeta').put(toBookMetadata(book)),
+      { signal },
     );
   },
 
   async getBook(id: string): Promise<BookData | undefined> {
     const db = await getDB();
     return db.get('books', id);
+  },
+
+  async hasBook(id: string): Promise<boolean> {
+    const db = await getDB();
+    return (await db.getKey('books', id)) !== undefined;
   },
 
   async getBookMeta(id: string): Promise<BookMetadata | undefined> {
@@ -331,39 +443,9 @@ export const StorageService = {
 
   async getAllBooks(): Promise<BookMetadata[]> {
     const db = await getDB();
+    const migration = finishLegacyMigration(db);
+    if (migration) await migration;
     const metas = await db.getAllFromIndex('bookMeta', 'by-lastRead');
-
-    // L3：按 books 与 bookMeta 的 key 差集补齐懒迁移（bookMeta store 建立前
-    // 的旧库数据，或历史迁移中途崩溃后剩余的记录）。旧逻辑仅在 bookMeta
-    // 完全为空时才触发迁移，一旦部分迁移中断，剩余记录将永远无法补齐。
-    // 性能：差集只需键不需值。books 大记录（rawContent 可达 50MB、epubBlob 无上限）
-    // 在已迁移的热路径上完全不被反序列化；仅当存在未迁移记录时才按键读取它们。
-    const metaIds = new Set(metas.map(m => m.id));
-    const bookKeys = await db.getAllKeysFromIndex('books', 'by-lastRead');
-    const unmigratedIds = bookKeys.filter(id => !metaIds.has(id));
-    if (unmigratedIds.length > 0) {
-      // 防御与 saveHighlight/saveBookmark 同构：验证与写入必须在同一个 readwrite
-      // 事务内完成。若拆成两次事务（键扫描时拿到旧键 → 删书级联先落库 → 迁移后写入），
-      // 会把已删书的 meta 复活成幽灵书架条目（meta 存在但 books 已删，点击后
-      // getBook 返回 undefined 静默失败）。迁移写入前同样过一遍读取路径同款的
-      // parseBookMetadata 校验，无效旧记录只告警跳过、不落库。
-      const tx = db.transaction(['bookMeta', 'books'], 'readwrite');
-      await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
-        for (const id of unmigratedIds) {
-          const book = await tx.objectStore('books').get(id);
-          if (!book) continue;
-          const parsed = parseBookMetadata(toBookMetadata(book));
-          if (!parsed) {
-            console.warn(
-              `LumiRead storage: skipped invalid legacy books record during migration (id=${id})`,
-            );
-            continue;
-          }
-          await tx.objectStore('bookMeta').put(parsed);
-          metas.push(parsed);
-        }
-      });
-    }
 
     // L3：无效记录不再静默丢弃——输出含 id 的一次性告警便于排查数据损坏。
     return metas
@@ -380,31 +462,33 @@ export const StorageService = {
       .filter((b): b is BookMetadata => b !== null);
   },
 
-  async deleteBook(id: string): Promise<void> {
-    const db = await getDB();
-    const tx = db.transaction(['books', 'bookMeta', 'highlights', 'bookmarks'], 'readwrite');
+  async deleteBook(id: string, signal?: AbortSignal): Promise<void> {
+    await withWriteTx(
+      ['books', 'bookMeta', 'highlights', 'bookmarks'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      async tx => {
+        // 1. Delete book record + lightweight metadata
+        await tx.objectStore('books').delete(id);
+        await tx.objectStore('bookMeta').delete(id);
 
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
-      // 1. Delete book record + lightweight metadata
-      await tx.objectStore('books').delete(id);
-      await tx.objectStore('bookMeta').delete(id);
+        // 2. Atomically delete all associated highlights via cursor
+        const hlIndex = tx.objectStore('highlights').index('by-bookId');
+        let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
+        while (hlCursor) {
+          await tx.objectStore('highlights').delete(hlCursor.primaryKey);
+          hlCursor = await hlCursor.continue();
+        }
 
-      // 2. Atomically delete all associated highlights via cursor
-      const hlIndex = tx.objectStore('highlights').index('by-bookId');
-      let hlCursor = await hlIndex.openKeyCursor(IDBKeyRange.only(id));
-      while (hlCursor) {
-        await tx.objectStore('highlights').delete(hlCursor.primaryKey);
-        hlCursor = await hlCursor.continue();
-      }
-
-      // 3. Atomically delete all associated bookmarks via cursor
-      const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
-      let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
-      while (bmCursor) {
-        await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
-        bmCursor = await bmCursor.continue();
-      }
-    });
+        // 3. Atomically delete all associated bookmarks via cursor
+        const bmIndex = tx.objectStore('bookmarks').index('by-bookId');
+        let bmCursor = await bmIndex.openKeyCursor(IDBKeyRange.only(id));
+        while (bmCursor) {
+          await tx.objectStore('bookmarks').delete(bmCursor.primaryKey);
+          bmCursor = await bmCursor.continue();
+        }
+      },
+      { signal },
+    );
   },
 
   async getStorageUsage(): Promise<{
@@ -427,34 +511,150 @@ export const StorageService = {
     return null;
   },
 
+  /** 生命周期事件不能等 IndexedDB，按 bookId 同步暂存未确认的快照。 */
+  stagePendingProgress(snapshot: StagedBookProgress): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const key = PENDING_PROGRESS_PREFIX + snapshot.bookId;
+      const storage = window.localStorage;
+      const raw = storage.getItem(key);
+      let previous;
+      if (raw !== null) {
+        try {
+          previous = parseStagedProgress(raw, snapshot.bookId);
+        } catch (error) {
+          console.warn('LumiRead storage: replacing invalid pending progress', error);
+        }
+      }
+      if (!previous || previous.updatedAt <= snapshot.updatedAt) {
+        storage.setItem(key, JSON.stringify(snapshot));
+      }
+    } catch (error) {
+      console.warn('LumiRead storage: failed to stage pending progress', error);
+    }
+  },
+
+  getPendingProgress(bookId?: string): StagedBookProgress[] {
+    const snapshots: StagedBookProgress[] = [];
+    if (typeof window === 'undefined') return snapshots;
+    try {
+      const storage = window.localStorage;
+      const read = (id: string) => {
+        try {
+          const raw = storage.getItem(PENDING_PROGRESS_PREFIX + id);
+          if (raw === null) return;
+          const snapshot = parseStagedProgress(raw, id);
+          if (snapshot) snapshots.push(snapshot);
+        } catch (error) {
+          console.warn('LumiRead storage: failed to read pending progress', error);
+        }
+      };
+      if (bookId !== undefined) read(bookId);
+      else {
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i);
+          if (key?.startsWith(PENDING_PROGRESS_PREFIX))
+            read(key.slice(PENDING_PROGRESS_PREFIX.length));
+        }
+      }
+    } catch (error) {
+      console.warn('LumiRead storage: failed to access pending progress', error);
+    }
+    return snapshots;
+  },
+
+  clearPendingProgress(bookId: string, acknowledged?: StagedBookProgress): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const storage = window.localStorage;
+      const key = PENDING_PROGRESS_PREFIX + bookId;
+      if (!acknowledged) {
+        storage.removeItem(key);
+        return;
+      }
+      const raw = storage.getItem(key);
+      if (raw === null) return;
+      let stored: StagedBookProgress | undefined;
+      try {
+        stored = parseStagedProgress(raw, bookId);
+      } catch {
+        stored = undefined;
+      }
+      if (
+        !stored ||
+        stored.updatedAt < acknowledged.updatedAt ||
+        (stored.updatedAt === acknowledged.updatedAt &&
+          stored.progress === acknowledged.progress &&
+          stored.currentLocation === acknowledged.currentLocation &&
+          stored.chapterIndex === acknowledged.chapterIndex)
+      ) {
+        storage.removeItem(key);
+      }
+    } catch (error) {
+      console.warn('LumiRead storage: failed to clear pending progress', error);
+    }
+  },
+
+  /** 调用方按 libraryWriteQueue 排序；事务成功后才确认暂存。 */
+  async consumePendingProgress(snapshot: StagedBookProgress, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    const startedAt = performance.now();
+    const db = await getDB();
+    signal?.throwIfAborted();
+    // 启动恢复可能早于 getAllBooks 运行：先补齐未迁移的旧书元数据，避免把合法进度误判为孤儿并删除。
+    const migration = finishLegacyMigration(db);
+    if (migration) await migration;
+    signal?.throwIfAborted();
+    await StorageService.updateProgress(
+      snapshot.bookId,
+      snapshot.progress,
+      snapshot.currentLocation,
+      snapshot.chapterIndex,
+      {
+        updatedAt: snapshot.updatedAt,
+        recovery: true,
+        signal,
+        elapsedMs: performance.now() - startedAt,
+      },
+    );
+    signal?.throwIfAborted();
+    StorageService.clearPendingProgress(snapshot.bookId, snapshot);
+  },
+
   async updateProgress(
     bookId: string,
     progress: number,
     currentLocation?: string,
     chapterIndex?: number,
+    options?: ProgressWriteOptions,
   ): Promise<void> {
-    const db = await getDB();
     // M1：进度节流写只更新轻量 bookMeta 记录。含 rawContent/epubBlob 的 books 大
     // 记录可达 50MB，读改写代价过高，且本方法由 persistProgress 以 1.5s 节流在滚动
     // 期间持续触发。books 内的进度字段延迟到整书保存（enqueueBookSave）时同步；
     // 读取侧（handleSelectBook）打开书籍时以 bookMeta 的进度为准覆盖旧值。
-    const tx = db.transaction(['bookMeta'], 'readwrite');
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
-      const meta = await tx.objectStore('bookMeta').get(bookId);
-      if (meta) {
-        const numericProgress = Number(progress);
-        meta.readingProgress = Number.isFinite(numericProgress)
-          ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
-          : 0;
-        meta.lastReadAt = Date.now();
-        if (currentLocation !== undefined) meta.currentLocation = currentLocation;
-        if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
-        await tx.objectStore('bookMeta').put(meta);
-      } else {
-        // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
-        console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);
-      }
-    });
+    await withWriteTx(
+      ['bookMeta'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      async tx => {
+        const meta = await tx.objectStore('bookMeta').get(bookId);
+        if (meta) {
+          // 相同时间戳表示进度已提交，只需确认暂存；不要用旧位置重写它。
+          if (options?.recovery && meta.lastReadAt >= options.updatedAt) return;
+          const numericProgress = Number(progress);
+          meta.readingProgress = Number.isFinite(numericProgress)
+            ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
+            : 0;
+          meta.lastReadAt = Math.max(meta.lastReadAt, options?.updatedAt ?? Date.now());
+          if (currentLocation !== undefined) meta.currentLocation = currentLocation;
+          if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
+          await tx.objectStore('bookMeta').put(meta);
+        } else {
+          // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
+          console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);
+        }
+      },
+      { signal: options?.signal, initialElapsedMs: options?.elapsedMs },
+    );
   },
 
   // Highlights
@@ -462,27 +662,34 @@ export const StorageService = {
   // “先验证书籍存在 → 后写入高亮”之间可能插入删书级联事务，重新引入孤儿数据。
   // 返回值语义：true=已落库；false=书籍已删被孤儿防御拦截（未落库），
   // 调用侧据此提示“未保存”，而非误报成功。
-  async saveHighlight(highlight: Highlight, replacedIds: readonly string[] = []): Promise<boolean> {
-    const db = await getDB();
-    const tx = db.transaction(['highlights', 'bookMeta'], 'readwrite');
-    return runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
-      const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
-      if (!meta) {
-        console.warn(
-          `saveHighlight skipped: book "${highlight.bookId}" no longer exists (orphan defense)`,
-        );
-        return false;
-      }
-      const store = tx.objectStore('highlights');
-      await store.put(highlight);
-      // Save and merge in one transaction. Never delete another book's entries.
-      for (const id of replacedIds) {
-        if (id === highlight.id) continue;
-        const previous = await store.get(id);
-        if (previous?.bookId === highlight.bookId) await store.delete(id);
-      }
-      return true;
-    });
+  async saveHighlight(
+    highlight: Highlight,
+    replacedIds: readonly string[] = [],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    return withWriteTx(
+      ['highlights', 'bookMeta'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      async tx => {
+        const meta = await tx.objectStore('bookMeta').get(highlight.bookId);
+        if (!meta) {
+          console.warn(
+            `saveHighlight skipped: book "${highlight.bookId}" no longer exists (orphan defense)`,
+          );
+          return false;
+        }
+        const store = tx.objectStore('highlights');
+        await store.put(highlight);
+        // Save and merge in one transaction. Never delete another book's entries.
+        for (const id of replacedIds) {
+          if (id === highlight.id) continue;
+          const previous = await store.get(id);
+          if (previous?.bookId === highlight.bookId) await store.delete(id);
+        }
+        return true;
+      },
+      { signal },
+    );
   },
 
   async getHighlights(bookId: string): Promise<Highlight[]> {
@@ -491,31 +698,35 @@ export const StorageService = {
     return rows.map(parseHighlight).filter((h): h is Highlight => h !== null);
   },
 
-  async deleteHighlight(id: string): Promise<void> {
-    const db = await getDB();
-    const tx = db.transaction(['highlights'], 'readwrite');
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
-      tx.objectStore('highlights').delete(id),
+  async deleteHighlight(id: string, signal?: AbortSignal): Promise<void> {
+    await withWriteTx(
+      ['highlights'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      tx => tx.objectStore('highlights').delete(id),
+      { signal },
     );
   },
 
   // Bookmarks
   // 与 saveHighlight 同理：跨 ['bookmarks','bookMeta'] 的单事务内验证书籍存在；
   // 返回 false 表示书籍已删未落库，调用侧据此提示而非误报成功。
-  async saveBookmark(bookmark: Bookmark): Promise<boolean> {
-    const db = await getDB();
-    const tx = db.transaction(['bookmarks', 'bookMeta'], 'readwrite');
-    return runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, async () => {
-      const meta = await tx.objectStore('bookMeta').get(bookmark.bookId);
-      if (!meta) {
-        console.warn(
-          `saveBookmark skipped: book "${bookmark.bookId}" no longer exists (orphan defense)`,
-        );
-        return false;
-      }
-      await tx.objectStore('bookmarks').put(bookmark);
-      return true;
-    });
+  async saveBookmark(bookmark: Bookmark, signal?: AbortSignal): Promise<boolean> {
+    return withWriteTx(
+      ['bookmarks', 'bookMeta'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      async tx => {
+        const meta = await tx.objectStore('bookMeta').get(bookmark.bookId);
+        if (!meta) {
+          console.warn(
+            `saveBookmark skipped: book "${bookmark.bookId}" no longer exists (orphan defense)`,
+          );
+          return false;
+        }
+        await tx.objectStore('bookmarks').put(bookmark);
+        return true;
+      },
+      { signal },
+    );
   },
 
   async getBookmarks(bookId: string): Promise<Bookmark[]> {
@@ -524,16 +735,16 @@ export const StorageService = {
     return rows.map(parseBookmark).filter((b): b is Bookmark => b !== null);
   },
 
-  async deleteBookmark(id: string): Promise<void> {
-    const db = await getDB();
-    const tx = db.transaction(['bookmarks'], 'readwrite');
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
-      tx.objectStore('bookmarks').delete(id),
+  async deleteBookmark(id: string, signal?: AbortSignal): Promise<void> {
+    await withWriteTx(
+      ['bookmarks'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      tx => tx.objectStore('bookmarks').delete(id),
+      { signal },
     );
   },
 
-  // Settings
-  // 与其他写入一致，由调用方通过 serializedWriteQueue 提交，保证设置快照的顺序。
+  // Settings 由调用方经 settingsWriteQueue 提交。
   /** 卸载时不能等待 IndexedDB，先同步暂存；加载前只暂存用户改动的字段。 */
   stagePendingSettings(settings: Partial<ReaderSettings>): void {
     try {
@@ -598,11 +809,12 @@ export const StorageService = {
     return (await StorageService.getSettingsResult()).settings;
   },
 
-  async saveSettings(settings: ReaderSettings): Promise<void> {
-    const db = await getDB();
-    const tx = db.transaction(['settings'], 'readwrite');
-    await runTransactionWithTimeout(tx, STORAGE_WRITE_TIMEOUT_MS, () =>
-      tx.objectStore('settings').put(settings, 'current'),
+  async saveSettings(settings: ReaderSettings, signal?: AbortSignal): Promise<void> {
+    await withWriteTx(
+      ['settings'],
+      STORAGE_WRITE_TIMEOUT_MS,
+      tx => tx.objectStore('settings').put(settings, 'current'),
+      { signal },
     );
   },
 };
