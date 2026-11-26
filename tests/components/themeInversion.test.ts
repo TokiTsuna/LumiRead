@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import postcss, { type AtRule, type Declaration, type Rule } from 'postcss';
+import tailwindcss from 'tailwindcss';
 import { createDomHarness } from '../helpers/jsdomHarness.ts';
-import { selectReaderStyleRules } from '../helpers/readerStyles.ts';
+import { getReaderStyles, selectReaderStyleRules } from '../helpers/readerStyles.ts';
 import type { ReaderContextType } from '../../src/contexts/ReaderContext.tsx';
 import type { ReaderSettings } from '../../src/types/reader.ts';
 
@@ -234,4 +237,270 @@ test('Markdown 代码块在生成的工具类样式中保留横向滚动', async
   } finally {
     await harness.close();
   }
+});
+
+function relativeLuminance(hex: string): number {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map(channel => {
+    const srgb = channel / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(foregroundHex: string, backgroundHex: string): number {
+  const fgLum = relativeLuminance(foregroundHex);
+  const bgLum = relativeLuminance(backgroundHex);
+  return (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+}
+
+function parseLinearStops(value: string): number[] {
+  const match = value.trim().match(/^linear\((.*)\)$/i);
+  assert.ok(match, `必须是原生 CSS linear() 函数，实际为：${value}`);
+  return match[1].split(',').map(part => {
+    const num = Number(part.trim());
+    assert.equal(Number.isFinite(num), true, `linear() 停靠点必须为有限数值：${part}`);
+    return num;
+  });
+}
+
+test('五套主题完整暴露 M3E 表面色阶与容器令牌，满足明暗阶梯方向与 WCAG AA 对比度', async () => {
+  const colorTokenNames = [
+    '--m3e-surface',
+    '--m3e-surface-container-lowest',
+    '--m3e-surface-container-low',
+    '--m3e-surface-container',
+    '--m3e-surface-container-high',
+    '--m3e-surface-container-highest',
+    '--m3e-on-surface',
+    '--m3e-on-surface-variant',
+    '--m3e-outline',
+    '--m3e-outline-variant',
+    '--m3e-primary',
+    '--m3e-on-primary',
+    '--m3e-primary-container',
+    '--m3e-on-primary-container',
+    '--m3e-secondary-container',
+    '--m3e-on-secondary-container',
+    '--m3e-tertiary-container',
+    '--m3e-on-tertiary-container',
+    '--m3e-error-container',
+    '--m3e-on-error-container',
+  ] as const;
+
+  const surfaceLadder = [
+    '--m3e-surface-container-lowest',
+    '--m3e-surface',
+    '--m3e-surface-container-low',
+    '--m3e-surface-container',
+    '--m3e-surface-container-high',
+    '--m3e-surface-container-highest',
+  ] as const;
+
+  const contrastPairs: ReadonlyArray<readonly [string, string]> = [
+    ['--m3e-on-surface', '--m3e-surface'],
+    ['--m3e-on-surface', '--m3e-surface-container-highest'],
+    ['--m3e-on-surface-variant', '--m3e-surface'],
+    ['--m3e-on-surface-variant', '--m3e-surface-container-highest'],
+    ['--m3e-on-primary', '--m3e-primary'],
+    ['--m3e-on-primary-container', '--m3e-primary-container'],
+    ['--m3e-on-secondary-container', '--m3e-secondary-container'],
+    ['--m3e-on-tertiary-container', '--m3e-tertiary-container'],
+    ['--m3e-on-error-container', '--m3e-error-container'],
+  ];
+
+  const harness = await createDomHarness();
+  try {
+    const style = harness.document.createElement('style');
+    style.textContent = await selectReaderStyleRules(rule => isThemeRule(rule.selectors));
+    harness.document.head.append(style);
+
+    const lightThemes = new Set(['paper', 'sepia']);
+    for (const theme of ['paper', 'sepia', 'dark', 'forest', 'amber'] as const) {
+      harness.container.className = `theme-${theme}`;
+      const computed = harness.window.getComputedStyle(harness.container);
+
+      const colors: Record<string, string> = {};
+      for (const token of colorTokenNames) {
+        const value = computed.getPropertyValue(token).trim();
+        assert.match(value, /^#[0-9a-f]{6}$/i, `${theme} 缺少有效 6 位十六进制 ${token}`);
+        colors[token] = value;
+      }
+
+      assert.match(computed.getPropertyValue('--m3e-state-hover').trim(), /^rgba\(/);
+      assert.match(computed.getPropertyValue('--m3e-state-pressed').trim(), /^rgba\(/);
+      for (const level of ['1', '2', '3']) {
+        assert.match(
+          computed.getPropertyValue(`--m3e-elevation-${level}`).trim(),
+          /rgba\(/,
+          `${theme} 缺少 --m3e-elevation-${level}`,
+        );
+      }
+
+      const ladderLum = surfaceLadder.map(token => relativeLuminance(colors[token]));
+      if (lightThemes.has(theme)) {
+        for (let i = 1; i < ladderLum.length; i++) {
+          assert.ok(
+            ladderLum[i - 1] > ladderLum[i],
+            `${theme} 浅色表面层级亮度应逐级递减：${surfaceLadder[i - 1]} > ${surfaceLadder[i]}`,
+          );
+        }
+        assert.ok(
+          relativeLuminance(colors['--m3e-surface']) >
+            relativeLuminance(colors['--m3e-on-surface']),
+          `${theme} 浅色主题表面亮度必须高于前景文字`,
+        );
+      } else {
+        for (let i = 1; i < ladderLum.length; i++) {
+          assert.ok(
+            ladderLum[i - 1] < ladderLum[i],
+            `${theme} 暗色表面层级亮度应逐级递增：${surfaceLadder[i - 1]} < ${surfaceLadder[i]}`,
+          );
+        }
+        assert.ok(
+          relativeLuminance(colors['--m3e-surface']) <
+            relativeLuminance(colors['--m3e-on-surface']),
+          `${theme} 暗色主题表面亮度必须低于前景文字`,
+        );
+      }
+
+      for (const [fgToken, bgToken] of contrastPairs) {
+        const ratio = contrastRatio(colors[fgToken], colors[bgToken]);
+        assert.ok(
+          ratio >= 4.5,
+          `${theme} ${fgToken} / ${bgToken} 对比度 ${ratio.toFixed(2)} 必须 >= 4.5:1`,
+        );
+      }
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+test('M3E 形态令牌、原生 CSS linear() 弹簧、reduced-motion 降级与 Tailwind 工具类配置完整', async () => {
+  const harness = await createDomHarness();
+  try {
+    const style = harness.document.createElement('style');
+    style.textContent = await selectReaderStyleRules(rule => rule.selectors.includes(':root'));
+    harness.document.head.append(style);
+
+    const root = harness.window.getComputedStyle(harness.document.documentElement);
+    const expectedShapes: Record<string, string> = {
+      '--m3e-shape-xs': '6px',
+      '--m3e-shape-sm': '10px',
+      '--m3e-shape-md': '16px',
+      '--m3e-shape-lg': '20px',
+      '--m3e-shape-xl': '28px',
+      '--m3e-shape-full': '9999px',
+    };
+    for (const [token, expected] of Object.entries(expectedShapes)) {
+      assert.equal(root.getPropertyValue(token).trim(), expected);
+    }
+
+    const fastStops = parseLinearStops(root.getPropertyValue('--m3e-spring-spatial-fast'));
+    const defaultStops = parseLinearStops(root.getPropertyValue('--m3e-spring-spatial-default'));
+    const effectsStops = parseLinearStops(root.getPropertyValue('--m3e-spring-effects-fast'));
+    for (const stops of [fastStops, defaultStops, effectsStops]) {
+      assert.equal(stops[0], 0);
+      assert.equal(stops.at(-1), 1);
+    }
+    assert.ok(Math.max(...fastStops) > 1, '--m3e-spring-spatial-fast 必须具备轻回弹过冲');
+    assert.ok(Math.max(...defaultStops) > 1, '--m3e-spring-spatial-default 必须具备柔和过冲');
+    assert.ok(
+      effectsStops.every(stop => stop >= 0 && stop <= 1),
+      '--m3e-spring-effects-fast 不得过冲',
+    );
+  } finally {
+    await harness.close();
+  }
+
+  const sheet = await getReaderStyles();
+  const reducedMotionBlocks = sheet.nodes.filter(
+    (node): node is AtRule =>
+      node.type === 'atrule' &&
+      node.name === 'media' &&
+      node.params.includes('prefers-reduced-motion: reduce'),
+  );
+  assert.ok(reducedMotionBlocks.length > 0, '必须存在 prefers-reduced-motion: reduce 规则');
+
+  const reducedRootDecls = new Map<string, string>();
+  const reducedSpatialDecls = new Map<string, string>();
+  for (const media of reducedMotionBlocks) {
+    media.walkRules((rule: Rule) => {
+      if (rule.selectors.includes(':root')) {
+        rule.walkDecls((decl: Declaration) => {
+          reducedRootDecls.set(decl.prop, decl.value);
+        });
+      }
+      if (rule.selectors.includes("[data-m3e-motion='spatial']")) {
+        rule.walkDecls((decl: Declaration) => {
+          reducedSpatialDecls.set(
+            decl.prop,
+            decl.important ? `${decl.value} !important` : decl.value,
+          );
+        });
+      }
+    });
+  }
+
+  for (const prop of [
+    '--m3e-spring-spatial-fast',
+    '--m3e-spring-spatial-default',
+    '--m3e-spring-effects-fast',
+  ]) {
+    const value = reducedRootDecls.get(prop);
+    assert.ok(value && !value.includes('linear('), `${prop} 在 reduced-motion 下必须降级`);
+  }
+  assert.equal(reducedRootDecls.get('--m3e-motion-scale'), '1');
+  assert.equal(reducedRootDecls.get('--m3e-motion-offset'), '0px');
+  assert.equal(reducedSpatialDecls.get('transform'), 'none !important');
+  assert.equal(reducedSpatialDecls.get('translate'), 'none !important');
+  assert.equal(reducedSpatialDecls.get('scale'), 'none !important');
+
+  const configModule = (await import(
+    new URL('../../tailwind.config.js', import.meta.url).href
+  )) as { default: tailwindcss.Config };
+  const sampleClasses = [
+    'bg-m3e-surface',
+    'bg-m3e-container-low',
+    'bg-m3e-container-default',
+    'bg-m3e-container-high',
+    'bg-m3e-container-highest',
+    'bg-m3e-primary',
+    'bg-m3e-primary-container',
+    'text-m3e-on-primary-container',
+    'bg-m3e-secondary-container',
+    'border-m3e-outline-variant',
+    'rounded-m3e-xs',
+    'rounded-m3e-sm',
+    'rounded-m3e-md',
+    'rounded-m3e-lg',
+    'rounded-m3e-xl',
+    'ease-m3e-spatial-fast',
+    'ease-m3e-spatial-default',
+    'ease-m3e-effects',
+  ];
+  const result = await postcss([
+    tailwindcss({
+      ...configModule.default,
+      content: [{ raw: sampleClasses.join(' '), extension: 'html' }],
+    }),
+  ]).process('@tailwind utilities;', {
+    from: fileURLToPath(new URL('../../src/index.css', import.meta.url)),
+  });
+
+  for (const className of sampleClasses) {
+    assert.ok(result.css.includes(`.${className}`), `Tailwind 必须生成工具类 .${className}`);
+  }
+  assert.ok(result.css.includes('var(--m3e-surface)'));
+  assert.ok(result.css.includes('var(--m3e-surface-container-low)'));
+  assert.ok(result.css.includes('var(--m3e-surface-container)'));
+  assert.ok(result.css.includes('var(--m3e-surface-container-high)'));
+  assert.ok(result.css.includes('var(--m3e-surface-container-highest)'));
+  assert.ok(result.css.includes('var(--m3e-primary-container)'));
+  assert.ok(result.css.includes('var(--m3e-on-primary-container)'));
+  assert.ok(result.css.includes('var(--m3e-shape-md)'));
+  assert.ok(result.css.includes('var(--m3e-spring-spatial-fast)'));
+  assert.ok(result.css.includes('var(--m3e-spring-spatial-default)'));
+  assert.ok(result.css.includes('var(--m3e-spring-effects-fast)'));
 });

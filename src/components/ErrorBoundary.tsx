@@ -1,4 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { m3eButton } from '@/components/ui/m3e';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -36,28 +37,37 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   private renderDefaultFallback(error: Error): ReactNode {
     return (
-      <div className="flex min-h-[16rem] w-full items-center justify-center p-6 font-sans text-current">
-        <div className="theme-surface w-full max-w-md border-2 border-current/20 p-6 text-center shadow-2xl">
-          <div className="text-3xl leading-none">⚠️</div>
-          <h2 className="mt-3 text-sm font-bold text-current">界面加载出错了</h2>
-          <p className="mt-2 text-xs leading-relaxed text-current/80">
+      <div className="flex min-h-[16rem] w-full items-center justify-center p-6 font-sans text-m3e-on-surface">
+        <div className="theme-surface w-full max-w-md rounded-m3e-xl border border-m3e-outline-variant/80 p-7 text-center shadow-m3e-3">
+          <div
+            aria-hidden="true"
+            className="mx-auto flex size-14 items-center justify-center rounded-m3e-lg bg-m3e-error-container text-2xl leading-none text-m3e-on-error-container shadow-m3e-1"
+          >
+            ⚠️
+          </div>
+          <h2 className="mt-4 text-base font-semibold tracking-tight text-m3e-on-surface">
+            界面加载出错了
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-m3e-on-surface-variant">
             渲染过程中发生异常，请尝试重试或重新加载页面。
           </p>
           {error.message ? (
-            <p className="mt-3 text-[10px] font-mono text-current/50 break-all">{error.message}</p>
+            <p className="mt-3 rounded-m3e-md border border-m3e-outline-variant/50 bg-m3e-container-low px-3 py-2 font-mono text-[11px] text-m3e-on-surface-variant break-all">
+              {error.message}
+            </p>
           ) : null}
-          <div className="mt-5 flex items-center justify-center gap-3">
+          <div className="mt-6 flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={this.handleRetry}
-              className="theme-invert px-4 py-1.5 font-bold text-xs cursor-pointer"
+              className="theme-invert inline-flex items-center justify-center rounded-full active:rounded-xl px-5 py-2 text-xs font-semibold shadow-m3e-1 transition-[border-radius,box-shadow,transform,opacity] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:opacity-95 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary"
             >
               重试
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-1.5 border border-current/20 text-xs cursor-pointer hover:bg-current/10"
+              className={m3eButton({ variant: 'outlined', size: 'sm', className: 'px-5 py-2' })}
             >
               重新加载
             </button>

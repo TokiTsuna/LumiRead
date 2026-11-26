@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { Check, Copy, Maximize, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
+import { m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import { sanitizeSvg } from '@/services/mermaidService';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -37,8 +38,7 @@ interface MediaLightboxDialogProps extends MediaLightboxModalProps {
 
 const IMAGE_SOURCE = /^(?:blob:|data:image\/|lumiread-asset:\/\/)/;
 const ORIGIN = { x: 0, y: 0 };
-const BUTTON =
-  'rounded p-1.5 hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-current cursor-pointer';
+const BUTTON = m3eIconButton({ variant: 'standard', size: 'sm' });
 
 export function getReaderLightboxImage(
   target: EventTarget | null,
@@ -264,73 +264,79 @@ export function MediaLightboxDialog({
       onExited={() => setDisplay({ open: false, media: null })}
       titleId={titleId}
       overlayClassName="p-4 backdrop-blur-md"
-      panelClassName="w-full max-w-5xl h-[85vh] border border-line shadow-2xl rounded-lg overflow-hidden flex flex-col"
+      panelClassName="w-full max-w-5xl h-[85vh] overflow-hidden flex flex-col text-m3e-on-surface"
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-m3e-outline-variant/60 bg-m3e-container-low/90 px-5 py-3.5">
         <div className="min-w-0">
-          <h2 id={titleId} className="text-xs font-bold text-fg">
+          <h2 id={titleId} className="text-sm font-semibold tracking-tight text-m3e-on-surface">
             {title}
           </h2>
           {displayed?.kind === 'image' && displayed.alt ? (
-            <p className="truncate text-xs text-fg/75">{displayed.alt}</p>
+            <p className="truncate text-xs text-m3e-on-surface-variant">{displayed.alt}</p>
           ) : null}
         </div>
-        <div className="flex items-center gap-1 text-xs">
-          <button
-            type="button"
-            onClick={() => stepZoom(-0.25)}
-            title="缩小 (-)"
-            aria-label="缩小"
-            className={BUTTON}
-          >
-            <ZoomOut aria-hidden="true" className="size-3.5" />
-          </button>
-          <output
-            aria-label="缩放比例"
-            className="min-w-10 text-center font-mono font-bold text-accent"
-          >
-            {Math.round(scale * 100)}%
-          </output>
-          <button
-            type="button"
-            onClick={() => stepZoom(0.25)}
-            title="放大 (+)"
-            aria-label="放大"
-            className={BUTTON}
-          >
-            <ZoomIn aria-hidden="true" className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => resetView(1)}
-            title="原始尺寸 (0)"
-            aria-label="原始尺寸 1:1"
-            className={BUTTON}
-          >
-            1:1
-          </button>
-          <button
-            type="button"
-            onClick={() => resetView(null)}
-            title="适应屏幕"
-            aria-label="适应屏幕"
-            className={BUTTON}
-          >
-            <Maximize aria-hidden="true" className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setRotation(value => (value + 90) % 360)}
-            title="顺时针旋转 90°"
-            aria-label="顺时针旋转 90°"
-            className={BUTTON}
-          >
-            <RotateCw aria-hidden="true" className="size-3.5" />
-          </button>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/50 bg-m3e-container-high/80 p-1">
+            <button
+              type="button"
+              onClick={() => stepZoom(-0.25)}
+              title="缩小 (-)"
+              aria-label="缩小"
+              className={BUTTON}
+            >
+              <ZoomOut aria-hidden="true" className="size-3.5" />
+            </button>
+            <output
+              aria-label="缩放比例"
+              className="min-w-11 text-center font-mono text-xs font-semibold text-m3e-primary"
+            >
+              {Math.round(scale * 100)}%
+            </output>
+            <button
+              type="button"
+              onClick={() => stepZoom(0.25)}
+              title="放大 (+)"
+              aria-label="放大"
+              className={BUTTON}
+            >
+              <ZoomIn aria-hidden="true" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => resetView(1)}
+              title="原始尺寸 (0)"
+              aria-label="原始尺寸 1:1"
+              className={m3eButton({
+                variant: 'text',
+                size: 'sm',
+                className: 'px-2.5 py-1 font-mono text-xs text-m3e-on-surface',
+              })}
+            >
+              1:1
+            </button>
+            <button
+              type="button"
+              onClick={() => resetView(null)}
+              title="适应屏幕"
+              aria-label="适应屏幕"
+              className={BUTTON}
+            >
+              <Maximize aria-hidden="true" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRotation(value => (value + 90) % 360)}
+              title="顺时针旋转 90°"
+              aria-label="顺时针旋转 90°"
+              className={BUTTON}
+            >
+              <RotateCw aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => void copyMedia()}
-            className={`${BUTTON} flex items-center gap-1`}
+            className={m3eButton({ variant: 'tonal', size: 'sm' })}
             aria-label={isMermaid ? '复制 Mermaid 原始代码' : '复制图片'}
             title={isMermaid ? '复制 Mermaid 原始代码' : '复制图片'}
           >
@@ -346,7 +352,7 @@ export function MediaLightboxDialog({
             onClick={onClose}
             title="关闭 (Esc)"
             aria-label="关闭"
-            className={BUTTON}
+            className={m3eIconButton({ variant: 'tonal', size: 'sm' })}
           >
             <X aria-hidden="true" className="size-4" />
           </button>
@@ -356,7 +362,7 @@ export function MediaLightboxDialog({
         ref={canvasRef}
         onMouseDown={beginDrag}
         data-media-canvas=""
-        className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-surface p-6 select-none ${dragStart ? 'cursor-grabbing' : 'cursor-grab'}`}
+        className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-m3e-surface p-6 select-none ${dragStart ? 'cursor-grabbing' : 'cursor-grab'}`}
       >
         <div
           ref={transformRef}

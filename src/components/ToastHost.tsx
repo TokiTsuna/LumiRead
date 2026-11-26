@@ -1,11 +1,11 @@
 import React, { useEffect } from 'react';
+import { cn } from '@/components/ui/m3e';
 import { useToast } from '../hooks/useToast';
 import { subscribeToast } from '../utils/toastBus';
 
 /**
  * 全局 Toast 出口：在 ReaderLayout 挂载一次，消费 toastBus 的全部消息。
- * 展示/淡出时序复用 useToast（2.5s 展示 + 120ms 淡出），样式与原
- * MarkdownViewer 内嵌 toast 一致。
+ * 展示/淡出时序复用 useToast（2.5s 展示 + 120ms 淡出），样式升级为 M3E Snackbar。
  *
  * B-37：两条 live region（status / alert）必须常驻空容器，消息来去只切换
  * 容器内的子节点，不能整个容器卸载，也不能用 display:none / aria-hidden
@@ -20,10 +20,19 @@ export const ToastHost: React.FC = () => {
     toastMessage !== null ? (
       <div
         data-leaving={isLeaving || undefined}
-        className="toast fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-900/90 dark:bg-neutral-100/90 text-white dark:text-neutral-900 text-xs font-medium rounded-full shadow-lg backdrop-blur border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none"
+        className={cn(
+          'toast m3e-toast fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 rounded-full border px-5 py-2.5 text-xs font-medium shadow-m3e-3 backdrop-blur-md pointer-events-none',
+          toastType === 'alert'
+            ? 'border-m3e-outline-variant/70 bg-m3e-error-container/95 text-m3e-on-error-container'
+            : 'border-m3e-outline-variant/70 bg-m3e-container-highest/95 text-m3e-on-surface',
+        )}
       >
         <svg
-          className="w-3.5 h-3.5 text-swiss-red shrink-0"
+          aria-hidden="true"
+          className={cn(
+            'size-4 shrink-0',
+            toastType === 'alert' ? 'text-m3e-on-error-container' : 'text-m3e-primary',
+          )}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"

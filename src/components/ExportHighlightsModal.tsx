@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Copy, Download, X } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
+import { m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { exportHighlights, type HighlightExportScope } from '@/controllers/annotationsController';
 import { useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
@@ -16,9 +17,7 @@ interface ExportHighlightsModalProps {
 }
 
 const selectClass =
-  'w-full border border-current/25 bg-inherit px-2 py-2 [color-scheme:light_dark]';
-const buttonClass =
-  'flex items-center gap-2 border border-current/25 px-3 py-2 enabled:cursor-pointer disabled:opacity-50';
+  'w-full rounded-m3e-md border border-m3e-outline-variant bg-m3e-container-low px-3.5 py-2.5 text-sm text-m3e-on-surface transition-colors duration-m3e-effects ease-m3e-effects focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary disabled:opacity-50 [color-scheme:light_dark]';
 
 function isExportFormat(value: string): value is HighlightExportFormat {
   return Object.hasOwn(exportFormatters, value);
@@ -75,10 +74,10 @@ export function ExportHighlightsModal({
       modalId="export-highlights"
       onClose={close}
       titleId={titleId}
-      panelClassName="w-full max-w-sm space-y-4 border-2 border-current p-5 text-sm shadow-xl"
+      panelClassName="w-full max-w-md overflow-hidden text-sm text-m3e-on-surface"
     >
-      <div className="flex items-center justify-between">
-        <h2 id={titleId} className="font-bold">
+      <div className="flex items-center justify-between border-b border-m3e-outline-variant/60 bg-m3e-container-low/80 px-6 py-4">
+        <h2 id={titleId} className="text-sm font-semibold tracking-tight text-m3e-on-surface">
           导出高亮与批注
         </h2>
         <button
@@ -86,69 +85,78 @@ export function ExportHighlightsModal({
           aria-label="关闭导出"
           disabled={busy}
           onClick={close}
-          className={buttonClass}
+          className={m3eIconButton({ variant: 'standard', size: 'sm' })}
         >
-          <X className="size-4" />
+          <X aria-hidden="true" className="size-4" />
         </button>
       </div>
-      <label className="block space-y-1">
-        <span>导出格式</span>
-        <select
-          className={selectClass}
-          value={format}
-          disabled={busy}
-          onChange={event => {
-            const value = event.target.value;
-            if (isExportFormat(value)) setFormat(value);
-          }}
-        >
-          {Object.entries(exportFormatters).map(([id, formatter]) => (
-            <option key={id} value={id}>
-              {formatter.label}
+      <div className="px-6 py-5 space-y-4">
+        <label className="block space-y-1.5">
+          <span className="text-xs font-medium text-m3e-on-surface-variant">导出格式</span>
+          <select
+            className={selectClass}
+            value={format}
+            disabled={busy}
+            onChange={event => {
+              const value = event.target.value;
+              if (isExportFormat(value)) setFormat(value);
+            }}
+          >
+            {Object.entries(exportFormatters).map(([id, formatter]) => (
+              <option key={id} value={id}>
+                {formatter.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1.5">
+          <span className="text-xs font-medium text-m3e-on-surface-variant">导出范围</span>
+          <select
+            className={selectClass}
+            value={scope}
+            disabled={busy}
+            onChange={event => {
+              const value = event.target.value;
+              if (value === 'filtered' || value === 'book' || value === 'library') {
+                setScope(value);
+                setError('');
+              }
+            }}
+          >
+            <option value="filtered" disabled={!currentBook}>
+              当前筛选（{filtered.length}）
             </option>
-          ))}
-        </select>
-      </label>
-      <label className="block space-y-1">
-        <span>导出范围</span>
-        <select
-          className={selectClass}
-          value={scope}
-          disabled={busy}
-          onChange={event => {
-            const value = event.target.value;
-            if (value === 'filtered' || value === 'book' || value === 'library') {
-              setScope(value);
-              setError('');
-            }
-          }}
-        >
-          <option value="filtered" disabled={!currentBook}>
-            当前筛选（{filtered.length}）
-          </option>
-          <option value="book" disabled={!currentBook}>
-            当前书（{highlights.length}）
-          </option>
-          <option value="library">全库所有书</option>
-        </select>
-      </label>
-      {error ? <p role="alert">{error}</p> : null}
-      <div className="flex flex-wrap justify-end gap-2">
+            <option value="book" disabled={!currentBook}>
+              当前书（{highlights.length}）
+            </option>
+            <option value="library">全库所有书</option>
+          </select>
+        </label>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-m3e-md bg-m3e-error-container px-3.5 py-2 text-xs font-medium text-m3e-on-error-container"
+          >
+            {error}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2.5 px-6 pb-5 pt-1">
         <button
           type="button"
           disabled={busy || empty}
           onClick={() => runExport('copy')}
-          className={`${buttonClass} hover:bg-current/10`}
+          className={m3eButton({ variant: 'tonal', size: 'sm' })}
         >
-          <Copy className="size-4" /> 复制到剪贴板
+          <Copy aria-hidden="true" className="size-3.5" /> 复制到剪贴板
         </button>
         <button
           type="button"
           disabled={busy || empty}
           onClick={() => runExport('download')}
-          className={`${buttonClass} bg-swiss-red text-white hover:bg-swiss-red/90`}
+          className={m3eButton({ variant: 'filled', size: 'sm' })}
         >
-          <Download className="size-4" /> 下载
+          <Download aria-hidden="true" className="size-3.5" /> 下载
         </button>
       </div>
     </ModalShell>

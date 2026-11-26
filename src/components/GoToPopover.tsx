@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { AnchoredPopover } from '@/components/AnchoredPopover';
+import { m3eButton } from '@/components/ui/m3e';
 
 export type GoToMode = 'percent' | 'page' | 'chapter';
 
@@ -29,7 +30,9 @@ export function GoToPopover({
 
   return (
     <AnchoredPopover anchor={anchor} label="快速跳转" onClose={onClose}>
-      <h2 className="mb-3 pr-7 text-sm font-bold">快速跳转</h2>
+      <h2 className="mb-3 pr-8 text-sm font-semibold tracking-tight text-m3e-on-surface">
+        快速跳转
+      </h2>
       <form
         onSubmit={event => {
           event.preventDefault();
@@ -47,8 +50,8 @@ export function GoToPopover({
           onJump(mode, target);
         }}
       >
-        <label className="mb-2 flex items-center gap-2">
-          <span>跳转方式</span>
+        <label className="mb-2.5 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-m3e-on-surface-variant">跳转方式</span>
           <select
             value={mode}
             onChange={event => {
@@ -58,38 +61,40 @@ export function GoToPopover({
                 setValue('');
               }
             }}
-            className="rounded-none border border-current/25 bg-surface px-2 py-1"
+            className="rounded-m3e-md border border-m3e-outline-variant bg-m3e-container-low px-3 py-1.5 text-sm text-m3e-on-surface [color-scheme:light_dark]"
           >
             <option value="percent">百分比</option>
             {pageCount !== undefined ? <option value="page">页码</option> : null}
             {chapterCount > 0 ? <option value="chapter">章节号</option> : null}
           </select>
         </label>
-        <label className="flex items-center gap-2">
-          <span>{fieldLabel}</span>
-          <input
-            type="number"
-            min={min}
-            max={max}
-            step={mode === 'percent' ? 'any' : 1}
-            required
-            data-popover-focus
-            aria-describedby={id}
-            value={value}
-            onChange={event => setValue(event.target.value)}
-            onFocus={event => event.target.select()}
-            className="w-20 border border-current/25 bg-transparent px-2 py-1"
-          />
-          <span id={id} className="text-xs opacity-70">
-            {min}–{max}
-            {mode === 'percent' ? '%' : ''}
-          </span>
+        <label className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-m3e-on-surface-variant">{fieldLabel}</span>
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={min}
+              max={max}
+              step={mode === 'percent' ? 'any' : 1}
+              required
+              data-popover-focus
+              aria-describedby={id}
+              value={value}
+              onChange={event => setValue(event.target.value)}
+              onFocus={event => event.target.select()}
+              className="w-24 rounded-m3e-md border border-m3e-outline-variant bg-m3e-container-low px-3 py-1.5 text-sm text-m3e-on-surface outline-none focus-visible:border-m3e-primary"
+            />
+            <span id={id} className="text-xs text-m3e-on-surface-variant">
+              {min}–{max}
+              {mode === 'percent' ? '%' : ''}
+            </span>
+          </div>
         </label>
         {mode === 'page' && chapterCount > 1 ? (
-          <p className="mt-2 text-xs opacity-70">当前章节的页码</p>
+          <p className="mt-2 text-xs text-m3e-on-surface-variant">当前章节的页码</p>
         ) : null}
-        <div className="mt-3 flex justify-end">
-          <button type="submit" className="bg-accent px-3 py-1 text-xs font-bold text-on-accent">
+        <div className="mt-4 flex justify-end">
+          <button type="submit" className={m3eButton({ variant: 'filled', size: 'sm' })}>
             跳转
           </button>
         </div>

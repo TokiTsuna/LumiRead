@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { computeMenuPosition } from '@/components/TextSelectionMenu';
+import { m3eIconButton } from '@/components/ui/m3e';
 
 interface AnchoredPopoverProps {
   anchor: HTMLElement;
@@ -78,7 +79,7 @@ export function AnchoredPopover({ anchor, label, onClose, children }: AnchoredPo
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className="fixed z-50 w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-1rem)] overflow-auto border-2 border-line bg-surface p-3 text-sm text-fg shadow-2xl"
+      className="m3e-popover fixed z-50 w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-1rem)] overflow-auto rounded-m3e-xl border border-m3e-outline-variant/75 bg-m3e-container-high p-4 text-sm text-m3e-on-surface shadow-m3e-3 outline-none"
       onKeyDown={event => {
         if (event.key !== 'Escape') return;
         event.preventDefault();
@@ -89,10 +90,14 @@ export function AnchoredPopover({ anchor, label, onClose, children }: AnchoredPo
       <button
         type="button"
         aria-label="关闭"
-        className="absolute right-2 top-2 p-1 hover:bg-current/10"
+        className={m3eIconButton({
+          variant: 'standard',
+          size: 'sm',
+          className: 'absolute right-2.5 top-2.5',
+        })}
         onClick={closeAndFocus}
       >
-        <X className="h-4 w-4" aria-hidden="true" />
+        <X className="size-4" aria-hidden="true" />
       </button>
       {children}
     </div>

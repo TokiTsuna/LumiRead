@@ -32,9 +32,20 @@ import {
 } from '@/hooks/useReader';
 import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
+import { cn } from '@/components/ui/m3e';
 import { LocalFileActions } from '@/components/LocalFileActions';
 import type { IElectronAPI } from '@/types/electron';
 import { pdfExportLabel, printDocument } from '@/utils/printDocument';
+
+const GROUP_CLASS =
+  'inline-flex h-8 items-center gap-0.5 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-low/90 p-0.5';
+const SEGMENT_BASE =
+  'inline-flex h-7 items-center justify-center gap-1 rounded-m3e-xs first:rounded-l-full last:rounded-r-full active:rounded-m3e-sm text-xs font-medium transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary enabled:cursor-pointer disabled:opacity-35 disabled:pointer-events-none';
+const SEGMENT_IDLE =
+  'text-[color:var(--m3e-on-surface)] hover:bg-m3e-state-hover active:bg-m3e-state-pressed';
+const SEGMENT_ACTIVE =
+  'rounded-full bg-[var(--m3e-primary-container)] text-[color:var(--m3e-on-primary-container)]';
+const SEGMENT_PRIMARY = 'rounded-full bg-[var(--m3e-primary)] text-[color:var(--m3e-on-primary)]';
 
 interface AlwaysOnTopButtonProps {
   api: IElectronAPI;
@@ -56,7 +67,7 @@ function ReadingInsightsButton() {
         aria-label="阅读统计"
         aria-haspopup="dialog"
         onClick={() => setIsOpen(true)}
-        className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
+        className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
       >
         <ChartNoAxesColumn aria-hidden="true" className="size-3.5" />
       </button>
@@ -112,7 +123,7 @@ function AlwaysOnTopButton({ api }: AlwaysOnTopButtonProps) {
       title={pinned ? '取消窗口置顶' : '窗口置顶'}
       aria-disabled={pending || undefined}
       onClick={() => void toggle()}
-      className={`p-1.5 border border-[var(--theme-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-fg)] ${pinned ? 'theme-invert' : 'text-[var(--theme-fg)] hover:bg-current/10'}`}
+      className={cn(SEGMENT_BASE, 'w-7', pinned ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
     >
       <Pin aria-hidden="true" className="size-3.5" />
     </button>
@@ -124,12 +135,14 @@ function SidebarToggle() {
   const { setIsSidebarOpen } = useUIActions();
   return (
     <button
+      type="button"
       onClick={() => setIsSidebarOpen(prev => !prev)}
       title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
-      className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center justify-center cursor-pointer text-current"
+      aria-pressed={isSidebarOpen}
+      className={cn(SEGMENT_BASE, 'w-7', isSidebarOpen ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
       aria-label="Toggle sidebar"
     >
-      <SidebarIcon className="w-4 h-4" />
+      <SidebarIcon aria-hidden="true" className="size-3.5" />
     </button>
   );
 }
@@ -149,9 +162,9 @@ function HistoryButtons({ hasBook }: { hasBook: boolean }) {
     () => false,
   );
   if (!hasBook && !canBack && !canForward) return null;
-  const className = 'px-1 text-sm leading-none enabled:hover:text-accent disabled:opacity-30';
+  const className = cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-6 text-sm leading-none');
   return (
-    <div className="flex items-center gap-1">
+    <>
       <button
         type="button"
         className={className}
@@ -172,7 +185,7 @@ function HistoryButtons({ hasBook }: { hasBook: boolean }) {
       >
         →
       </button>
-    </div>
+    </>
   );
 }
 
@@ -234,56 +247,68 @@ const HeaderComponent: React.FC = () => {
 
   const header = (
     <header
-      className={`h-12 border-b border-current/15 flex items-center gap-2 transition-opacity duration-150 select-none z-30 relative shrink-0 bg-[var(--theme-bg)] font-sans ${isMac ? 'pl-24 pr-2 sm:pr-4' : 'px-2 sm:px-4'} ${isZenMode ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100' : ''}`}
+      className={cn(
+        'h-12 border-b border-m3e-outline-variant/60 flex items-center gap-1.5 sm:gap-2 transition-opacity duration-150 select-none z-30 relative shrink-0 bg-[var(--theme-bg)] text-m3e-on-surface font-sans',
+        isMac ? 'pl-24 pr-2 sm:pr-4' : 'px-2 sm:px-4',
+        isZenMode &&
+          'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+      )}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      {/* Left section: Logo & File Action */}
+      {/* Left section: Connected Navigation Group, Brand Mark & Document Title */}
       <div
-        className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3 md:shrink"
+        className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-2.5 md:shrink"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <SidebarToggle />
-        <HistoryButtons hasBook={Boolean(currentBook)} />
+        <div className={GROUP_CLASS}>
+          <SidebarToggle />
+          {currentBook ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (isZenMode) toggleZenMode?.();
+                resetReaderSession();
+              }}
+              title="回到书架"
+              aria-label="回到书架"
+              className={cn(
+                SEGMENT_BASE,
+                SEGMENT_IDLE,
+                'w-7 sm:w-auto sm:px-2.5 whitespace-nowrap',
+              )}
+            >
+              <LibraryBig aria-hidden="true" className="size-3.5" />
+              <span className="hidden sm:inline">书架</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={handleOpenFilePicker}
+            title="打开本地文档"
+            aria-label="打开本地文档"
+            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7 sm:w-auto sm:px-2.5 whitespace-nowrap')}
+          >
+            <FolderOpen aria-hidden="true" className="size-3.5" />
+            <span className="hidden sm:inline text-xs">打开</span>
+          </button>
+          <HistoryButtons hasBook={Boolean(currentBook)} />
+        </div>
 
-        {/* Swiss Brand Mark */}
+        {/* Brand Mark */}
         <div className="hidden shrink-0 items-center gap-1.5 font-bold tracking-tighter text-xs uppercase sm:flex">
-          <span className="w-2.5 h-2.5 bg-swiss-red inline-block" />
+          <span className="size-2.5 rounded-full bg-m3e-primary inline-block" />
           <span className="tracking-widest font-mono text-[11px]">LUMI//READ</span>
         </div>
 
-        <div className="h-4 w-px bg-current/20 hidden sm:block" />
-
-        {currentBook ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (isZenMode) toggleZenMode?.();
-              resetReaderSession();
-            }}
-            title="回到书架"
-            aria-label="回到书架"
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-current/20 px-2.5 py-1 text-xs font-medium transition-colors hover:border-current/60 hover:bg-current/5"
-          >
-            <LibraryBig aria-hidden="true" className="size-3.5" />
-            <span className="hidden sm:inline">书架</span>
-          </button>
-        ) : null}
-        <button
-          onClick={handleOpenFilePicker}
-          title="打开本地文档"
-          aria-label="打开本地文档"
-          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-1 border border-current/20 hover:border-current/60 hover:bg-current/5 transition-all text-xs font-medium cursor-pointer"
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline text-xs">打开</span>
-        </button>
-
         {currentBook && (
-          <div className="hidden md:flex items-center gap-2 pl-2 border-l border-current/15 max-w-sm truncate text-xs font-mono">
-            <span className="px-1.5 py-0.5 border border-current/30 text-[10px] font-bold uppercase bg-current/5">
+          <div className="hidden md:flex min-w-0 items-center gap-2 pl-2 border-l border-m3e-outline-variant/60 max-w-sm truncate text-xs font-mono">
+            <span className="rounded-full bg-m3e-container-high px-2 py-0.5 text-[10px] font-bold uppercase text-m3e-on-surface-variant">
               {currentBook.format}
             </span>
-            <span className="font-sans font-medium truncate opacity-90" title={currentBook.title}>
+            <span
+              className="font-sans font-medium truncate text-m3e-on-surface"
+              title={currentBook.title}
+            >
               {currentBook.title}
             </span>
           </div>
@@ -302,118 +327,129 @@ const HeaderComponent: React.FC = () => {
         className="ml-auto flex h-full min-w-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0 md:shrink-0 md:overflow-visible"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <ReadingInsightsButton />
-        {currentBook ? <LocalFileActions book={currentBook} sessionId={sourceSessionId} /> : null}
-        {api?.isElectron ? <AlwaysOnTopButton api={api} /> : null}
-        {currentBook && (
-          <>
-            <button
-              type="button"
-              aria-label={printLabel}
-              aria-keyshortcuts="Control+P Meta+P"
-              title={`${printLabel}（Ctrl/⌘+P）`}
-              onClick={() => void printDocument(getViewport)}
-              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
-            >
-              <Printer aria-hidden="true" className="size-3.5" />
-            </button>
-            {api?.exportPdf ? (
+        {/* Document tools connected group */}
+        <div className={GROUP_CLASS}>
+          <ReadingInsightsButton />
+          {currentBook && (
+            <>
               <button
                 type="button"
-                aria-label={exportLabel}
-                title={exportLabel}
-                onClick={() => void printDocument(getViewport, currentBook.title)}
-                className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
+                aria-label={printLabel}
+                aria-keyshortcuts="Control+P Meta+P"
+                title={`${printLabel}（Ctrl/⌘+P）`}
+                onClick={() => void printDocument(getViewport)}
+                className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
               >
-                <FileDown aria-hidden="true" className="size-3.5" />
+                <Printer aria-hidden="true" className="size-3.5" />
               </button>
-            ) : null}
-            <button
-              onClick={() => {
-                Promise.resolve(handleAddBookmark()).catch(err => {
-                  console.error('Failed to add bookmark:', err);
-                  showToast('保存书签失败，请重试');
-                });
-              }}
-              title="添加书签"
-              className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
-              aria-label="Add Bookmark"
-            >
-              <BookmarkPlus className="w-3.5 h-3.5" />
-            </button>
+              {api?.exportPdf ? (
+                <button
+                  type="button"
+                  aria-label={exportLabel}
+                  title={exportLabel}
+                  onClick={() => void printDocument(getViewport, currentBook.title)}
+                  className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
+                >
+                  <FileDown aria-hidden="true" className="size-3.5" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  Promise.resolve(handleAddBookmark()).catch(err => {
+                    console.error('Failed to add bookmark:', err);
+                    showToast('保存书签失败，请重试');
+                  });
+                }}
+                title="添加书签"
+                className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
+                aria-label="Add Bookmark"
+              >
+                <BookmarkPlus aria-hidden="true" className="size-3.5" />
+              </button>
+            </>
+          )}
+        </div>
 
+        {currentBook ? <LocalFileActions book={currentBook} sessionId={sourceSessionId} /> : null}
+
+        {/* App / reading mode connected group */}
+        <div className={GROUP_CLASS}>
+          {currentBook && (
             <button
+              type="button"
               onClick={toggleTts}
+              aria-pressed={isPlaying}
               title={isPlaying ? '关闭语音朗读' : '语音朗读 (TTS)'}
-              className={`p-1.5 border transition-colors cursor-pointer ${
-                isPlaying
-                  ? 'border-swiss-red bg-swiss-red text-white'
-                  : 'border-current/20 hover:border-current/60 text-current'
-              }`}
+              className={cn(SEGMENT_BASE, 'w-7', isPlaying ? SEGMENT_PRIMARY : SEGMENT_IDLE)}
               aria-label="Text to speech"
             >
-              <Volume2 className="w-3.5 h-3.5" />
+              <Volume2 aria-hidden="true" className="size-3.5" />
             </button>
-          </>
-        )}
-
-        {/* Theme switcher */}
-        <button
-          onClick={cycleTheme}
-          title={`当前主题: ${currentTheme?.name} (快捷键 T)`}
-          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[10px]"
-          aria-label={`Switch Theme: ${theme}`}
-        >
-          {theme === 'dark' || theme === 'forest' || theme === 'amber' ? (
-            <Moon className="w-3.5 h-3.5" />
-          ) : (
-            <Sun className="w-3.5 h-3.5" />
           )}
-          <span className="hidden lg:inline uppercase">{theme}</span>
-        </button>
 
-        {/* Settings button */}
-        <button
-          type="button"
-          aria-label="禅模式"
-          aria-pressed={Boolean(isZenMode)}
-          title="切换禅模式 (Z)"
-          onClick={event => {
-            if (!isZenMode) event.currentTarget.blur();
-            toggleZenMode?.();
-          }}
-          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors cursor-pointer"
-        >
-          <Scan aria-hidden="true" className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => setIsSettingsOpen(true)}
-          title="排版与阅读设置"
-          className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
-          aria-label="Reader Settings"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-        </button>
-
-        {!isElectron && (
+          {/* Theme switcher */}
           <button
             type="button"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏' : '进入全屏'}
-            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-            className="p-1.5 border border-current/20 hover:border-current/60 transition-colors text-current cursor-pointer"
+            onClick={cycleTheme}
+            title={`当前主题: ${currentTheme?.name} (快捷键 T)`}
+            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'px-2 font-mono text-[10px]')}
+            aria-label={`Switch Theme: ${theme}`}
           >
-            {isFullscreen ? (
-              <Minimize className="w-3.5 h-3.5" />
+            {theme === 'dark' || theme === 'forest' || theme === 'amber' ? (
+              <Moon aria-hidden="true" className="size-3.5" />
             ) : (
-              <Maximize className="w-3.5 h-3.5" />
+              <Sun aria-hidden="true" className="size-3.5" />
             )}
+            <span className="hidden lg:inline uppercase">{theme}</span>
           </button>
-        )}
+
+          {api?.isElectron ? <AlwaysOnTopButton api={api} /> : null}
+
+          <button
+            type="button"
+            aria-label="禅模式"
+            aria-pressed={Boolean(isZenMode)}
+            title="切换禅模式 (Z)"
+            onClick={event => {
+              if (!isZenMode) event.currentTarget.blur();
+              toggleZenMode?.();
+            }}
+            className={cn(SEGMENT_BASE, 'w-7', isZenMode ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+          >
+            <Scan aria-hidden="true" className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            title="排版与阅读设置"
+            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
+            aria-label="Reader Settings"
+          >
+            <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+          </button>
+
+          {!isElectron && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? '退出全屏' : '进入全屏'}
+              aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+              className={cn(SEGMENT_BASE, 'w-7', isFullscreen ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+            >
+              {isFullscreen ? (
+                <Minimize aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Maximize aria-hidden="true" className="size-3.5" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {isElectron && !isMac && (
-        <div className="flex shrink-0 items-center gap-1 border-l border-current/20 pl-1 [-webkit-app-region:no-drag] sm:gap-2 sm:pl-3">
+        <div className="flex shrink-0 items-center gap-0.5 border-l border-m3e-outline-variant/60 pl-1 [-webkit-app-region:no-drag] sm:gap-1 sm:pl-2.5">
           {controlOrder.map(action => {
             const control = windowControls[action];
             const Icon = control.icon;
@@ -424,12 +460,14 @@ const HeaderComponent: React.FC = () => {
                 onClick={control.action}
                 title={control.label}
                 aria-label={control.label}
-                className={
-                  'flex size-8 items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-current sm:w-10 ' +
-                  (action === 'close' ? 'hover:bg-red-600 hover:text-white' : 'hover:bg-current/10')
-                }
+                className={cn(
+                  'flex size-8 items-center justify-center rounded-full active:rounded-m3e-sm cursor-pointer transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast focus-visible:outline-2 focus-visible:outline-m3e-primary sm:w-9',
+                  action === 'close'
+                    ? 'hover:bg-red-600 hover:text-white'
+                    : 'hover:bg-m3e-state-hover',
+                )}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon aria-hidden="true" className="size-3.5" />
               </button>
             );
           })}

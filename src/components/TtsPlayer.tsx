@@ -1,5 +1,6 @@
 import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, X, LocateFixed } from 'lucide-react';
+import { m3eIconButton, m3eSegmentedItem } from '@/components/ui/m3e';
 import { TtsState } from '../services/tts';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
 import { useUISelector } from '@/hooks/useUI';
@@ -44,39 +45,38 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
       data-exiting={isExiting || undefined}
       data-preparing={isPreparingText || undefined}
       aria-busy={isPreparingText || undefined}
-      className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg bg-surface text-fg border-2 border-line px-4 py-3 shadow-2xl select-none font-mono"
+      className="tts-player fixed bottom-10 left-1/2 -translate-x-1/2 z-40 w-11/12 max-w-lg rounded-m3e-xl border border-m3e-outline-variant/75 bg-m3e-container-high/95 px-4 py-3 text-m3e-on-surface shadow-m3e-3 backdrop-blur-md select-none font-sans"
     >
       {/* Top Sentence Display */}
-      <div className="flex items-center gap-2 mb-2">
-        <Volume2 className="w-3.5 h-3.5 text-accent shrink-0" />
-        <div className="text-[11px] text-fg/80 truncate font-sans">
+      <div className="flex items-center gap-2 mb-2.5">
+        <Volume2 aria-hidden="true" className="size-4 text-m3e-primary shrink-0" />
+        <div className="text-xs text-m3e-on-surface-variant truncate">
           {isPreparingText ? '正在准备朗读文本…' : ttsState.currentSentence || 'READING STREAM...'}
         </div>
       </div>
 
       {/* Progress Bar */}
-      <div className="w-full h-1 border border-fg/20 mb-3 overflow-hidden bg-current/5">
+      <div className="w-full h-1.5 rounded-full mb-3 overflow-hidden bg-m3e-container-highest">
         <div
-          className="h-full bg-accent transition-all duration-200"
+          className="h-full rounded-full bg-m3e-primary transition-[width] duration-200"
           style={{ width: `${ttsState.progress}%` }}
         />
       </div>
 
       {/* Controls */}
-      <div className="flex items-center justify-between text-xs">
+      <div className="flex items-center justify-between gap-2 text-xs">
         {/* Rate switcher */}
-        <div className="flex items-center gap-1">
+        <div className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/60 bg-m3e-container-low p-0.5">
           {[0.75, 1, 1.25, 1.5].map(r => (
             <button
               key={r}
               type="button"
               aria-pressed={rate === r}
               onClick={() => onChangeRate?.(r)}
-              className={`px-1.5 py-0.5 border text-[9px] font-bold cursor-pointer transition-colors ${
-                rate === r
-                  ? 'border-line theme-invert'
-                  : 'border-fg/20 hover:border-fg/60 text-fg/80'
-              }`}
+              className={m3eSegmentedItem({
+                selected: rate === r,
+                className: 'px-2 py-0.5 text-[10px] font-mono font-semibold',
+              })}
             >
               {r}X
             </button>
@@ -84,56 +84,60 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
         </div>
 
         {/* Media Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={tts?.startFromCurrentPosition}
             title="从当前屏幕位置开始读"
             aria-label="从当前屏幕位置开始读"
-            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
+            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
           >
-            <LocateFixed className="w-3.5 h-3.5" />
+            <LocateFixed aria-hidden="true" className="size-3.5" />
           </button>
           <button
+            type="button"
             onClick={onPrev}
-            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
+            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
             title="上一句"
             aria-label="上一句"
           >
-            <SkipBack className="w-3.5 h-3.5" />
+            <SkipBack aria-hidden="true" className="size-3.5" />
           </button>
 
           <button
+            type="button"
             onClick={onTogglePlayPause}
-            className="p-1.5 border-2 border-line theme-invert hover:opacity-85 transition-colors cursor-pointer"
+            className={m3eIconButton({ variant: 'filled', size: 'md' })}
             title={ttsState.isPaused ? '继续' : '暂停'}
             aria-label={ttsState.isPaused ? '继续朗读' : '暂停朗读'}
           >
             {ttsState.isPaused ? (
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Play aria-hidden="true" className="size-4 fill-current" />
             ) : (
-              <Pause className="w-3.5 h-3.5 fill-current" />
+              <Pause aria-hidden="true" className="size-4 fill-current" />
             )}
           </button>
 
           <button
+            type="button"
             onClick={onNext}
-            className="p-1 border border-fg/20 hover:border-line text-fg/90 transition-colors cursor-pointer"
+            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
             title="下一句"
             aria-label="下一句"
           >
-            <SkipForward className="w-3.5 h-3.5" />
+            <SkipForward aria-hidden="true" className="size-3.5" />
           </button>
         </div>
 
         {/* Close */}
         <button
+          type="button"
           onClick={onStop}
-          className="p-1 border border-fg/20 hover:border-line text-fg/80 hover:text-fg transition-colors cursor-pointer"
+          className={m3eIconButton({ variant: 'tonal', size: 'sm' })}
           title="停止"
           aria-label="停止朗读"
         >
-          <X className="w-3.5 h-3.5" />
+          <X aria-hidden="true" className="size-3.5" />
         </button>
       </div>
     </div>

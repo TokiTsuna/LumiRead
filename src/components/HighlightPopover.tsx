@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AnchoredPopover } from '@/components/AnchoredPopover';
+import { cn, m3eButton } from '@/components/ui/m3e';
 import type { HighlightPatch } from '@/controllers/annotationsController';
 import type { Highlight } from '@/types/reader';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -52,7 +53,7 @@ export function HighlightPopover({
 
   return (
     <AnchoredPopover anchor={anchor} label="高亮详情" onClose={onClose}>
-      <blockquote className="mb-3 mr-7 max-h-24 overflow-auto whitespace-pre-wrap break-words border-l-2 border-current/30 pl-2">
+      <blockquote className="mb-3 mr-8 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-m3e-sm border-l-2 border-m3e-primary/70 bg-m3e-container-low/80 px-2.5 py-2 text-xs leading-relaxed text-m3e-on-surface">
         {highlight.text}
       </blockquote>
       <div role="group" aria-label="高亮颜色" className="mb-3 flex items-center gap-2">
@@ -64,7 +65,10 @@ export function HighlightPopover({
             aria-label={color.label}
             aria-pressed={highlight.color === color.id}
             onClick={() => void onUpdate(highlight.id, { color: color.id })}
-            className={`h-5 w-5 border border-black/40 aria-pressed:ring-2 aria-pressed:ring-current aria-pressed:ring-offset-2 ring-offset-surface ${color.className}`}
+            className={cn(
+              'size-6 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-110 active:scale-95 cursor-pointer aria-pressed:ring-2 aria-pressed:ring-m3e-primary aria-pressed:ring-offset-2 ring-offset-m3e-container-high',
+              color.className,
+            )}
           />
         ))}
       </div>
@@ -75,18 +79,18 @@ export function HighlightPopover({
         }}
       >
         <label className="block">
-          <span className="mb-1 block text-xs">批注</span>
+          <span className="mb-1.5 block text-xs font-medium text-m3e-on-surface-variant">批注</span>
           <textarea
             value={note}
             onChange={event => setNote(event.target.value)}
-            className="block w-full resize-y border border-current/30 bg-transparent p-1.5"
+            className="block w-full resize-y rounded-m3e-md border border-m3e-outline-variant bg-m3e-container-low px-3 py-2 text-xs text-m3e-on-surface outline-none focus-visible:border-m3e-primary"
             rows={3}
           />
         </label>
         <div className="mt-3 flex items-center justify-between gap-2 text-xs">
           <button
             type="button"
-            className="px-1 py-1 hover:underline"
+            className={m3eButton({ variant: 'text', size: 'sm', className: 'px-2.5' })}
             onClick={async () => {
               showToast(
                 (await copyTextToClipboard(highlight.text)) ? '已复制摘录' : '复制失败，请重试',
@@ -97,7 +101,12 @@ export function HighlightPopover({
           </button>
           <button
             type="button"
-            className="px-1 py-1 hover:underline"
+            className={m3eButton({
+              variant: 'text',
+              tone: 'danger',
+              size: 'sm',
+              className: 'px-2.5',
+            })}
             onClick={() => onDelete(highlight)}
           >
             删除高亮
@@ -105,7 +114,7 @@ export function HighlightPopover({
           <button
             type="submit"
             disabled={saving || note.trim() === (highlight.note ?? '').trim()}
-            className="bg-accent px-2 py-1 text-on-accent disabled:opacity-50"
+            className={m3eButton({ variant: 'filled', size: 'sm' })}
           >
             保存批注
           </button>

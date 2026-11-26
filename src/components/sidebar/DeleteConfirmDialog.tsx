@@ -1,5 +1,6 @@
 import React, { useId, useRef } from 'react';
 import { ModalShell } from '@/components/ModalShell';
+import { m3eButton } from '@/components/ui/m3e';
 
 export interface DeleteConfirmDialogProps {
   open: boolean;
@@ -41,20 +42,24 @@ export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
       descriptionId={messageId}
       initialFocusRef={cancelRef}
       confirmDialog
-      panelClassName="w-full max-w-sm border border-current/30 text-current p-4 shadow-2xl"
+      panelClassName="w-full max-w-sm overflow-hidden text-m3e-on-surface"
     >
-      <h2 id={titleId} className="font-mono text-xs font-bold tracking-wide">
-        {title}
-      </h2>
-      <p id={messageId} className="mt-2 text-[11px] leading-relaxed opacity-80">
-        {message}
-      </p>
-      <div className="mt-4 flex items-center justify-end gap-2 text-[11px]">
+      <div className="border-b border-m3e-outline-variant/50 bg-m3e-container-low/80 px-6 py-4">
+        <h2 id={titleId} className="text-sm font-semibold tracking-tight text-m3e-on-surface">
+          {title}
+        </h2>
+      </div>
+      <div className="px-6 py-4">
+        <p id={messageId} className="text-xs leading-relaxed text-m3e-on-surface-variant">
+          {message}
+        </p>
+      </div>
+      <div className="flex items-center justify-end gap-2.5 px-6 pb-5 pt-1">
         <button
           ref={cancelRef}
           type="button"
           onClick={onCancel}
-          className="border border-current/30 px-3 py-1 cursor-pointer hover:bg-current/10"
+          className={m3eButton({ variant: 'tonal', size: 'sm' })}
         >
           {cancelLabel}
         </button>
@@ -62,7 +67,7 @@ export const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
           type="button"
           data-confirm-action=""
           onClick={onConfirm}
-          className="border border-swiss-red bg-swiss-red px-3 py-1 font-bold text-white cursor-pointer hover:bg-swiss-red/90"
+          className={m3eButton({ variant: 'filled', tone: 'danger', size: 'sm' })}
         >
           {confirmLabel}
         </button>

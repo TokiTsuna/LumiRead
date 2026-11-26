@@ -120,27 +120,33 @@ export function BottomBarScrubber({
       }}
       onKeyDown={handleKeyDown}
     >
-      <svg
-        className="pointer-events-none h-2 w-full overflow-hidden border border-current/30 shadow-[0_2px_0_-1px_currentColor]"
-        aria-hidden="true"
-      >
-        <rect width={`${displayedPercent}%`} height="100%" className="fill-current opacity-60" />
+      <svg className="pointer-events-none h-4 w-full overflow-visible" aria-hidden="true">
+        <rect width="100%" y="5" height="6" rx="3" className="fill-m3e-container-highest" />
+        <rect width={`${displayedPercent}%`} y="5" height="6" rx="3" className="fill-m3e-primary" />
         {ticks.map(tick => (
           <rect
             key={tick.positionPercent}
             x={`${tick.positionPercent}%`}
-            width="1"
-            height="100%"
-            className="fill-current opacity-40"
+            y="5"
+            width="1.5"
+            height="6"
+            rx="0.75"
+            className="fill-m3e-on-surface opacity-35"
           >
             <title>{tick.title}</title>
           </rect>
         ))}
+        <circle
+          cx={`${displayedPercent}%`}
+          cy="8"
+          r="5.5"
+          className="fill-m3e-primary stroke-m3e-surface stroke-2"
+        />
       </svg>
       {preview ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 max-w-[min(20rem,calc(100vw-2rem))] truncate border border-line bg-surface px-2 py-1 text-fg shadow-md"
+          className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 max-w-[min(20rem,calc(100vw-2rem))] truncate rounded-full border border-m3e-outline-variant/70 bg-m3e-container-highest px-3 py-1 text-[11px] font-medium text-m3e-on-surface shadow-m3e-2"
         >
           {valueText}
         </span>

@@ -291,7 +291,7 @@ export const BottomBar: React.FC = () => {
   };
 
   return (
-    <footer className="h-7 border-t border-current/15 px-4 flex items-center justify-between text-[11px] select-none bg-inherit z-20 relative shrink-0 font-mono">
+    <footer className="h-9 border-t border-m3e-outline-variant/60 bg-m3e-surface/95 px-4 flex items-center justify-between text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
       {/* Left: Progress bar & percentage */}
       <div className="flex items-center gap-2.5">
         <BottomBarScrubber
@@ -301,11 +301,11 @@ export const BottomBar: React.FC = () => {
           getChapterTitle={getChapterTitle}
           onCommit={jumpToPercent}
         />
-        <span className="font-bold">{roundedProgress}%</span>
+        <span className="font-semibold tabular-nums text-m3e-on-surface">{roundedProgress}%</span>
       </div>
 
       {/* Center: Chapter, word count & remaining reading time */}
-      <div className="flex items-center gap-3 lg:gap-4 whitespace-nowrap">
+      <div className="flex items-center gap-2.5 lg:gap-3.5 whitespace-nowrap">
         <button
           ref={goToTrigger}
           type="button"
@@ -314,19 +314,21 @@ export const BottomBar: React.FC = () => {
           aria-keyshortcuts="Control+G Meta+G"
           title="快速跳转（Ctrl/⌘+G）"
           onClick={openGoTo}
-          className="px-1 py-0.5 opacity-80 hover:bg-current/10 hover:opacity-100"
+          className="rounded-full px-2.5 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-state-hover hover:text-m3e-on-surface cursor-pointer"
         >
           {chapterCount > 0 ? `章节 ${chapterNumber} / ${chapterCount}` : '快速跳转'}
         </button>
         {wordCount !== undefined && wordCount > 0 ? (
-          <span className="hidden opacity-80 sm:inline">{wordCount.toLocaleString()} 字</span>
+          <span className="hidden text-m3e-on-surface-variant sm:inline">
+            {wordCount.toLocaleString()} 字
+          </span>
         ) : null}
         {remainingMinutes !== undefined ? (
           <button
             type="button"
             title={chapterTime ? '查看全书剩余时长' : '查看本章剩余时长'}
             onClick={() => setChapterTime(previous => !previous)}
-            className="hidden rounded-full border border-current/20 px-2 py-0.5 hover:bg-current/10 sm:inline-flex"
+            className="hidden rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low px-2.5 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container cursor-pointer sm:inline-flex"
           >
             {chapterTime ? '本章' : '全书'}剩余约 {remainingMinutes} 分钟
           </button>
@@ -346,12 +348,13 @@ export const BottomBar: React.FC = () => {
       {/* Right: Scroll to top */}
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={handleScrollToTop}
           title="回到顶部"
           aria-label="回到顶部"
-          className="flex items-center gap-1 px-1.5 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors cursor-pointer text-[10px]"
+          className="inline-flex items-center gap-1 rounded-full active:rounded-m3e-sm border border-m3e-outline-variant/70 bg-m3e-container-low px-2.5 py-0.5 text-[10px] font-medium text-m3e-on-surface transition-[border-radius,background-color,color] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container cursor-pointer"
         >
-          <ArrowUp className="w-2.5 h-2.5" />
+          <ArrowUp aria-hidden="true" className="size-2.5" />
           <span>顶部</span>
         </button>
       </div>

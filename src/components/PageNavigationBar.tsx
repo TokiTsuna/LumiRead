@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { cn } from '@/components/ui/m3e';
 import type { PageNavigationController } from '@/hooks/usePageNavigation';
 import { useStoreSelector } from '@/state/createStore';
 
@@ -15,7 +16,7 @@ interface PageNavigationBarProps extends PageNavigationControls {
 }
 
 const PAGE_BUTTON_CLASS =
-  'flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-current/15 text-[11px] font-medium transition-colors enabled:hover:border-current/60 enabled:hover:bg-current/10 enabled:cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed';
+  'inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-medium text-m3e-on-surface transition-[border-radius,background-color,color,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast enabled:hover:bg-m3e-secondary-container enabled:hover:text-m3e-on-secondary-container active:scale-95 enabled:cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
 
 export function PageNavigationBar({
   currentPage,
@@ -28,38 +29,40 @@ export function PageNavigationBar({
     <nav
       data-print-hide
       aria-label="分页导航"
-      className="shrink-0 flex items-center justify-center gap-3 py-3 select-none"
+      className="shrink-0 flex items-center justify-center py-3 select-none"
       data-testid={testIdPrefix ? `${testIdPrefix}-controls` : undefined}
     >
-      <button
-        type="button"
-        aria-label="上一页"
-        data-testid={testIdPrefix ? `${testIdPrefix}-prev` : undefined}
-        disabled={currentPage <= 0}
-        onClick={onPrevPage}
-        className={PAGE_BUTTON_CLASS}
-      >
-        <ChevronsLeft aria-hidden="true" className="w-3.5 h-3.5" />
-        <span>上一页</span>
-      </button>
-      <span
-        className="font-mono text-[11px] tabular-nums opacity-70"
-        data-testid={testIdPrefix ? `${testIdPrefix}-indicator` : undefined}
-        aria-live="polite"
-      >
-        第 {currentPage + 1} / {pageCount} 页
-      </span>
-      <button
-        type="button"
-        aria-label="下一页"
-        data-testid={testIdPrefix ? `${testIdPrefix}-next` : undefined}
-        disabled={currentPage >= pageCount - 1}
-        onClick={onNextPage}
-        className={PAGE_BUTTON_CLASS}
-      >
-        <span>下一页</span>
-        <ChevronsRight aria-hidden="true" className="w-3.5 h-3.5" />
-      </button>
+      <div className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low p-1 shadow-m3e-1">
+        <button
+          type="button"
+          aria-label="上一页"
+          data-testid={testIdPrefix ? `${testIdPrefix}-prev` : undefined}
+          disabled={currentPage <= 0}
+          onClick={onPrevPage}
+          className={cn(PAGE_BUTTON_CLASS, 'rounded-l-full rounded-r-m3e-xs active:rounded-m3e-md')}
+        >
+          <ChevronsLeft aria-hidden="true" className="size-3.5" />
+          <span>上一页</span>
+        </button>
+        <span
+          className="rounded-m3e-xs bg-m3e-container-high/80 px-3.5 py-1 font-mono text-[11px] font-medium tabular-nums text-m3e-on-surface"
+          data-testid={testIdPrefix ? `${testIdPrefix}-indicator` : undefined}
+          aria-live="polite"
+        >
+          第 {currentPage + 1} / {pageCount} 页
+        </span>
+        <button
+          type="button"
+          aria-label="下一页"
+          data-testid={testIdPrefix ? `${testIdPrefix}-next` : undefined}
+          disabled={currentPage >= pageCount - 1}
+          onClick={onNextPage}
+          className={cn(PAGE_BUTTON_CLASS, 'rounded-r-full rounded-l-m3e-xs active:rounded-m3e-md')}
+        >
+          <span>下一页</span>
+          <ChevronsRight aria-hidden="true" className="size-3.5" />
+        </button>
+      </div>
     </nav>
   );
 }

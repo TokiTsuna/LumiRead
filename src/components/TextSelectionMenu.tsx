@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
+import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
 import { useAnnotationsActions } from '@/hooks/useAnnotations';
@@ -250,20 +251,24 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
       role="toolbar"
       aria-label="选中文字操作工具栏"
       aria-orientation="horizontal"
-      className="fixed z-50 selection-toolbar select-none font-mono"
+      className="fixed z-50 selection-toolbar select-none font-sans"
       style={{ top: `${top}px`, left: `${left}px` }}
       onMouseDown={e => e.stopPropagation()}
       onClick={e => e.stopPropagation()}
       onKeyDown={handleMenuKeyDown}
     >
-      <div className="bg-surface text-fg border-2 border-line px-2 py-1 shadow-2xl flex items-center gap-1.5 text-xs rounded-none">
+      <div className="flex items-center gap-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-high/95 px-2.5 py-1.5 text-xs text-m3e-on-surface shadow-m3e-3 backdrop-blur-md">
         {/* Colors */}
-        <div className="flex items-center gap-1 pr-1.5 border-r border-fg/30">
+        <div className="flex items-center gap-1.5 pr-2 border-r border-m3e-outline-variant/60">
           {colors.map(c => (
             <button
               key={c.id}
+              type="button"
               onClick={() => handleColorClick(c.id)}
-              className={`w-3.5 h-3.5 ${c.bg} border border-black/40 hover:scale-125 transition-transform cursor-pointer`}
+              className={cn(
+                'size-4 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-125 active:scale-95 cursor-pointer',
+                c.bg,
+              )}
               title={`Highlight with ${c.id}`}
               aria-label={`Highlight with ${c.id}`}
             />
@@ -272,69 +277,80 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
 
         {/* Note button */}
         <button
+          type="button"
           onClick={() => setIsNoteInputOpen(!isNoteInputOpen)}
-          className={`p-1 hover:bg-current/10 transition-colors cursor-pointer ${
-            isNoteInputOpen ? 'bg-accent text-on-accent' : 'text-fg/90'
-          }`}
+          aria-pressed={isNoteInputOpen}
+          className={m3eIconButton({
+            variant: isNoteInputOpen ? 'filled' : 'standard',
+            size: 'sm',
+            className: 'size-7 p-1',
+          })}
           title="写批注"
           aria-label="写批注"
         >
-          <Edit3 className="w-3.5 h-3.5" />
+          <Edit3 aria-hidden="true" className="size-3.5" />
         </button>
 
         {/* Copy button */}
         <button
+          type="button"
           onClick={handleCopy}
-          className="p-1 hover:bg-current/10 transition-colors text-fg/90 cursor-pointer"
+          className={m3eIconButton({ variant: 'standard', size: 'sm', className: 'size-7 p-1' })}
           title="复制文本"
           aria-label="复制文本"
         >
           {isCopied ? (
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <Check aria-hidden="true" className="size-3.5 text-emerald-400" />
           ) : (
-            <Copy className="w-3.5 h-3.5" />
+            <Copy aria-hidden="true" className="size-3.5" />
           )}
         </button>
 
         {/* TTS speak button */}
         <button
+          type="button"
           onClick={() => {
             onSpeakText(text);
             onClose();
           }}
-          className="p-1 hover:bg-current/10 transition-colors text-fg/90 cursor-pointer"
+          className={m3eIconButton({ variant: 'standard', size: 'sm', className: 'size-7 p-1' })}
           title="朗读选中文字"
           aria-label="朗读选中文字"
         >
-          <Volume2 className="w-3.5 h-3.5" />
+          <Volume2 aria-hidden="true" className="size-3.5" />
         </button>
 
         {/* Close toolbar */}
         <button
+          type="button"
           onClick={onClose}
-          className="p-1 hover:bg-current/10 transition-colors text-fg/65 hover:text-fg cursor-pointer ml-0.5"
+          className={m3eIconButton({ variant: 'standard', size: 'sm', className: 'size-7 p-1' })}
           title="关闭"
           aria-label="关闭"
         >
-          <X className="w-3.5 h-3.5" />
+          <X aria-hidden="true" className="size-3.5" />
         </button>
       </div>
 
       {/* Note input popup */}
       {isNoteInputOpen && (
-        <div className="mt-1 bg-surface text-fg border-2 border-line p-2 shadow-2xl w-64 max-h-[60vh] overflow-y-auto">
-          <div className="flex items-center gap-1 mb-1.5 pb-1 border-b border-fg/20">
-            <span className="text-[10px] uppercase font-bold text-fg/65">选择高亮颜色：</span>
-            <div className="flex items-center gap-1">
+        <div className="m3e-popover mt-2 w-72 max-h-[60vh] overflow-y-auto rounded-m3e-lg border border-m3e-outline-variant/75 bg-m3e-container-high/95 p-3 text-m3e-on-surface shadow-m3e-3 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-m3e-outline-variant/50">
+            <span className="text-[11px] font-medium text-m3e-on-surface-variant">
+              选择高亮颜色
+            </span>
+            <div className="flex items-center gap-1.5">
               {colors.map(c => (
                 <button
                   key={c.id}
+                  type="button"
                   onClick={() => setSelectedColor(c.id)}
-                  className={`w-3 h-3 ${c.bg} border ${
-                    selectedColor === c.id
-                      ? 'border-line scale-125 ring-1 ring-white'
-                      : 'border-black/40'
-                  } transition-transform cursor-pointer`}
+                  className={cn(
+                    'size-4 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 cursor-pointer',
+                    c.bg,
+                    selectedColor === c.id &&
+                      'scale-125 ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-high',
+                  )}
                   aria-label={`选择 ${c.id} 颜色`}
                 />
               ))}
@@ -344,19 +360,21 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
             value={noteText}
             onChange={e => setNoteText(e.target.value)}
             placeholder="输入阅读批注与灵感..."
-            className="w-full h-16 bg-current/5 border border-fg/30 text-fg text-xs p-1.5 outline-none focus:border-line font-sans resize-none"
+            className="w-full h-16 rounded-m3e-md border border-m3e-outline-variant bg-m3e-container-low p-2 text-xs text-m3e-on-surface outline-none focus-visible:border-m3e-primary font-sans resize-none"
             autoFocus
           />
-          <div className="flex justify-end gap-1.5 mt-1.5">
+          <div className="flex justify-end gap-2 mt-2">
             <button
+              type="button"
               onClick={() => setIsNoteInputOpen(false)}
-              className="px-2 py-0.5 border border-fg/30 hover:bg-white/10 text-[10px] cursor-pointer"
+              className={m3eButton({ variant: 'tonal', size: 'sm' })}
             >
               取消
             </button>
             <button
+              type="button"
               onClick={handleSaveNote}
-              className="px-2.5 py-0.5 bg-accent border border-accent hover:bg-accent/85 text-on-accent text-[10px] font-bold cursor-pointer"
+              className={m3eButton({ variant: 'filled', size: 'sm' })}
             >
               保存高亮
             </button>

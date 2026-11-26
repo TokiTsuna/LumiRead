@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { cn } from '@/components/ui/m3e';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import { useModalFocusTrap } from '@/hooks/useModalFocusTrap';
 import { usePresence } from '@/hooks/usePresence';
@@ -84,7 +85,10 @@ export function ModalShell({
       onMouseDown={event => {
         if (confirmDialog && isOpen && isTop() && event.target === event.currentTarget) onClose();
       }}
-      className={`theme-overlay fixed inset-0 z-50 flex items-center justify-center select-none font-sans animate-fade-in ${overlayClassName}`}
+      className={cn(
+        'theme-overlay m3e-modal-overlay fixed inset-0 z-50 flex items-center justify-center select-none font-sans',
+        overlayClassName,
+      )}
     >
       <div
         ref={panelRef}
@@ -97,7 +101,10 @@ export function ModalShell({
         onKeyDown={event => {
           if (isTop()) handleDialogKeyDown(event);
         }}
-        className={`theme-surface outline-none ${panelClassName}`}
+        className={cn(
+          'theme-surface m3e-modal-panel rounded-m3e-xl border border-m3e-outline-variant/80 shadow-m3e-3 outline-none',
+          panelClassName,
+        )}
       >
         {children}
       </div>
