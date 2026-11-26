@@ -109,6 +109,7 @@ const registeredTestFiles = [
   'electron/portableMode.test.ts',
   'electron/desktopCraftIpc.test.ts',
   'electron/exportPdfIpc.test.ts',
+  'electron/installerAssets.test.js',
   'hooks/useBookFileActions.integration.test.ts',
   'hooks/useMarkdownContentEvents.test.ts',
   'services/markdown/preprocessors.test.ts',

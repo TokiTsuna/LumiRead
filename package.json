@@ -155,6 +155,24 @@
           "name": "Plain Text Document",
           "description": "Plain Text Document",
           "role": "Viewer"
+        },
+        {
+          "ext": "html",
+          "name": "HTML Document",
+          "description": "HTML Web Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "htm",
+          "name": "HTML Document",
+          "description": "HTML Web Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "mhtml",
+          "name": "MHTML Web Archive",
+          "description": "MHTML Web Archive",
+          "role": "Viewer"
         }
       ]
     },
@@ -162,7 +180,7 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": "always",
+      "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "LumiRead",
       "uninstallDisplayName": "LumiRead 双引擎桌面阅读器",
@@ -212,6 +230,24 @@
           "ext": "txt",
           "name": "Plain Text Document",
           "description": "Plain Text Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "html",
+          "name": "HTML Document",
+          "description": "HTML Web Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "htm",
+          "name": "HTML Document",
+          "description": "HTML Web Document",
+          "role": "Viewer"
+        },
+        {
+          "ext": "mhtml",
+          "name": "MHTML Web Archive",
+          "description": "MHTML Web Archive",
           "role": "Viewer"
         }
       ]
