@@ -35,63 +35,75 @@ async function collectSeriousAndCritical(
 }
 
 test.describe('Five-theme pixel-level A11y gate', () => {
-  test('has zero critical/serious axe violations across paper, sepia, dark, forest, and amber themes', async () => {
-    test.setTimeout(120_000);
-    const handle = await launchLumiRead({ filePath: FIXTURE_MD });
-    try {
-      const { page } = handle;
+  for (const dynamic of [false, true]) {
+    test(`has zero critical/serious axe violations across five themes with ${dynamic ? 'dynamic' : 'static'} accents`, async () => {
+      test.setTimeout(120_000);
+      const handle = await launchLumiRead({ filePath: FIXTURE_MD });
+      try {
+        const { page } = handle;
 
-      // Ensure document and sidebar are rendered before scanning across all 5 themes.
-      await expect(page.locator('.reader-content')).toBeVisible();
-      await expect(page.locator('aside')).toBeVisible();
+        // Ensure document and sidebar are rendered before scanning across all 5 themes.
+        await expect(page.locator('.reader-content')).toBeVisible();
+        await expect(page.locator('aside')).toBeVisible();
 
-      const allFindings: string[] = [];
+        const allFindings: string[] = [];
 
-      for (const theme of FIVE_THEMES) {
-        // Open settings modal and select the target theme.
-        await page.getByRole('button', { name: /Reader Settings/i }).click();
-        const dialog = page.getByRole('dialog');
-        await expect(dialog).toBeVisible();
+        for (const theme of FIVE_THEMES) {
+          // Open settings modal and select the target theme.
+          await page.getByRole('button', { name: /Reader Settings/i }).click();
+          const dialog = page.getByRole('dialog');
+          await expect(dialog).toBeVisible();
 
-        await dialog.getByRole('tab', { name: '外观与主题' }).click();
-        await dialog.getByRole('button', { name: new RegExp(theme.label) }).click();
-        await expect
-          .poll(async () =>
-            page.evaluate(id => document.body.classList.contains(`theme-${id}`), theme.id),
-          )
-          .toBe(true);
+          await dialog.getByRole('tab', { name: '外观与主题' }).click();
+          await dialog.getByRole('button', { name: new RegExp(theme.label) }).click();
+          if (dynamic) {
+            if (theme.id === 'paper') {
+              await dialog.getByRole('switch', { name: '启用动态强调色' }).click();
+            }
+            await expect
+              .poll(() =>
+                page.evaluate(() => document.body.style.getPropertyValue('--m3e-primary')),
+              )
+              .toMatch(/^#[0-9a-f]{6}$/);
+          }
+          await expect
+            .poll(async () =>
+              page.evaluate(id => document.body.classList.contains(`theme-${id}`), theme.id),
+            )
+            .toBe(true);
 
-        // Allow CSS transition-colors (150ms) to finish so computed colors are final.
-        await page.waitForTimeout(220);
+          // Allow CSS transition-colors (150ms) to finish so computed colors are final.
+          await page.waitForTimeout(220);
 
-        // 1. Audit Settings Modal under this theme.
-        allFindings.push(
-          ...(await collectSeriousAndCritical(
-            page,
-            `theme=${theme.id} (Settings Modal)`,
-            '[role="dialog"]',
-          )),
-        );
+          // 1. Audit Settings Modal under this theme.
+          allFindings.push(
+            ...(await collectSeriousAndCritical(
+              page,
+              `theme=${theme.id} (Settings Modal)`,
+              '[role="dialog"]',
+            )),
+          );
 
-        // Close Settings Modal and wait for exit animation to unmount dialog.
-        await dialog.getByRole('button', { name: '关闭设置' }).click();
-        await expect(dialog).toBeHidden();
-        await page.waitForTimeout(180);
+          // Close Settings Modal and wait for exit animation to unmount dialog.
+          await dialog.getByRole('button', { name: '关闭设置' }).click();
+          await expect(dialog).toBeHidden();
+          await page.waitForTimeout(180);
 
-        // 2. Audit Main Reading Interface + Sidebar under this theme.
-        allFindings.push(
-          ...(await collectSeriousAndCritical(page, `theme=${theme.id} (Main Reader + Sidebar)`)),
-        );
+          // 2. Audit Main Reading Interface + Sidebar under this theme.
+          allFindings.push(
+            ...(await collectSeriousAndCritical(page, `theme=${theme.id} (Main Reader + Sidebar)`)),
+          );
+        }
+
+        expect(
+          allFindings,
+          `五主题无障碍扫描发现 critical/serious 违规：\n\n${allFindings.join('\n\n')}`,
+        ).toEqual([]);
+
+        await handle.assertNoRuntimeErrors();
+      } finally {
+        await handle.close();
       }
-
-      expect(
-        allFindings,
-        `五主题无障碍扫描发现 critical/serious 违规：\n\n${allFindings.join('\n\n')}`,
-      ).toEqual([]);
-
-      await handle.assertNoRuntimeErrors();
-    } finally {
-      await handle.close();
-    }
-  });
+    });
+  }
 });

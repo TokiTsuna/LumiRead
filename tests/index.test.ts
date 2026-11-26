@@ -18,6 +18,7 @@ const registeredTestFiles = [
   'services/bookSource.test.ts',
   'services/markdownParser.test.ts',
   'services/mermaidService.test.ts',
+  'services/m3eDynamicTheme.test.ts',
   'services/tts.test.ts',
   'services/electron.test.ts',
   'services/commandRegistry.test.ts',

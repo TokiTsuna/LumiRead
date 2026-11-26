@@ -1,5 +1,109 @@
 import { expect, test } from '@playwright/test';
 import { FIXTURE_EPUB, FIXTURE_MD, launchLumiRead } from './helpers/electronApp';
+import { createCover, createEpubWithCover } from './helpers/epubCover';
+
+test('dynamic accents replay at startup, follow an EPUB cover, and reset without tinting the reader', async () => {
+  const handle = await launchLumiRead({ filePath: FIXTURE_MD });
+  try {
+    const { page } = handle;
+    const dialog = page.getByRole('dialog');
+    const dynamic = dialog.getByRole('switch', { name: '启用动态强调色' });
+    const follow = dialog.getByRole('switch', { name: '跟随当前书籍封面取色' });
+    const primary = () =>
+      page.evaluate(() => document.body.style.getPropertyValue('--m3e-primary'));
+    const readerPrimary = () =>
+      page
+        .locator('.reader-content')
+        .evaluate(el => getComputedStyle(el).getPropertyValue('--m3e-primary'));
+    const openAppearance = async () => {
+      await page.getByRole('button', { name: /Reader Settings/i }).click();
+      await dialog.getByRole('tab', { name: '外观与主题' }).click();
+    };
+    const closeAppearance = () => dialog.getByRole('button', { name: '关闭设置' }).click();
+    await expect(page.locator('.reader-content')).toBeVisible();
+    const staticPrimary = await readerPrimary();
+    const paperBackground = await page
+      .locator('body')
+      .evaluate(body => getComputedStyle(body).backgroundColor);
+
+    await openAppearance();
+    await expect(dynamic).not.toBeChecked();
+    await expect(follow).toBeDisabled();
+    expect(await primary()).toBe('');
+    await dynamic.click();
+    await expect.poll(primary).toMatch(/^#[0-9a-f]{6}$/);
+    const defaultAccent = await primary();
+    const picker = dialog.getByLabel('自定义种子色');
+    await picker.fill('#326baa');
+    await expect.poll(primary).not.toBe(defaultAccent);
+    await expect.poll(primary).toMatch(/^#[0-9a-f]{6}$/);
+    const customAccent = await primary();
+    await closeAppearance();
+    expect(await readerPrimary()).toBe(staticPrimary);
+    expect(
+      await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor),
+    ).toBe(paperBackground);
+
+    const cacheKey = 'lumiread:m3e-palette-v1';
+    const cachedPrimary = '#234567';
+    await page.evaluate(
+      ({ cacheKey, cachedPrimary }) => {
+        const data = JSON.parse(localStorage.getItem(cacheKey)!);
+        data.tokens['--m3e-primary'] = cachedPrimary;
+        localStorage.setItem(cacheKey, JSON.stringify(data));
+      },
+      { cacheKey, cachedPrimary },
+    );
+    await page.addInitScript(() => {
+      const setProperty = CSSStyleDeclaration.prototype.setProperty;
+      CSSStyleDeclaration.prototype.setProperty = function (name, value, priority) {
+        if (name === '--m3e-primary' && !Object.hasOwn(window, '__firstDynamicAccent')) {
+          Object.defineProperty(window, '__firstDynamicAccent', { value });
+        }
+        setProperty.call(this, name, value, priority);
+      };
+    });
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, '__firstDynamicAccent')))
+      .toBe(cachedPrimary);
+    await expect.poll(primary).toBe(customAccent);
+
+    await openAppearance();
+    await expect(dynamic).toBeChecked();
+    await expect(picker).toHaveValue('#326baa');
+    await follow.click();
+    await expect(picker).toBeHidden();
+    await expect.poll(primary).toBe(defaultAccent);
+    await closeAppearance();
+
+    for (const [name, color] of [
+      ['color', '#d32a28'],
+      ['mono', '#000000'],
+    ]) {
+      await page.locator('.reader-print-shell > input[accept^=".md"]').setInputFiles({
+        name: `${name}.epub`,
+        mimeType: 'application/epub+zip',
+        buffer: await createEpubWithCover(await createCover(page, color)),
+      });
+      await expect(page.locator('.epub-content h1')).toHaveText('第一章：序幕与启程');
+      if (name === 'color') {
+        await expect.poll(primary).not.toBe(defaultAccent);
+        await expect.poll(primary).toMatch(/^#[0-9a-f]{6}$/);
+      } else {
+        await expect.poll(primary).toBe(defaultAccent);
+      }
+      expect(await readerPrimary()).toBe(staticPrimary);
+    }
+    await openAppearance();
+    await dynamic.click();
+    await expect.poll(primary).toBe('');
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), cacheKey)).toBeNull();
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
+  }
+});
 
 test('Markdown footnote opens in place and quick jump accepts a document percentage', async () => {
   const handle = await launchLumiRead({ filePath: FIXTURE_MD });

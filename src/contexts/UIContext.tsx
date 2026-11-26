@@ -6,6 +6,7 @@ import { createStore, useStoreSelector } from '@/state/createStore';
 import type { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '@/types/reader';
 import type { ReaderViewportHandle } from '@/types/viewport';
 import { applyCodeTheme } from '@/utils/codeTheme';
+import { replayM3eTokens } from '@/utils/m3eThemeOverrides';
 
 export { nextThemeInCycle } from '@/controllers/settingsController';
 export { isEqualSettings } from '@/schemas/reader';
@@ -247,20 +248,31 @@ export function UIProvider({ children }: { children: ReactNode }): ReactNode {
     const { store, settings, actions, handleEscape } = scope;
     const request = new AbortController();
     let settingsReady = false;
-    let theme = store.getState().settings.theme;
-    applyTheme(theme);
+    let appearance = store.getState().settings;
+    applyTheme(appearance.theme);
     void settings.load(request.signal).then(() => {
       if (request.signal.aborted) return;
       settingsReady = true;
-      syncDesktopBackground(theme);
+      syncDesktopBackground(appearance.theme);
     });
     const unsubscribe = store.subscribe(() => {
-      const next = store.getState().settings.theme;
-      if (next === theme) return;
-      theme = next;
-      if (settingsReady) document.body.classList.add('transition-colors', 'duration-150');
-      applyTheme(next);
-      if (settingsReady) syncDesktopBackground(next);
+      const next = store.getState().settings;
+      if (next === appearance) return;
+      const themeChanged = next.theme !== appearance.theme;
+      if (themeChanged) {
+        if (settingsReady) document.body.classList.add('transition-colors', 'duration-150');
+        applyTheme(next.theme);
+      }
+      if (
+        (themeChanged && next.m3eDynamicEnabled) ||
+        next.m3eDynamicEnabled !== appearance.m3eDynamicEnabled ||
+        next.m3eFollowCover !== appearance.m3eFollowCover ||
+        next.m3eSeed !== appearance.m3eSeed
+      ) {
+        replayM3eTokens(next);
+      }
+      appearance = next;
+      if (themeChanged && settingsReady) syncDesktopBackground(next.theme);
     });
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') settings.flush();

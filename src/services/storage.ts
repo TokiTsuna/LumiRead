@@ -18,6 +18,7 @@ import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
 import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import {
+  DEFAULT_M3E_SEED,
   coverUrlSchema,
   parseBookmark,
   parseBookMetadata,
@@ -94,6 +95,9 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   textAlign: 'left',
   readingMode: 'scroll',
   enableMermaid: true,
+  m3eDynamicEnabled: false,
+  m3eFollowCover: false,
+  m3eSeed: DEFAULT_M3E_SEED,
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
   spoilerFreeToc: false,

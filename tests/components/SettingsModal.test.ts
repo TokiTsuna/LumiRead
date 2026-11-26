@@ -98,9 +98,19 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.equal(app.document.body.querySelector('input[type="range"]'), null);
     const dark = THEME_CONFIGS.find(theme => theme.id === 'dark');
     assert.ok(dark);
+    await app.run(async () => {
+      await import('@/components/settings/SettingsAppearanceTab');
+    });
     await app.run(() => buttonWithText(app.document.body, dark.name).click());
     assert.equal(app.ui.settings.theme, 'dark');
-    const mermaidSwitch = app.document.body.querySelector<HTMLButtonElement>('[role="switch"]');
+    const mermaidSwitch = Array.from(
+      app.document.body.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    ).find(button => {
+      const labelId = button.getAttribute('aria-labelledby');
+      return (
+        labelId && app.document.getElementById(labelId)?.textContent === 'Mermaid 矢量图表引擎'
+      );
+    });
     assert.ok(mermaidSwitch);
     await app.run(() => mermaidSwitch.click());
     assert.equal(app.ui.settings.enableMermaid, !DEFAULT_SETTINGS.enableMermaid);

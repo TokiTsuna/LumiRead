@@ -131,6 +131,7 @@ export default defineConfig(({ command, mode }) => ({
           if (moduleId.includes('/jschardet/')) return 'encoding';
           if (moduleId.includes('/yaml/')) return 'yaml';
           if (moduleId.includes('/zod/')) return 'schema';
+          if (moduleId.includes('/@material/material-color-utilities/')) return 'm3e-color';
           if (moduleId.includes('/katex/')) return 'math';
           if (moduleId.includes('/jszip/')) return 'epub';
           if (moduleId.includes('/idb/')) return 'storage';

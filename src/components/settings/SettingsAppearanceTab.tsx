@@ -2,7 +2,16 @@ import React, { useId } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/components/ui/m3e';
 import { M3ESwitch } from '@/components/ui/M3ESwitch';
+import { DEFAULT_M3E_SEED } from '@/schemas/reader';
 import { ReaderSettings, THEME_CONFIGS } from '../../types/reader';
+
+const SEED_PRESETS = [
+  { label: '鸢尾紫', color: DEFAULT_M3E_SEED, swatch: 'bg-[#6750a4]' },
+  { label: '海湾蓝', color: '#386a9c', swatch: 'bg-[#386a9c]' },
+  { label: '松针绿', color: '#3a7659', swatch: 'bg-[#3a7659]' },
+  { label: '石榴红', color: '#a64059', swatch: 'bg-[#a64059]' },
+  { label: '蜜蜡金', color: '#926915', swatch: 'bg-[#926915]' },
+] as const;
 
 export interface SettingsAppearanceTabProps {
   settings: ReaderSettings;
@@ -14,6 +23,11 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
   onUpdateSettings,
 }) => {
   const mermaidToggleLabelId = useId();
+  const dynamicToggleLabelId = useId();
+  const coverToggleLabelId = useId();
+  const dynamicEnabled = settings.m3eDynamicEnabled ?? false;
+  const followCover = settings.m3eFollowCover ?? false;
+  const seed = settings.m3eSeed?.toLowerCase() ?? DEFAULT_M3E_SEED;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -74,6 +88,64 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
           })}
         </div>
       </div>
+
+      <section className="space-y-3 rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
+        <h3 className="text-xs font-bold text-m3e-on-surface">M3E 动态配色</h3>
+        <div className="flex items-center justify-between gap-4">
+          <span id={dynamicToggleLabelId} className="text-xs text-m3e-on-surface">
+            启用动态强调色
+          </span>
+          <M3ESwitch
+            aria-labelledby={dynamicToggleLabelId}
+            checked={dynamicEnabled}
+            onCheckedChange={m3eDynamicEnabled => onUpdateSettings({ m3eDynamicEnabled })}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span id={coverToggleLabelId} className="text-xs text-m3e-on-surface">
+            跟随当前书籍封面取色
+          </span>
+          <M3ESwitch
+            aria-labelledby={coverToggleLabelId}
+            checked={followCover}
+            disabled={!dynamicEnabled}
+            onCheckedChange={m3eFollowCover => onUpdateSettings({ m3eFollowCover })}
+          />
+        </div>
+        {dynamicEnabled && !followCover ? (
+          <fieldset className="space-y-2">
+            <legend className="text-xs text-m3e-on-surface">种子色</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              {SEED_PRESETS.map(({ label, color, swatch }) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={seed === color}
+                  title={label}
+                  onClick={() => onUpdateSettings({ m3eSeed: color })}
+                  className={cn(
+                    'size-7 rounded-full border border-m3e-outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                    seed === color
+                      ? 'ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-low'
+                      : '',
+                    swatch,
+                  )}
+                />
+              ))}
+              <label className="flex items-center gap-2 text-xs text-m3e-on-surface">
+                <input
+                  type="color"
+                  value={seed}
+                  onChange={event => onUpdateSettings({ m3eSeed: event.currentTarget.value })}
+                  className="size-8 cursor-pointer rounded-m3e-sm border border-m3e-outline bg-m3e-container-low"
+                />
+                自定义种子色
+              </label>
+            </div>
+          </fieldset>
+        ) : null}
+      </section>
 
       {/* Functional Toggles */}
       <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-3">

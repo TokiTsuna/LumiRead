@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { lazy, Suspense, useId, useState } from 'react';
 import {
   X,
   Sliders,
@@ -21,7 +21,6 @@ import { ModalShell } from '@/components/ModalShell';
 import { useSettingsReset } from '../hooks/useSettingsReset';
 import { fontFamilies } from './settings/SettingsTypographyTab';
 import { SettingsTypographyTab } from './settings/SettingsTypographyTab';
-import { SettingsAppearanceTab } from './settings/SettingsAppearanceTab';
 import { SettingsSpeechTab } from './settings/SettingsSpeechTab';
 import { SettingsShortcutsTab } from './settings/SettingsShortcutsTab';
 import { SettingsDataTab } from '@/components/settings/SettingsDataTab';
@@ -51,6 +50,11 @@ const SETTINGS_TABS: TabConfig[] = [
 ];
 
 const NOOP_UPDATE_SETTINGS = (): void => {};
+const SettingsAppearanceTab = lazy(() =>
+  import('./settings/SettingsAppearanceTab').then(module => ({
+    default: module.SettingsAppearanceTab,
+  })),
+);
 
 export const SettingsModal: React.FC<SettingsModalProps> = props => {
   const ui = useOptionalUIActions();
@@ -238,7 +242,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
           )}
 
           {activeTab === 'appearance' && (
-            <SettingsAppearanceTab settings={settings} onUpdateSettings={onUpdateSettings} />
+            <Suspense fallback={<p role="status">正在加载外观设置…</p>}>
+              <SettingsAppearanceTab settings={settings} onUpdateSettings={onUpdateSettings} />
+            </Suspense>
           )}
 
           {activeTab === 'speech' && (

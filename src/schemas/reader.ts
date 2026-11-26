@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const DEFAULT_M3E_SEED = '#6750a4';
+export const hexColorSchema = z.string().regex(/^#[a-f\d]{6}$/i);
+
 // settings 字段各自独立校验：parseSettings 据此按字段回退，避免单字段
 // 损坏就丢弃全部用户设置（C-68）。settingsSchema 继续由同一份字段定义构建。
 const settingsFieldSchemas = {
@@ -13,6 +16,9 @@ const settingsFieldSchemas = {
   textAlign: z.enum(['left', 'justify']),
   readingMode: z.enum(['scroll', 'paginated']),
   enableMermaid: z.boolean(),
+  m3eDynamicEnabled: z.boolean().optional(),
+  m3eFollowCover: z.boolean().optional(),
+  m3eSeed: hexColorSchema.optional(),
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
   spoilerFreeToc: z.boolean().optional(),
@@ -158,6 +164,9 @@ function isSettingsFieldKey(key: string): key is SettingsFieldKey {
 
 const settingsKeys = Object.keys(settingsFieldSchemas).filter(isSettingsFieldKey);
 const settingsComparisonDefaults: Partial<ReaderSettings> = {
+  m3eDynamicEnabled: false,
+  m3eFollowCover: false,
+  m3eSeed: DEFAULT_M3E_SEED,
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
   spoilerFreeToc: false,

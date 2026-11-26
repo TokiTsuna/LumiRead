@@ -5,6 +5,7 @@ import postcss, { type AtRule, type Declaration, type Rule } from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { createDomHarness } from '../helpers/jsdomHarness.ts';
 import { getReaderStyles, selectReaderStyleRules } from '../helpers/readerStyles.ts';
+import { contrastRatio, relativeLuminance } from '../helpers/colorContrast.ts';
 import type { ReaderContextType } from '../../src/contexts/ReaderContext.tsx';
 import type { ReaderSettings } from '../../src/types/reader.ts';
 
@@ -240,21 +241,6 @@ test('Markdown 代码块在生成的工具类样式中保留横向滚动', async
     await harness.close();
   }
 });
-
-function relativeLuminance(hex: string): number {
-  const value = Number.parseInt(hex.slice(1), 16);
-  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map(channel => {
-    const srgb = channel / 255;
-    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-}
-
-function contrastRatio(foregroundHex: string, backgroundHex: string): number {
-  const fgLum = relativeLuminance(foregroundHex);
-  const bgLum = relativeLuminance(backgroundHex);
-  return (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
-}
 
 function parseLinearStops(value: string): number[] {
   const match = value.trim().match(/^linear\((.*)\)$/i);
