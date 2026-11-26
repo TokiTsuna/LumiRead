@@ -109,16 +109,19 @@ async function createEpub(text: string): Promise<Uint8Array> {
 }
 
 for (const format of ['markdown', 'epub'] as const) {
-  test(`${format} 正文、ReaderLayout 和 Header 在划词、侧栏切换、TOC 和 TTS 逐句更新时零渲染`, async t => {
+  test(`${format} 正文、ReaderLayout 和 Header 在划词、TOC、TTS 和专注设置更新时零渲染`, async t => {
     const onOpenFile = t.mock.fn(() => () => {});
     let vaultChanged: ((id: string) => void) | undefined;
     let addedFile = false;
     const playback = mockPlayback(t);
     const frames = createAnimationFrames();
+    const cssHighlights = new Map<string, Set<Range>>();
     const dom = await createDomHarness({
       overrides: { ...frames.overrides, SpeechSynthesisUtterance: FakeUtterance },
       windowOverrides: {
         ...frames.overrides,
+        CSS: { highlights: cssHighlights },
+        Highlight: Set,
         electronAPI: {
           onOpenFile,
           rendererReady() {},
@@ -212,10 +215,25 @@ for (const format of ['markdown', 'epub'] as const) {
       await expectIsolated(() => reader.actions.setActiveTocId('scroll-spy-heading'));
 
       const article = dom.container.querySelector<HTMLElement>('.reader-content')!;
+      await expectIsolated(() =>
+        ui.actions.updateSettings({ focusRulerEnabled: true, bionicEmphasisEnabled: true }),
+      );
+      const ruler = dom.container.querySelector<HTMLElement>('[data-focus-ruler]');
+      assert.ok(ruler && !article.contains(ruler));
+      assert.ok([...cssHighlights.get('lumi-bionic')!].some(range => range.toString() === 'Al'));
+      await expectIsolated(() =>
+        ui.actions.updateSettings({ focusRulerHeight: 80, focusRulerDimOpacity: 0.5 }),
+      );
+      assert.equal(ruler.style.getPropertyValue('--focus-ruler-height'), '80px');
       await dom.run(() => tts.actions.startReading(spoken, 0));
       await expectIsolated(() => tts.actions.nextSentence());
       assert.equal(playback.getState().currentSentenceIndex, 1);
       assert.ok(article.querySelector('[data-tts-active]'), '逐句更新仍应高亮正文');
+      await expectIsolated(() =>
+        ui.actions.updateSettings({ focusRulerEnabled: false, bionicEmphasisEnabled: false }),
+      );
+      assert.equal(ruler.isConnected, false);
+      assert.equal(cssHighlights.has('lumi-bionic'), false);
 
       const originalBook = reader.getState().currentBook;
       assert.ok(originalBook);

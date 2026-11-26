@@ -20,6 +20,7 @@ import { matchEpubHref } from '@/utils/epubPaths';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
 import { useTextDecorations, type ReaderSearchDecoration } from '@/hooks/useTextDecorations';
+import { FocusRulerOverlay } from '@/components/FocusRulerOverlay';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
@@ -308,54 +309,57 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           {header}
         </div>
       ) : null}
-      <div
-        id="reader-scroll-container"
-        data-reader-viewport="true"
-        ref={containerRef}
-        data-reading-mode={readingMode}
-        className={
-          isPaginated
-            ? 'epub-page-viewport flex-1 min-h-0 select-text'
-            : 'flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-8 md:py-12 flex flex-col'
-        }
-      >
-        {!isPaginated && header ? (
-          <div data-print-hide className="shrink-0">
-            {header}
-          </div>
-        ) : null}
-        {!currentChapter ? (
-          <p role="status" className="py-12 text-center text-sm opacity-70">
-            此电子书没有可阅读的章节
-          </p>
-        ) : chapterFailed ? (
-          <div role="status" className="py-12 text-center text-sm">
-            <p>章节读取失败</p>
-            <button type="button" onClick={() => onChapterChange(currentChapterIndex)}>
-              重试
-            </button>
-          </div>
-        ) : !contentReady ? (
-          <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-3 px-4 py-12">
-            <M3ELoadingIndicator size="md" label="正在加载章节…" />
-          </div>
-        ) : null}
-        <article
-          ref={contentRef}
-          className={`reader-content epub-content select-text ${getFontFamilyClass(settings.fontFamily)} ${
+      <div className="reader-print-shell relative flex flex-1 min-h-0 flex-col">
+        <div
+          id="reader-scroll-container"
+          data-reader-viewport="true"
+          ref={containerRef}
+          data-reading-mode={readingMode}
+          className={
             isPaginated
-              ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12'
-              : 'mx-auto w-full shrink-0'
-          }`}
-          hidden={!currentChapter || !contentReady}
-          style={contentStyle}
-          dangerouslySetInnerHTML={htmlObject}
-        />
-        {!isPaginated && pagination ? (
-          <div data-print-hide className="mt-auto shrink-0">
-            {pagination}
-          </div>
-        ) : null}
+              ? 'epub-page-viewport flex-1 min-h-0 select-text'
+              : 'flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-8 md:py-12 flex flex-col'
+          }
+        >
+          {!isPaginated && header ? (
+            <div data-print-hide className="shrink-0">
+              {header}
+            </div>
+          ) : null}
+          {!currentChapter ? (
+            <p role="status" className="py-12 text-center text-sm opacity-70">
+              此电子书没有可阅读的章节
+            </p>
+          ) : chapterFailed ? (
+            <div role="status" className="py-12 text-center text-sm">
+              <p>章节读取失败</p>
+              <button type="button" onClick={() => onChapterChange(currentChapterIndex)}>
+                重试
+              </button>
+            </div>
+          ) : !contentReady ? (
+            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-3 px-4 py-12">
+              <M3ELoadingIndicator size="md" label="正在加载章节…" />
+            </div>
+          ) : null}
+          <article
+            ref={contentRef}
+            className={`reader-content epub-content select-text ${getFontFamilyClass(settings.fontFamily)} ${
+              isPaginated
+                ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12'
+                : 'mx-auto w-full shrink-0'
+            }`}
+            hidden={!currentChapter || !contentReady}
+            style={contentStyle}
+            dangerouslySetInnerHTML={htmlObject}
+          />
+          {!isPaginated && pagination ? (
+            <div data-print-hide className="mt-auto shrink-0">
+              {pagination}
+            </div>
+          ) : null}
+        </div>
+        <FocusRulerOverlay />
       </div>
       {isPaginated && pagination ? (
         <div data-print-hide className="shrink-0 px-4 sm:px-8 pb-4">

@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const DEFAULT_M3E_SEED = '#6750a4';
 export const hexColorSchema = z.string().regex(/^#[a-f\d]{6}$/i);
+export const ambientSoundTypeSchema = z.enum(['off', 'white', 'pink', 'brown', 'rain']);
+export type AmbientSoundType = z.infer<typeof ambientSoundTypeSchema>;
 
 // settings 字段各自独立校验：parseSettings 据此按字段回退，避免单字段
 // 损坏就丢弃全部用户设置（C-68）。settingsSchema 继续由同一份字段定义构建。
@@ -22,6 +24,12 @@ const settingsFieldSchemas = {
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
   spoilerFreeToc: z.boolean().optional(),
+  focusRulerEnabled: z.boolean().optional(),
+  focusRulerHeight: z.number().min(24).max(160).optional(),
+  focusRulerDimOpacity: z.number().min(0).max(0.85).optional(),
+  bionicEmphasisEnabled: z.boolean().optional(),
+  ambientSoundType: ambientSoundTypeSchema.optional(),
+  ambientSoundVolume: z.number().min(0).max(1).optional(),
   readingSpeedCpm: z.int().min(100).max(1000),
   ttsRate: z.number().min(0.5).max(2.5),
   ttsPitch: z.number().min(0.5).max(1.5),
@@ -170,6 +178,12 @@ const settingsComparisonDefaults: Partial<ReaderSettings> = {
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
   spoilerFreeToc: false,
+  focusRulerEnabled: false,
+  focusRulerHeight: 48,
+  focusRulerDimOpacity: 0.35,
+  bionicEmphasisEnabled: false,
+  ambientSoundType: 'off',
+  ambientSoundVolume: 0.25,
 };
 
 export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {

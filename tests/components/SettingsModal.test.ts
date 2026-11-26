@@ -132,6 +132,30 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
         .click(),
     );
     assert.equal(app.ui.settings.ttsRate, 1.1);
+    await app.run(() => tab('专注阅读').click());
+    const focusPanel = app.document.getElementById(tab('专注阅读').getAttribute('aria-controls')!)!;
+    const ruler = focusPanel.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    assert.equal(ruler.getAttribute('aria-checked'), 'false');
+    await app.run(() => ruler.click());
+    assert.equal(app.ui.settings.focusRulerEnabled, true);
+    assert.equal(sliderWithLabel(focusPanel, '阅读带高度').value, '48');
+    assert.equal(sliderWithLabel(focusPanel, '遮罩暗度').getAttribute('aria-valuetext'), '35%');
+    await app.run(() =>
+      focusPanel.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1].click(),
+    );
+    assert.equal(app.ui.settings.bionicEmphasisEnabled, true);
+    const sound = focusPanel.querySelector('select')!;
+    assert.deepEqual(
+      [...sound.options].map(option => option.value),
+      ['off', 'white', 'pink', 'brown', 'rain'],
+    );
+    await app.run(() => {
+      sound.value = 'rain';
+      sound.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+      focusPanel.querySelector<HTMLButtonElement>('[aria-label="增大环境音量"]')!.click();
+    });
+    assert.equal(app.ui.settings.ambientSoundType, 'rain');
+    assert.equal(app.ui.settings.ambientSoundVolume, 0.26);
     await app.run(() => tab('快捷键指南').click());
     assert.equal(tab('快捷键指南').getAttribute('aria-selected'), 'true');
     assert.match(app.document.body.textContent ?? '', /全局键盘快捷键/);

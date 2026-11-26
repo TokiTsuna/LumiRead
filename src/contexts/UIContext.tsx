@@ -1,4 +1,5 @@
 import { useProviderScope } from '@/hooks/useProviderScope';
+import { useAmbientAudio } from '@/hooks/useAmbientAudio';
 import { createContext, useEffect, useMemo, type ReactNode } from 'react';
 import { createSettingsController } from '@/controllers/settingsController';
 import { DEFAULT_SETTINGS } from '@/services/storage';
@@ -243,6 +244,7 @@ function UICompatibility({
 
 export function UIProvider({ children }: { children: ReactNode }): ReactNode {
   const scope = useProviderScope(createUIScope);
+  useAmbientAudio(scope.store);
 
   useEffect(() => {
     const { store, settings, actions, handleEscape } = scope;

@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
+import { UIStoreContext } from '@/contexts/UIContext';
 import type { Highlight } from '@/types/reader';
+import { installBionicHighlight } from '@/utils/bionicHighlight';
 import { createTextDecorationLayer } from '@/utils/domHighlights';
 import type { TextDecorationLayer } from '@/utils/domHighlights';
 import type { CorpusMatch, SearchOptions } from '@/utils/textMatches';
@@ -37,6 +39,7 @@ export function useTextDecorations({
   resetKey,
 }: UseTextDecorationsOptions): RefObject<TextDecorationLayer | null> {
   const layer = useRef<TextDecorationLayer | null>(null);
+  const uiStore = useContext(UIStoreContext)?.store;
   useLayoutEffect(() => {
     const root = contentRef.current;
     if (!root) return;
@@ -71,6 +74,26 @@ export function useTextDecorations({
     textRange,
     activeSearchIndex,
   ]);
+
+  useLayoutEffect(() => {
+    const root = contentRef.current;
+    if (!root || !uiStore) return;
+    let dispose: (() => void) | undefined;
+    const sync = () => {
+      if (uiStore.getState().settings.bionicEmphasisEnabled) {
+        dispose ??= installBionicHighlight(root, format);
+      } else {
+        dispose?.();
+        dispose = undefined;
+      }
+    };
+    sync();
+    const unsubscribe = uiStore.subscribe(sync);
+    return () => {
+      unsubscribe();
+      dispose?.();
+    };
+  }, [uiStore, contentRef, baseHtml, format, resetKey]);
 
   return layer;
 }

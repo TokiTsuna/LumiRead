@@ -22,6 +22,7 @@ import { BookData, Highlight, Bookmark } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { LOCAL_BOOK_CACHE_LIMIT_BYTES } from '@/services/bookSource';
 import { accumulateBookReadingTime } from '@/services/readingStats';
+import { isEqualSettings, settingsSchema } from '@/schemas/reader';
 
 test('阅读时长与首次读完时间在现有 bookMeta 进度事务内一并写入', async () => {
   const env = await installDomGlobals();
@@ -1954,6 +1955,50 @@ test('[B-09] getSettingsResult 区分 empty/ok，不把默认值伪装成已读�
   const compat = await StorageService.getSettings();
   assert.equal(compat.theme, 'dark');
   assert.equal(compat.fontSize, 22);
+});
+
+test('IndexedDB v3 专注设置读取旧记录的缺省值并保留显式边界值', async () => {
+  await resetDatabase();
+  const {
+    focusRulerEnabled: _ruler,
+    focusRulerHeight: _height,
+    focusRulerDimOpacity: _dim,
+    bionicEmphasisEnabled: _bionic,
+    ambientSoundType: _sound,
+    ambientSoundVolume: _volume,
+    ...legacy
+  } = DEFAULT_SETTINGS;
+  await StorageService.saveSettings({ ...legacy, theme: 'sepia' });
+  const compatible = await StorageService.getSettings();
+  assert.deepEqual(compatible, { ...DEFAULT_SETTINGS, theme: 'sepia' });
+  assert.ok(isEqualSettings(compatible, { ...legacy, theme: 'sepia' }));
+
+  const custom = {
+    ...compatible,
+    ...settingsSchema.parse({
+      focusRulerEnabled: true,
+      focusRulerHeight: 160,
+      focusRulerDimOpacity: 0,
+      bionicEmphasisEnabled: true,
+      ambientSoundType: 'rain',
+      ambientSoundVolume: 0,
+    }),
+  };
+  assert.equal(isEqualSettings(compatible, custom), false);
+  await StorageService.saveSettings(custom);
+  assert.deepEqual(await StorageService.getSettings(), custom);
+  for (const value of [
+    { focusRulerHeight: 23 },
+    { focusRulerHeight: 161 },
+    { focusRulerDimOpacity: -0.01 },
+    { focusRulerDimOpacity: 0.86 },
+    { ambientSoundType: 'stream' },
+    { ambientSoundVolume: -0.01 },
+    { ambientSoundVolume: 1.01 },
+    { focusRulerEnabled: 1 },
+    { bionicEmphasisEnabled: 'yes' },
+  ])
+    assert.equal(settingsSchema.safeParse(value).success, false);
 });
 
 test('[B-09] db.get 抛错时 getSettingsResult 返回 status==="error"、告警且不把默认值当已读取', async () => {

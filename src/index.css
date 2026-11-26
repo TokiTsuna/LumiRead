@@ -180,6 +180,7 @@
   --quote-rule: #b45309;
   --search-highlight-bg: rgba(253, 224, 71, 0.5);
   --search-highlight-text: #1c1917;
+  --bionic-fg: #080605;
   --hl-alpha: 0.35;
   --m3e-surface: #fdfbf7;
   --m3e-surface-container-lowest: #ffffff;
@@ -224,6 +225,7 @@
   --quote-rule: #b45309;
   --search-highlight-bg: rgba(253, 224, 71, 0.5);
   --search-highlight-text: #3d3425;
+  --bionic-fg: #20180c;
   --hl-alpha: 0.35;
   --m3e-surface: #f4ecd8;
   --m3e-surface-container-lowest: #fbf6ea;
@@ -268,6 +270,7 @@
   --quote-rule: #f43f5e;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #fafafa;
+  --bionic-fg: #ffffff;
   --hl-alpha: 0.5;
   --m3e-surface: #09090b;
   --m3e-surface-container-lowest: #050507;
@@ -312,6 +315,7 @@
   --quote-rule: #10b981;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #ecfdf5;
+  --bionic-fg: #f6fff9;
   --hl-alpha: 0.5;
   --m3e-surface: #0b1310;
   --m3e-surface-container-lowest: #060c0a;
@@ -356,6 +360,7 @@
   --quote-rule: #f59e0b;
   --search-highlight-bg: rgba(253, 224, 71, 0.32);
   --search-highlight-text: #fef3c7;
+  --bionic-fg: #fff9e5;
   --hl-alpha: 0.5;
   --m3e-surface: #14100d;
   --m3e-surface-container-lowest: #0d0a08;
@@ -695,6 +700,28 @@
 
 .reader-content mark[data-search-current] {
   outline: 1px solid currentColor;
+}
+
+@media screen {
+  .reader-content::highlight(lumi-bionic) {
+    color: var(--bionic-fg);
+    text-shadow: 0.35px 0 currentColor;
+  }
+}
+
+.focus-ruler-mask {
+  position: absolute;
+  inset-inline: 0;
+  background: rgb(0 0 0 / var(--focus-ruler-opacity));
+}
+
+.focus-ruler-mask-top {
+  inset-block: 0 auto;
+  height: var(--focus-ruler-top);
+}
+
+.focus-ruler-mask-bottom {
+  inset-block: calc(var(--focus-ruler-top) + var(--focus-ruler-height)) 0;
 }
 
 .reader-content code:not(pre code) {

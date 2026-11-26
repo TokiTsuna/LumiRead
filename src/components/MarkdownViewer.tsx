@@ -26,6 +26,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
 import { useTextDecorations, type ReaderSearchDecoration } from '@/hooks/useTextDecorations';
+import { FocusRulerOverlay } from '@/components/FocusRulerOverlay';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
@@ -271,39 +272,43 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
           <FrontmatterPropertiesCard frontmatter={frontmatter} />
         </div>
       ) : null}
-      <div
-        id="reader-scroll-container"
-        data-reader-viewport="true"
-        ref={containerRef}
-        data-reading-mode={settings.readingMode}
-        className={
-          isPaginated
-            ? 'epub-page-viewport flex-1 min-h-0 select-text'
-            : 'flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150 relative'
-        }
-      >
-        {/* Toast Notification 由 ReaderLayout 中的 <ToastHost/> 全局渲染 */}
-
+      <div className="reader-print-shell relative flex flex-1 min-h-0 flex-col">
         <div
-          className={`reader-print-shell ${isPaginated ? 'h-full w-full' : 'mx-auto'}`}
-          style={{
-            maxWidth: isPaginated || settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
-          }}
+          id="reader-scroll-container"
+          data-reader-viewport="true"
+          ref={containerRef}
+          data-reading-mode={settings.readingMode}
+          className={
+            isPaginated
+              ? 'epub-page-viewport flex-1 min-h-0 select-text'
+              : 'flex-1 h-full overflow-y-auto px-4 sm:px-8 py-8 md:py-12 transition-colors duration-150 relative'
+          }
         >
-          {/* Obsidian Frontmatter Properties Card */}
-          {!isPaginated && frontmatter && <FrontmatterPropertiesCard frontmatter={frontmatter} />}
+          {/* Toast Notification 由 ReaderLayout 中的 <ToastHost/> 全局渲染 */}
 
-          <MarkdownViewerContent
-            contentRef={contentRef}
-            baseHtml={baseHtml}
-            settings={settings}
-            pendingAnchor={pendingAnchor}
-            safeSetTimeout={safeSetTimeout}
-            setPendingAnchor={setPendingAnchor}
-            bookId={currentBook?.id}
-            navigation={navigation}
-          />
+          <div
+            className={`reader-print-shell ${isPaginated ? 'h-full w-full' : 'mx-auto'}`}
+            style={{
+              maxWidth:
+                isPaginated || settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
+            }}
+          >
+            {/* Obsidian Frontmatter Properties Card */}
+            {!isPaginated && frontmatter && <FrontmatterPropertiesCard frontmatter={frontmatter} />}
+
+            <MarkdownViewerContent
+              contentRef={contentRef}
+              baseHtml={baseHtml}
+              settings={settings}
+              pendingAnchor={pendingAnchor}
+              safeSetTimeout={safeSetTimeout}
+              setPendingAnchor={setPendingAnchor}
+              bookId={currentBook?.id}
+              navigation={navigation}
+            />
+          </div>
         </div>
+        <FocusRulerOverlay />
       </div>
       {currentBook?.format !== 'txt' ? (
         <MarkdownEnhancements

@@ -10,6 +10,7 @@ import {
   Check,
   Sparkles,
   Database,
+  ScanLine,
 } from 'lucide-react';
 import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
@@ -24,6 +25,7 @@ import { SettingsTypographyTab } from './settings/SettingsTypographyTab';
 import { SettingsSpeechTab } from './settings/SettingsSpeechTab';
 import { SettingsShortcutsTab } from './settings/SettingsShortcutsTab';
 import { SettingsDataTab } from '@/components/settings/SettingsDataTab';
+import { SettingsFocusTab } from '@/components/settings/SettingsFocusTab';
 
 interface SettingsModalProps {
   isOpen?: boolean;
@@ -33,7 +35,7 @@ interface SettingsModalProps {
   onResetSettings?: () => void;
 }
 
-type TabType = 'appearance' | 'typography' | 'speech' | 'shortcuts' | 'data';
+type TabType = 'appearance' | 'typography' | 'speech' | 'focus' | 'shortcuts' | 'data';
 
 interface TabConfig {
   id: TabType;
@@ -45,6 +47,7 @@ const SETTINGS_TABS: TabConfig[] = [
   { id: 'typography', label: '排版与版式', Icon: Type },
   { id: 'appearance', label: '外观与主题', Icon: Palette },
   { id: 'speech', label: '语音与朗读', Icon: Volume2 },
+  { id: 'focus', label: '专注阅读', Icon: ScanLine },
   { id: 'shortcuts', label: '快捷键指南', Icon: Keyboard },
   { id: 'data', label: '数据与备份', Icon: Database },
 ];
@@ -137,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
           role="tablist"
           aria-label="阅读器设置"
           onKeyDown={handleTabListKeyDown}
-          className="grid grid-cols-5 gap-1 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-low p-1 text-[11px]"
+          className="grid grid-cols-3 gap-1 rounded-m3e-lg border border-m3e-outline-variant/65 bg-m3e-container-low p-1 text-[11px] sm:grid-cols-6 sm:rounded-full"
         >
           {SETTINGS_TABS.map(tab => {
             const isActive = activeTab === tab.id;
@@ -256,6 +259,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
           )}
 
           {activeTab === 'shortcuts' && <SettingsShortcutsTab />}
+          {activeTab === 'focus' ? (
+            <SettingsFocusTab settings={settings} onUpdateSettings={onUpdateSettings} />
+          ) : null}
           {activeTab === 'data' ? (
             <SettingsDataTab restoring={restoring} setRestoring={setRestoring} />
           ) : null}
