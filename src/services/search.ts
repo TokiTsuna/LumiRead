@@ -1,19 +1,37 @@
-import { BookMetadata, SearchMatch, EpubChapter } from '../types/reader';
+import type { BookMetadata, SearchMatch, EpubChapter } from '@/types/reader';
 import { decodeHtmlEntities, hashHtmlContent } from '../utils/htmlUtils';
 import { SEARCH_BLOCK_SEPARATOR } from '../utils/protectTokens';
 import { buildMatchCorpus } from '../utils/documentStream';
-import { forEachCorpusMatch } from '../utils/textMatches';
+import {
+  forEachCorpusMatch,
+  normalizeSearchQuery,
+  REGEX_MATCH_LIMIT,
+  REGEX_TIME_LIMIT_MS,
+  scanRegexCorpus,
+  validateSearchQuery,
+  type CorpusMatch,
+  type RegexScanResult,
+  type SearchOptions,
+} from '@/utils/textMatches';
+import { createRegexWorker } from '@/services/engine/searchWorkerClient';
 import type { EpubResourceSession } from '@/services/epubSession';
 
 export { decodeHtmlEntities };
 
-const chapterSearchCache = new Map<string, { corpus: string; title: string; bytes: number }>();
+interface CachedChapter {
+  corpus: string;
+  title: string;
+  blockBreaks: number[];
+  bytes: number;
+}
+
+const chapterSearchCache = new Map<string, CachedChapter>();
 const sessionIds = new WeakMap<EpubResourceSession, number>();
 const MAX_SEARCH_CACHE_BYTES = 24 * 1024 * 1024;
 let nextSessionId = 0;
 let searchCacheBytes = 0;
 
-function cachedChapter(key: string): { corpus: string; title: string } | undefined {
+function cachedChapter(key: string): CachedChapter | undefined {
   const cached = chapterSearchCache.get(key);
   if (cached) {
     chapterSearchCache.delete(key);
@@ -22,12 +40,14 @@ function cachedChapter(key: string): { corpus: string; title: string } | undefin
   return cached;
 }
 
-function rememberChapter(key: string, chapter: EpubChapter): { corpus: string; title: string } {
+function rememberChapter(key: string, chapter: EpubChapter): CachedChapter {
   const existing = cachedChapter(key);
   if (existing) return existing;
-  const corpus = buildMatchCorpus(chapter.htmlContent, 'epub');
-  const bytes = (corpus.length + key.length + chapter.title.length) * 2 + 64;
-  const entry = { corpus, title: chapter.title, bytes };
+  const blockBreaks: number[] = [];
+  const corpus = buildMatchCorpus(chapter.htmlContent, 'epub', { blockBreaks });
+  const bytes =
+    (corpus.length + key.length + chapter.title.length) * 2 + blockBreaks.length * 8 + 64;
+  const entry = { corpus, title: chapter.title, blockBreaks, bytes };
   if (bytes > MAX_SEARCH_CACHE_BYTES) return entry;
   while (searchCacheBytes + bytes > MAX_SEARCH_CACHE_BYTES) {
     const oldest = chapterSearchCache.entries().next().value;
@@ -40,15 +60,19 @@ function rememberChapter(key: string, chapter: EpubChapter): { corpus: string; t
   return entry;
 }
 
-/** The exact search corpus uses the same offsets as EPUB search-mark injection. */
-export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
+function getCachedChapter(chapter: EpubChapter, bookId: string): CachedChapter {
   const key = JSON.stringify([
     bookId,
     chapter.id,
     chapter.htmlContent.length,
     hashHtmlContent(chapter.htmlContent),
   ]);
-  return (cachedChapter(key) ?? rememberChapter(key, chapter)).corpus;
+  return cachedChapter(key) ?? rememberChapter(key, chapter);
+}
+
+/** The exact search corpus uses the same offsets as EPUB search-mark injection. */
+export function getCachedChapterPlainText(chapter: EpubChapter, bookId: string): string {
+  return getCachedChapter(chapter, bookId).corpus;
 }
 
 /** Count all matches in one EPUB chapter, independently of Sidebar result caps. */
@@ -56,11 +80,19 @@ export function countChapterSearchMatches(
   chapter: EpubChapter,
   bookId: string,
   query: string,
+  options?: SearchOptions,
 ): number {
   let count = 0;
-  forEachCorpusMatch(getCachedChapterPlainText(chapter, bookId), query, () => {
-    count++;
-  });
+  const { corpus, blockBreaks } = getCachedChapter(chapter, bookId);
+  forEachCorpusMatch(
+    corpus,
+    query,
+    () => {
+      count++;
+    },
+    options,
+    blockBreaks,
+  );
   return count;
 }
 
@@ -69,28 +101,45 @@ export function clearChapterSearchCache(): void {
   searchCacheBytes = 0;
 }
 
-export interface SearchDocumentOutcome {
-  matches: SearchMatch[];
-  /** True when real matches exist beyond the rendered cap. */
-  truncated: boolean;
-  /** Total real match count (counted only; no objects built beyond the caps). */
-  totalMatched: number;
+/** Find a single chapter's ordinal without expanding the capped Sidebar list. */
+export interface SearchLocation {
+  chapterIndex?: number;
+  count: number;
+  ranges?: readonly CorpusMatch[];
 }
 
-/** Markdown keeps the historical flat 60-match cap. */
-const MAX_MARKDOWN_RESULTS = 60;
-/**
- * EPUB layered caps: a single chapter may dominate the book, so stop building
- * objects after 20 per chapter and 60 per book. Counting still continues so the
- * Sidebar can report the real total instead of pretending the cap is the total.
- */
-const MAX_EPUB_RESULTS = 60;
+export interface SearchDocumentOutcome {
+  matches: SearchMatch[];
+  truncated: boolean;
+  totalMatched: number;
+  locations?: SearchLocation[];
+  limited?: boolean;
+  textRange?: CorpusMatch;
+}
+
+interface SearchCorpus {
+  text: string;
+  chapterIndex?: number;
+  title?: string;
+  offset?: number;
+  blockBreaks?: readonly number[];
+}
+
+interface SearchTextBounds {
+  range?: CorpusMatch;
+  blockBreaks?: readonly number[];
+}
+
+type SearchBook = Pick<BookMetadata, 'id' | 'format'> & Partial<BookMetadata>;
+
+// The Sidebar renders a capped list; the stepper uses the actual chapter counts.
+const MAX_RESULTS = 60;
 const MAX_EPUB_CHAPTER_RESULTS = 20;
 
-/** Build a display snippet around one match; corpus whitespace collapses. */
 function buildSnippet(text: string, start: number, end: number): string {
   const windowStart = Math.max(0, start - 40);
-  const windowEnd = Math.min(text.length, end + 40);
+  // A regex may match most of a chapter; never copy that into a Sidebar row.
+  const windowEnd = Math.min(text.length, end + 40, windowStart + 160);
   const body = text
     .slice(windowStart, windowEnd)
     .split(SEARCH_BLOCK_SEPARATOR)
@@ -99,91 +148,213 @@ function buildSnippet(text: string, start: number, end: number): string {
   return (windowStart > 0 ? '...' : '') + body + (windowEnd < text.length ? '...' : '');
 }
 
-function buildSearchOutcome(
-  book: BookMetadata,
-  plainText: string | undefined,
-  chapters: EpubChapter[] | undefined,
-  query: string,
-  mdSearchText?: string,
-): SearchDocumentOutcome {
-  const cleanQuery = query.trim().replace(/\s+/g, ' ');
-  if (!cleanQuery) {
-    return { matches: [], truncated: false, totalMatched: 0 };
-  }
-  const matches: SearchMatch[] = [];
-  let totalMatched = 0;
+function createOutcome(query: string, textRange?: CorpusMatch) {
+  const outcome: SearchDocumentOutcome = { matches: [], totalMatched: 0, truncated: false };
+  if (textRange) outcome.textRange = textRange;
 
-  if ((book.format === 'markdown' || book.format === 'txt') && plainText) {
-    // C-16: mdSearchText is buildMatchCorpus(cleanHtml) — the very corpus the
-    // injection side matches against — so count with the shared matcher directly
-    // on it instead of toLowerCase()+indexOf (which used different Unicode case
-    // folding). No extra whitespace collapse: the matcher normalizes whitespace
-    // for comparison while offsets stay in corpus coordinates.
-    const text = mdSearchText ?? plainText;
-    forEachCorpusMatch(text, cleanQuery, (start, end) => {
-      totalMatched++;
-      if (matches.length < MAX_MARKDOWN_RESULTS) {
-        const idx = matches.length;
-        matches.push({
-          id: `search-md-${idx}`,
+  function add(corpus: SearchCorpus, options: SearchOptions, regexResult?: RegexScanResult): void {
+    const { text, chapterIndex, title, offset = 0 } = corpus;
+    let count = 0;
+    const onMatch = (start: number, end: number) => {
+      if (
+        outcome.matches.length < MAX_RESULTS &&
+        (chapterIndex === undefined || count < MAX_EPUB_CHAPTER_RESULTS)
+      ) {
+        outcome.matches.push({
+          id:
+            chapterIndex === undefined
+              ? `search-md-${count}`
+              : `search-epub-${chapterIndex}-${count}`,
+          ...(chapterIndex === undefined ? {} : { chapterIndex, chapterTitle: title }),
           snippet: buildSnippet(text, start, end),
-          matchIndex: idx,
-          rawText: cleanQuery,
+          matchIndex: count,
+          rawText: options.regex ? query : query.replace(/\s+/g, ' '),
         });
       }
-    });
-  } else if (book.format === 'epub' && chapters) {
-    for (let chIdx = 0; chIdx < chapters.length; chIdx++) {
-      const ch = chapters[chIdx];
-      // C-16: cached corpus === injection corpus (buildMatchCorpus(epub)), so
-      // counting and data-search-index assignment cannot drift.
-      const text = getCachedChapterPlainText(ch, book.id);
-      let chMatchIdx = 0;
-      forEachCorpusMatch(text, cleanQuery, (start, end) => {
-        totalMatched++;
-        // Per-chapter cap first, then the book-wide cap: later chapters stay
-        // reachable instead of being starved by one match-heavy chapter.
-        if (chMatchIdx < MAX_EPUB_CHAPTER_RESULTS && matches.length < MAX_EPUB_RESULTS) {
-          matches.push({
-            id: `search-epub-${chIdx}-${chMatchIdx}`,
-            chapterIndex: chIdx,
-            chapterTitle: ch.title,
-            snippet: buildSnippet(text, start, end),
-            matchIndex: chMatchIdx,
-            rawText: cleanQuery,
-          });
-        }
-        chMatchIdx++;
-      });
+      count++;
+    };
+    if (regexResult) {
+      for (const { start, end } of regexResult.ranges) onMatch(start, end);
+      if (regexResult.limited) outcome.limited = true;
+    } else {
+      forEachCorpusMatch(text, query, onMatch, options);
     }
+    if (!count) return;
+    const ranges = regexResult?.ranges;
+    (outcome.locations ??= []).push({
+      chapterIndex,
+      count,
+      ranges:
+        offset && ranges
+          ? ranges.map(({ start, end }) => ({ start: start + offset, end: end + offset }))
+          : ranges,
+    });
+    outcome.totalMatched += count;
+    outcome.truncated = outcome.totalMatched > outcome.matches.length;
   }
 
-  return { matches, truncated: totalMatched > matches.length, totalMatched };
+  return { outcome, add };
 }
 
-/**
- * Renders search hits plus truncation metadata. `matches` never exceeds the
- * layered caps, while `totalMatched` reports the real total across the document.
- * `searchDocument` keeps its original signature/semantics as a thin wrapper.
- */
+function* chapterIndices(length: number, options: SearchOptions, current: number) {
+  if (options.scope === 'chapter') {
+    if (current >= 0 && current < length) yield current;
+    return;
+  }
+  for (let index = 0; index < length; index++) yield index;
+}
+
+function* documentCorpora(
+  book: SearchBook,
+  plainText: string | undefined,
+  chapters: readonly EpubChapter[] | undefined,
+  mdSearchText: string | undefined,
+  options: SearchOptions,
+  currentChapterIndex: number,
+  { range, blockBreaks }: SearchTextBounds = {},
+): Generator<SearchCorpus> {
+  if (book.format === 'epub' && chapters) {
+    for (const chapterIndex of chapterIndices(chapters.length, options, currentChapterIndex)) {
+      const chapter = getCachedChapter(chapters[chapterIndex], book.id);
+      yield {
+        text: chapter.corpus,
+        chapterIndex,
+        title: chapter.title,
+        blockBreaks: chapter.blockBreaks,
+      };
+    }
+  } else if (book.format === 'markdown' || book.format === 'txt') {
+    const text = mdSearchText ?? plainText ?? '';
+    yield range
+      ? {
+          text: text.slice(range.start, range.end),
+          offset: range.start,
+          blockBreaks: options.regex
+            ? blockBreaks?.flatMap(offset =>
+                offset >= range.start && offset < range.end ? [offset - range.start] : [],
+              )
+            : undefined,
+        }
+      : { text, blockBreaks };
+  }
+}
+
+function syncRegexScanner(query: string, options: SearchOptions) {
+  let budgetMs = REGEX_TIME_LIMIT_MS;
+  return ({ text, blockBreaks }: SearchCorpus, maxMatches: number) => {
+    const result = scanRegexCorpus(text, query, options, budgetMs, maxMatches, blockBreaks);
+    budgetMs -= result.elapsedMs;
+    return result;
+  };
+}
+
 export function searchDocumentOutcome(
-  book: BookMetadata,
+  book: SearchBook,
   plainText: string | undefined,
   chapters: EpubChapter[] | undefined,
   query: string,
   mdSearchText?: string,
+  options: SearchOptions = {},
+  currentChapterIndex = book.currentChapterIndex ?? 0,
+  bounds?: SearchTextBounds,
 ): SearchDocumentOutcome {
-  return buildSearchOutcome(book, plainText, chapters, query, mdSearchText);
+  const cleanQuery = normalizeSearchQuery(query, options);
+  const result = createOutcome(cleanQuery, bounds?.range);
+  if (!cleanQuery || validateSearchQuery(cleanQuery, options)) return result.outcome;
+  const scan = options.regex ? syncRegexScanner(cleanQuery, options) : undefined;
+  for (const corpus of documentCorpora(
+    book,
+    plainText,
+    chapters,
+    mdSearchText,
+    options,
+    currentChapterIndex,
+    bounds,
+  )) {
+    result.add(corpus, options, scan?.(corpus, REGEX_MATCH_LIMIT - result.outcome.totalMatched));
+    if (result.outcome.limited) break;
+  }
+  return result.outcome;
 }
 
 export function searchDocument(
-  book: BookMetadata,
+  book: SearchBook,
   plainText: string | undefined,
   chapters: EpubChapter[] | undefined,
   query: string,
   mdSearchText?: string,
+  options?: SearchOptions,
+  currentChapterIndex?: number,
+  bounds?: SearchTextBounds,
 ): SearchMatch[] {
-  return searchDocumentOutcome(book, plainText, chapters, query, mdSearchText).matches;
+  return searchDocumentOutcome(
+    book,
+    plainText,
+    chapters,
+    query,
+    mdSearchText,
+    options,
+    currentChapterIndex,
+    bounds,
+  ).matches;
+}
+
+async function scanCorpora(
+  corpora: AsyncIterable<SearchCorpus> | Iterable<SearchCorpus>,
+  query: string,
+  options: SearchOptions,
+  signal?: AbortSignal,
+  textRange?: CorpusMatch,
+): Promise<SearchDocumentOutcome> {
+  const cleanQuery = normalizeSearchQuery(query, options);
+  const result = createOutcome(cleanQuery, textRange);
+  if (!cleanQuery || validateSearchQuery(cleanQuery, options)) return result.outcome;
+  const syncScan =
+    options.regex && typeof Worker === 'undefined'
+      ? syncRegexScanner(cleanQuery, options)
+      : undefined;
+  let worker: ReturnType<typeof createRegexWorker> | undefined;
+  try {
+    for await (const corpus of corpora) {
+      signal?.throwIfAborted();
+      const maxMatches = REGEX_MATCH_LIMIT - result.outcome.totalMatched;
+      let regexResult: RegexScanResult | undefined;
+      if (syncScan) regexResult = syncScan(corpus, maxMatches);
+      else if (options.regex) {
+        worker ??= createRegexWorker(cleanQuery, options, signal);
+        regexResult = await worker.scan(corpus.text, maxMatches, corpus.blockBreaks);
+      }
+      result.add(corpus, options, regexResult);
+      if (result.outcome.limited) break;
+    }
+    return result.outcome;
+  } finally {
+    worker?.close();
+  }
+}
+
+/** Interactive regex search uses a Worker so an individual RegExp.exec can be terminated. */
+export function searchDocumentRegexOutcome(
+  book: SearchBook,
+  plainText: string | undefined,
+  chapters: readonly EpubChapter[] | undefined,
+  query: string,
+  mdSearchText: string | undefined,
+  options: SearchOptions,
+  currentChapterIndex: number,
+  signal: AbortSignal,
+  bounds?: SearchTextBounds,
+): Promise<SearchDocumentOutcome> {
+  const corpora = documentCorpora(
+    book,
+    plainText,
+    chapters,
+    mdSearchText,
+    options,
+    currentChapterIndex,
+    bounds,
+  );
+  return scanCorpora(corpora, query, options, signal, bounds?.range);
 }
 
 /** Scan one decompressed chapter at a time without retaining its HTML or materializing images. */
@@ -193,52 +364,50 @@ export async function searchEpubSessionOutcome(
   query: string,
   isCancelled: () => boolean = () => false,
   signal?: AbortSignal,
+  options: SearchOptions = {},
+  currentChapterIndex = 0,
 ): Promise<SearchDocumentOutcome> {
-  const cleanQuery = query.trim().replace(/\s+/g, ' ');
-  const matches: SearchMatch[] = [];
-  let totalMatched = 0;
-  if (!cleanQuery) return { matches, totalMatched, truncated: false };
   let sessionId = sessionIds.get(session);
   if (sessionId === undefined) {
     sessionId = ++nextSessionId;
     sessionIds.set(session, sessionId);
   }
-  const options = { priority: 'background', signal } as const;
-  for (let index = 0; index < chapters.length; index++) {
-    if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
-    signal?.throwIfAborted();
-    const key = `session:${sessionId}:${index}`;
-    let chapter = cachedChapter(key);
-    if (!chapter) {
-      const probe = await session.readChapterText(index, options);
-      if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
-      if (probe !== null) {
-        let candidate = false;
-        forEachCorpusMatch(probe, cleanQuery, () => {
-          candidate = true;
+  const readOptions = { priority: 'background', signal } as const;
+  async function* corpora(): AsyncGenerator<SearchCorpus> {
+    for (const chapterIndex of chapterIndices(chapters.length, options, currentChapterIndex)) {
+      if (isCancelled()) return;
+      signal?.throwIfAborted();
+      const key = `session:${sessionId}:${chapterIndex}`;
+      let chapter = cachedChapter(key);
+      if (!chapter) {
+        if (!options.regex) {
+          const probe = await session.readChapterText(chapterIndex, readOptions);
+          if (isCancelled()) return;
+          if (probe !== null) {
+            // A literal probe has approximate boundaries. Only rule out a chapter
+            // if even the broad, case-insensitive literal search misses.
+            let candidate = false;
+            forEachCorpusMatch(probe, query, () => {
+              candidate = true;
+            });
+            if (!candidate) continue;
+          }
+        }
+        const content = await session.readChapter(chapterIndex, {
+          ...readOptions,
+          resources: false,
         });
-        if (!candidate) continue;
+        if (isCancelled()) return;
+        chapter = rememberChapter(key, content);
       }
-      const content = await session.readChapter(index, { ...options, resources: false });
-      if (isCancelled()) return { matches: [], totalMatched: 0, truncated: false };
-      chapter = rememberChapter(key, content);
+      yield {
+        text: chapter.corpus,
+        chapterIndex,
+        title: chapter.title,
+        blockBreaks: chapter.blockBreaks,
+      };
     }
-    const text = chapter.corpus;
-    let matchIndex = 0;
-    forEachCorpusMatch(text, cleanQuery, (start, end) => {
-      totalMatched++;
-      if (matchIndex < MAX_EPUB_CHAPTER_RESULTS && matches.length < MAX_EPUB_RESULTS) {
-        matches.push({
-          id: `search-epub-${index}-${matchIndex}`,
-          chapterIndex: index,
-          chapterTitle: chapter.title,
-          snippet: buildSnippet(text, start, end),
-          matchIndex,
-          rawText: cleanQuery,
-        });
-      }
-      matchIndex++;
-    });
   }
-  return { matches, totalMatched, truncated: totalMatched > matches.length };
+  const outcome = await scanCorpora(corpora(), query, options, signal);
+  return isCancelled() ? { matches: [], totalMatched: 0, truncated: false } : outcome;
 }

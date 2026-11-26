@@ -48,6 +48,7 @@ export interface EpubParseResult {
   chapters: EpubChapter[];
   toc: TocItem[];
   coverBlobUrl?: string;
+  coverBlob?: Blob;
   blobUrls: string[]; // Keep track to revoke on unload
   session?: EpubResourceSession;
   sourceSessionId?: string;
@@ -627,6 +628,7 @@ export async function parseEpub(
       resolvedPath: string,
       rawRef: string,
       options?: EpubReadOptions,
+      onBlob?: (blob: Blob) => void,
     ): Promise<string | null> => {
       const keys = imageLookupKeys(resolvedPath);
       for (const key of keys) {
@@ -654,6 +656,7 @@ export async function parseEpub(
               });
           const url = URL.createObjectURL(blob);
           blobUrls.push(url);
+          onBlob?.(blob);
           return url;
         } catch (err) {
           if (err instanceof EpubBudgetExceededError || options?.signal?.aborted) throw err;
@@ -760,12 +763,15 @@ export async function parseEpub(
 
     // Extract cover image
     let coverBlobUrl: string | undefined;
+    let coverBlob: Blob | undefined;
     if (coverId && manifestItems.has(coverId)) {
       const item = manifestItems.get(coverId)!;
       if (item.mediaType.startsWith('image/')) {
         const fullCoverPath = resolvePath(opfDir, item.href);
         coverBlobUrl =
-          (await ensureImageBlobUrl(fullCoverPath, item.href, readOptions)) ?? undefined;
+          (await ensureImageBlobUrl(fullCoverPath, item.href, readOptions, blob => {
+            coverBlob = blob;
+          })) ?? undefined;
       }
     }
 
@@ -1128,6 +1134,7 @@ export async function parseEpub(
       chapters,
       toc,
       coverBlobUrl,
+      coverBlob,
       blobUrls,
       ...(session ? { session } : {}),
     };

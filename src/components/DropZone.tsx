@@ -1,10 +1,13 @@
 import React, { useState, useRef } from 'react';
-import { UploadCloud, ArrowRight } from 'lucide-react';
+import { UploadCloud, LayoutGrid, List } from 'lucide-react';
 import { BookMetadata } from '../types/reader';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
-import { useProgressSelector } from '@/hooks/useProgress';
-import { mergePersistedProgress } from '@/state/progressStore';
+import { useLibraryView } from '@/hooks/useLibraryView';
+import { BookCover } from '@/components/BookCover';
+import { BookMetadataModal } from '@/components/BookMetadataModal';
+import { LibraryBookActions } from '@/components/LibraryBookActions';
+import { LibraryFilters } from '@/components/LibraryFilters';
 import { showToast } from '../utils/toastBus';
 
 interface DropZoneProps {
@@ -16,18 +19,20 @@ interface DropZoneProps {
   onSelectBook?: (id: string) => void;
 }
 
+const EMPTY_SHELF: BookMetadata[] = [];
+
 export const DropZone: React.FC<DropZoneProps> = props => {
   const reader = useReaderActions();
   const books = useReaderSelector(state => state.books);
-  const persisted = useProgressSelector(state => state.persistedByBookId);
   const onOpenFilePicker = props.onOpenFilePicker || reader.handleOpenFilePicker;
   const onOpenSampleMd = props.onOpenSampleMd || reader.handleOpenSampleMd;
   const onOpenSampleEpub = props.onOpenSampleEpub || reader.handleOpenSampleEpub;
-  const recentBooks =
-    props.recentBooks || books?.map(book => mergePersistedProgress(book, persisted[book.id]));
+  const shelf = props.recentBooks ?? books ?? EMPTY_SHELF;
+  const library = useLibraryView(shelf);
   const onSelectBook = props.onSelectBook || reader.handleSelectBook;
 
   const [isDragOver, setIsDragOver] = useState(false);
+  const [view, setView] = useState<'grid' | 'list'>('grid');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadFile = (file: File, source: 'drop' | 'input') =>
@@ -85,123 +90,215 @@ export const DropZone: React.FC<DropZoneProps> = props => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-12 md:py-20 flex flex-col items-center justify-center select-none font-sans">
-      <div className="w-full max-w-2xl space-y-8">
-        {/* Minimalist Title */}
-        <div className="text-center space-y-1">
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tighter uppercase">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 font-sans sm:px-8 lg:px-10">
+      <div className="mx-auto w-full max-w-[90rem] space-y-7">
+        <div className="border-b-2 border-current pb-3">
+          <h1 className="text-2xl font-black uppercase tracking-tighter sm:text-3xl">
             LUMI<span className="text-swiss-red">/</span>READ
           </h1>
-          <p className="text-xs font-mono opacity-50 uppercase tracking-widest">
-            MARKDOWN & EPUB READER
-          </p>
         </div>
 
-        {/* Drop Box Zone */}
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="打开 Markdown 或 EPUB 文件"
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          onClick={handleOpenZone}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleOpenZone();
-            }
-          }}
-          className={`p-10 sm:p-14 border-2 transition-all duration-150 cursor-pointer flex flex-col items-center justify-center text-center group ${
-            isDragOver
-              ? 'border-swiss-red bg-current/5 scale-[1.005]'
-              : 'border-current/25 hover:border-current bg-current/2'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.markdown,.epub,.txt"
-            onChange={handleFileInputChange}
-            className="hidden"
-          />
+        <div className="grid items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(14rem,1fr)]">
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="打开 Markdown 或 EPUB 文件"
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            onClick={handleOpenZone}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleOpenZone();
+              }
+            }}
+            className={`group flex cursor-pointer items-center gap-3 border-2 border-dashed px-3 py-3 transition-colors sm:px-4 ${
+              isDragOver
+                ? 'border-swiss-red bg-current/5'
+                : 'border-current/25 hover:border-current bg-current/2'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.markdown,.epub,.txt"
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
 
-          <div className="w-10 h-10 border border-current flex items-center justify-center mb-3 theme-invert-on-group transition-colors">
-            <UploadCloud className="w-5 h-5" />
+            <div className="theme-invert-on-group flex size-9 shrink-0 items-center justify-center border border-current/50">
+              <UploadCloud aria-hidden="true" className="size-4" />
+            </div>
+
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold tracking-tight sm:text-sm">
+                拖拽文件至此处，或{' '}
+                <span className="underline underline-offset-4">点击选取文件</span>
+              </h3>
+              <p className="font-mono text-[11px] opacity-70">支持 .md · .epub · .txt 格式</p>
+            </div>
           </div>
 
-          <h3 className="text-sm font-bold uppercase tracking-tight mb-1">
-            拖拽文件至此处，或 <span className="underline underline-offset-4">点击选取文件</span>
-          </h3>
-          <p className="text-[11px] font-mono opacity-40">支持 .md · .epub · .txt 格式</p>
+          <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                Promise.resolve(onOpenSampleMd()).catch(err => {
+                  console.error('Failed to open sample markdown:', err);
+                  showToast('打开 MD 示例失败，请重试');
+                });
+              }}
+              className="flex min-w-0 cursor-pointer flex-col items-start justify-center border border-current/25 px-3 py-2 text-left transition-colors hover:border-current hover:bg-current/5"
+            >
+              <span className="font-bold">MD 示例</span>
+              <span className="text-[10px] opacity-70">Markdown Guide</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                Promise.resolve(onOpenSampleEpub()).catch(err => {
+                  console.error('Failed to open sample EPUB:', err);
+                  showToast('打开 EPUB 示例失败，请重试');
+                });
+              }}
+              className="flex min-w-0 cursor-pointer flex-col items-start justify-center border border-current/25 px-3 py-2 text-left transition-colors hover:border-current hover:bg-current/5"
+            >
+              <span className="font-bold">EPUB 示例</span>
+              <span className="text-[10px] opacity-70">孙子兵法</span>
+            </button>
+          </div>
         </div>
 
-        {/* Quick Sample Launchers */}
-        <div className="flex gap-3 font-mono text-xs">
-          <button
-            onClick={() => {
-              Promise.resolve(onOpenSampleMd()).catch(err => {
-                console.error('Failed to open sample markdown:', err);
-                showToast('打开 MD 示例失败，请重试');
-              });
-            }}
-            className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <span className="font-bold">MD 示例</span>
-            <span className="opacity-40 text-[10px]">Markdown Guide</span>
-          </button>
-          <button
-            onClick={() => {
-              Promise.resolve(onOpenSampleEpub()).catch(err => {
-                console.error('Failed to open sample EPUB:', err);
-                showToast('打开 EPUB 示例失败，请重试');
-              });
-            }}
-            className="flex-1 py-2.5 px-3 border border-current/20 hover:border-current hover:bg-current/5 transition-all text-center cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <span className="font-bold">EPUB 示例</span>
-            <span className="opacity-40 text-[10px]">孙子兵法</span>
-          </button>
-        </div>
-
-        {/* Recent Books */}
-        {recentBooks.length > 0 && (
-          <div className="space-y-2 pt-2 border-t border-current/15">
-            <div className="font-mono text-[10px] uppercase tracking-wider opacity-50">
-              最近阅读
+        <section aria-label="书架" className="space-y-4">
+          <div className="flex items-center justify-between gap-3 border-b border-current/20 pb-2">
+            <div className="flex min-w-0 items-baseline gap-3">
+              <h2 className="text-2xl font-extrabold tracking-tight">书架</h2>
+              <span className="font-mono text-xs opacity-70">
+                {library.visibleBooks.length} 本书
+              </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {recentBooks.slice(0, 4).map(b => (
-                <div
-                  key={b.id}
-                  className="border border-current/15 hover:border-current transition-all flex items-center justify-between gap-2 text-xs"
+            <div role="group" aria-label="书架视图" className="flex border border-current/25">
+              <button
+                type="button"
+                aria-label="封面网格视图"
+                title="封面网格视图"
+                aria-pressed={view === 'grid'}
+                onClick={() => setView('grid')}
+                className={`p-1.5 ${view === 'grid' ? 'theme-invert' : 'hover:bg-current/10'}`}
+              >
+                <LayoutGrid aria-hidden="true" className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="列表视图"
+                title="列表视图"
+                aria-pressed={view === 'list'}
+                onClick={() => setView('list')}
+                className={`border-l border-current/25 p-1.5 ${view === 'list' ? 'theme-invert' : 'hover:bg-current/10'}`}
+              >
+                <List aria-hidden="true" className="size-4" />
+              </button>
+            </div>
+          </div>
+          {shelf.length ? (
+            <LibraryFilters
+              value={library.filter}
+              onChange={library.setFilter}
+              availableTags={library.availableTags}
+            />
+          ) : null}
+          {library.visibleBooks.length ? (
+            <ul
+              role="list"
+              aria-label="书架书籍"
+              className={
+                view === 'grid'
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] items-start gap-x-4 gap-y-5'
+                  : 'space-y-1'
+              }
+            >
+              {library.visibleBooks.map(book => (
+                <li
+                  key={book.id}
+                  className={
+                    view === 'grid'
+                      ? 'min-w-0 border-b border-current/20'
+                      : 'flex min-w-0 items-center gap-1 border-b border-current/20'
+                  }
                 >
-                  {/* B-35: the recent-book row action is a native button, not a clickable div. */}
                   <button
                     type="button"
+                    aria-label={`打开《${book.title}》`}
                     onClick={() => {
-                      Promise.resolve(onSelectBook(b.id)).catch(err => {
-                        console.error('Failed to select recent book:', err);
+                      Promise.resolve(onSelectBook(book.id)).catch(err => {
+                        console.error('Failed to open book from shelf:', err);
                         showToast('打开书籍失败，请重试');
                       });
                     }}
-                    className="min-w-0 flex-1 text-left p-2.5 cursor-pointer"
+                    className={
+                      view === 'grid'
+                        ? 'block w-full min-w-0 cursor-pointer text-left hover:opacity-85'
+                        : 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-1.5 text-left hover:bg-current/5'
+                    }
                   >
-                    <span className="block font-bold truncate tracking-tight mb-0.5">
-                      {b.title}
+                    <span className={view === 'grid' ? 'block' : 'block w-9 shrink-0'}>
+                      <BookCover book={book} />
                     </span>
-                    <span className="flex items-center gap-2 font-mono text-[10px] opacity-50">
-                      <span className="uppercase font-semibold">[{b.format}]</span>
-                      <span>{b.readingProgress || 0}%</span>
+                    <span className={view === 'grid' ? 'mt-2 block min-w-0' : 'block min-w-0'}>
+                      <span
+                        title={book.title}
+                        className="block truncate text-sm font-bold tracking-tight"
+                      >
+                        {book.title}
+                      </span>
+                      {book.author ? (
+                        <span className="block truncate text-xs opacity-70">{book.author}</span>
+                      ) : null}
+                      <span className="block truncate font-mono text-[10px] opacity-70">
+                        <span className="uppercase">[{book.format}]</span> · {book.readingProgress}%
+                      </span>
                     </span>
                   </button>
-                  <ArrowRight className="w-3.5 h-3.5 opacity-40 shrink-0 mr-2.5" />
-                </div>
+                  <div
+                    className={
+                      view === 'grid'
+                        ? 'flex items-center justify-between gap-1 py-1'
+                        : 'flex shrink-0 items-center gap-1'
+                    }
+                  >
+                    <span
+                      className="hidden min-w-0 truncate text-[10px] opacity-70 sm:block"
+                      title={book.tags?.join(' · ')}
+                    >
+                      {book.tags?.join(' · ')}
+                    </span>
+                    <span className="ml-auto flex shrink-0">
+                      <LibraryBookActions
+                        book={book}
+                        onEdit={library.setEditingId}
+                        onUpdate={reader.handleUpdateBookMetadata}
+                      />
+                    </span>
+                  </div>
+                </li>
               ))}
-            </div>
-          </div>
-        )}
+            </ul>
+          ) : (
+            <p className="border border-dashed border-current/25 p-8 text-center text-sm opacity-75">
+              {shelf.length ? '没有符合条件的书籍' : '书架空空如也，拖入文件即可阅读'}
+            </p>
+          )}
+        </section>
       </div>
+      {library.editingBook ? (
+        <BookMetadataModal
+          key={library.editingBook.id}
+          book={library.editingBook}
+          onSave={reader.handleUpdateBookMetadata}
+          onClose={() => library.setEditingId(undefined)}
+        />
+      ) : null}
     </div>
   );
 };

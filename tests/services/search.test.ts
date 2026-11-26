@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import {
   searchDocument,
   searchDocumentOutcome,
+  searchEpubSessionOutcome,
   getCachedChapterPlainText,
   countChapterSearchMatches,
   clearChapterSearchCache,
@@ -13,6 +14,9 @@ import { parseMarkdown } from '../../src/services/markdownParser.ts';
 import { injectHighlightsSafely } from '../../src/utils/documentStream.ts';
 import { findMatchesInCorpus } from '../../src/utils/textMatches.ts';
 import { createTextDecorationLayer } from '@/utils/domHighlights';
+import { createEpubResourceSession } from '@/services/epubSession';
+import { createRegexWorker } from '@/services/engine/searchWorkerClient';
+import { getTextChapterRange } from '@/utils/documentStream';
 import { BookMetadata, EpubChapter } from '../../src/types/reader.ts';
 
 // B-20：KaTeX 动态 chunk 必须在 parseMarkdown 前加载（本文件含公式文档）。
@@ -32,6 +36,134 @@ function makeSearchBook(id: string, format: 'markdown' | 'epub' | 'txt' = 'epub'
     readingProgress: 0,
   };
 }
+
+test('惰性 EPUB 仅本章正则使用完整语料，且编号与正文标记一致', async () => {
+  const chapters = [0, 1].map(order => ({
+    id: String(order),
+    order,
+    title: String(order),
+    href: `${order}.xhtml`,
+    htmlContent: '',
+  }));
+  const htmlContent = '<p>Cat <em>CAT</em> catch</p>';
+  const reads: number[] = [];
+  const session = createEpubResourceSession(
+    async (index, resources) => {
+      assert.equal(resources, false);
+      reads.push(index);
+      return { chapter: { ...chapters[index], htmlContent }, resources: [] };
+    },
+    () => {},
+    () => {},
+    async () => assert.fail('正则不调用 probe'),
+    () => () => {},
+  );
+  const options = { regex: true, caseSensitive: true, wholeWord: true, scope: 'chapter' } as const;
+  try {
+    const outcome = await searchEpubSessionOutcome(
+      chapters,
+      session,
+      'C[A-Z]+',
+      undefined,
+      undefined,
+      options,
+      1,
+    );
+    assert.deepEqual(reads, [1]);
+    assert.equal(outcome.totalMatched, 1);
+    assert.equal(outcome.matches[0]?.chapterIndex, 1);
+    const dom = new JSDOM(`<article>${htmlContent}</article>`);
+    try {
+      const root = dom.window.document.querySelector('article')!;
+      const layer = createTextDecorationLayer(root, 'epub');
+      layer.update([], 'C[A-Z]+', undefined, options, outcome.locations?.[0]?.ranges);
+      assert.equal(root.querySelector('mark[data-search-index="0"]')?.textContent, 'CAT');
+    } finally {
+      dom.window.close();
+    }
+  } finally {
+    session.dispose();
+  }
+});
+
+test('正则只统计能在正文标记的换行，保留真实文本换行', () => {
+  const htmlContent = '<p>a</p><p>b\nc</p>';
+  const book = makeSearchBook('regex-linebreak');
+  const chapter = { id: 'one', order: 0, title: '', href: 'one.xhtml', htmlContent };
+  const options = { regex: true };
+  const result = searchDocumentOutcome(book, undefined, [chapter], '\\n', undefined, options);
+  assert.equal(result.totalMatched, 1);
+  const dom = new JSDOM(`<article>${htmlContent}</article>`);
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const layer = createTextDecorationLayer(root, 'epub');
+    layer.update([], '\\n', undefined, options, result.locations?.[0]?.ranges);
+    assert.equal(root.querySelectorAll('mark[data-search-index]').length, 1);
+    assert.equal(root.querySelector('mark[data-search-index="0"]')?.textContent, '\n');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('仅本章在 Markdown 标题范围内搜索，正文使用相同偏移', async () => {
+  const parsed = await parseMarkdown('# First\n\nTarget\n\n# Second\n\nTarget twice: Target');
+  const book = makeSearchBook('scope-markdown', 'markdown');
+  const second = parsed.searchHeadings?.[1];
+  assert.ok(second);
+  const range = getTextChapterRange(parsed.searchText, parsed.searchHeadings, second.id);
+  const options = { scope: 'chapter', caseSensitive: true } as const;
+  const result = searchDocumentOutcome(
+    book,
+    parsed.plainText,
+    undefined,
+    'Target',
+    parsed.searchText,
+    options,
+    0,
+    { range },
+  );
+  assert.equal(result.totalMatched, 2);
+  const dom = new JSDOM(`<article>${parsed.html}</article>`);
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const layer = createTextDecorationLayer(root);
+    layer.update([], 'Target', result.totalMatched, options, undefined, result.textRange);
+    assert.equal(root.querySelector('p')?.querySelector('mark'), null);
+    assert.equal(root.querySelectorAll('mark[data-search-index]').length, 2);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('单次正则 Worker 执行超过 250 毫秒时终止', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let terminated = false;
+  class UnresponsiveWorker {
+    onmessage: ((event: { data: object }) => void) | null = null;
+    constructor() {
+      queueMicrotask(() => this.onmessage?.({ data: {} }));
+    }
+    postMessage() {}
+    terminate() {
+      terminated = true;
+    }
+  }
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: UnresponsiveWorker });
+  const worker = createRegexWorker('needle', { regex: true });
+  try {
+    const pending = worker.scan('needle', 10);
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(249);
+    assert.equal(terminated, false);
+    t.mock.timers.tick(1);
+    await assert.rejects(pending, /250 毫秒/);
+    assert.equal(terminated, true);
+  } finally {
+    worker.close();
+    Reflect.deleteProperty(globalThis, 'Worker');
+  }
+});
 
 test('章节搜索缓存隔离含分隔符的书籍身份，并在同章内容变更后刷新', async () => {
   clearChapterSearchCache();
@@ -143,6 +275,11 @@ test('EPUB 活跃章真实 DOM 搜索不受侧边栏摘要截断影响并与索�
       assert.equal(marks.length, 225, '跨 strong、文本和 em 的每条结果必须保留三个片段');
       assert.equal(root.querySelector('pre mark, code mark, svg mark'), null);
     }
+    const options = { regex: true, scope: 'chapter' } as const;
+    const regex = searchDocumentOutcome(book, undefined, chapters, query, undefined, options, 3);
+    layer.update([], query, regex.matches.length, options, regex.locations?.[0]?.ranges);
+    assert.equal(regex.totalMatched, 75);
+    assert.equal(root.querySelectorAll('mark[data-search-index]').length, 225);
     layer.update([], '不存在', 0);
     assert.equal(root.querySelector('mark[data-search-index]'), null);
   } finally {

@@ -1,4 +1,5 @@
 import type { MarkdownParseResult } from '@/services/markdownParser';
+import { countWords, estimateReadingMinutes } from '@/utils/readingTime';
 import { buildMatchCorpus } from '@/utils/documentStream';
 import { SEARCH_BLOCK_SEPARATOR } from '@/utils/protectTokens';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
@@ -105,20 +106,24 @@ export function finishDocument(
   html: string,
   { toc, frontmatter }: Pick<RawDocument, 'toc' | 'frontmatter'>,
 ): MarkdownParseResult {
-  const searchText = buildMatchCorpus(html, 'markdown');
+  const searchHeadings: NonNullable<MarkdownParseResult['searchHeadings']> = [];
+  const searchBlockBreaks: number[] = [];
+  const searchText = buildMatchCorpus(html, 'markdown', {
+    headings: searchHeadings,
+    blockBreaks: searchBlockBreaks,
+  });
   const plainText = searchText.replace(PLAIN_TEXT_SPACES, ' ').trim();
-  let wordCount = 0;
-  for (const [word] of plainText.matchAll(/[\u4e00-\u9fa5]+|[a-zA-Z0-9_-]+/g)) {
-    wordCount += word.charCodeAt(0) >= 0x4e00 ? word.length : 1;
-  }
+  const wordCount = countWords(plainText);
   return {
     html,
     toc,
     frontmatter,
     searchText,
+    searchHeadings,
+    searchBlockBreaks,
     plainText,
     wordCount,
-    readingTimeMinutes: Math.max(1, Math.ceil(wordCount / 300)),
+    readingTimeMinutes: Math.max(1, estimateReadingMinutes(wordCount)),
   };
 }
 

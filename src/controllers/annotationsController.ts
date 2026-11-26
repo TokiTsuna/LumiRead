@@ -1,4 +1,6 @@
 import { createStore, shallowEqual } from '@/state/createStore';
+import type { DocumentSearchDetails } from '@/hooks/useDocumentSearch';
+import type { SearchOptions } from '@/utils/textMatches';
 import { StorageService } from '@/services/storage';
 import type { EpubParseResult } from '@/services/epubParser';
 import type {
@@ -239,6 +241,7 @@ export interface AnnotationsContextType {
   searchTruncated: boolean;
   /** Real total match count, independent of the rendered result cap. */
   searchTotal: number;
+  searchDetails?: DocumentSearchDetails;
   isSearching?: boolean;
   handleAddHighlight: (
     color: Highlight['color'],
@@ -251,7 +254,8 @@ export interface AnnotationsContextType {
   handleAddBookmark: () => Promise<void>;
   handleDeleteBookmark: (id: string) => Promise<void>;
   handleSelectBookmark: (bm: Bookmark) => void;
-  handleSearch: (query: string) => SearchMatch[];
+  handleSearch: (query: string, options?: SearchOptions) => SearchMatch[];
+  stepSearch?: (direction: -1 | 1) => void;
   handleSelectSearchResult: (match: SearchMatch) => void;
   handleExportHighlights: () => boolean | void;
 }
@@ -264,6 +268,7 @@ export type AnnotationsState = Pick<
   | 'searchResults'
   | 'searchTruncated'
   | 'searchTotal'
+  | 'searchDetails'
   | 'isSearching'
 >;
 export type AnnotationsActions = Omit<AnnotationsContextType, keyof AnnotationsState>;
@@ -291,7 +296,8 @@ export function createAnnotationsController() {
     handleAddBookmark: async () => latest?.handleAddBookmark(),
     handleDeleteBookmark: async id => latest?.handleDeleteBookmark(id),
     handleSelectBookmark: bookmark => latest?.handleSelectBookmark(bookmark),
-    handleSearch: query => latest?.handleSearch(query) ?? [],
+    handleSearch: (query, options) => latest?.handleSearch(query, options) ?? [],
+    stepSearch: direction => latest?.stepSearch?.(direction),
     handleSelectSearchResult: match => latest?.handleSelectSearchResult(match),
     handleExportHighlights: () => latest?.handleExportHighlights(),
   };

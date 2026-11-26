@@ -36,15 +36,17 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
   const reader = useContext(ReaderStoreContext);
   const ui = useContext(UIStoreContext);
   const legacyUI = ui ? undefined : use(UIContext);
-  const { currentBook, mdParseResult, epubParseResult, currentChapterIndex } = useReaderSelector(
-    state => ({
-      currentBook: state.currentBook,
-      mdParseResult: state.mdParseResult,
-      epubParseResult: state.epubParseResult,
-      currentChapterIndex: state.currentChapterIndex,
-    }),
-    shallowEqual,
-  );
+  const { currentBook, mdParseResult, epubParseResult, currentChapterIndex, activeTocId } =
+    useReaderSelector(
+      state => ({
+        currentBook: state.currentBook,
+        mdParseResult: state.mdParseResult,
+        epubParseResult: state.epubParseResult,
+        currentChapterIndex: state.currentChapterIndex,
+        activeTocId: state.activeTocId,
+      }),
+      shallowEqual,
+    );
   const { setCurrentChapterIndex } = useReaderActions();
   const { setTextSelection } = useUIActions();
   const setReadingProgress = useProgressSetter();
@@ -62,6 +64,8 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
     setSearchResults,
     searchTruncated,
     searchTotal,
+    searchDetails,
+    stepSearch,
     isSearching,
     handleSearch,
     handleSelectSearchResult,
@@ -69,6 +73,9 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
     currentBook,
     mdPlainText: mdParseResult?.plainText,
     mdSearchText: mdParseResult?.searchText,
+    mdSearchHeadings: mdParseResult?.searchHeadings,
+    mdSearchBlockBreaks: mdParseResult?.searchBlockBreaks,
+    activeTextHeading: currentBook?.format === 'epub' ? undefined : activeTocId,
     epubChapters: epubParseResult?.chapters,
     epubSession: epubParseResult?.session,
     chapterReady:
@@ -116,6 +123,7 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
         searchResults,
         searchTruncated,
         searchTotal,
+        searchDetails,
         isSearching,
       },
       {
@@ -129,6 +137,7 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
         handleDeleteBookmark,
         handleSelectBookmark,
         handleSearch,
+        stepSearch,
         handleSelectSearchResult,
         handleExportHighlights,
       },

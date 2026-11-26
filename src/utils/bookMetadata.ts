@@ -23,6 +23,19 @@ export function isTextBook(book: BookMetadata): book is TextBookMetadata {
   return book.format === 'markdown' || book.format === 'txt';
 }
 
+/** The lightweight record owns editable fields even when the payload is older. */
+export function mergeBookEdits<T extends BookMetadata>(book: T, stored: BookMetadata): T {
+  return {
+    ...book,
+    title: stored.title,
+    ...(Object.hasOwn(stored, 'author') ? { author: stored.author } : {}),
+    tags: stored.tags,
+    readingStatus: stored.readingStatus,
+    pinned: stored.pinned,
+    coverUrl: stored.coverUrl,
+  };
+}
+
 export interface BuildBookMetadataInput {
   id: string;
   title: string;
@@ -53,7 +66,13 @@ export function buildBookMetadata(input: BuildBookMetadataInput): BookMetadata {
       currentChapterIndex: existing.currentChapterIndex,
       totalChapters: existing.totalChapters,
       wordCount: existing.wordCount,
-      author: existing.author,
+      totalReadingSeconds: existing.totalReadingSeconds,
+      finishedAt: existing.finishedAt,
+      ...(Object.hasOwn(existing, 'author') ? { author: existing.author } : {}),
+      tags: existing.tags,
+      readingStatus: existing.readingStatus,
+      pinned: existing.pinned,
+      coverUrl: existing.coverUrl,
       description: existing.description,
       // Observed path wins over the stored one: a moved/renamed file must
       // refresh the by-sourcePath index, otherwise the stale path stays on

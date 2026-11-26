@@ -73,6 +73,7 @@ export function AnchoredPopover({ anchor, label, onClose, children }: AnchoredPo
 
   return (
     <div
+      data-print-hide
       ref={dialogRef}
       role="dialog"
       aria-label={label}

@@ -18,6 +18,12 @@ import { showToast } from '../utils/toastBus';
 import { TocTab } from './sidebar/TocTab';
 import { LibraryTab } from './sidebar/LibraryTab';
 import { SearchTab } from './sidebar/SearchTab';
+import {
+  loadSearchHistory,
+  rememberSearch,
+  type SearchHistoryEntry,
+} from '@/services/searchHistory';
+import { normalizeSearchQuery, validateSearchQuery, type SearchOptions } from '@/utils/textMatches';
 import { HighlightsTab } from './sidebar/HighlightsTab';
 import { BookmarksTab } from './sidebar/BookmarksTab';
 import { SIDEBAR_TABS, SidebarTabNav } from './sidebar/SidebarTabNav';
@@ -72,6 +78,7 @@ const SidebarComponent: React.FC = () => {
     searchResults,
     searchTruncated,
     searchTotal,
+    searchDetails,
     isSearching,
   } = useAnnotationsSelector(state => state);
   const {
@@ -83,10 +90,11 @@ const SidebarComponent: React.FC = () => {
     handleSearch,
     handleSelectSearchResult,
     setSearchQuery,
-    setSearchResults,
   } = useAnnotationsActions();
 
   const [searchInputVal, setSearchInputVal] = useState('');
+  const [searchOptions, setSearchOptions] = useState<SearchOptions>({});
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>(loadSearchHistory);
   const [tocFilter, setTocFilter] = useState('');
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
   const [highlightQuery, setHighlightQuery] = useState('');
@@ -114,10 +122,9 @@ const SidebarComponent: React.FC = () => {
   // so the visible result list always matches what the user is currently searching for.
   const handleSearchInputChange = (value: string) => {
     setSearchInputVal(value);
-    const trimmed = value.trim();
+    const trimmed = normalizeSearchQuery(value, searchOptions);
     if (!trimmed || trimmed !== searchQuery) {
       setSearchQuery('');
-      setSearchResults([]);
     }
   };
 
@@ -129,13 +136,26 @@ const SidebarComponent: React.FC = () => {
     updateSettings({ spoilerFreeToc: !spoilerFreeToc });
   }, [spoilerFreeToc, updateSettings]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = searchInputVal.trim();
+  const submitSearch = (input: string, options: SearchOptions) => {
+    const query = normalizeSearchQuery(input, options);
     if (!query) return;
-    setSearchQuery(query);
-    const results = handleSearch(query);
-    setSearchResults(results);
+    handleSearch(query, options);
+    if (!validateSearchQuery(query, options)) setSearchHistory(rememberSearch(query, options));
+  };
+
+  const changeSearchOptions = (options: SearchOptions) => {
+    setSearchOptions(options);
+    if (searchQuery) {
+      if (normalizeSearchQuery(searchInputVal, options)) submitSearch(searchInputVal, options);
+      else setSearchQuery('');
+    }
+  };
+
+  const selectSearchHistory = ({ query, options }: SearchHistoryEntry) => {
+    setSearchInputVal(query);
+    setSearchOptions(options);
+    submitSearch(query, options);
+    searchInputRef.current?.focus({ preventScroll: true });
   };
 
   const filteredToc = useMemo(() => filterTocTree(toc, deferredFilter), [toc, deferredFilter]);
@@ -271,11 +291,7 @@ const SidebarComponent: React.FC = () => {
         id={`${idPrefix}-panel-${sidebarTab}`}
         aria-labelledby={`${idPrefix}-tab-${sidebarTab}`}
         tabIndex={0}
-        className={
-          sidebarTab === 'library'
-            ? 'flex-1 overflow-y-auto p-3'
-            : 'flex min-h-0 flex-1 flex-col p-3'
-        }
+        className="flex min-h-0 flex-1 flex-col p-3"
       >
         {sidebarTab === 'toc' && (
           <TocTab
@@ -308,7 +324,16 @@ const SidebarComponent: React.FC = () => {
             searchInputRef={searchInputRef}
             searchInputValue={searchInputVal}
             onSearchInputChange={handleSearchInputChange}
-            onSearchSubmit={handleSearchSubmit}
+            onSearchSubmit={event => {
+              event.preventDefault();
+              submitSearch(searchInputVal, searchOptions);
+            }}
+            searchOptions={searchOptions}
+            onSearchOptionsChange={changeSearchOptions}
+            searchHistory={searchHistory}
+            onSelectHistory={selectSearchHistory}
+            searchError={searchDetails?.error}
+            searchLimited={searchDetails?.outcome?.limited}
             searchQuery={searchQuery}
             searchResults={searchResults}
             searchTruncated={searchTruncated}

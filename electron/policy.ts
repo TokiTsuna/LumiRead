@@ -266,6 +266,15 @@ interface LocalFileActions {
   openInExternalEditor(filePath: string): Promise<string>;
 }
 
+interface PdfExport<W> {
+  showSaveDialog(
+    window: W,
+    options: { title: string; defaultPath: string; filters: OpenDialogOptionsLike['filters'] },
+  ): Promise<{ canceled: boolean; filePath?: string }>;
+  printToPDF(window: W): Promise<Buffer>;
+  writeAtomically(filePath: string, data: Buffer): Promise<void>;
+}
+
 /**
  * Side-effect adapters. `isTrustedSender` + `getWindow` are the security
  * boundary; the rest exist so the handler behavior itself is unit-testable.
@@ -279,6 +288,7 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
   rendererReady(window: W): void;
   showErrorBox(title: string, content: string): void;
   showOpenDialog(window: W, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
+  pdfExport?: PdfExport<W>;
   openExternal(...args: InvokeArgs<'shell:openExternal'>): Promise<void>;
   logError?(message: string, error: unknown): void;
   localFiles?: LocalFileActions;
@@ -313,6 +323,57 @@ const OPEN_FILE_DIALOG_OPTIONS: OpenDialogOptionsLike = {
   properties: ['openFile'],
   filters: OPEN_FILE_FILTERS,
 };
+
+function getPdfDefaultFilename(suggestion: string): string {
+  const basename = suggestion.slice(-1024).split(/[\\/]/).at(-1) ?? '';
+  const cleaned = basename
+    .replace(/[<>:"|?*\u0000-\u001f\u007f]/gu, '-')
+    .replace(/\.{2,}/g, '-')
+    .trim()
+    .replace(/\.pdf$/i, '')
+    .replace(/^[. ]+|[. ]+$/g, '');
+  const stem = Array.from(cleaned)
+    .slice(0, 60)
+    .join('')
+    .replace(/[. ]+$/, '');
+  return `${stem && !WINDOWS_DEVICE_NAME.test(stem) ? stem : 'LumiRead'}.pdf`;
+}
+
+function registerPdfExport<W extends IpcWindow>(
+  ipc: IpcRegistrar,
+  deps: IpcHandlerDependencies<W>,
+): void {
+  const pdf = deps.pdfExport;
+  let exporting = false;
+  ipc.handle('document:exportPdf', async (event, suggestion) => {
+    if (!pdf || exporting || typeof suggestion !== 'string' || !deps.isTrustedSender(event)) {
+      return null;
+    }
+    const window = deps.getWindow();
+    if (!window || window.isDestroyed()) return null;
+    const stillTrusted = () =>
+      deps.isTrustedSender(event) && deps.getWindow() === window && !window.isDestroyed();
+
+    exporting = true;
+    try {
+      const { canceled, filePath } = await pdf.showSaveDialog(window, {
+        title: '导出 PDF',
+        defaultPath: getPdfDefaultFilename(suggestion),
+        filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+      });
+      if (!stillTrusted() || canceled || !filePath) return null;
+      const data = await pdf.printToPDF(window);
+      if (!stillTrusted()) return null;
+      await pdf.writeAtomically(filePath, data);
+      return path.basename(filePath);
+    } catch (error) {
+      deps.logError?.('PDF 导出失败', error);
+      throw new Error('PDF 导出失败');
+    } finally {
+      exporting = false;
+    }
+  });
+}
 
 function withTrustedWindow<W extends IpcWindow>(
   deps: IpcHandlerDependencies<W>,
@@ -556,6 +617,7 @@ export function createIpcHandlers<W extends IpcWindow>(
       registerExternalUrlChannel(ipc, deps);
       registerLocalFileChannels(ipc, deps);
       registerOpenFileDialogChannel(ipc, deps);
+      registerPdfExport(ipc, deps);
       registerBookSessionChannels(ipc, deps);
       ipc.handle(
         'clipboard:writePng',

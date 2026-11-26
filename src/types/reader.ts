@@ -7,11 +7,13 @@ export type {
   BookFormat,
   Bookmark,
   BookMetadata,
+  BookMetadataPatch,
   BookSourceRef,
   FontFamily,
   Highlight,
   HighlightRange,
   ReaderSettings,
+  ReadingStatus,
   ReadingMode,
   ThemeMode,
 } from '@/schemas/reader';

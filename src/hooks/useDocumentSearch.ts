@@ -1,4 +1,13 @@
-import { use, useState, useCallback, useContext, useEffect, useRef, useMemo } from 'react';
+import {
+  use,
+  useState,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useMemo,
+} from 'react';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import {
@@ -9,16 +18,23 @@ import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import { BookMetadata, EpubChapter, SearchMatch } from '../types/reader';
 import {
   searchDocumentOutcome,
+  searchDocumentRegexOutcome,
   clearChapterSearchCache,
   searchEpubSessionOutcome,
+  type SearchDocumentOutcome,
 } from '../services/search';
 import type { EpubResourceSession } from '@/services/epubSession';
 import { showToast } from '../utils/toastBus';
+import { getTextChapterRange, type SearchHeading } from '@/utils/documentStream';
+import { normalizeSearchQuery, validateSearchQuery, type SearchOptions } from '@/utils/textMatches';
 
 export interface UseDocumentSearchOptions {
   currentBook: BookMetadata | null;
   mdPlainText?: string;
   mdSearchText?: string;
+  mdSearchHeadings?: SearchHeading[];
+  mdSearchBlockBreaks?: number[];
+  activeTextHeading?: string | null;
   epubChapters?: EpubChapter[];
   epubSession?: EpubResourceSession;
   chapterReady?: boolean;
@@ -27,10 +43,31 @@ export interface UseDocumentSearchOptions {
   navigation?: NavigationCoordinator;
 }
 
+export interface SearchSelection {
+  ordinal: number;
+  matchIndex: number;
+  chapterIndex?: number;
+}
+
+export interface DocumentSearchDetails {
+  options: SearchOptions;
+  outcome?: SearchDocumentOutcome;
+  error?: string;
+  selection?: SearchSelection;
+}
+
+function cancelSearchJump(navigation: NavigationCoordinator): void {
+  const { token, intent } = navigation.getSnapshot();
+  if (intent?.type === 'search') navigation.cancel(token);
+}
+
 export function useDocumentSearch({
   currentBook,
   mdPlainText,
   mdSearchText,
+  mdSearchHeadings,
+  mdSearchBlockBreaks,
+  activeTextHeading,
   epubChapters,
   epubSession,
   chapterReady = true,
@@ -40,44 +77,50 @@ export function useDocumentSearch({
 }: UseDocumentSearchOptions) {
   const [searchQuery, updateSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
-  const [searchTruncated, setSearchTruncated] = useState(false);
-  const [searchTotal, setSearchTotal] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchDetails, setSearchDetails] = useState<DocumentSearchDetails>();
   const searchRequestRef = useRef(0);
   const searchReadRef = useRef<AbortController | null>(null);
-  const setSearchQuery = useCallback((query: string) => {
-    if (!query.trim()) {
-      searchRequestRef.current++;
-      searchReadRef.current?.abort();
-      setIsSearching(false);
-    }
-    updateSearchQuery(query);
-  }, []);
+  const scopeTargetRef = useRef<string | number | null>(null);
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
   const uiActions = useOptionalUIActions();
   const [fallbackNavigation] = useState(createNavigationCoordinator);
   const navigation =
     suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation ?? fallbackNavigation;
+  const setSearchQuery = useCallback(
+    (query: string) => {
+      if (!query.trim()) {
+        cancelSearchJump(navigation);
+        searchRequestRef.current++;
+        searchReadRef.current?.abort();
+        setIsSearching(false);
+        setSearchResults([]);
+        setSearchDetails(undefined);
+      }
+      updateSearchQuery(query);
+    },
+    [navigation],
+  );
 
   // A document search only needs the book's identity and format.
   const currentBookId = currentBook?.id;
   const currentBookFormat = currentBook?.format;
   const [searchBookId, setSearchBookId] = useState(currentBookId);
-  // Reset before children render, so another book's results never reach the reader DOM.
-  if (searchBookId !== currentBookId) {
+  const corpusVersion = epubSession ?? epubChapters ?? mdSearchText ?? mdPlainText;
+  const [searchCorpusVersion, setSearchCorpusVersion] = useState(corpusVersion);
+  // Clear offsets synchronously when a book or the underlying searchable text changes.
+  if (searchBookId !== currentBookId || searchCorpusVersion !== corpusVersion) {
     setSearchBookId(currentBookId);
+    setSearchCorpusVersion(corpusVersion);
     updateSearchQuery('');
     setSearchResults([]);
-    setSearchTruncated(false);
-    setSearchTotal(0);
     setIsSearching(false);
+    setSearchDetails(undefined);
   }
-  const searchBook = useMemo<BookMetadata | null>(
+  const searchBook = useMemo(
     () =>
-      currentBookId && currentBookFormat
-        ? ({ id: currentBookId, format: currentBookFormat } as BookMetadata)
-        : null,
+      currentBookId && currentBookFormat ? { id: currentBookId, format: currentBookFormat } : null,
     [currentBookId, currentBookFormat],
   );
 
@@ -91,12 +134,11 @@ export function useDocumentSearch({
     primary: false,
   });
 
-  // Clear cache and reset state on currentBook change
   useEffect(() => {
     searchRequestRef.current++;
     searchReadRef.current?.abort();
     clearChapterSearchCache();
-  }, [currentBookId]);
+  }, [currentBookId, corpusVersion]);
   useEffect(
     () => () => {
       searchRequestRef.current++;
@@ -106,45 +148,68 @@ export function useDocumentSearch({
   );
 
   const handleSearch = useCallback(
-    (query: string): SearchMatch[] => {
-      // A new query supersedes any navigation that has not reached its committed chapter.
-      navigation.cancel();
+    (query: string, options: SearchOptions = {}): SearchMatch[] => {
+      cancelSearchJump(navigation);
       const request = ++searchRequestRef.current;
       searchReadRef.current?.abort();
       setIsSearching(false);
+      setSearchResults([]);
+      const normalized = normalizeSearchQuery(query, options);
+      const error = validateSearchQuery(normalized, options);
+      updateSearchQuery(normalized);
+      setSearchDetails({ options, error: error ?? undefined });
+      scopeTargetRef.current =
+        searchBook?.format === 'epub' ? currentChapterIndex : (activeTextHeading ?? null);
 
-      if (!searchBook || !query.trim()) {
-        setSearchResults([]);
-        setSearchTruncated(false);
-        setSearchTotal(0);
-        return [];
-      }
-      if (epubSession && epubChapters) {
+      if (!searchBook || !normalized || error) return [];
+      const textRange =
+        options.scope === 'chapter' && searchBook.format !== 'epub' && mdSearchText
+          ? getTextChapterRange(mdSearchText, mdSearchHeadings, activeTextHeading)
+          : undefined;
+      const textBounds = { range: textRange, blockBreaks: mdSearchBlockBreaks };
+      const applyOutcome = (outcome: SearchDocumentOutcome) => {
+        setSearchResults(outcome.matches);
+        setSearchDetails({ options, outcome });
+      };
+      if ((epubSession && epubChapters) || options.regex) {
         const controller = new AbortController();
         searchReadRef.current = controller;
         setIsSearching(true);
-        setSearchResults([]);
-        setSearchTruncated(false);
-        setSearchTotal(0);
-        void searchEpubSessionOutcome(
-          epubChapters,
-          epubSession,
-          query,
-          () => request !== searchRequestRef.current,
-          controller.signal,
-        )
+        const search =
+          epubSession && epubChapters
+            ? searchEpubSessionOutcome(
+                epubChapters,
+                epubSession,
+                normalized,
+                () => request !== searchRequestRef.current,
+                controller.signal,
+                options,
+                currentChapterIndex,
+              )
+            : searchDocumentRegexOutcome(
+                searchBook,
+                mdPlainText,
+                epubChapters,
+                normalized,
+                mdSearchText,
+                options,
+                currentChapterIndex,
+                controller.signal,
+                textBounds,
+              );
+        void search
           .then(outcome => {
-            if (request !== searchRequestRef.current) return;
-            setSearchResults(outcome.matches);
-            setSearchTruncated(outcome.truncated);
-            setSearchTotal(outcome.totalMatched);
+            if (request === searchRequestRef.current) applyOutcome(outcome);
           })
           .catch(error => {
             if (
               request === searchRequestRef.current &&
               !(error instanceof Error && error.name === 'EpubBudgetExceededError')
-            )
-              showToast(`搜索失败：${error instanceof Error ? error.message : String(error)}`);
+            ) {
+              const message = error instanceof Error ? error.message : String(error);
+              setSearchDetails({ options, error: message });
+              if (!options.regex) showToast(`搜索失败：${message}`);
+            }
           })
           .finally(() => {
             if (searchReadRef.current === controller) searchReadRef.current = null;
@@ -156,19 +221,58 @@ export function useDocumentSearch({
         searchBook,
         mdPlainText,
         epubChapters,
-        query,
+        normalized,
         mdSearchText,
+        options,
+        currentChapterIndex,
+        textBounds,
       );
-      setSearchResults(outcome.matches);
-      setSearchTruncated(outcome.truncated);
-      setSearchTotal(outcome.totalMatched);
+      applyOutcome(outcome);
       return outcome.matches;
     },
-    [searchBook, mdPlainText, mdSearchText, epubChapters, epubSession, navigation],
+    [
+      searchBook,
+      mdPlainText,
+      mdSearchText,
+      mdSearchHeadings,
+      mdSearchBlockBreaks,
+      activeTextHeading,
+      epubChapters,
+      epubSession,
+      navigation,
+      currentChapterIndex,
+    ],
   );
+
+  const refreshScopedSearch = useEffectEvent(() => {
+    if (!searchQuery || searchDetails?.options.scope !== 'chapter') return;
+    const target = currentBookFormat === 'epub' ? currentChapterIndex : (activeTextHeading ?? null);
+    if (target !== scopeTargetRef.current) handleSearch(searchQuery, searchDetails.options);
+  });
+  useEffect(() => {
+    refreshScopedSearch();
+  }, [currentChapterIndex, activeTextHeading]);
 
   const handleSelectSearchResult = useCallback(
     (match: SearchMatch) => {
+      setSearchDetails(details => {
+        if (!details) return;
+        let ordinal = 0;
+        for (const location of details.outcome?.locations ?? []) {
+          if (location.chapterIndex === match.chapterIndex && match.matchIndex < location.count) {
+            return {
+              ...details,
+              selection: {
+                ordinal: ordinal + match.matchIndex + 1,
+                matchIndex: match.matchIndex,
+                chapterIndex: match.chapterIndex,
+              },
+            };
+          }
+          ordinal += location.count;
+        }
+        return details;
+      });
       const targetChapter =
         match.chapterIndex !== undefined && epubChapters && setCurrentChapterIndex
           ? match.chapterIndex
@@ -192,13 +296,42 @@ export function useDocumentSearch({
     ],
   );
 
+  const stepSearch = useCallback(
+    (direction: -1 | 1) => {
+      const { outcome, selection } = searchDetails ?? {};
+      if (!outcome?.totalMatched) return;
+      const total = outcome.totalMatched;
+      let index = selection
+        ? (selection.ordinal - 1 + direction + total) % total
+        : direction > 0
+          ? 0
+          : total - 1;
+      for (const location of outcome.locations ?? []) {
+        if (index < location.count) {
+          handleSelectSearchResult({
+            id: '',
+            snippet: '',
+            rawText: searchQuery,
+            matchIndex: index,
+            chapterIndex: location.chapterIndex,
+          });
+          return;
+        }
+        index -= location.count;
+      }
+    },
+    [searchDetails, searchQuery, handleSelectSearchResult],
+  );
+
   return {
     searchQuery,
     setSearchQuery,
     searchResults,
     setSearchResults,
-    searchTruncated,
-    searchTotal,
+    searchTruncated: searchDetails?.outcome?.truncated ?? false,
+    searchTotal: searchDetails?.outcome?.totalMatched ?? 0,
+    searchDetails,
+    stepSearch,
     isSearching: searchBookId === currentBookId && isSearching,
     handleSearch,
     handleSelectSearchResult,

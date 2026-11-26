@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import {
   getCachedMermaidSvg,
@@ -25,6 +25,7 @@ export interface UseMermaidHydrationOptions {
 
 export interface UseMermaidHydrationResult {
   hydrateMermaidContainers(targetContainer?: HTMLElement): Promise<void>;
+  hydrateMermaidForPrint(targetContainer: HTMLElement): Promise<void>;
 }
 
 function decodeMermaidCode(rawEncoded: string): string {
@@ -75,9 +76,10 @@ export function useMermaidHydration(
   const enableMermaid = settings.enableMermaid;
   const runIdRef = useRef(0);
   const renderIdRef = useRef(0);
+  const [pendingRenders] = useState(() => new WeakMap<HTMLElement, Promise<void>>());
 
   const hydrateSingleContainer = useCallback(
-    (container: HTMLElement, currentRunId: number): void => {
+    (container: HTMLElement, currentRunId: number): Promise<void> | undefined => {
       const rawEncoded = container.getAttribute('data-mermaid-code');
       if (!rawEncoded) return;
 
@@ -120,7 +122,7 @@ export function useMermaidHydration(
           renderedTheme === themeVariant &&
           container.getAttribute('data-mermaid-render-id')?.startsWith(`${currentRunId}:`)
         ) {
-          return;
+          return pendingRenders.get(container);
         }
         container.setAttribute('data-mermaid-theme', themeVariant);
       }
@@ -141,7 +143,7 @@ export function useMermaidHydration(
         isStillCurrentRender(container, variantAtRender, renderId) &&
         contentRef.current?.contains(bodyEl) === true;
 
-      renderMermaidSvgSafe(rawCode, variantAtRender, {
+      const pending = renderMermaidSvgSafe(rawCode, variantAtRender, {
         onLateSettled: lateResult => {
           if (!isCurrentRender()) return;
           if (lateResult.success && lateResult.svg) {
@@ -173,8 +175,10 @@ export function useMermaidHydration(
           container.setAttribute('data-mermaid-theme', variantAtRender);
           dispatchReaderLayoutChange(container);
         });
+      pendingRenders.set(container, pending);
+      return pending;
     },
-    [contentRef, enableMermaid, themeVariant],
+    [contentRef, enableMermaid, pendingRenders, themeVariant],
   );
 
   const hydrateMermaidContainers = useCallback(
@@ -184,7 +188,7 @@ export function useMermaidHydration(
 
       if (targetContainer) {
         if (contentRef.current.contains(targetContainer)) {
-          hydrateSingleContainer(targetContainer, currentRunId);
+          void hydrateSingleContainer(targetContainer, currentRunId);
         }
         return;
       }
@@ -193,8 +197,17 @@ export function useMermaidHydration(
         contentRef.current.querySelectorAll<HTMLElement>('.lumi-mermaid-container');
       if (containers.length === 0) return;
 
-      for (const container of Array.from(containers)) {
-        hydrateSingleContainer(container, currentRunId);
+      for (const container of containers) {
+        void hydrateSingleContainer(container, currentRunId);
+      }
+    },
+    [contentRef, hydrateSingleContainer],
+  );
+
+  const hydrateMermaidForPrint = useCallback(
+    async (targetContainer: HTMLElement) => {
+      if (contentRef.current?.contains(targetContainer)) {
+        await hydrateSingleContainer(targetContainer, runIdRef.current);
       }
     },
     [contentRef, hydrateSingleContainer],
@@ -261,5 +274,5 @@ export function useMermaidHydration(
     hydrateSingleContainer,
   ]);
 
-  return { hydrateMermaidContainers };
+  return { hydrateMermaidContainers, hydrateMermaidForPrint };
 }

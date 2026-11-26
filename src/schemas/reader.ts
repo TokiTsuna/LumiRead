@@ -16,6 +16,7 @@ const settingsFieldSchemas = {
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
   spoilerFreeToc: z.boolean().optional(),
+  readingSpeedCpm: z.int().min(100).max(1000),
   ttsRate: z.number().min(0.5).max(2.5),
   ttsPitch: z.number().min(0.5).max(1.5),
   ttsVoice: z.string().optional(),
@@ -28,6 +29,13 @@ export type ThemeMode = ReaderSettings['theme'];
 export type FontFamily = ReaderSettings['fontFamily'];
 export type ReadingMode = ReaderSettings['readingMode'];
 
+export const coverUrlSchema = z
+  .string()
+  .max(40_000)
+  .regex(
+    /^data:image\/(?:webp|jpeg|png);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/,
+  );
+
 export const bookMetadataSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -38,7 +46,10 @@ export const bookMetadataSchema = z.object({
   contentFingerprint: z.string().optional(),
   format: z.enum(['markdown', 'epub', 'txt']),
   fileSize: z.number(),
-  coverUrl: z.string().optional(),
+  coverUrl: coverUrlSchema.optional(),
+  tags: z.array(z.string().max(40)).max(20).optional(),
+  readingStatus: z.enum(['unread', 'reading', 'finished']).optional(),
+  pinned: z.boolean().optional(),
   addedAt: z.number(),
   lastReadAt: z.number(),
   readingProgress: z.number().min(0).max(100),
@@ -46,6 +57,8 @@ export const bookMetadataSchema = z.object({
   currentChapterIndex: z.number().optional(),
   currentLocation: z.string().optional(),
   wordCount: z.number().optional(),
+  totalReadingSeconds: z.number().nonnegative().optional(),
+  finishedAt: z.int().nonnegative().optional(),
 });
 
 export const highlightSchema = z.object({
@@ -80,10 +93,16 @@ export const bookmarkSchema = z.object({
   createdAt: z.number(),
 });
 
+// Old v3 records and backup files can contain transient or remote cover URLs.
+// Discard those covers on read while keeping the book and its annotations.
+const readableBookMetadataSchema = bookMetadataSchema.extend({
+  coverUrl: coverUrlSchema.optional().catch(undefined),
+});
+
 export const libraryBackupSchema = z.object({
   schemaVersion: z.literal(1),
   exportedAt: z.iso.datetime(),
-  books: z.array(bookMetadataSchema),
+  books: z.array(readableBookMetadataSchema),
   highlights: z.array(highlightSchema),
   bookmarks: z.array(bookmarkSchema),
   settings: settingsSchema.optional(),
@@ -91,6 +110,20 @@ export const libraryBackupSchema = z.object({
 export type LibraryBackup = z.infer<typeof libraryBackupSchema>;
 
 export type BookMetadata = z.infer<typeof bookMetadataSchema>;
+export type ReadingStatus = NonNullable<BookMetadata['readingStatus']>;
+export const bookMetadataPatchSchema = bookMetadataSchema
+  .pick({
+    title: true,
+    author: true,
+    tags: true,
+    readingStatus: true,
+    pinned: true,
+    coverUrl: true,
+  })
+  .extend({ title: z.string().trim().min(1) })
+  .partial()
+  .strict();
+export type BookMetadataPatch = z.infer<typeof bookMetadataPatchSchema>;
 export const bookDataSchema = bookMetadataSchema.extend({
   rawContent: z.string().optional(),
   epubBlob: z.instanceof(Blob).optional(),
@@ -152,12 +185,10 @@ export function parseSettings(value: unknown): Partial<ReaderSettings> {
 }
 
 export function parseBookMetadata(value: unknown): BookMetadata | null {
-  const result = bookMetadataSchema.safeParse(value);
+  const result = readableBookMetadataSchema.safeParse(value);
   if (!result.success) return null;
-
-  // The schema strips runtime payloads (rawContent and epubBlob) from bookMeta.
   const { coverUrl, ...metadata } = result.data;
-  return coverUrl !== undefined && !/^blob:/i.test(coverUrl) ? { ...metadata, coverUrl } : metadata;
+  return coverUrl === undefined ? metadata : { ...metadata, coverUrl };
 }
 
 export function parseHighlight(value: unknown): Highlight | null {

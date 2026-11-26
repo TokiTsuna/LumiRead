@@ -35,6 +35,8 @@ function backup(): LibraryBackup {
         readingProgress: 55,
         currentLocation: '55',
         currentChapterIndex: 3,
+        totalReadingSeconds: 120,
+        finishedAt: 25,
         sourcePath: '/remote/portable.md',
         sourceToken: 'untrusted-credential',
       },
@@ -84,6 +86,8 @@ test('Library backup merge remaps Highlight and Bookmark by contentFingerprint a
   assert.equal(merged.readingProgress, 55);
   assert.equal(merged.currentLocation, '55');
   assert.equal(merged.currentChapterIndex, 3);
+  assert.equal(merged.totalReadingSeconds, 120);
+  assert.equal(merged.finishedAt, 25);
   assert.equal(merged.sourcePath, book.sourcePath);
   assert.equal(merged.sourceToken, book.sourceToken);
   assert.equal((await StorageService.getAllHighlights())[0]?.bookId, book.id);
@@ -93,8 +97,12 @@ test('Library backup merge remaps Highlight and Bookmark by contentFingerprint a
   const older = backup();
   older.books[0].lastReadAt = 20;
   older.books[0].readingProgress = 95;
+  older.books[0].totalReadingSeconds = 150;
+  older.books[0].finishedAt = 23;
   await StorageService.importLibraryBackup(older, 'merge');
   assert.equal((await StorageService.getBookMeta(book.id))?.readingProgress, 55);
+  assert.equal((await StorageService.getBookMeta(book.id))?.totalReadingSeconds, 150);
+  assert.equal((await StorageService.getBookMeta(book.id))?.finishedAt, 23);
   assert.equal((await StorageService.getAllHighlights()).length, 1);
 });
 

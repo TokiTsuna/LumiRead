@@ -1,3 +1,91 @@
+import { SEARCH_BLOCK_SEPARATOR } from '@/utils/protectTokens';
+
+export interface SearchOptions {
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
+  scope?: 'book' | 'chapter';
+}
+
+export const REGEX_TIME_LIMIT_MS = 250;
+export const REGEX_MATCH_LIMIT = 50_000;
+const REGEX_QUERY_LIMIT = 200;
+const WORD_CHARACTER = '[\\p{L}\\p{M}\\p{N}_]';
+const wordCharacter = new RegExp(WORD_CHARACTER, 'u');
+
+/** Track quantifiers inside groups without treating escapes or character classes as syntax. */
+function hasNestedQuantifier(query: string): boolean {
+  const groups = [false];
+  let previousGroupQuantified = false;
+  let inClass = false;
+  for (let i = 0; i < query.length; i++) {
+    const token = query[i];
+    if (token === '\\') {
+      i++;
+    } else if (token === '[' && !inClass) {
+      inClass = true;
+    } else if (token === ']' && inClass) {
+      inClass = false;
+    } else if (!inClass) {
+      if (token === '(') {
+        groups.push(false);
+        if (query[i + 1] === '?') {
+          i += 2;
+          if (query[i] === '<' && query[i + 1] !== '=' && query[i + 1] !== '!')
+            i = query.indexOf('>', i);
+        }
+      } else if (token === ')') {
+        previousGroupQuantified = groups.pop() ?? false;
+        if (previousGroupQuantified) groups[groups.length - 1] = true;
+        continue;
+      } else if ('*+?{'.includes(token)) {
+        if (previousGroupQuantified) return true;
+        groups[groups.length - 1] = true;
+      }
+    }
+    previousGroupQuantified = false;
+  }
+  return false;
+}
+
+function compileSearchRegex(query: string, options: SearchOptions): RegExp {
+  const pattern = options.wholeWord
+    ? `(?<!${WORD_CHARACTER})(?:${query})(?!${WORD_CHARACTER})`
+    : query;
+  return new RegExp(pattern, options.caseSensitive ? 'gu' : 'giu');
+}
+
+export function normalizeSearchQuery(query: string, options?: SearchOptions): string {
+  return options?.regex ? query : query.trim();
+}
+
+export function validateSearchQuery(query: string, options: SearchOptions = {}): string | null {
+  if (query.includes(SEARCH_BLOCK_SEPARATOR)) return '搜索内容包含保留的分隔符';
+  if (!options.regex || !query) return null;
+  if (query.length > REGEX_QUERY_LIMIT) return '正则表达式最多 200 个字符';
+  try {
+    compileSearchRegex(query, options);
+  } catch {
+    return '正则表达式语法无效';
+  }
+  return hasNestedQuantifier(query) ? '正则表达式不能包含嵌套量词' : null;
+}
+
+function isWholeWord(corpus: string, start: number, end: number): boolean {
+  let before = start - 1;
+  const code = corpus.charCodeAt(before);
+  if (code >= 0xdc00 && code <= 0xdfff && before > 0) {
+    const lead = corpus.charCodeAt(before - 1);
+    if (lead >= 0xd800 && lead <= 0xdbff) before--;
+  }
+  const left = corpus.codePointAt(before);
+  const right = corpus.codePointAt(end);
+  return (
+    (left === undefined || !wordCharacter.test(String.fromCodePoint(left))) &&
+    (right === undefined || !wordCharacter.test(String.fromCodePoint(right)))
+  );
+}
+
 interface MatchNode {
   edges: Map<number, number>;
   failure: number;
@@ -75,7 +163,7 @@ interface NormalizedPattern {
   literal: string;
 }
 
-function normalizePattern(target: string): NormalizedPattern | null {
+function normalizePattern(target: string, caseSensitive = false): NormalizedPattern | null {
   const len = target.length;
   if (len === 0) return null;
 
@@ -91,8 +179,8 @@ function normalizePattern(target: string): NormalizedPattern | null {
       hasSpace = true;
       caseInvariant = false;
     } else {
-      const canonical = canonicalUnitCode(code);
-      if (caseInvariant && !isCaseInvariantCode(canonical)) {
+      const canonical = caseSensitive ? code : canonicalUnitCode(code);
+      if (!caseSensitive && caseInvariant && !isCaseInvariantCode(canonical)) {
         caseInvariant = false;
       }
       rawCodes.push(canonical);
@@ -114,8 +202,10 @@ function forEachSinglePatternMatch(
   corpus: string,
   target: string,
   onMatch: (start: number, end: number) => void,
+  caseSensitive = false,
+  accept?: (start: number, end: number) => boolean,
 ): void {
-  const pattern = normalizePattern(target);
+  const pattern = normalizePattern(target, caseSensitive);
   if (!pattern) return;
   const m = pattern.codes.length;
   if (m > MAX_MATCH_PATTERN_LENGTH) {
@@ -136,8 +226,12 @@ function forEachSinglePatternMatch(
     while (pos <= n - step) {
       const hit = corpus.indexOf(literal, pos);
       if (hit === -1) break;
-      onMatch(hit, hit + step);
-      pos = hit + step;
+      if (!accept || accept(hit, hit + step)) {
+        onMatch(hit, hit + step);
+        pos = hit + step;
+      } else {
+        pos = hit + 1;
+      }
     }
     return;
   }
@@ -172,8 +266,12 @@ function forEachSinglePatternMatch(
           j--;
         }
         if (j < 0) {
-          onMatch(i, i + m);
-          i += m;
+          if (!accept || accept(i, i + m)) {
+            onMatch(i, i + m);
+            i += m;
+          } else {
+            i++;
+          }
           continue;
         }
       }
@@ -202,7 +300,7 @@ function forEachSinglePatternMatch(
     if (isAsciiOrUnicodeSpace(code)) {
       while (offset < n && isAsciiOrUnicodeSpace(corpus.charCodeAt(offset))) offset++;
       code = 0x20;
-    } else {
+    } else if (!caseSensitive) {
       code = canonicalUnitCode(code);
     }
 
@@ -214,7 +312,7 @@ function forEachSinglePatternMatch(
       matched++;
       if (matched === m) {
         const matchStart = starts[(normalizedOffset - m + 1) % m];
-        if (matchStart >= nextAllowed) {
+        if (matchStart >= nextAllowed && (!accept || accept(matchStart, offset))) {
           nextAllowed = offset;
           onMatch(matchStart, offset);
         }
@@ -335,6 +433,61 @@ export interface CorpusMatch {
   end: number;
 }
 
+export interface RegexScanResult {
+  ranges: CorpusMatch[];
+  elapsedMs: number;
+  limited: boolean;
+}
+
+/** The interactive caller runs this in a terminable Worker, including each native exec call. */
+export function scanRegexCorpus(
+  corpus: string,
+  query: string,
+  options: SearchOptions,
+  budgetMs = REGEX_TIME_LIMIT_MS,
+  maxMatches = REGEX_MATCH_LIMIT,
+  blockBreaks?: readonly number[],
+): RegexScanResult {
+  const ranges: CorpusMatch[] = [];
+  if (!query || validateSearchQuery(query, options))
+    return { ranges, elapsedMs: 0, limited: false };
+  const started = performance.now();
+  const re = compileSearchRegex(query, options);
+  let synthetic: Set<number> | undefined;
+  for (let blockStart = 0; blockStart < corpus.length;) {
+    const separator = corpus.indexOf(SEARCH_BLOCK_SEPARATOR, blockStart);
+    const end = separator < 0 ? corpus.length : separator;
+    const block = corpus.slice(blockStart, end);
+    re.lastIndex = 0;
+    while (re.lastIndex <= block.length) {
+      const hit = re.exec(block);
+      const elapsedMs = performance.now() - started;
+      if (elapsedMs >= budgetMs) throw new Error('正则搜索超出 250 毫秒执行预算');
+      if (!hit) break;
+      if (!hit[0].length) {
+        re.lastIndex++;
+        // Unicode exec backs up when lastIndex points into a surrogate pair.
+        const code = block.charCodeAt(re.lastIndex);
+        if (code >= 0xdc00 && code <= 0xdfff && block.codePointAt(hit.index)! > 0xffff)
+          re.lastIndex++;
+        continue;
+      }
+      // Exactly one synthetic block break can appear without any source text.
+      const start = blockStart + hit.index;
+      if (blockBreaks?.length && hit[0] === '\n') {
+        synthetic ??= new Set(blockBreaks);
+        if (synthetic.has(start)) continue;
+      }
+      if (ranges.length === maxMatches) return { ranges, elapsedMs, limited: true };
+      ranges.push({ start, end: blockStart + re.lastIndex });
+    }
+    blockStart = end + 1;
+  }
+  const elapsedMs = performance.now() - started;
+  if (elapsedMs >= budgetMs) throw new Error('正则搜索超出 250 毫秒执行预算');
+  return { ranges, elapsedMs, limited: false };
+}
+
 /**
  * C-16: shared single-query scanner used by BOTH searchDocument counting and
  * search-mark injection, so result counts and `data-search-index` can never
@@ -349,15 +502,36 @@ export function forEachCorpusMatch(
   corpus: string,
   query: string,
   onMatch: (start: number, end: number) => void,
+  options?: SearchOptions,
+  blockBreaks?: readonly number[],
 ): void {
-  const trimmedQuery = query.trim();
-  if (!trimmedQuery) return;
-  forEachSinglePatternMatch(corpus, trimmedQuery, onMatch);
+  const normalized = normalizeSearchQuery(query, options);
+  if (!normalized || normalized.includes(SEARCH_BLOCK_SEPARATOR)) return;
+  if (options?.regex) {
+    for (const { start, end } of scanRegexCorpus(
+      corpus,
+      normalized,
+      options,
+      undefined,
+      undefined,
+      blockBreaks,
+    ).ranges)
+      onMatch(start, end);
+    return;
+  }
+  const accept = options?.wholeWord
+    ? (start: number, end: number) => isWholeWord(corpus, start, end)
+    : undefined;
+  forEachSinglePatternMatch(corpus, normalized, onMatch, options?.caseSensitive, accept);
 }
 
 /** Convenience array-returning wrapper over forEachCorpusMatch (tests/diagnostics). */
-export function findMatchesInCorpus(corpus: string, query: string): CorpusMatch[] {
+export function findMatchesInCorpus(
+  corpus: string,
+  query: string,
+  options?: SearchOptions,
+): CorpusMatch[] {
   const matches: CorpusMatch[] = [];
-  forEachCorpusMatch(corpus, query, (start, end) => matches.push({ start, end }));
+  forEachCorpusMatch(corpus, query, (start, end) => matches.push({ start, end }), options);
   return matches;
 }

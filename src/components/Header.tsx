@@ -6,6 +6,7 @@ import {
   Volume2,
   FolderOpen,
   BookmarkPlus,
+  ChartNoAxesColumn,
   SlidersHorizontal,
   X,
   Minus,
@@ -15,6 +16,9 @@ import {
   Minimize,
   Scan,
   Pin,
+  LibraryBig,
+  FileDown,
+  Printer,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
@@ -30,9 +34,39 @@ import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
 import { LocalFileActions } from '@/components/LocalFileActions';
 import type { IElectronAPI } from '@/types/electron';
+import { pdfExportLabel, printDocument } from '@/utils/printDocument';
 
 interface AlwaysOnTopButtonProps {
   api: IElectronAPI;
+}
+
+const ReadingInsightsModal = React.lazy(() =>
+  import('@/components/ReadingInsightsModal').then(module => ({
+    default: module.ReadingInsightsModal,
+  })),
+);
+
+function ReadingInsightsButton() {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        title="阅读统计"
+        aria-label="阅读统计"
+        aria-haspopup="dialog"
+        onClick={() => setIsOpen(true)}
+        className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
+      >
+        <ChartNoAxesColumn aria-hidden="true" className="size-3.5" />
+      </button>
+      {isOpen ? (
+        <React.Suspense fallback={null}>
+          <ReadingInsightsModal onClose={() => setIsOpen(false)} />
+        </React.Suspense>
+      ) : null}
+    </>
+  );
 }
 
 function AlwaysOnTopButton({ api }: AlwaysOnTopButtonProps) {
@@ -143,7 +177,8 @@ function HistoryButtons({ hasBook }: { hasBook: boolean }) {
 }
 
 const HeaderComponent: React.FC = () => {
-  const { cycleTheme, setIsSettingsOpen, toggleFullscreen, toggleZenMode } = useUIActions();
+  const { cycleTheme, setIsSettingsOpen, toggleFullscreen, toggleZenMode, getViewport } =
+    useUIActions();
   const { theme, isFullscreen, isZenMode } = useUISelector(
     state => ({
       theme: state.settings.theme,
@@ -154,7 +189,7 @@ const HeaderComponent: React.FC = () => {
   );
   const currentBook = useReaderSelector(state => state.currentBook);
   const sourceSessionId = useCurrentBookSourceSessionId();
-  const { handleOpenFilePicker } = useReaderActions();
+  const { handleOpenFilePicker, resetReaderSession } = useReaderActions();
   const { handleAddBookmark } = useAnnotationsActions();
   const toggleTts = useTtsActions()?.toggleTts;
   const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
@@ -175,6 +210,8 @@ const HeaderComponent: React.FC = () => {
   }, [isElectron]);
 
   const currentTheme = THEME_CONFIGS.find(t => t.id === theme);
+  const printLabel = currentBook?.format === 'epub' ? '打印当前章节' : '打印文档';
+  const exportLabel = currentBook ? pdfExportLabel(currentBook.format) : '';
   const isMac = isElectron && window.electronAPI?.platform === 'darwin';
   const windowControls = {
     close: {
@@ -216,6 +253,21 @@ const HeaderComponent: React.FC = () => {
 
         <div className="h-4 w-px bg-current/20 hidden sm:block" />
 
+        {currentBook ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (isZenMode) toggleZenMode?.();
+              resetReaderSession();
+            }}
+            title="回到书架"
+            aria-label="回到书架"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-current/20 px-2.5 py-1 text-xs font-medium transition-colors hover:border-current/60 hover:bg-current/5"
+          >
+            <LibraryBig aria-hidden="true" className="size-3.5" />
+            <span className="hidden sm:inline">书架</span>
+          </button>
+        ) : null}
         <button
           onClick={handleOpenFilePicker}
           title="打开本地文档"
@@ -250,10 +302,32 @@ const HeaderComponent: React.FC = () => {
         className="ml-auto flex h-full min-w-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0 md:shrink-0 md:overflow-visible"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
+        <ReadingInsightsButton />
         {currentBook ? <LocalFileActions book={currentBook} sessionId={sourceSessionId} /> : null}
         {api?.isElectron ? <AlwaysOnTopButton api={api} /> : null}
         {currentBook && (
           <>
+            <button
+              type="button"
+              aria-label={printLabel}
+              aria-keyshortcuts="Control+P Meta+P"
+              title={`${printLabel}（Ctrl/⌘+P）`}
+              onClick={() => void printDocument(getViewport)}
+              className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
+            >
+              <Printer aria-hidden="true" className="size-3.5" />
+            </button>
+            {api?.exportPdf ? (
+              <button
+                type="button"
+                aria-label={exportLabel}
+                title={exportLabel}
+                onClick={() => void printDocument(getViewport, currentBook.title)}
+                className="p-1.5 border border-current/20 hover:border-current/60 hover:bg-current/10"
+              >
+                <FileDown aria-hidden="true" className="size-3.5" />
+              </button>
+            ) : null}
             <button
               onClick={() => {
                 Promise.resolve(handleAddBookmark()).catch(err => {

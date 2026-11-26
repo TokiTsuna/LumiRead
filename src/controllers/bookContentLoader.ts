@@ -429,16 +429,15 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       activeSession = result.session ?? null;
       activeBlobUrlsRef.current = result.blobUrls;
 
-      // 3. Merge metadata: preserve passed id/readingProgress/currentLocation, absorb parser metadata
       const mergedMetadata: EpubBookMetadata = {
         ...effectiveMetadata,
-        ...result.metadata,
-        id: effectiveMetadata.id,
         format: 'epub',
         title: effectiveMetadata.title || result.metadata.title,
-        readingProgress: effectiveMetadata.readingProgress || 0,
+        author: Object.hasOwn(effectiveMetadata, 'author')
+          ? effectiveMetadata.author
+          : result.metadata.author,
+        description: effectiveMetadata.description ?? result.metadata.description,
         currentChapterIndex: initialChapter,
-        currentLocation: effectiveMetadata.currentLocation,
         totalChapters: result.chapters.length,
       };
 

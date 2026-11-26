@@ -41,6 +41,7 @@ for (const platform of ['web', 'darwin', 'win32', 'linux']) {
           onOpenFile: () => () => {},
           rendererReady: () => {},
           openNativeFileDialog: async () => null,
+          exportPdf: async () => null,
           readSourceFile: async () => null,
           openDroppedFile: async () => null,
           openExternal: async () => {},

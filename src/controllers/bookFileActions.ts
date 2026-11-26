@@ -14,7 +14,7 @@ import { clearMermaidCache } from '@/services/mermaidService';
 import { clearMarkdownBookState } from '@/utils/markdownBookState';
 import { decodeTextBufferAsync } from '@/utils/textEncoding';
 import { computeTextFingerprintForFile, computeBufferFingerprint } from '@/utils/fileFingerprint';
-import { buildBookMetadata } from '@/utils/bookMetadata';
+import { buildBookMetadata, mergeBookEdits } from '@/utils/bookMetadata';
 import { showToast } from '@/utils/toastBus';
 import { WriteTimeoutError } from '@/utils/writeQueue';
 import {
@@ -383,19 +383,22 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       await enqueueBookSave(
         async signal => {
           if (!request.isCurrent()) return;
+          const latest = await StorageService.getBookMeta(book.id);
+          if (!request.isCurrent()) return;
           const toSave = buildBookToSave(
-            book,
+            latest ? mergeBookEdits(book, latest) : book,
             currentBookRef.current,
             pendingProgressRef.current,
             Date.now(),
           );
-          if (preserveSource)
-            await StorageService.saveBookMeta(
-              applyBookMetaProgress(preserveSource, toSave),
-              signal,
-            );
-          else if (metaOnly) await StorageService.saveBookMeta(toSave, signal);
-          else await StorageService.saveBook(toSave, signal);
+          if (preserveSource) {
+            const source = latest ?? preserveSource;
+            await StorageService.saveBookMeta(applyBookMetaProgress(source, toSave), signal);
+          } else if (metaOnly) {
+            await StorageService.saveBookMeta(toSave, signal);
+          } else {
+            await StorageService.saveBook(toSave, signal);
+          }
           signal?.throwIfAborted();
           // 切换阅读会话不撤销已提交的写入；删除或卸载则作废本次确认。
           committed = request.canConfirmSave();
@@ -483,7 +486,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     const metadata: BookMetadata = {
       ...buildBookMetadata({
         id: bookId,
-        title: input.name.replace(/\.[^/.]+$/, ''),
+        title: reconciledExisting?.title ?? input.name.replace(/\.[^/.]+$/, ''),
         format,
         fileSize: input.fileSize ?? resolvedContentSize(content),
         existing: reconciledExisting,

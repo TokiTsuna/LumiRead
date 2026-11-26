@@ -19,7 +19,7 @@ import { getFontFamilyClass } from '../utils/typography';
 import { matchEpubHref } from '@/utils/epubPaths';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { EPUB_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
-import { useTextDecorations } from '@/hooks/useTextDecorations';
+import { useTextDecorations, type ReaderSearchDecoration } from '@/hooks/useTextDecorations';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
@@ -33,7 +33,7 @@ import { EpubChapterPagination } from './epub/EpubChapterPagination';
 import { DEFAULT_SETTINGS } from '../services/storage';
 import { FootnotePopover, type FootnotePreview } from '@/components/FootnotePopover';
 
-interface EpubViewerProps {
+interface EpubViewerProps extends ReaderSearchDecoration {
   bookId?: string;
   chapters?: EpubChapter[];
   currentChapterIndex?: number;
@@ -139,6 +139,9 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     activeSearchQuery,
     format: 'epub',
     expectedMatchCount,
+    searchOptions: props.searchOptions,
+    searchRanges: props.searchRanges,
+    activeSearchIndex: props.activeSearchIndex,
     resetKey: `${bookId ?? ''}:${currentChapterIndex}`,
   });
 
@@ -297,10 +300,12 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   ) : null;
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col transition-colors duration-200">
+    <div className="reader-print-shell flex-1 h-full min-h-0 flex flex-col transition-colors duration-200">
       {currentChapter?.scopedCss ? <style>{currentChapter.scopedCss}</style> : null}
       {isPaginated && header ? (
-        <div className="shrink-0 px-4 sm:px-8 pt-6 md:pt-8">{header}</div>
+        <div data-print-hide className="shrink-0 px-4 sm:px-8 pt-6 md:pt-8">
+          {header}
+        </div>
       ) : null}
       <div
         id="reader-scroll-container"
@@ -313,7 +318,11 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
             : 'flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-8 md:py-12 flex flex-col'
         }
       >
-        {!isPaginated && header ? <div className="shrink-0">{header}</div> : null}
+        {!isPaginated && header ? (
+          <div data-print-hide className="shrink-0">
+            {header}
+          </div>
+        ) : null}
         {!currentChapter ? (
           <p role="status" className="py-12 text-center text-sm opacity-70">
             此电子书没有可阅读的章节
@@ -346,10 +355,16 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           style={contentStyle}
           dangerouslySetInnerHTML={htmlObject}
         />
-        {!isPaginated && pagination ? <div className="mt-auto shrink-0">{pagination}</div> : null}
+        {!isPaginated && pagination ? (
+          <div data-print-hide className="mt-auto shrink-0">
+            {pagination}
+          </div>
+        ) : null}
       </div>
       {isPaginated && pagination ? (
-        <div className="shrink-0 px-4 sm:px-8 pb-4">{pagination}</div>
+        <div data-print-hide className="shrink-0 px-4 sm:px-8 pb-4">
+          {pagination}
+        </div>
       ) : null}
       {footnote ? (
         <FootnotePopover preview={footnote.preview} onClose={() => setFootnote(null)} />

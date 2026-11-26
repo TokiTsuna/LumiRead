@@ -430,6 +430,24 @@ function configureProductionMenu(): void {
   Menu.setApplicationMenu(menu);
 }
 
+async function writePdfAtomically(filePath: string, data: Buffer): Promise<void> {
+  const temporary = path.join(path.dirname(filePath), `.lumiread-${randomUUID()}.tmp`);
+  const file = await fs.promises.open(temporary, 'wx', 0o600);
+  try {
+    try {
+      await file.writeFile(data);
+    } finally {
+      await file.close();
+    }
+    await fs.promises.rename(temporary, filePath);
+  } catch (error) {
+    await fs.promises.rm(temporary, { force: true }).catch(cleanupError => {
+      logDesktop('无法清理 PDF 临时文件', cleanupError);
+    });
+    throw error;
+  }
+}
+
 function startPrimaryInstance(): void {
   app.setAppLogsPath(portableDir ? path.join(portableDir, 'logs') : undefined);
   logDesktop = createDesktopLogger(app.getPath('logs'));
@@ -446,6 +464,17 @@ function startPrimaryInstance(): void {
     rendererReady: markRendererReady,
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+    pdfExport: {
+      showSaveDialog: (window, options) => dialog.showSaveDialog(window, options),
+      printToPDF: window =>
+        window.webContents.printToPDF({
+          pageSize: 'A4',
+          printBackground: true,
+          generateTaggedPDF: true,
+          generateDocumentOutline: true,
+        }),
+      writeAtomically: writePdfAtomically,
+    },
     openExternal: url => shell.openExternal(url),
     localFiles: {
       getSourceFileKey,

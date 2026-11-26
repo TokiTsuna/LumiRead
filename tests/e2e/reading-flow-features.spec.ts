@@ -198,6 +198,7 @@ test('local asset lightbox zooms, copies, and closes when switching books or EPU
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator('.epub-content h1')).toHaveText('第一章：序幕与启程');
+    await expect(page.getByRole('button', { name: '前进阅读位置' })).toBeEnabled();
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator('.reader-content h1 .heading-text')).toHaveText(
       'LumiRead 实时运行时回归手册',

@@ -15,10 +15,12 @@ import { clearChapterSearchCache } from '@/services/search';
 import { clearMermaidCache } from '@/services/mermaidService';
 import { createStore } from '@/state/createStore';
 import { createProgressStore, mergePersistedProgress } from '@/state/progressStore';
+import { bookMetadataPatchSchema } from '@/schemas/reader';
 import type {
   ActiveDocument,
   BookData,
   BookMetadata,
+  BookMetadataPatch,
   ChapterChangeSource,
   ReaderSettings,
   TocItem,
@@ -32,7 +34,8 @@ import {
   type NavigationPosition,
 } from '@/controllers/navigationHistory';
 import type { ReaderViewportHandle } from '@/types/viewport';
-import { isEpubBook, isTextBook } from '@/utils/bookMetadata';
+import { isEpubBook, isTextBook, mergeBookEdits } from '@/utils/bookMetadata';
+import { createCoverThumbnail } from '@/utils/coverThumbnail';
 import { selectReaderTocItem } from '@/utils/tocNavigation';
 import { showToast } from '@/utils/toastBus';
 import { libraryWriteQueue } from '@/utils/writeQueue';
@@ -217,6 +220,7 @@ export function createBookSessionController(
   }
   const persistedProgress = (bookId: string) => progressStore.getState().persistedByBookId[bookId];
   let shelfRevision = 0;
+  let libraryGeneration = 0;
   function set<K extends keyof ReaderState>(key: K, value: ReaderState[K]): void {
     store.setState(state => (Object.is(state[key], value) ? state : { ...state, [key]: value }));
   }
@@ -443,6 +447,61 @@ export function createBookSessionController(
     );
   };
 
+  async function updateBookMetadata(
+    bookId: string,
+    patch: BookMetadataPatch,
+    onlyMissingCover = false,
+  ): Promise<boolean> {
+    const { title, ...fields } = bookMetadataPatchSchema.parse(patch);
+    const edit = title === undefined ? fields : { ...fields, title };
+    const generation = libraryGeneration;
+    return libraryWriteQueue.run(async signal => {
+      const canEdit = () =>
+        !restoringBackup &&
+        generation === libraryGeneration &&
+        !deletedBookIdsRef.current.has(bookId);
+      if (!canEdit()) return false;
+      const book = await StorageService.getBookMeta(bookId);
+      if (!book || !canEdit() || (onlyMissingCover && (book.format !== 'epub' || book.coverUrl)))
+        return false;
+
+      const updated = { ...book, ...edit };
+      await StorageService.saveBookMeta(updated, signal);
+      signal.throwIfAborted();
+      if (canEdit()) {
+        updateBookList(books => books.map(entry => (entry.id === bookId ? updated : entry)));
+        const current = store.getState().session.document?.book;
+        if (current?.id === bookId) send({ type: 'metadata', book: { ...current, ...edit } });
+      }
+      return true;
+    });
+  }
+
+  const pendingCovers = new Set<string>();
+  function scheduleEpubCover(book: BookMetadata, source: Blob): void {
+    if (book.coverUrl || pendingCovers.has(book.id) || typeof window === 'undefined') return;
+    pendingCovers.add(book.id);
+    const generation = libraryGeneration;
+    const thumbnail = async () => {
+      try {
+        if (!mounted || generation !== libraryGeneration || restoringBackup) return;
+        const coverUrl = await createCoverThumbnail(source);
+        if (coverUrl && mounted && generation === libraryGeneration) {
+          await updateBookMetadata(book.id, { coverUrl }, true);
+        }
+      } catch (error) {
+        console.warn('无法保存 EPUB 封面缩略图', error);
+      } finally {
+        pendingCovers.delete(book.id);
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => void thumbnail(), { timeout: 1500 });
+    } else {
+      window.setTimeout(() => void thumbnail(), 0);
+    }
+  }
+
   /**
    * Resolve the latest queued or saved progress before a reopened Viewer mounts.
    */
@@ -558,7 +617,23 @@ export function createBookSessionController(
         set('isLoading', true);
       },
       finishContentLoad,
-      commitBookOpen: commit => send({ type: 'open', commit }, true),
+      commitBookOpen(commit) {
+        const stored = store.getState().books.find(book => book.id === commit.book.id);
+        if (commit.format === 'text') {
+          send(
+            {
+              type: 'open',
+              commit: stored ? { ...commit, book: mergeBookEdits(commit.book, stored) } : commit,
+            },
+            true,
+          );
+          return;
+        }
+        const book = stored ? mergeBookEdits(commit.book, stored) : commit.book;
+        const { coverBlob, ...result } = commit.result;
+        send({ type: 'open', commit: { ...commit, book, result } }, true);
+        if (coverBlob) scheduleEpubCover(book, coverBlob);
+      },
       replaceTextContent: result => send({ type: 'reparse', result }),
     },
   });
@@ -664,6 +739,7 @@ export function createBookSessionController(
 
   async function prepareForBackupRestore(): Promise<() => void> {
     restoringBackup = true;
+    libraryGeneration++;
     loadSeqRef.current++;
     disposeFiles();
     cancelBookLoad();
@@ -772,6 +848,8 @@ export function createBookSessionController(
 
   const actions = {
     ...fileActions,
+    handleUpdateBookMetadata: (bookId: string, patch: BookMetadataPatch) =>
+      updateBookMetadata(bookId, patch),
     handleDeleteBook: async (bookId: string) => {
       const deleted = await fileActions.handleDeleteBook(bookId);
       if (deleted)

@@ -3,8 +3,16 @@ import type { RefObject } from 'react';
 import type { Highlight } from '@/types/reader';
 import { createTextDecorationLayer } from '@/utils/domHighlights';
 import type { TextDecorationLayer } from '@/utils/domHighlights';
+import type { CorpusMatch, SearchOptions } from '@/utils/textMatches';
 
-interface UseTextDecorationsOptions {
+export interface ReaderSearchDecoration {
+  searchOptions?: SearchOptions;
+  searchRanges?: readonly CorpusMatch[];
+  textRange?: CorpusMatch;
+  activeSearchIndex?: number;
+}
+
+interface UseTextDecorationsOptions extends ReaderSearchDecoration {
   contentRef: RefObject<HTMLElement | null>;
   baseHtml: string;
   highlights: Highlight[];
@@ -22,6 +30,10 @@ export function useTextDecorations({
   activeSearchQuery,
   format,
   expectedMatchCount,
+  searchOptions,
+  searchRanges,
+  textRange,
+  activeSearchIndex,
   resetKey,
 }: UseTextDecorationsOptions): RefObject<TextDecorationLayer | null> {
   const layer = useRef<TextDecorationLayer | null>(null);
@@ -37,8 +49,28 @@ export function useTextDecorations({
   }, [contentRef, baseHtml, format, resetKey]);
 
   useLayoutEffect(() => {
-    layer.current?.update(highlights, activeSearchQuery, expectedMatchCount);
-  }, [contentRef, baseHtml, format, resetKey, highlights, activeSearchQuery, expectedMatchCount]);
+    layer.current?.update(
+      highlights,
+      activeSearchQuery,
+      expectedMatchCount,
+      searchOptions,
+      searchRanges,
+      textRange,
+      activeSearchIndex,
+    );
+  }, [
+    contentRef,
+    baseHtml,
+    format,
+    resetKey,
+    highlights,
+    activeSearchQuery,
+    expectedMatchCount,
+    searchOptions,
+    searchRanges,
+    textRange,
+    activeSearchIndex,
+  ]);
 
   return layer;
 }

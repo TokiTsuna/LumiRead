@@ -17,10 +17,17 @@ import { shallowEqual } from '@/state/createStore';
 import { useProgress } from '@/hooks/useProgress';
 import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
-import { getEpubChapterPlainText, getEpubChapterWeight } from '@/utils/htmlUtils';
+import { getEpubChapterWeight } from '@/utils/htmlUtils';
+import { getTextChapterRange } from '@/utils/documentStream';
+import {
+  countWords,
+  DEFAULT_READING_SPEED_CPM,
+  estimateEpubChapterWords,
+  estimateReadingMinutes,
+} from '@/utils/readingTime';
 import { getReaderScrollMetrics } from '@/utils/readerScroll';
 import type { ReaderViewportHandle } from '@/types/viewport';
-import type { EpubChapter, TocItem } from '@/types/reader';
+import type { TocItem } from '@/types/reader';
 
 const EMPTY_TOC: TocItem[] = [];
 
@@ -53,33 +60,38 @@ function getTextChapterTitle(
   return item?.title ?? toc[0]?.title;
 }
 
-function estimateEpubReadingMinutes(bookId: string | undefined, chapters: EpubChapter[]): number {
-  const wordCount = chapters.reduce((sum, chapter) => {
-    const text = getEpubChapterPlainText(chapter, bookId);
-    // 与 Markdown/TXT 的估时口径一致：汉字 + 英文词，每分钟约 300 字/词。
-    const cjkCount = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
-    const englishCount = (text.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_-]+/g) ?? [])
-      .length;
-    return sum + cjkCount + englishCount;
-  }, 0);
-  return Math.ceil(wordCount / 300);
+function headingPercent(
+  viewport: ReaderViewportHandle | null | undefined,
+  id?: string,
+): number | undefined {
+  const container = viewport?.getScrollContainer();
+  const content = viewport?.getContentElement();
+  const heading = id ? content?.ownerDocument.getElementById(id) : undefined;
+  if (!container || !heading || !content?.contains(heading) || !heading.getClientRects().length)
+    return undefined;
+  const { horizontal, extent, offset } = getReaderScrollMetrics(container);
+  if (extent <= 0) return undefined;
+  const edge = horizontal ? 'left' : 'top';
+  const position =
+    offset + heading.getBoundingClientRect()[edge] - container.getBoundingClientRect()[edge];
+  return Math.min(100, Math.max(0, (100 * position) / extent));
 }
 
 export const BottomBar: React.FC = () => {
   const {
     currentBook,
-    mdWordCount,
-    mdReadingTimeMinutes,
+    mdParseResult,
     chapters,
+    activeEpubChapter,
     toc,
     activeTocId,
     currentChapterIndex,
   } = useReaderSelector(
     state => ({
       currentBook: state.currentBook,
-      mdWordCount: state.mdParseResult?.wordCount,
-      mdReadingTimeMinutes: state.mdParseResult?.readingTimeMinutes,
+      mdParseResult: state.mdParseResult,
       chapters: state.epubParseResult?.chapters,
+      activeEpubChapter: state.epubParseResult?.activeChapter,
       toc: state.toc ?? EMPTY_TOC,
       activeTocId: state.activeTocId,
       currentChapterIndex: state.currentChapterIndex ?? 0,
@@ -88,6 +100,12 @@ export const BottomBar: React.FC = () => {
   );
   const { readingProgress } = useProgress();
   const uiActions = useOptionalUIActions();
+  const readingSpeed = useUISelector(
+    state => state.settings.readingSpeedCpm,
+    undefined,
+    DEFAULT_READING_SPEED_CPM,
+  );
+  const [chapterTime, setChapterTime] = useState(false);
   const isAnyModalOpen = useUISelector(state => state.isAnyModalOpen, undefined, false);
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
@@ -104,7 +122,7 @@ export const BottomBar: React.FC = () => {
     setGoTo(null);
 
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
-  const { chapterTicks, chapterStarts, epubReadingTimeMinutes } = useMemo(() => {
+  const { chapterTicks, chapterStarts } = useMemo(() => {
     if (currentBook?.format === 'epub' && chapters) {
       const bookId = currentBook.id;
       const chapterWeights = chapters.map(chapter => getEpubChapterWeight(chapter, bookId));
@@ -121,15 +139,35 @@ export const BottomBar: React.FC = () => {
           getChapterWeight: (_chapter, index) => chapterWeights[index] ?? 1,
         }),
         chapterStarts,
-        epubReadingTimeMinutes: estimateEpubReadingMinutes(bookId, chapters),
       };
     }
     return {
       chapterTicks: computeChapterTicks(toc, 0),
       chapterStarts: [],
-      epubReadingTimeMinutes: undefined,
     };
   }, [currentBook?.format, currentBook?.id, chapters, toc]);
+
+  const epubChapterWords = useMemo(
+    () =>
+      chapters ? estimateEpubChapterWords(chapters, activeEpubChapter, currentBook?.id) : undefined,
+    [chapters, activeEpubChapter, currentBook?.id],
+  );
+  const estimatedBookWords = useMemo(
+    () => epubChapterWords?.reduce((sum, words) => sum + words, 0),
+    [epubChapterWords],
+  );
+  const textChapter = useMemo(() => {
+    if (!chapterTime || !mdParseResult?.searchText) return undefined;
+    const { searchText, searchHeadings } = mdParseResult;
+    const { start, end, index } = getTextChapterRange(searchText, searchHeadings, activeTocId);
+    return {
+      words: countWords(searchText.slice(start, end)),
+      start: (start / searchText.length) * 100,
+      end: (end / searchText.length) * 100,
+      heading: index === 0 ? undefined : searchHeadings?.[index]?.id,
+      nextHeading: searchHeadings?.[index + 1]?.id,
+    };
+  }, [chapterTime, mdParseResult, activeTocId]);
 
   const tocChapterIndex = useMemo(() => {
     const activeMap = buildTocActiveMap(toc, activeTocId ?? null);
@@ -175,13 +213,27 @@ export const BottomBar: React.FC = () => {
   if (!currentBook) return null;
 
   const roundedProgress = Math.min(100, Math.max(0, Math.round(readingProgress)));
-  const wordCount = mdWordCount ?? currentBook.wordCount;
-  const readingTimeMinutes =
-    mdReadingTimeMinutes ?? (wordCount ? Math.ceil(wordCount / 300) : epubReadingTimeMinutes);
+  const wordCount = mdParseResult?.wordCount ?? currentBook.wordCount;
+  let wordsForEstimate =
+    currentBook.format === 'epub' && !wordCount ? (estimatedBookWords ?? wordCount) : wordCount;
+  let start = 0;
+  let end = 100;
+  if (chapterTime && epubChapterWords?.length) {
+    wordsForEstimate = epubChapterWords[currentChapterIndex];
+    start = chapterStarts[currentChapterIndex] ?? 0;
+    end = chapterStarts[currentChapterIndex + 1] ?? 100;
+  } else if (textChapter) {
+    const viewport = uiActions?.getViewport?.();
+    wordsForEstimate = textChapter.words;
+    start = headingPercent(viewport, textChapter.heading) ?? textChapter.start;
+    end = headingPercent(viewport, textChapter.nextHeading) ?? textChapter.end;
+  }
+  const remainingFraction =
+    end > start ? Math.min(1, Math.max(0, (end - readingProgress) / (end - start))) : 0;
   const remainingMinutes =
-    readingTimeMinutes === undefined
+    wordsForEstimate === undefined
       ? undefined
-      : Math.ceil(((100 - roundedProgress) / 100) * readingTimeMinutes);
+      : estimateReadingMinutes(wordsForEstimate * remainingFraction, readingSpeed);
   const chapterCount = currentBook.format === 'epub' ? (chapters?.length ?? 0) : toc.length;
   const chapterNumber = Math.min(
     chapterCount,
@@ -270,7 +322,14 @@ export const BottomBar: React.FC = () => {
           <span className="hidden opacity-80 sm:inline">{wordCount.toLocaleString()} 字</span>
         ) : null}
         {remainingMinutes !== undefined ? (
-          <span className="hidden opacity-80 sm:inline">剩余约 {remainingMinutes} 分钟</span>
+          <button
+            type="button"
+            title={chapterTime ? '查看全书剩余时长' : '查看本章剩余时长'}
+            onClick={() => setChapterTime(previous => !previous)}
+            className="hidden rounded-full border border-current/20 px-2 py-0.5 hover:bg-current/10 sm:inline-flex"
+          >
+            {chapterTime ? '本章' : '全书'}剩余约 {remainingMinutes} 分钟
+          </button>
         ) : null}
       </div>
       {goTo ? (

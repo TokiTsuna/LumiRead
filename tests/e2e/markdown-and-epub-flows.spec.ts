@@ -8,6 +8,61 @@ import {
 } from './helpers/electronApp';
 
 test.describe('Core Markdown & EPUB reading flows', () => {
+  test('Ctrl+F 正则搜索和 F3 在惰性 EPUB 的全书命中中步进', async () => {
+    const handle = await launchLumiRead({ filePath: FIXTURE_EPUB });
+    try {
+      const { page } = handle;
+      const heading = page.locator('.epub-content h1');
+      await expect(heading).toHaveText('第一章：序幕与启程');
+      await page.keyboard.press('Control+f');
+      const input = page.getByRole('textbox', { name: '搜索文档全文' });
+      await expect(input).toBeFocused();
+      const regex = page.getByRole('button', { name: '正则表达式' });
+      await regex.click();
+      await expect(regex).toHaveAttribute('aria-pressed', 'true');
+      const scope = page.getByRole('button', { name: '仅本章' });
+      await scope.click();
+      const query = '第[一二三]章：';
+      await input.fill(query);
+      await input.press('Enter');
+      const stepper = page.getByRole('group', { name: '搜索命中导航' });
+      await expect(stepper.getByRole('status')).toHaveText('0/1');
+      await scope.click();
+      await expect(stepper.getByRole('status')).toHaveText('0/3');
+
+      const activeMark = page.locator('.epub-content mark[data-search-current]');
+      await page.keyboard.press('F3');
+      await expect(stepper.getByRole('status')).toHaveText('1/3');
+      await expect(activeMark).toHaveText('第一章：');
+      await page.keyboard.press('F3');
+      await expect(stepper.getByRole('status')).toHaveText('2/3');
+      await expect(activeMark).toHaveText('第二章：');
+      await page.keyboard.press('Shift+F3');
+      await expect(stepper.getByRole('status')).toHaveText('1/3');
+      await expect(activeMark).toHaveText('第一章：');
+      await page.keyboard.press('Shift+F3');
+      await expect(stepper.getByRole('status')).toHaveText('3/3');
+      await expect(activeMark).toHaveText('第三章：');
+
+      await page.getByRole('button', { name: '清空搜索' }).click();
+      await expect(stepper).toBeHidden();
+      await page.getByText('搜索历史', { exact: true }).click();
+      await page.getByRole('button', { name: query, exact: true }).click();
+      await expect(input).toHaveValue(query);
+      await expect(stepper.getByRole('status')).toHaveText('0/3');
+
+      await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+      const insights = page.getByRole('dialog', { name: '阅读统计' });
+      await expect(insights.getByRole('listitem')).toHaveCount(84);
+      await expect(insights.getByText('连续阅读')).toBeVisible();
+      await insights.getByRole('button', { name: '关闭阅读统计' }).click();
+      await expect(insights).toBeHidden();
+      await handle.assertNoRuntimeErrors();
+    } finally {
+      await handle.close();
+    }
+  });
+
   test('renders local Markdown features and preserves reading position & icon geometry across scroll/paginated modes', async () => {
     const handle = await launchLumiRead({ filePath: FIXTURE_MD });
     try {
@@ -195,6 +250,10 @@ test.describe('Core Markdown & EPUB reading flows', () => {
 
         // Chapter 1 renders along with its embedded illustration via disk EPUB session.
         await expect(page.locator('.epub-content h1')).toHaveText('第一章：序幕与启程');
+        const remainingTime = page.getByRole('button', { name: /全书剩余约 [1-9]\d* 分钟/ });
+        await expect(remainingTime).toBeVisible();
+        await remainingTime.click();
+        await expect(page.getByRole('button', { name: /本章剩余约 [1-9]\d* 分钟/ })).toBeVisible();
         const epubImg = page.locator('.epub-content img[alt="第一章插图"]');
         await expect(epubImg).toBeVisible();
         await expect

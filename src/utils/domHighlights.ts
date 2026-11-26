@@ -1,13 +1,20 @@
 import type { Highlight } from '@/types/reader';
 import { buildTextNodeIndex, MAX_HIGHLIGHT_TEXT_LENGTH } from '@/utils/documentStream';
 import type { TextNodeIndex, TextNodeSegment } from '@/utils/documentStream';
-import { forEachCorpusMatch, forEachTextMatch } from '@/utils/textMatches';
+import {
+  forEachCorpusMatch,
+  forEachTextMatch,
+  normalizeSearchQuery,
+  type CorpusMatch,
+  type SearchOptions,
+} from '@/utils/textMatches';
 
 interface DecorationRange {
   start: number;
   end: number;
   highlight?: Highlight;
   searchIndex?: number;
+  searchCurrent?: boolean;
 }
 
 interface VisibleRange extends DecorationRange {
@@ -29,7 +36,15 @@ export interface TextDecorationLayer {
     readonly highlightMatchRuns: number;
     readonly searchMatchRuns: number;
   };
-  update(highlights: Highlight[], query?: string, expectedMatchCount?: number): void;
+  update(
+    highlights: Highlight[],
+    query?: string,
+    expectedMatchCount?: number,
+    searchOptions?: SearchOptions,
+    searchRanges?: readonly CorpusMatch[],
+    textRange?: CorpusMatch,
+    activeIndex?: number,
+  ): void;
   clear(): void;
   /** 基于实时维护的 offsets WeakMap 在 O(1) 内反查 DOM 端点对应的语料偏移（兼容 splitText/<mark>）。 */
   resolveDomPoint(node: Node, offset: number, bias?: 'start' | 'end'): number | null;
@@ -59,19 +74,54 @@ function matchHighlights(corpus: string, highlights: Highlight[]): DecorationRan
 }
 
 function matchSearch(
-  corpus: string,
+  index: TextNodeIndex,
   query: string,
-  format: 'markdown' | 'epub',
-  expectedMatchCount: number | undefined,
+  limit: number,
+  options?: SearchOptions,
+  precomputed?: readonly CorpusMatch[],
+  textRange?: CorpusMatch,
+  extraIndex?: number,
 ): DecorationRange[] {
   if (!query) return [];
-  const limit = format === 'epub' ? Infinity : (expectedMatchCount ?? 60);
+  const { corpus, segments } = index;
+  if (precomputed) {
+    const ranges = precomputed.slice(0, limit).map(({ start, end }, searchIndex) => ({
+      start,
+      end,
+      searchIndex,
+    }));
+    const extra = extraIndex === undefined ? undefined : precomputed[extraIndex];
+    if (extra && extraIndex !== undefined) ranges.push({ ...extra, searchIndex: extraIndex });
+    return ranges;
+  }
   const ranges: DecorationRange[] = [];
   let searchIndex = 0;
-  forEachCorpusMatch(corpus, query, (start, end) => {
-    if (searchIndex < limit) ranges.push({ start, end, searchIndex });
-    searchIndex++;
-  });
+  const offset = textRange?.start ?? 0;
+  const blockBreaks: number[] | undefined = options?.regex ? [] : undefined;
+  if (blockBreaks) {
+    let previousEnd = 0;
+    for (const segment of segments) {
+      for (
+        let i = Math.max(previousEnd, offset);
+        i < segment.start && i < (textRange?.end ?? corpus.length);
+        i++
+      ) {
+        if (corpus[i] === '\n') blockBreaks.push(i - offset);
+      }
+      previousEnd = segment.end;
+    }
+  }
+  forEachCorpusMatch(
+    textRange ? corpus.slice(offset, textRange.end) : corpus,
+    query,
+    (start, end) => {
+      if (searchIndex < limit || searchIndex === extraIndex)
+        ranges.push({ start: start + offset, end: end + offset, searchIndex });
+      searchIndex++;
+    },
+    options,
+    blockBreaks,
+  );
   return ranges;
 }
 
@@ -108,6 +158,7 @@ function sameLocalRanges(
       x.start !== y.start ||
       x.end !== y.end ||
       x.searchIndex !== y.searchIndex ||
+      x.searchCurrent !== y.searchCurrent ||
       x.highlight?.id !== y.highlight?.id ||
       x.highlight?.color !== y.highlight?.color ||
       x.highlight?.note !== y.highlight?.note
@@ -186,6 +237,7 @@ function makeMark(document: Document, range: DecorationRange): HTMLElement {
   } else {
     mark.className = 'search-highlight';
     mark.dataset.searchIndex = String(range.searchIndex);
+    if (range.searchCurrent) mark.dataset.searchCurrent = '';
   }
   return mark;
 }
@@ -209,6 +261,11 @@ export function createTextDecorationLayer(
   let cachedHighlights: Highlight[] | null = null;
   let cachedHighlightRanges: DecorationRange[] = [];
   let cachedQuery = '';
+  let cachedOptionsKey = 0;
+  let cachedPrecomputed: readonly CorpusMatch[] | undefined;
+  let cachedTextRange: CorpusMatch | undefined;
+  let cachedActiveIndex: number | undefined;
+  let cachedExtraIndex: number | undefined;
   let cachedExpectedMatchCount: number | undefined = undefined;
   let cachedSearchRanges: DecorationRange[] = [];
   let initialized = false;
@@ -497,14 +554,27 @@ export function createTextDecorationLayer(
     stats,
     resolveDomPoint,
     resolveDomRange,
-    update(highlights, query, expectedMatchCount) {
-      const normalizedQuery = (query ?? '').trim();
+    update(highlights, query, expectedMatchCount, options, precomputed, textRange, activeIndex) {
+      const normalizedQuery = normalizeSearchQuery(query ?? '', options);
+      const optionsKey =
+        Number(Boolean(options?.caseSensitive)) |
+        (Number(Boolean(options?.wholeWord)) << 1) |
+        (Number(Boolean(options?.regex)) << 2) |
+        (Number(options?.scope === 'chapter') << 3);
       const hlChanged = !initialized || !sameHighlights(cachedHighlights, highlights);
+      const limit = format === 'epub' ? Infinity : (expectedMatchCount ?? 60);
+      const extraIndex =
+        activeIndex !== undefined && activeIndex >= limit ? activeIndex : undefined;
       const searchChanged =
         !initialized ||
         normalizedQuery !== cachedQuery ||
+        optionsKey !== cachedOptionsKey ||
+        precomputed !== cachedPrecomputed ||
+        textRange !== cachedTextRange ||
+        extraIndex !== cachedExtraIndex ||
         expectedMatchCount !== cachedExpectedMatchCount;
-      if (!hlChanged && !searchChanged) return;
+      if (!hlChanged && !searchChanged && activeIndex === cachedActiveIndex) return;
+      cachedActiveIndex = activeIndex;
 
       initialized = true;
       if (hlChanged) {
@@ -514,23 +584,40 @@ export function createTextDecorationLayer(
       }
       if (searchChanged) {
         cachedQuery = normalizedQuery;
+        cachedOptionsKey = optionsKey;
+        cachedPrecomputed = precomputed;
+        cachedTextRange = textRange;
+        cachedExtraIndex = extraIndex;
         cachedExpectedMatchCount = expectedMatchCount;
-        cachedSearchRanges = matchSearch(index.corpus, normalizedQuery, format, expectedMatchCount);
+        cachedSearchRanges = matchSearch(
+          index,
+          normalizedQuery,
+          limit,
+          options,
+          precomputed,
+          textRange,
+          extraIndex,
+        );
         stats.searchMatchRuns++;
       }
 
-      const combined =
-        cachedHighlightRanges.length === 0
-          ? cachedSearchRanges.slice()
-          : cachedSearchRanges.length === 0
-            ? cachedHighlightRanges.slice()
-            : [...cachedHighlightRanges, ...cachedSearchRanges];
+      const combined = [
+        ...cachedHighlightRanges,
+        ...cachedSearchRanges.map(range =>
+          range.searchIndex === activeIndex ? { ...range, searchCurrent: true } : range,
+        ),
+      ];
       applyIncremental(groupBySegment(visibleRanges(combined)));
     },
     clear() {
       cachedHighlights = null;
       cachedHighlightRanges = [];
       cachedQuery = '';
+      cachedOptionsKey = 0;
+      cachedPrecomputed = undefined;
+      cachedTextRange = undefined;
+      cachedActiveIndex = undefined;
+      cachedExtraIndex = undefined;
       cachedExpectedMatchCount = undefined;
       cachedSearchRanges = [];
       initialized = false;

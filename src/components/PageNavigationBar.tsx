@@ -26,6 +26,7 @@ export function PageNavigationBar({
 }: PageNavigationBarProps): ReactNode {
   return (
     <nav
+      data-print-hide
       aria-label="分页导航"
       className="shrink-0 flex items-center justify-center gap-3 py-3 select-none"
       data-testid={testIdPrefix ? `${testIdPrefix}-controls` : undefined}

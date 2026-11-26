@@ -50,6 +50,7 @@ test('useElectronBridge 先订阅再发送就绪握手，转发载荷并在卸�
     onWindowStateChange: () => () => {},
     rendererReady,
     openNativeFileDialog: async () => null,
+    exportPdf: async () => null,
     readSourceFile: async () => null,
     openDroppedFile: async () => null,
     openExternal: async () => {},

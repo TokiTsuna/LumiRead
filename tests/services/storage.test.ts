@@ -21,6 +21,44 @@ import {
 import { BookData, Highlight, Bookmark } from '../../src/types/reader';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { LOCAL_BOOK_CACHE_LIMIT_BYTES } from '@/services/bookSource';
+import { accumulateBookReadingTime } from '@/services/readingStats';
+
+test('阅读时长与首次读完时间在现有 bookMeta 进度事务内一并写入', async () => {
+  const env = await installDomGlobals();
+  const book: BookData = {
+    id: 'reading-time-storage',
+    title: 'Reading time',
+    format: 'markdown',
+    fileSize: 0,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+  };
+  try {
+    await StorageService.saveBook(book);
+    accumulateBookReadingTime(book.id, 0, 42.5);
+    const transact = mock.method(IDBDatabase.prototype, 'transaction');
+    try {
+      await StorageService.updateProgress(book.id, 100, '100', 0, { updatedAt: 1000 });
+      assert.equal(transact.mock.callCount(), 1);
+      assert.deepEqual(transact.mock.calls[0]?.arguments.slice(0, 2), [['bookMeta'], 'readwrite']);
+    } finally {
+      transact.mock.restore();
+    }
+    const complete = await StorageService.getBookMeta(book.id);
+    assert.equal(complete?.totalReadingSeconds, 42.5);
+    assert.equal(complete?.finishedAt, 1000);
+
+    await StorageService.updateProgress(book.id, 25, '25', 0, { updatedAt: 2000 });
+    await StorageService.saveBookMeta(book);
+    const reread = await StorageService.getBookMeta(book.id);
+    assert.equal(reread?.totalReadingSeconds, 42.5);
+    assert.equal(reread?.finishedAt, 1000);
+  } finally {
+    await StorageService.deleteBook(book.id);
+    env.restore();
+  }
+});
 
 test('v3 books 保存可信本地大文件引用，浏览器副本和书架进度保持兼容', async () => {
   const blob = new Blob([new Uint8Array(LOCAL_BOOK_CACHE_LIMIT_BYTES + 1)]);

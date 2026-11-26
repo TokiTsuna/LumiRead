@@ -48,6 +48,7 @@ const electronAPI = {
   onWindowStateChange: callback => onPush('window:stateChange', callback),
   onOpenFile: callback => openFileDispatcher.subscribe(callback),
   openNativeFileDialog: () => invoke('dialog:openFile'),
+  exportPdf: defaultFilename => invoke('document:exportPdf', defaultFilename),
   readSourceFile: (filePath, token) => invoke('file:readSource', filePath, token),
   openRelativeMarkdown: (id: string, relPath: string) =>
     invoke('file:openRelativeMarkdown', id, relPath),

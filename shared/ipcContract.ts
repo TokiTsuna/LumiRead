@@ -64,6 +64,7 @@ export interface IpcInvokeChannels {
   'window:setAlwaysOnTop': { args: [pinned: boolean]; result: boolean };
   'window:isAlwaysOnTop': { args: []; result: boolean };
   'dialog:openFile': { args: []; result: ElectronFilePayload | null };
+  'document:exportPdf': { args: [defaultFilename: string]; result: string | null };
   'file:readSource': {
     args: [filePath: string, token: string];
     result: PersistentFilePayload | null;
@@ -123,6 +124,7 @@ export interface IElectronAPI {
   onWindowStateChange: Subscribe<'window:stateChange'>;
   onOpenFile: Subscribe<'app:openFile'>;
   openNativeFileDialog: Invoke<'dialog:openFile'>;
+  exportPdf: Invoke<'document:exportPdf'>;
   readSourceFile: Invoke<'file:readSource'>;
   openDroppedFile(file: File): Promise<SessionFilePayload | null>;
   openRelativeMarkdown?: Invoke<'file:openRelativeMarkdown'>;

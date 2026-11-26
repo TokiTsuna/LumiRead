@@ -2,6 +2,7 @@ import { use, useContext, useEffect, useEffectEvent } from 'react';
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { TTSContext, TTSStoreContext } from '@/contexts/TTSContext';
 import { useOptionalReaderActions } from '@/hooks/useReader';
+import { printDocument } from '@/utils/printDocument';
 
 function isInputControl(target: EventTarget | null): boolean {
   return (
@@ -13,7 +14,7 @@ function isInputControl(target: EventTarget | null): boolean {
   );
 }
 
-export function useHotkeys() {
+export function useHotkeys(toggleCommandPalette?: () => void): void {
   const ui = useContext(UIStoreContext);
   const tts = useContext(TTSStoreContext);
   const legacyUI = ui ? undefined : use(UIContext);
@@ -39,13 +40,27 @@ export function useHotkeys() {
       getViewport,
     } = uiActions;
     const { isSettingsOpen, isHelpOpen, isAnyModalOpen, isZenMode } = uiState;
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || e.isComposing) return;
     if (e.key === 'Escape' && isZenMode) {
       e.preventDefault();
       if (!e.repeat) setIsZenMode?.(false);
       return;
     }
     const viewport = getViewport?.() ?? null;
+    const commandModifier = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    const key = e.key.toLowerCase();
+    if (commandModifier && key === 'k' && toggleCommandPalette) {
+      e.preventDefault();
+      if (!e.repeat && (!isAnyModalOpen || uiActions.isTopModal('command-palette'))) {
+        toggleCommandPalette();
+      }
+      return;
+    }
+    if (commandModifier && key === 'p' && getViewport) {
+      e.preventDefault();
+      if (!e.repeat && !isAnyModalOpen) void printDocument(getViewport);
+      return;
+    }
     // UIContext handles Escape for the top modal. All reader shortcuts pause while it is present.
     if (isAnyModalOpen) return;
 

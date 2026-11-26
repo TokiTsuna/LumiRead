@@ -84,14 +84,21 @@ export function isCompatibleBook(local: BookMetadata, incoming: BookMetadata): b
 }
 
 function mergeBookProgress(local: BookMetadata, incoming: BookMetadata): BookMetadata {
-  if (local.lastReadAt >= incoming.lastReadAt) return local;
-  return {
-    ...local,
-    lastReadAt: incoming.lastReadAt,
-    readingProgress: incoming.readingProgress,
-    currentLocation: incoming.currentLocation,
-    currentChapterIndex: incoming.currentChapterIndex,
-  };
+  const merged = { ...local };
+  if (incoming.lastReadAt > local.lastReadAt) {
+    merged.lastReadAt = incoming.lastReadAt;
+    merged.readingProgress = incoming.readingProgress;
+    merged.currentLocation = incoming.currentLocation;
+    merged.currentChapterIndex = incoming.currentChapterIndex;
+  }
+  if ((incoming.totalReadingSeconds ?? 0) > (local.totalReadingSeconds ?? 0))
+    merged.totalReadingSeconds = incoming.totalReadingSeconds;
+  if (
+    incoming.finishedAt !== undefined &&
+    (local.finishedAt === undefined || incoming.finishedAt < local.finishedAt)
+  )
+    merged.finishedAt = incoming.finishedAt;
+  return merged;
 }
 
 function bookFingerprint(book: BookMetadata): string | undefined {

@@ -25,13 +25,14 @@ import { ReaderPageNavigationBar } from './PageNavigationBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
-import { useTextDecorations } from '@/hooks/useTextDecorations';
+import { useTextDecorations, type ReaderSearchDecoration } from '@/hooks/useTextDecorations';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
 import { useProgressSetter } from '../hooks/useProgress';
 import { useSafeTimeout } from '../hooks/useSafeTimeout';
 import { showToast } from '../utils/toastBus';
+import { registerPrintDiagramHydrator } from '@/utils/printDocument';
 import { useMarkdownFolding } from '../hooks/useMarkdownFolding';
 import { useMarkdownTaskList } from '../hooks/useMarkdownTaskList';
 import { useMermaidHydration } from '../hooks/useMermaidHydration';
@@ -42,7 +43,7 @@ import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard'
 import { MarkdownViewerContent } from './markdown/MarkdownViewerContent';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
-interface MarkdownViewerProps {
+interface MarkdownViewerProps extends ReaderSearchDecoration {
   htmlContent?: string;
   settings?: ReaderSettings;
   onActiveHeadingChange?: (headingId: string) => void;
@@ -96,7 +97,7 @@ function MarkdownEnhancements({
   const [footnote, setFootnote] = useState<{ html: string; preview: FootnotePreview } | null>(null);
   if (footnote && footnote.html !== baseHtml) setFootnote(null);
 
-  const { hydrateMermaidContainers } = useMermaidHydration({
+  const { hydrateMermaidContainers, hydrateMermaidForPrint } = useMermaidHydration({
     contentRef,
     containerRef,
     contentVersion: baseHtml,
@@ -105,6 +106,10 @@ function MarkdownEnhancements({
       theme: settings.theme,
     },
   });
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (content) return registerPrintDiagramHydrator(content, hydrateMermaidForPrint);
+  }, [contentRef, hydrateMermaidForPrint]);
 
   useMarkdownContentEvents({
     contentRef,
@@ -182,6 +187,10 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     activeSearchQuery: props.activeSearchQuery,
     format: 'markdown',
     expectedMatchCount: props.expectedMatchCount,
+    searchOptions: props.searchOptions,
+    searchRanges: props.searchRanges,
+    textRange: props.textRange,
+    activeSearchIndex: props.activeSearchIndex,
     resetKey: currentBook?.id,
   });
 
@@ -256,7 +265,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   const frontmatter = mdParseResult?.frontmatter;
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col">
+    <div className="reader-print-shell flex-1 h-full min-h-0 flex flex-col">
       {isPaginated && frontmatter ? (
         <div className="shrink-0 max-h-40 overflow-y-auto">
           <FrontmatterPropertiesCard frontmatter={frontmatter} />
@@ -276,7 +285,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
         {/* Toast Notification 由 ReaderLayout 中的 <ToastHost/> 全局渲染 */}
 
         <div
-          className={isPaginated ? 'h-full w-full' : 'mx-auto'}
+          className={`reader-print-shell ${isPaginated ? 'h-full w-full' : 'mx-auto'}`}
           style={{
             maxWidth: isPaginated || settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`,
           }}

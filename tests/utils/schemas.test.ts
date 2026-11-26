@@ -10,6 +10,12 @@ test('持久化类型与 Schema 一致，BookSourceRef 要求本地来源凭证'
   assert.ok(isEqualSettings(settings, { ...settings, cjkCornerQuotes: undefined }));
   assert.equal(isEqualSettings(settings, { ...settings, cjkCornerQuotes: true }), false);
   assert.equal(readerSettingsSchema.safeParse({ theme: 'paper' }).success, false);
+  assert.equal(settings.readingSpeedCpm, 300);
+  assert.equal(readerSettingsSchema.safeParse({ ...settings, readingSpeedCpm: 99 }).success, false);
+  assert.equal(
+    readerSettingsSchema.safeParse({ ...settings, readingSpeedCpm: 1000 }).success,
+    true,
+  );
 
   const raw: BookData = bookDataSchema.parse({
     id: 'text',
@@ -59,6 +65,45 @@ test('bookMeta 解析移除正文载荷与临时封面，同时保留离线封�
     parseBookMetadata({ ...metadata, coverUrl: 'data:image/png;base64,AA==' })?.coverUrl,
     'data:image/png;base64,AA==',
   );
+});
+
+test('bookMeta 严格校验书架标签、阅读状态、置顶与光栅封面', async () => {
+  const { bookMetadataSchema, parseBookMetadata } = await import('@/schemas/reader');
+  const metadata = {
+    id: 'book',
+    title: '书籍',
+    format: 'epub',
+    fileSize: 1,
+    addedAt: 1,
+    lastReadAt: 1,
+    readingProgress: 0,
+    tags: ['历史'],
+    pinned: true,
+    readingStatus: 'unread',
+  };
+  const validCover = 'data:image/webp;base64,AA==';
+  assert.deepEqual(bookMetadataSchema.parse({ ...metadata, coverUrl: validCover }), {
+    ...metadata,
+    coverUrl: validCover,
+  });
+  for (const coverUrl of [
+    'http://example.test/cover.png',
+    'data:image/svg+xml;base64,AA==',
+    'data:image/jpeg;base64,AA==#',
+    `data:image/png;base64,${'AAAA'.repeat(10_000)}`,
+  ]) {
+    const legacy = { ...metadata, coverUrl };
+    assert.equal(bookMetadataSchema.safeParse(legacy).success, false);
+    assert.deepEqual(parseBookMetadata(legacy), metadata);
+  }
+  for (const invalid of [
+    { tags: ['字'.repeat(41)] },
+    { tags: Array(21).fill('标签') },
+    { pinned: 'yes' },
+    { readingStatus: 'paused' },
+  ]) {
+    assert.equal(bookMetadataSchema.safeParse({ ...metadata, ...invalid }).success, false);
+  }
 });
 
 test('ReaderSettings 防剧透目录选项兼容旧设置并按布尔字段校验', async () => {

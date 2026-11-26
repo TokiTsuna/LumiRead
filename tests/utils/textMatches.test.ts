@@ -3,10 +3,43 @@ import assert from 'node:assert/strict';
 import {
   MAX_MATCH_PATTERN_LENGTH,
   canonicalUnitCode,
+  findMatchesInCorpus,
   forEachCorpusMatch,
   forEachTextMatch,
   isAsciiOrUnicodeSpace,
+  scanRegexCorpus,
+  validateSearchQuery,
 } from '../../src/utils/textMatches';
+
+test('搜索选项保留原始偏移并区分大小写和全词', () => {
+  const corpus = 'cat CAT catch (cat) cat_ écat cat中';
+  assert.deepEqual(findMatchesInCorpus(corpus, 'cat', { caseSensitive: true, wholeWord: true }), [
+    { start: 0, end: 3 },
+    { start: 15, end: 18 },
+  ]);
+  assert.deepEqual(findMatchesInCorpus('A  B a b', 'A B', { caseSensitive: true }), [
+    { start: 0, end: 4 },
+  ]);
+});
+
+test('正则按块匹配，忽略零宽命中，并拒绝超长或嵌套量词', () => {
+  const options = { regex: true };
+  assert.ok(validateSearchQuery('a'.repeat(201), options));
+  assert.ok(validateSearchQuery('(?:a+)+', options));
+  assert.ok(validateSearchQuery('((ab*)c)+', options));
+  assert.ok(validateSearchQuery('[', options));
+  assert.equal(validateSearchQuery('[()+]{2}', options), null);
+  assert.deepEqual(findMatchesInCorpus('ab\uE000bc abbc', 'a.*c', options), [
+    { start: 6, end: 10 },
+  ]);
+  assert.deepEqual(findMatchesInCorpus('aab', '(?=a)|b', options), [{ start: 2, end: 3 }]);
+  assert.deepEqual(findMatchesInCorpus('😀a', '(?=.)|a$', options), []);
+  assert.deepEqual(findMatchesInCorpus('foobar', 'foo|foobar', { ...options, wholeWord: true }), [
+    { start: 0, end: 6 },
+  ]);
+  assert.equal(findMatchesInCorpus('x'.repeat(50_001), 'x', options).length, 50_000);
+  assert.throws(() => scanRegexCorpus('text', 'text', options, 0), /250 毫秒/);
+});
 
 test('非 ASCII 折叠边界与原生非 /u RegExp i 一致：ſ/S、ı/I、K/K 不互相匹配', () => {
   for (const [corpus, target] of [

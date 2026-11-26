@@ -8,6 +8,11 @@ function isHeadingId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+function setFoldVisibility(element: HTMLElement, hidden: boolean): void {
+  element.style.display = hidden ? 'none' : '';
+  element.toggleAttribute('data-reader-fold-hidden', hidden);
+}
+
 export interface UseMarkdownFoldingOptions {
   contentRef: RefObject<HTMLElement | null>;
   resetKey?: string | number;
@@ -52,7 +57,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
               break; // Stop at next heading of equal or higher level
             }
           }
-          sibling.style.display = 'none';
+          setFoldVisibility(sibling, true);
           sibling = sibling.nextElementSibling as HTMLElement | null;
         }
       } else {
@@ -74,7 +79,7 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
             }
 
             if (skipUntilLevel === null) {
-              sibling.style.display = '';
+              setFoldVisibility(sibling, false);
               const isSubFolded =
                 sibling.getAttribute('data-section-folded') === 'true' ||
                 getFoldedSections().get(sibling.id) === true;
@@ -82,13 +87,13 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
                 skipUntilLevel = sibLevel;
               }
             } else {
-              sibling.style.display = 'none';
+              setFoldVisibility(sibling, true);
             }
           } else {
             if (skipUntilLevel === null) {
-              sibling.style.display = '';
+              setFoldVisibility(sibling, false);
             } else {
-              sibling.style.display = 'none';
+              setFoldVisibility(sibling, true);
             }
           }
 

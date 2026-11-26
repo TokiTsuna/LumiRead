@@ -175,7 +175,21 @@ export function replaceRenderDecorations(
  * Extract clean match corpus from raw HTML, preserving block boundaries with '\n'
  * while keeping inline tags contiguous, and stripping protected verbatim blocks.
  */
-export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'markdown'): string {
+export interface SearchHeading {
+  id: string;
+  offset: number;
+}
+
+interface MatchCorpusOffsets {
+  headings?: SearchHeading[];
+  blockBreaks?: number[];
+}
+
+export function buildMatchCorpus(
+  html: string,
+  format: 'markdown' | 'epub' = 'markdown',
+  offsets?: MatchCorpusOffsets,
+): string {
   if (!html) return '';
 
   // Styles/scripts are absent from reading text, rather than searchable block
@@ -206,13 +220,37 @@ export function buildMatchCorpus(html: string, format: 'markdown' | 'epub' = 'ma
     if (!decoded) continue;
 
     if (corpus.length > 0 && containsBlockTag(pendingTags)) {
+      offsets?.blockBreaks?.push(corpus.length);
       corpus += '\n';
+    }
+    if (offsets?.headings) {
+      for (const tag of pendingTags) {
+        const heading = /^<h[1-6]\s[^>]*?\sdata-heading-id="([^"]+)"/i.exec(tag);
+        if (heading)
+          offsets.headings.push({ id: decodeHtmlEntities(heading[1]), offset: corpus.length });
+      }
     }
     corpus += decoded;
     pendingTags = [];
   }
 
   return corpus;
+}
+
+export function getTextChapterRange(
+  corpus: string,
+  headings: readonly SearchHeading[] = [],
+  activeId?: string | null,
+): { start: number; end: number; index: number } {
+  const index = Math.max(
+    0,
+    headings.findIndex(heading => heading.id === activeId),
+  );
+  return {
+    index,
+    start: index === 0 ? 0 : headings[index].offset,
+    end: headings[index + 1]?.offset ?? corpus.length,
+  };
 }
 
 const TEXT_NODE = 3;

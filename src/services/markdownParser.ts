@@ -1,5 +1,6 @@
 import type { Config } from 'dompurify';
 import type { TocItem } from '@/types/reader';
+import type { SearchHeading } from '@/utils/documentStream';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { parseDocument } from './engine/documentWorkerClient';
 import { bookAssetUrl, relativeMarkdownReference } from '../../shared/bookAssetPaths';
@@ -25,6 +26,8 @@ export interface MarkdownParseResult {
   plainText: string;
   /** Search-oriented plain text with non-whitespace protected-block separators. */
   searchText: string;
+  searchHeadings?: SearchHeading[];
+  searchBlockBreaks?: number[];
   frontmatter: Record<string, unknown> | null;
   /** Runtime-only capability. Never stored in the bookshelf. */
   sourceSessionId?: string;

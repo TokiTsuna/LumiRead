@@ -197,6 +197,7 @@ test('isEqualSettings 逐字段判等：等值、键顺序无关、单字段变�
 
   // 显式构造、键顺序与 DEFAULT_SETTINGS 不同，内容相同 → 必须判等。
   const reordered: ReaderSettings = {
+    readingSpeedCpm: DEFAULT_SETTINGS.readingSpeedCpm,
     ttsPitch: DEFAULT_SETTINGS.ttsPitch,
     ttsRate: DEFAULT_SETTINGS.ttsRate,
     enableMermaid: DEFAULT_SETTINGS.enableMermaid,

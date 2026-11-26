@@ -16,6 +16,7 @@ import { DeleteConfirmDialog } from '@/components/sidebar/DeleteConfirmDialog';
 import { ToastHost } from './components/ToastHost';
 import { TtsPlayer } from './components/TtsPlayer';
 import { BottomBar } from './components/BottomBar';
+import { SearchStepperBar } from '@/components/SearchStepperBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
@@ -29,6 +30,14 @@ import { showToast, subscribeToast } from './utils/toastBus';
 import { DEFAULT_SETTINGS } from '@/services/storage';
 import { shallowEqual } from '@/state/createStore';
 import { useProgressSelector } from '@/hooks/useProgress';
+import { useReadingTimer } from '@/hooks/useReadingTimer';
+import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
+
+const ReaderCommandPalette = React.lazy(() =>
+  import('@/components/ReaderCommandPalette').then(module => ({
+    default: module.ReaderCommandPalette,
+  })),
+);
 
 interface ParseUnavailableNoticeProps {
   format: 'markdown' | 'txt' | 'epub';
@@ -146,11 +155,6 @@ export const ReaderLoadingIndicator: React.FC = () => {
   );
 };
 
-function GlobalHotkeys(): null {
-  useHotkeys();
-  return null;
-}
-
 function ElectronBridge(): null {
   useElectronBridge();
   return null;
@@ -178,6 +182,9 @@ function ToastBoundary(): React.ReactNode {
 }
 
 function ReaderModals(): React.ReactNode {
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [exportNotesOpen, setExportNotesOpen] = React.useState(false);
+  useHotkeys(() => setPaletteOpen(open => !open));
   const theme = useUISelector(state => state.settings.theme);
   const mediaSessionKey = useReaderSelector(
     state => `${state.openSequence}:${state.currentBook?.id}:${state.currentChapterIndex}`,
@@ -193,7 +200,30 @@ function ReaderModals(): React.ReactNode {
       <ErrorBoundary resetKey={mediaSessionKey}>
         <ReaderMediaLightbox key={mediaSessionKey} />
       </ErrorBoundary>
+      {paletteOpen ? (
+        <ErrorBoundary>
+          <React.Suspense fallback={null}>
+            <ReaderCommandPalette
+              onClose={() => setPaletteOpen(false)}
+              onExportNotes={() => setExportNotesOpen(true)}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {exportNotesOpen ? <CommandNotesExport onClose={() => setExportNotesOpen(false)} /> : null}
     </>
+  );
+}
+
+function CommandNotesExport({ onClose }: { onClose: () => void }): React.ReactNode {
+  const highlights = useAnnotationsSelector(state => state.highlights);
+  return (
+    <ExportHighlightsModal
+      highlights={highlights}
+      filtered={highlights}
+      initialScope={highlights.length ? 'book' : 'library'}
+      onClose={onClose}
+    />
   );
 }
 
@@ -291,6 +321,15 @@ function ZenProgress(): React.ReactNode {
   );
 }
 
+function ReadingTimer() {
+  const book = useReaderSelector(state =>
+    state.mdParseResult || state.epubParseResult ? state.currentBook : null,
+  );
+  const isModalOpen = useUISelector(state => state.isAnyModalOpen);
+  useReadingTimer(isModalOpen ? undefined : book?.id, book?.totalReadingSeconds);
+  return null;
+}
+
 function BottomBarBoundary(): React.ReactNode {
   const isZenMode = useUISelector(state => state.isZenMode);
   const chapterKey = useReaderSelector(
@@ -321,12 +360,13 @@ function BottomBarBoundary(): React.ReactNode {
 }
 
 function ReaderContent(): React.ReactNode {
-  const { currentBook, openSequence, hasText, hasEpub } = useReaderSelector(
+  const { currentBook, openSequence, hasText, hasEpub, currentChapterIndex } = useReaderSelector(
     state => ({
       currentBook: state.currentBook,
       openSequence: state.openSequence,
       hasText: Boolean(state.mdParseResult),
       hasEpub: Boolean(state.epubParseResult),
+      currentChapterIndex: state.currentChapterIndex,
     }),
     shallowEqual,
   );
@@ -350,15 +390,25 @@ function ReaderContent(): React.ReactNode {
     shallowEqual,
   );
   const { setTextSelection } = useUIActions();
-  const { highlights, activeSearchQuery, expectedMatchCount } = useAnnotationsSelector(
-    state => ({
-      highlights: state.highlights,
-      activeSearchQuery: state.searchQuery,
-      expectedMatchCount:
-        viewer === 'markdown-viewer' && state.searchQuery ? state.searchResults.length : undefined,
-    }),
-    shallowEqual,
-  );
+  const chapterIndex = viewer === 'epub-viewer' ? currentChapterIndex : undefined;
+  const { highlights, activeSearchQuery, expectedMatchCount, ...searchDecoration } =
+    useAnnotationsSelector(state => {
+      const { options, outcome, selection } = state.searchDetails ?? {};
+      const location = outcome?.locations?.find(item => item.chapterIndex === chapterIndex);
+      return {
+        highlights: state.highlights,
+        activeSearchQuery: !state.searchDetails || location ? state.searchQuery : undefined,
+        expectedMatchCount:
+          viewer === 'markdown-viewer' && state.searchQuery
+            ? state.searchResults.length
+            : undefined,
+        searchOptions: options,
+        searchRanges: location?.ranges,
+        textRange: outcome?.textRange,
+        activeSearchIndex:
+          selection?.chapterIndex === chapterIndex ? selection?.matchIndex : undefined,
+      };
+    }, shallowEqual);
   if (!currentBook) return <DropZone />;
 
   const key = `${currentBook.id}-${openSequence}`;
@@ -371,6 +421,7 @@ function ReaderContent(): React.ReactNode {
         onTextSelected={setTextSelection}
         highlights={highlights}
         activeSearchQuery={activeSearchQuery}
+        {...searchDecoration}
       />
     );
   }
@@ -384,6 +435,7 @@ function ReaderContent(): React.ReactNode {
         highlights={highlights}
         activeSearchQuery={activeSearchQuery}
         expectedMatchCount={expectedMatchCount}
+        {...searchDecoration}
       />
     );
   }
@@ -444,7 +496,7 @@ function ReaderLayout(): React.ReactNode {
 
   return (
     <div
-      className="relative flex h-screen w-screen flex-col overflow-hidden font-sans"
+      className="reader-print-shell relative flex h-screen w-screen flex-col overflow-hidden font-sans"
       onDragEnterCapture={event => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
@@ -476,6 +528,7 @@ function ReaderLayout(): React.ReactNode {
     >
       {draggingBook ? (
         <div
+          data-print-hide
           role="status"
           className="pointer-events-none fixed inset-0 z-[100] grid place-items-center bg-black/50"
         >
@@ -488,7 +541,7 @@ function ReaderLayout(): React.ReactNode {
         <Header />
       </WidgetBoundary>
 
-      <div className="flex flex-1 overflow-hidden relative">
+      <div className="reader-print-shell flex flex-1 overflow-hidden relative">
         <WidgetBoundary label="侧栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
           <Sidebar />
         </WidgetBoundary>
@@ -506,11 +559,13 @@ function ReaderLayout(): React.ReactNode {
             <ReaderHighlightBoundary key={sessionKey} />
           </WidgetBoundary>
           <TtsPlayerBoundary />
+          <SearchStepperBar />
           <ToastBoundary />
         </main>
       </div>
 
       <BottomBarBoundary />
+      <ReadingTimer />
 
       {/* Hidden File Input for Web File Picker Fallback */}
       <input
@@ -537,7 +592,6 @@ function ReaderLayout(): React.ReactNode {
 export const App: React.FC = () => {
   return (
     <AppProviders>
-      <GlobalHotkeys />
       <ElectronBridge />
       <ReaderLayout />
     </AppProviders>

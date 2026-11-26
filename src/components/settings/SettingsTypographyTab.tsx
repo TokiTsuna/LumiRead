@@ -281,6 +281,16 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           onChange={value => onUpdateSettings({ maxWidth: value })}
           formatValue={value => (value >= 1400 ? '100% 全宽' : `${value} px`)}
         />
+
+        <SettingSlider
+          label="阅读速度"
+          value={settings.readingSpeedCpm}
+          min={100}
+          max={1000}
+          step={10}
+          onChange={value => onUpdateSettings({ readingSpeedCpm: value })}
+          formatValue={value => `${value} 字/分钟`}
+        />
       </div>
 
       <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-3">

@@ -1,4 +1,10 @@
 import { unrefTimer } from '@/utils/timers';
+import { DEFAULT_READING_SPEED_CPM } from '@/utils/readingTime';
+import {
+  clearAllBookReadingTimes,
+  clearBookReadingTime,
+  getPendingBookReadingSeconds,
+} from '@/services/readingStats';
 import { prepareBookForStorage } from '@/services/bookSource';
 import {
   isCompatibleBook,
@@ -12,6 +18,7 @@ import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
 import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import {
+  coverUrlSchema,
   parseBookmark,
   parseBookMetadata,
   parseHighlight,
@@ -90,6 +97,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
   spoilerFreeToc: false,
+  readingSpeedCpm: DEFAULT_READING_SPEED_CPM,
   ttsRate: 1,
   ttsPitch: 1,
 };
@@ -204,7 +212,19 @@ async function runTransactionWithTimeout<T>(
 /** 从完整 BookData 提取轻量 BookMetadata（剔除大字段与临时 blob: 封面）。 */
 function toBookMetadata(book: BookData): BookMetadata {
   const { rawContent: _rawContent, epubBlob: _epubBlob, coverUrl, ...meta } = book;
-  return coverUrl && !coverUrl.startsWith('blob:') ? { ...meta, coverUrl } : meta;
+  return coverUrl && coverUrlSchema.safeParse(coverUrl).success ? { ...meta, coverUrl } : meta;
+}
+
+function mergeBookReadingHistory(book: BookMetadata, previous?: BookMetadata): BookMetadata {
+  const seconds = Math.max(
+    book.totalReadingSeconds ?? 0,
+    previous?.totalReadingSeconds ?? 0,
+    getPendingBookReadingSeconds(book.id),
+  );
+  const finishedAt = previous?.finishedAt ?? book.finishedAt;
+  if (seconds > 0) book.totalReadingSeconds = seconds;
+  if (finishedAt !== undefined) book.finishedAt = finishedAt;
+  return book;
 }
 
 /** B-09：设置读取结果的显式三态（ok=读到了；empty=确实没存过；error=读取失败）。 */
@@ -469,13 +489,12 @@ async function restoreBackup(
 export const StorageService = {
   async saveBook(book: BookData, signal?: AbortSignal): Promise<void> {
     book = prepareBookForStorage(book);
-    // Do not persist transient blob: URLs across application restarts
-    const { coverUrl, rawContent, epubBlob, ...meta } = book;
-    const cleanBook: BookData =
-      coverUrl && !coverUrl.startsWith('blob:')
-        ? { ...meta, coverUrl, rawContent, epubBlob }
-        : { ...meta, rawContent, epubBlob };
     const cleanMeta = toBookMetadata(book);
+    const cleanBook: BookData = {
+      ...cleanMeta,
+      rawContent: book.rawContent,
+      epubBlob: book.epubBlob,
+    };
 
     // Persist full book data and lightweight metadata atomically so a quota or
     // I/O failure cannot leave the shelf with a full record but no metadata.
@@ -484,14 +503,15 @@ export const StorageService = {
       computeBookWriteTimeoutMs(book),
       async tx => {
         await tx.objectStore('books').put(cleanBook);
-        await tx.objectStore('bookMeta').put(cleanMeta);
+        const store = tx.objectStore('bookMeta');
+        await store.put(mergeBookReadingHistory(cleanMeta, await store.get(book.id)));
       },
       { signal },
     );
   },
 
   /**
-   * B-23：只写轻量 bookMeta，不动含 rawContent/epubBlob 的 books 大记录。
+   * 书架资料、封面与打开时间只写轻量 bookMeta，避免重写正文。
    *
    * handleSelectBook 每次点书架只需刷新 lastReadAt/合并后的进度；复用
    * saveBook 会把 50MB 文本结构化克隆并整条重写，还会长时间占住全局写队列。
@@ -501,7 +521,18 @@ export const StorageService = {
     await withWriteTx(
       ['bookMeta'],
       STORAGE_WRITE_TIMEOUT_MS,
-      tx => tx.objectStore('bookMeta').put(toBookMetadata(book)),
+      async tx => {
+        const store = tx.objectStore('bookMeta');
+        const previous = await store.get(book.id);
+        const metadata: StoredBookMetadata = mergeBookReadingHistory(
+          toBookMetadata(book),
+          previous,
+        );
+        if (previous?.portableSourceRequired && !metadata.sourceToken) {
+          metadata.portableSourceRequired = true;
+        }
+        await store.put(metadata);
+      },
       { signal },
     );
   },
@@ -635,6 +666,7 @@ export const StorageService = {
           },
         ),
       );
+      if (mode === 'replace') clearAllBookReadingTimes();
     });
   },
 
@@ -665,6 +697,7 @@ export const StorageService = {
       },
       { signal },
     );
+    clearBookReadingTime(id);
   },
 
   async getStorageUsage(): Promise<{
@@ -834,9 +867,10 @@ export const StorageService = {
             ? Math.max(0, Math.min(100, Math.round(numericProgress * 100) / 100))
             : 0;
           meta.lastReadAt = Math.max(meta.lastReadAt, options?.updatedAt ?? Date.now());
+          if (meta.readingProgress === 100) meta.finishedAt ??= meta.lastReadAt;
           if (currentLocation !== undefined) meta.currentLocation = currentLocation;
           if (chapterIndex !== undefined) meta.currentChapterIndex = chapterIndex;
-          await tx.objectStore('bookMeta').put(meta);
+          await tx.objectStore('bookMeta').put(mergeBookReadingHistory(meta));
         } else {
           // 与 saveHighlight/saveBookmark 孤儿告警同构：进度被丢弃必须可观测。
           console.warn(`updateProgress skipped: no bookMeta for "${bookId}"`);

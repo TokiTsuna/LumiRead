@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { JSDOM } from 'jsdom';
 import { installDomGlobals } from '../helpers/jsdom';
 import { createTextDecorationLayer } from '@/utils/domHighlights';
 import { buildCorpusFromRange, buildMatchCorpus } from '@/utils/documentStream';
@@ -203,5 +204,25 @@ test('搜索打字时 100 条高亮执行 0 次高亮重匹配，且 resolveDomR
     assert.equal(layer.index.corpus.slice(resolved.startOffset, resolved.endOffset), '普通阅读');
   } finally {
     env.restore();
+  }
+});
+test('切换搜索选项只重匹配搜索标记，并保留既有高亮', () => {
+  const dom = new JSDOM('<article><p>cat CAT catch</p></article>');
+  try {
+    const root = dom.window.document.querySelector('article')!;
+    const layer = createTextDecorationLayer(root);
+    const highlights = [
+      { id: 'note', bookId: 'book', text: 'catch', color: 'yellow', createdAt: 0 },
+    ] as const;
+    layer.update([...highlights], 'cat', 3);
+    assert.equal(root.querySelectorAll('mark[data-search-index]').length, 3);
+    layer.update([...highlights], 'cat', 3, { caseSensitive: true, wholeWord: true });
+    assert.equal(layer.stats?.highlightMatchRuns, 1);
+    assert.equal(layer.stats?.searchMatchRuns, 2);
+    assert.equal(root.querySelector('mark[data-search-index="0"]')?.textContent, 'cat');
+    assert.equal(root.querySelector('mark[data-search-index="1"]'), null);
+    assert.equal(root.querySelector('mark[data-highlight-id="note"]')?.textContent, 'catch');
+  } finally {
+    dom.window.close();
   }
 });

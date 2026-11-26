@@ -440,6 +440,10 @@
   color: var(--search-highlight-text, #1c1917);
 }
 
+.reader-content mark[data-search-current] {
+  outline: 1px solid currentColor;
+}
+
 .reader-content code:not(pre code) {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.85em;
@@ -645,5 +649,194 @@
 @media (prefers-reduced-motion: reduce) {
   .frontmatter-body {
     transition: opacity 120ms var(--ease-out);
+  }
+}
+
+@media print {
+  @page {
+    margin: 17mm 18mm;
+    background: white;
+
+    @bottom-center {
+      content: counter(page) ' / ' counter(pages);
+      color: #52525b;
+      font: 9pt sans-serif;
+    }
+  }
+
+  html,
+  body,
+  #root,
+  .reader-print-shell,
+  .reader-print-shell > main,
+  #reader-scroll-container {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    position: static !important;
+  }
+
+  html,
+  body {
+    color-scheme: light;
+    color: #18181b !important;
+    background: white !important;
+  }
+
+  /* Viewport containment suppresses off-screen sections during page fragmentation. */
+  .reader-content,
+  .reader-content *,
+  .reader-section {
+    content-visibility: visible !important;
+    contain: none !important;
+  }
+
+  .reader-content {
+    width: auto !important;
+    max-width: none !important;
+    line-height: 1.5 !important;
+    font-size: 11pt !important;
+    overflow-wrap: anywhere;
+    --paragraph-spacing: 0.8em !important;
+    --quote-rule: #747478;
+    --hl-alpha: 0.55;
+    --search-highlight-bg: #fef08a;
+    --search-highlight-text: #18181b;
+  }
+
+  .reader-content .reader-section {
+    padding-left: 0 !important;
+    margin-left: 0 !important;
+  }
+
+  .epub-content--paginated {
+    columns: auto !important;
+    height: auto !important;
+  }
+
+  .reader-content [data-reader-fold-hidden] {
+    display: revert !important;
+  }
+
+  [data-print-hide],
+  [data-modal],
+  [data-zen-bar],
+  .reader-print-shell > .sidebar,
+  .tts-player,
+  .reader-print-shell > main > :not(.reader-print-shell),
+  .obsidian-properties-card,
+  .reader-content :is(button, .heading-anchor, .lumi-mermaid-header, .lumi-mermaid-loading) {
+    display: none !important;
+  }
+
+  .reader-content :is(mark, .task-list-checkbox) {
+    print-color-adjust: exact;
+  }
+
+  .reader-content [data-tts-active='true'] {
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .reader-content :is(h1, h2, h3, h4, h5, h6) {
+    display: block;
+    break-after: avoid;
+    background: transparent !important;
+  }
+
+  .reader-content :is(p, li) {
+    orphans: 3;
+    widows: 3;
+  }
+
+  .reader-content
+    :is(
+      pre,
+      blockquote,
+      table,
+      figure,
+      .code-block-wrapper,
+      .lumi-mermaid-container,
+      .callout,
+      .obsidian-callout
+    ) {
+    break-inside: avoid;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  .reader-content img {
+    max-width: 100% !important;
+    max-height: 230mm !important;
+    height: auto !important;
+    object-fit: contain;
+  }
+
+  .reader-content pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .reader-content :is(.code-block-wrapper, .code-header, .hljs, .hljs span, code:not(pre code)) {
+    background: #f4f4f5 !important;
+    color: #27272a !important;
+    border-color: #d4d4d8 !important;
+    print-color-adjust: exact;
+  }
+
+  .reader-content .code-header > span {
+    color: #52525b !important;
+  }
+
+  .reader-content .hljs :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+    color: #6b368a !important;
+  }
+
+  .reader-content .hljs :is(.hljs-string, .hljs-regexp, .hljs-attr) {
+    color: #165b44 !important;
+  }
+
+  .reader-content .hljs :is(.hljs-title, .hljs-built_in, .hljs-number) {
+    color: #254f85 !important;
+  }
+
+  .reader-content .hljs :is(.hljs-comment, .hljs-quote) {
+    color: #52525b !important;
+  }
+
+  .reader-content
+    .lumi-mermaid-container[data-mermaid-rendered='rendered'][data-mermaid-theme='dark'] {
+    background: #202124 !important;
+    print-color-adjust: exact;
+  }
+
+  .reader-content .lumi-mermaid-body {
+    min-height: 0;
+    padding: 0.75em;
+    overflow: visible;
+  }
+
+  .reader-content .mermaid-svg-container svg {
+    width: auto !important;
+    max-width: 100% !important;
+    max-height: 105mm !important;
+    height: auto !important;
+  }
+
+  .reader-content
+    .lumi-mermaid-container:not([data-mermaid-rendered='rendered']):has(> .mermaid-print-source)
+    > .lumi-mermaid-body {
+    display: none !important;
+  }
+
+  .reader-content
+    .lumi-mermaid-container:not([data-mermaid-rendered='rendered'])
+    > .mermaid-print-source {
+    display: block !important;
+    padding: 0.75em;
   }
 }

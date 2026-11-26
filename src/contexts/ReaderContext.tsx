@@ -17,7 +17,7 @@ import type { NavigationCoordinator } from '@/controllers/navigationCoordinator'
 import type { HistoryDirection } from '@/controllers/navigationHistory';
 import type { BookLoadOptions } from '@/controllers/bookContentLoader';
 import type { ElectronFilePayload } from '@/types/electron';
-import type { BookMetadata, ChapterChangeSource, TocItem } from '@/types/reader';
+import type { BookMetadata, BookMetadataPatch, ChapterChangeSource, TocItem } from '@/types/reader';
 import type { MarkdownParseResult } from '@/services/markdownParser';
 import type { EpubInput, EpubParseResult } from '@/services/epubParser';
 import { useStoreSelector } from '@/state/createStore';
@@ -59,6 +59,7 @@ export interface ReaderContextType {
   handleOpenSampleMd: () => Promise<void>;
   handleOpenSampleEpub: () => Promise<void>;
   handleSelectBook: (bookId: string, opts?: { keepPendingAnchor?: boolean }) => Promise<void>;
+  handleUpdateBookMetadata: (bookId: string, patch: BookMetadataPatch) => Promise<boolean>;
   /**
    * C-20：返回是否真正删除成功，供 Sidebar 在确认对话框中区分「成功提示」与
    * 「handler 已自行提示的失败路径」。

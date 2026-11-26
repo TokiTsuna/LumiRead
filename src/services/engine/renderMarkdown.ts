@@ -200,6 +200,7 @@ export async function renderMarkdown(
                   <span>RENDERING DIAGRAM...</span>
                 </div>
               </div>
+              <pre class="hidden mermaid-print-source">${escapeHtml(cleanCode)}</pre>
             </div>${makeProtectEnd('mermaid')}<!--LUMI_MERMAID_END-->
           `;
         }
