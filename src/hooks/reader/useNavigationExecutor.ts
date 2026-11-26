@@ -145,7 +145,15 @@ export function useNavigationExecutor({
     };
     const jumpToElement = (element: Element, block?: ScrollLogicalPosition): void => {
       revealFoldScope(element);
-      scrollReaderElement(element, { behavior: 'smooth', block }, container, recordLongJump);
+      scrollReaderElement(
+        element,
+        { behavior: 'smooth', block },
+        container,
+        (scrollContainer, target) => {
+          if (intent.recordHistory === true) coordinator.recordDeparture({ token, intent });
+          else recordLongJump(scrollContainer, target);
+        },
+      );
     };
 
     switch (intent.type) {
@@ -187,6 +195,21 @@ export function useNavigationExecutor({
       }
       case 'bookmark': {
         jumpToRatio(intent.ratio);
+        return;
+      }
+      case 'position': {
+        if ('page' in intent) {
+          if (viewport?.readingMode === 'paginated' && viewport.getCurrentPage() !== intent.page) {
+            coordinator.recordDeparture({ token, intent });
+            viewport.goToPage(intent.page);
+          }
+        } else if (container) {
+          const { extent, offset } = getReaderScrollMetrics(container);
+          if (Math.abs(extent * normalizeScrollRatio(intent.ratio) - offset) > 0.5) {
+            coordinator.recordDeparture({ token, intent });
+            scrollReaderToRatio(container, intent.ratio);
+          }
+        }
         return;
       }
       case 'footnote': {

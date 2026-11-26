@@ -20,6 +20,7 @@ import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import { useReaderTextSelection } from '@/hooks/reader/useReaderTextSelection';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import { MermaidModal } from './MermaidModal';
+import { FootnotePopover, type FootnotePreview } from '@/components/FootnotePopover';
 import { ReaderPageNavigationBar } from './PageNavigationBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
@@ -92,6 +93,8 @@ function MarkdownEnhancements({
   }, [baseHtml, restoreFoldState, restoreTaskState]);
 
   const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal();
+  const [footnote, setFootnote] = useState<{ html: string; preview: FootnotePreview } | null>(null);
+  if (footnote && footnote.html !== baseHtml) setFootnote(null);
 
   const { hydrateMermaidContainers } = useMermaidHydration({
     contentRef,
@@ -119,6 +122,7 @@ function MarkdownEnhancements({
     toggleFold,
     handleTaskChange,
     navigation,
+    onFootnotePreview: preview => setFootnote({ html: baseHtml, preview }),
   });
 
   return (
@@ -129,6 +133,9 @@ function MarkdownEnhancements({
         svgHtml={modalDiagram?.svgHtml ?? ''}
         code={modalDiagram?.code ?? ''}
       />
+      {footnote ? (
+        <FootnotePopover preview={footnote.preview} onClose={() => setFootnote(null)} />
+      ) : null}
     </ErrorBoundary>
   );
 }
@@ -184,7 +191,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     enabled: isPaginated,
     contentVersion: `${baseHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
   });
-  const { goPrevPage, goNextPage, goToPage } = pageNavigation;
+  const { goPrevPage, goNextPage, goToPage, metrics } = pageNavigation;
 
   const registerViewport = uiActions?.registerViewport;
   useEffect(() => {
@@ -197,9 +204,10 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
       goPrevPage,
       goNextPage,
       goToPage,
+      getPageMetrics: metrics.getState,
     });
     return registerViewport(handle);
-  }, [registerViewport, settings.readingMode, goPrevPage, goNextPage, goToPage]);
+  }, [registerViewport, settings.readingMode, goPrevPage, goNextPage, goToPage, metrics]);
 
   useNavigationExecutor({
     coordinator: navigation,
@@ -209,6 +217,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     contentReady: true,
     contentVersion: baseHtml,
     readingMode: settings.readingMode,
+    getViewport: uiActions?.getViewport,
     containerRef,
     contentRef,
     safeSetTimeout,

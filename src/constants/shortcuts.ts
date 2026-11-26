@@ -8,6 +8,7 @@ export const READER_SHORTCUTS = [
   { keys: ['Alt + ←', 'Alt + →', '鼠标侧键'], label: '后退 / 前进阅读位置' },
   { keys: ['T'], label: '切换阅读主题' },
   { keys: ['Ctrl + F', '⌘ + F'], label: '全文搜索' },
+  { keys: ['Ctrl + G', '⌘ + G'], label: '快速跳转' },
   { keys: ['F11'], label: '切换全屏阅读' },
   { keys: ['Esc'], label: '退出禅模式 / 关闭弹窗 / 退出全屏 / 取消选区' },
 ] as const;

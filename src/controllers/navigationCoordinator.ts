@@ -29,6 +29,9 @@ export type NavigationIntent = { recordHistory?: boolean } & (
       ratio: number;
       chapterIndex?: number;
     }
+  | ({ type: 'position'; bookId?: string; chapterIndex?: number } & (
+      { ratio: number } | { page: number }
+    ))
   | {
       type: 'anchor';
       bookId?: string;

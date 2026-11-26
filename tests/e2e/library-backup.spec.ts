@@ -104,9 +104,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
     });
     await expect
       .poll(async () =>
-        Number(
-          await page.getByRole('progressbar', { name: '阅读进度' }).getAttribute('aria-valuenow'),
-        ),
+        Number(await page.getByRole('slider', { name: '阅读进度' }).getAttribute('aria-valuenow')),
       )
       .toBeGreaterThan(30);
     await page.getByRole('button', { name: 'Add Bookmark' }).click();

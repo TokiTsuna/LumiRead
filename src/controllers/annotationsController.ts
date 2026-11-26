@@ -96,6 +96,8 @@ interface HighlightActionsOptions {
   setHighlights(value: Highlight[] | ((prev: Highlight[]) => Highlight[])): void;
 }
 
+export type HighlightPatch = Partial<Pick<Highlight, 'color' | 'note'>>;
+
 export function createHighlightActions(options: HighlightActionsOptions) {
   const guard = createBookGuard({
     getBookSession: options.getBookSession,
@@ -180,6 +182,34 @@ export function createHighlightActions(options: HighlightActionsOptions) {
     if (isSameBookSession(currentSession, options.getBookSession())) options.setTextSelection(null);
     return true;
   };
+  const handleUpdateHighlight = async (id: string, patch: HighlightPatch): Promise<boolean> => {
+    const session = options.session;
+    if (!session) return false;
+    let updated: Highlight | undefined;
+    const result = await guard.run(
+      async signal => {
+        // Read inside the queue so a note save cannot undo a preceding color change.
+        const stored = (await StorageService.getHighlights(session.bookId)).find(h => h.id === id);
+        signal.throwIfAborted();
+        if (!stored) return;
+        const next = {
+          ...stored,
+          color: patch.color ?? stored.color,
+          note: patch.note === undefined ? stored.note : patch.note.trim() || undefined,
+        };
+        if (await StorageService.saveHighlight(next, [], signal)) updated = next;
+      },
+      session,
+      () =>
+        setHighlights(prev =>
+          prev.map(highlight => (highlight.id === updated?.id ? updated : highlight)),
+        ),
+    );
+    if (result.status === 'mutate_error') showToast('更新高亮失败，请稍后重试');
+    if (result.status === 'success' && !updated) showToast('该高亮已不存在');
+    return updated !== undefined;
+  };
+
   const handleExportHighlights = (): boolean => {
     const { currentBook, epubParseResult } = options.getReader();
     const highlights = options.getHighlights();
@@ -195,7 +225,7 @@ export function createHighlightActions(options: HighlightActionsOptions) {
     return true;
   };
 
-  return { handleAddHighlight, handleExportHighlights };
+  return { handleAddHighlight, handleUpdateHighlight, handleExportHighlights };
 }
 
 export interface AnnotationsContextType {
@@ -215,6 +245,7 @@ export interface AnnotationsContextType {
     note?: string,
     selectionOverride?: TextSelectionData | null,
   ) => Promise<boolean>;
+  handleUpdateHighlight: (id: string, patch: HighlightPatch) => Promise<boolean>;
   handleDeleteHighlight: (id: string) => Promise<void>;
   handleSelectHighlight: (hl: Highlight) => void;
   handleAddBookmark: () => Promise<void>;
@@ -253,6 +284,8 @@ export function createAnnotationsController() {
     setSearchResults: update => latest?.setSearchResults(update),
     handleAddHighlight: (color, note, selection) =>
       latest?.handleAddHighlight(color, note, selection) ?? Promise.resolve(false),
+    handleUpdateHighlight: (id, patch) =>
+      latest?.handleUpdateHighlight(id, patch) ?? Promise.resolve(false),
     handleDeleteHighlight: async id => latest?.handleDeleteHighlight(id),
     handleSelectHighlight: highlight => latest?.handleSelectHighlight(highlight),
     handleAddBookmark: async () => latest?.handleAddBookmark(),

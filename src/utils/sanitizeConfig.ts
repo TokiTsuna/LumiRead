@@ -591,6 +591,8 @@ export const TXT_DOMPURIFY_CONFIG = freezeSanitizeConfig({
   ALLOW_ARIA_ATTR: false,
 });
 
+export const EPUB_NOTEREF_ATTR = 'data-epub-noteref';
+
 export const EPUB_DOMPURIFY_CONFIG = freezeSanitizeConfig({
   ADD_TAGS: [
     'svg',
@@ -623,6 +625,7 @@ export const EPUB_DOMPURIFY_CONFIG = freezeSanitizeConfig({
     'width',
     'height',
     'xmlns',
+    EPUB_NOTEREF_ATTR,
   ],
   FORBID_TAGS: SHARED_FORBID_TAGS,
   FORBID_ATTR: SHARED_FORBID_ATTR,

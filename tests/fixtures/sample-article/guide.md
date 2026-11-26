@@ -10,7 +10,9 @@ tags:
 
 # LumiRead 实时运行时回归手册
 
-本文档用于验证真实 Electron Chromium 环境下的 Markdown 解析、公式渲染、代码块高亮、标题折叠、Mermaid 矢量图与本地相对路径图片协议。
+本文档用于验证真实 Electron Chromium 环境下的 Markdown 解析、公式渲染、代码块高亮、标题折叠、Mermaid 矢量图与本地相对路径图片协议。[^preview]
+
+[^preview]: 这条脚注用于验证预览与跳转。
 
 ## 第一节：折叠与公式渲染
 

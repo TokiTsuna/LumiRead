@@ -152,6 +152,11 @@ export function useHighlights({
     () => highlightActions().handleExportHighlights(),
     [highlightActions],
   );
+  const handleUpdateHighlight = useCallback(
+    (...args: Parameters<ReturnType<typeof createHighlightActions>['handleUpdateHighlight']>) =>
+      highlightActions().handleUpdateHighlight(...args),
+    [highlightActions],
+  );
 
   const handleDeleteHighlight = useCallback(
     async (id: string) => {
@@ -209,6 +214,7 @@ export function useHighlights({
     highlights,
     setHighlights,
     handleAddHighlight,
+    handleUpdateHighlight,
     handleDeleteHighlight,
     handleSelectHighlight,
     handleExportHighlights,

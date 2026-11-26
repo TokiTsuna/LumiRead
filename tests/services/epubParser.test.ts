@@ -246,6 +246,30 @@ test('EPUB CSS 只在括号外分割选择器并保留 XHTML 根类名、伪类�
   assert.equal(sanitizeAndScopeEpubCss('body.dark + .toolbar { margin:1em; }', scope), '');
 });
 
+test('EPUB3 脚注引用在章节净化后保留统一标记', async () => {
+  const stubs = await installEpubBrowserStubs();
+  try {
+    const bytes = await buildEpub({
+      files: {
+        'OEBPS/ch1.xhtml': `<body><p>
+          <a id="epub-type" epub:type="noteref" href="#note" onclick="alert(1)">1</a>
+          <a id="aria-role" role="doc-noteref" href="ch1.xhtml#note">2</a>
+          <a id="plain" href="#note">普通链接</a></p>
+          <aside id="note" epub:type="footnote">脚注正文</aside></body>`,
+      },
+    });
+    const book = await parseEpub(bytes);
+    const body = JSDOM.fragment(book.chapters[0].htmlContent);
+    assert.equal(body.querySelector('#epub-type')?.getAttribute('data-epub-noteref'), 'true');
+    assert.equal(body.querySelector('#aria-role')?.getAttribute('data-epub-noteref'), 'true');
+    assert.equal(body.querySelector('#plain')?.hasAttribute('data-epub-noteref'), false);
+    assert.equal(body.querySelector('#epub-type')?.hasAttribute('onclick'), false);
+    assert.equal(body.querySelector('#note')?.textContent, '脚注正文');
+  } finally {
+    stubs.restore();
+  }
+});
+
 test('EPUB SVG 封面和章节图片 Blob 保留 manifest MIME，未声明资源保持空类型', async () => {
   const stubs = await installEpubBrowserStubs();
   try {

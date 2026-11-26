@@ -26,6 +26,8 @@ export interface ReaderViewportHandle {
   goPrevPage(): void;
   goNextPage(): void;
   goToPage(page: number): void;
+  getPageCount(): number;
+  getCurrentPage(): number;
 }
 
 export interface CreateReaderViewportHandleOptions {
@@ -36,6 +38,7 @@ export interface CreateReaderViewportHandleOptions {
   goPrevPage?: () => void;
   goNextPage?: () => void;
   goToPage?: (page: number) => void;
+  getPageMetrics?: () => { pageCount: number; currentPage: number };
 }
 
 export function createReaderViewportHandle({
@@ -46,6 +49,7 @@ export function createReaderViewportHandle({
   goPrevPage,
   goNextPage,
   goToPage,
+  getPageMetrics,
 }: CreateReaderViewportHandleOptions): ReaderViewportHandle {
   return {
     format,
@@ -122,5 +126,7 @@ export function createReaderViewportHandle({
     goToPage: (page: number) => {
       goToPage?.(page);
     },
+    getPageCount: () => getPageMetrics?.().pageCount ?? 1,
+    getCurrentPage: () => getPageMetrics?.().currentPage ?? 0,
   };
 }

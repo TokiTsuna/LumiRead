@@ -12,6 +12,7 @@ import type {
   TextSelectionData,
 } from '../../src/types/reader';
 import type { EpubParseResult } from '../../src/services/epubParser';
+import type { HighlightPatch } from '@/controllers/annotationsController';
 
 interface HighlightsApi {
   highlights: Highlight[];
@@ -20,6 +21,7 @@ interface HighlightsApi {
     note?: string,
     selectionOverride?: TextSelectionData | null,
   ) => Promise<boolean>;
+  handleUpdateHighlight: (id: string, patch: HighlightPatch) => Promise<boolean>;
 }
 
 interface GuardsHarness {
@@ -380,6 +382,56 @@ test('[B-12] EPUB 跨章同文本不误判重叠', async () => {
       'same text in a different EPUB chapter must not be treated as overlap',
     );
     assert.equal((await StorageService.getHighlights(book.id)).length, 2);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Highlight 并发换色与批注更新合并写入，保留原有定位与其他高亮', async () => {
+  await resetDatabase();
+  const { StorageService } = await import('../../src/services/storage.ts');
+  const { createTextDecorationLayer } = await import('@/utils/domHighlights');
+  const book = makeBook('hl-edit-concurrent');
+  await StorageService.saveBook(book);
+  const harness = await renderHarness(book, null);
+  try {
+    await harness.run(async () => {
+      assert.equal(
+        await harness.api().handleAddHighlight('yellow', '原批注', makeSelection('摘录一')),
+        true,
+      );
+      assert.equal(
+        await harness.api().handleAddHighlight('green', undefined, makeSelection('摘录二')),
+        true,
+      );
+    });
+    const before = harness.api().highlights.find(highlight => highlight.text === '摘录一')!;
+    const article = document.createElement('article');
+    article.innerHTML = '<p>摘录一</p><p>摘录二</p>';
+    const layer = createTextDecorationLayer(article);
+    layer.update(harness.api().highlights);
+    const otherMark = article.querySelector('p:last-child mark');
+    assert.ok(otherMark);
+    await harness.run(async () => {
+      const { handleUpdateHighlight } = harness.api();
+      const results = await Promise.all([
+        handleUpdateHighlight(before.id, { color: 'blue' }),
+        handleUpdateHighlight(before.id, { note: ' 新批注 ' }),
+      ]);
+      assert.deepEqual(results, [true, true]);
+    });
+    const stored = await StorageService.getHighlights(book.id);
+    assert.deepEqual(
+      stored.find(highlight => highlight.id === before.id),
+      {
+        ...before,
+        color: 'blue',
+        note: '新批注',
+      },
+    );
+    layer.update(harness.api().highlights);
+    assert.equal(article.querySelector('p:first-child mark')?.getAttribute('title'), '新批注');
+    assert.equal(article.querySelector('p:last-child mark'), otherMark);
   } finally {
     await harness.cleanup();
   }

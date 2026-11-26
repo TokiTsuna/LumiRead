@@ -12,6 +12,7 @@ import { releaseBookSession } from '@/services/bookSource';
 import { useSafeTimeout } from './useSafeTimeout';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { revealFoldScope } from '@/utils/readerNavigation';
+import type { FootnotePreview } from '@/components/FootnotePopover';
 import {
   findBestWikiTargetBook,
   findMarkdownHeading,
@@ -32,6 +33,7 @@ export interface UseMarkdownContentEventsOptions {
   toggleFold(headingEl: HTMLElement): void;
   handleTaskChange(e: Event): void;
   navigation?: NavigationCoordinator;
+  onFootnotePreview?(preview: FootnotePreview): void;
 }
 
 const COPIED_BUTTON_HTML =
@@ -100,6 +102,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     toggleFold,
     handleTaskChange,
     navigation: suppliedNavigation,
+    onFootnotePreview,
   } = options;
   const { safeSetTimeout } = useSafeTimeout();
   const readerScope = useContext(ReaderStoreContext);
@@ -168,6 +171,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     toggleFold,
     handleTaskChange,
     navigation,
+    onFootnotePreview,
   });
   useEffect(() => {
     delegatedRef.current = {
@@ -182,6 +186,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       toggleFold,
       handleTaskChange,
       navigation,
+      onFootnotePreview,
     };
   }, [
     books,
@@ -195,6 +200,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     toggleFold,
     handleTaskChange,
     navigation,
+    onFootnotePreview,
   ]);
 
   // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
@@ -343,31 +349,42 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       }
 
       // 7. Footnotes References & Backreferences
-      const fnRef = target.closest('.footnote-ref') as HTMLAnchorElement | null;
+      const fnRef = target.closest<HTMLElement>('.footnote-ref');
       if (fnRef) {
         e.preventDefault();
         e.stopPropagation();
         const id = fnRef.getAttribute('data-footnote-ref');
         if (!id) return;
         const targetId = `fn-${id}`;
-        if (latest.navigation?.hasExecutor()) {
-          latest.navigation.dispatch({
-            type: 'footnote',
-            bookId: latest.currentBook?.id,
-            targetId,
-            flashVariant: 'ref',
-          });
-          return;
-        }
         const targetEl = document.getElementById(targetId);
-        if (targetEl) {
+        if (!targetEl || !contentEl.contains(targetEl)) return;
+        const jump = () => {
+          if (latest.navigation?.hasExecutor()) {
+            latest.navigation.dispatch({
+              type: 'footnote',
+              bookId: latest.currentBook?.id,
+              targetId,
+              flashVariant: 'ref',
+            });
+            return;
+          }
           revealFoldScope(targetEl);
           scrollReaderElement(targetEl, { behavior: 'smooth' });
           targetEl.classList.add('bg-swiss-red/15', 'rounded', 'transition-colors');
           safeSetTimeout(() => {
             targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'transition-colors');
           }, 1800);
-        }
+        };
+        if (latest.onFootnotePreview) {
+          latest.onFootnotePreview({
+            anchor: fnRef,
+            target: targetEl,
+            jump,
+            followLink: event => {
+              void handleClick(event);
+            },
+          });
+        } else jump();
         return;
       }
 

@@ -76,6 +76,7 @@ const SidebarComponent: React.FC = () => {
   } = useAnnotationsSelector(state => state);
   const {
     handleSelectHighlight,
+    handleUpdateHighlight,
     handleDeleteHighlight,
     handleSelectBookmark,
     handleDeleteBookmark,
@@ -88,12 +89,14 @@ const SidebarComponent: React.FC = () => {
   const [searchInputVal, setSearchInputVal] = useState('');
   const [tocFilter, setTocFilter] = useState('');
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
+  const [highlightQuery, setHighlightQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const idPrefix = useId();
   const deferredFilter = useDeferredValue(tocFilter);
+  const deferredHighlightQuery = useDeferredValue(highlightQuery).trim().toLowerCase();
   const previousFocusRequest = useRef(searchFocusRequest);
 
   // Conditional children have attached their refs before the parent's layout effect.
@@ -152,9 +155,14 @@ const SidebarComponent: React.FC = () => {
   );
 
   const filteredHighlights = useMemo(() => {
-    if (highlightColorFilter === 'all') return highlights;
-    return highlights.filter(h => h.color === highlightColorFilter);
-  }, [highlights, highlightColorFilter]);
+    if (highlightColorFilter === 'all' && !deferredHighlightQuery) return highlights;
+    return highlights.filter(
+      highlight =>
+        (highlightColorFilter === 'all' || highlight.color === highlightColorFilter) &&
+        (highlight.text.toLowerCase().includes(deferredHighlightQuery) ||
+          highlight.note?.toLowerCase().includes(deferredHighlightQuery)),
+    );
+  }, [highlights, highlightColorFilter, deferredHighlightQuery]);
 
   const handleOpenBook = useCallback(
     (bookId: string) => {
@@ -316,8 +324,11 @@ const SidebarComponent: React.FC = () => {
             filteredHighlights={filteredHighlights}
             colorFilter={highlightColorFilter}
             onColorFilterChange={setHighlightColorFilter}
+            query={highlightQuery}
+            onQueryChange={setHighlightQuery}
             onExport={() => setExportOpen(true)}
             onSelectHighlight={handleSelectHighlight}
+            onUpdateHighlight={handleUpdateHighlight}
             onRequestDeleteHighlight={requestDeleteHighlight}
           />
         )}
@@ -347,7 +358,7 @@ const SidebarComponent: React.FC = () => {
           initialScope={
             !currentBook || !highlights.length
               ? 'library'
-              : highlightColorFilter === 'all'
+              : highlightColorFilter === 'all' && !deferredHighlightQuery
                 ? 'book'
                 : 'filtered'
           }

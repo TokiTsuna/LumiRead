@@ -1,6 +1,78 @@
 import { expect, test } from '@playwright/test';
 import { FIXTURE_EPUB, FIXTURE_MD, launchLumiRead } from './helpers/electronApp';
 
+test('Markdown footnote opens in place and quick jump accepts a document percentage', async () => {
+  const handle = await launchLumiRead({ filePath: FIXTURE_MD });
+  try {
+    const { page } = handle;
+    const viewport = page.locator('[data-reader-viewport]');
+    const scrollRatio = () =>
+      viewport.evaluate(el => el.scrollTop / (el.scrollHeight - el.clientHeight));
+    const reference = page.locator('.reader-content .footnote-ref');
+    await expect(reference).toBeVisible();
+    const origin = await scrollRatio();
+    await reference.click();
+    const preview = page.getByRole('dialog', { name: '脚注预览' });
+    await expect(preview).toContainText('这条脚注用于验证预览与跳转。');
+    await expect(preview.locator('.footnote-backref')).toHaveCount(0);
+    expect(await scrollRatio()).toBeCloseTo(origin, 2);
+    await preview.getByRole('button', { name: /跳转至脚注区/ }).click();
+    await expect(preview).toHaveCount(0);
+    await expect.poll(scrollRatio).toBeGreaterThan(0.8);
+
+    await page.keyboard.press('Control+g');
+    const goTo = page.getByRole('dialog', { name: '快速跳转' });
+    await goTo.getByRole('spinbutton', { name: '百分比' }).fill('25');
+    await goTo.getByRole('button', { name: '跳转', exact: true }).click();
+    await expect.poll(scrollRatio).toBeCloseTo(0.25, 2);
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect.poll(scrollRatio).toBeGreaterThan(0.8);
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
+  }
+});
+
+test('EPUB scrubber previews chapters during drag and records one jump on release', async () => {
+  const handle = await launchLumiRead({ filePath: FIXTURE_EPUB });
+  try {
+    const { page } = handle;
+    const heading = page.locator('.epub-content h1');
+    const slider = page.getByRole('slider', { name: '阅读进度' });
+    const back = page.getByRole('button', { name: '后退阅读位置' });
+    await expect(heading).toHaveText('第一章：序幕与启程');
+    const track = (await slider.boundingBox())!;
+    const y = track.y + track.height / 2;
+    await page.mouse.move(track.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width - 0.1, y, { steps: 12 });
+    await expect(slider).toHaveAttribute('aria-valuetext', /第三章.*100%/);
+    await expect(heading).toHaveText('第一章：序幕与启程');
+    await expect(back).toBeDisabled();
+    await page.mouse.up();
+    await expect(heading).toHaveText('第三章：全文检索与批注');
+    await expect(back).toBeEnabled();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(heading).toHaveText('第一章：序幕与启程');
+    await expect(back).toBeDisabled();
+
+    await page.keyboard.press('Control+g');
+    const dialog = page.getByRole('dialog', { name: '快速跳转' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('跳转方式').selectOption('chapter');
+    await dialog.getByRole('spinbutton', { name: '章节号' }).fill('2');
+    await dialog.getByRole('button', { name: '跳转', exact: true }).click();
+    await expect(heading).toHaveText('第二章：惰性加载验证');
+    await page.getByRole('button', { name: '章节 2 / 3' }).click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
+  }
+});
+
 test('Z toggles zen chrome, reveals both screen edges and restores the sidebar on Escape', async () => {
   const handle = await launchLumiRead({ filePath: FIXTURE_MD });
   try {
@@ -132,6 +204,8 @@ test('local asset lightbox zooms, copies, and closes when switching books or EPU
     );
     const markdownTitle = await page.locator('header span[title]').getAttribute('title');
     expect(markdownTitle).toBeTruthy();
+    // The heading can commit before the navigation frame consumes the history entry.
+    await expect(page.getByRole('button', { name: '后退阅读位置' })).toBeDisabled();
     await page.keyboard.press('Alt+ArrowRight');
     await expect(page.locator('.epub-content h1')).toHaveText('第一章：序幕与启程');
 

@@ -81,6 +81,7 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
   const {
     highlights,
     handleAddHighlight,
+    handleUpdateHighlight,
     handleDeleteHighlight,
     handleSelectHighlight,
     handleExportHighlights,
@@ -121,6 +122,7 @@ function AnnotationsBindings({ scope }: { scope: AnnotationsScope }) {
         setSearchQuery,
         setSearchResults,
         handleAddHighlight,
+        handleUpdateHighlight,
         handleDeleteHighlight,
         handleSelectHighlight,
         handleAddBookmark,

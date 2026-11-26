@@ -5,12 +5,14 @@ import { useElectronBridge } from './hooks/useElectronBridge';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useTtsSelector } from '@/hooks/useTTS';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
-import { useAnnotationsSelector } from '@/hooks/useAnnotations';
+import { useAnnotationsActions, useAnnotationsSelector } from '@/hooks/useAnnotations';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MarkdownViewer } from './components/MarkdownViewer';
 import { EpubViewer } from './components/EpubViewer';
 import { TextSelectionMenu } from './components/TextSelectionMenu';
+import { getClickedHighlight, HighlightPopover } from '@/components/HighlightPopover';
+import { DeleteConfirmDialog } from '@/components/sidebar/DeleteConfirmDialog';
 import { ToastHost } from './components/ToastHost';
 import { TtsPlayer } from './components/TtsPlayer';
 import { BottomBar } from './components/BottomBar';
@@ -221,6 +223,60 @@ function ReaderMediaLightbox(): React.ReactNode {
   return (
     <MediaLightboxModal isOpen={media !== null} media={media} onClose={() => setMedia(null)} />
   );
+}
+
+function ReaderHighlightPopover(): React.ReactNode {
+  const { getViewport } = useUIActions();
+  const { handleUpdateHighlight, handleDeleteHighlight } = useAnnotationsActions();
+  const [target, setTarget] = React.useState<{ id: string; anchor: HTMLElement } | null>(null);
+  const [deleteId, setDeleteId] = React.useState<string | null>(null);
+  const highlight = useAnnotationsSelector(state =>
+    state.highlights.find(item => item.id === target?.id),
+  );
+
+  React.useEffect(() => {
+    const open = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      const anchor = getClickedHighlight(event.target, getViewport()?.getContentElement() ?? null);
+      const id = anchor?.dataset.highlightId;
+      if (anchor && id) setTarget({ id, anchor });
+    };
+    document.addEventListener('click', open);
+    return () => document.removeEventListener('click', open);
+  }, [getViewport]);
+
+  return (
+    <>
+      {target && highlight ? (
+        <HighlightPopover
+          key={highlight.id}
+          anchor={target.anchor}
+          highlight={highlight}
+          onUpdate={handleUpdateHighlight}
+          onDelete={item => {
+            setTarget(null);
+            setDeleteId(item.id);
+          }}
+          onClose={() => setTarget(null)}
+        />
+      ) : null}
+      <DeleteConfirmDialog
+        open={deleteId !== null}
+        title="删除高亮"
+        message="此高亮与批注将被永久删除。"
+        onCancel={() => setDeleteId(null)}
+        onConfirm={() => {
+          if (deleteId) void handleDeleteHighlight(deleteId);
+          setDeleteId(null);
+        }}
+      />
+    </>
+  );
+}
+
+function ReaderHighlightBoundary(): React.ReactNode {
+  const key = useReaderSelector(state => `${state.openSequence}:${state.currentChapterIndex}`);
+  return <ReaderHighlightPopover key={key} />;
 }
 
 function ZenProgress(): React.ReactNode {
@@ -447,6 +503,7 @@ function ReaderLayout(): React.ReactNode {
 
           <WidgetBoundary label="划词菜单" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
             <TextSelectionMenu />
+            <ReaderHighlightBoundary key={sessionKey} />
           </WidgetBoundary>
           <TtsPlayerBoundary />
           <ToastBoundary />

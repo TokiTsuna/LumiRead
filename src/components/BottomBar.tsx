@@ -1,15 +1,57 @@
-import React, { useMemo } from 'react';
+import React, {
+  use,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrowUp } from 'lucide-react';
-import { useReaderSelector } from '@/hooks/useReader';
-import { useOptionalUIActions } from '@/hooks/useUI';
+import { BottomBarScrubber } from '@/components/BottomBarScrubber';
+import { GoToPopover, type GoToMode } from '@/components/GoToPopover';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
+import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
+import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
 import { shallowEqual } from '@/state/createStore';
 import { useProgress } from '@/hooks/useProgress';
 import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
 import { getEpubChapterPlainText, getEpubChapterWeight } from '@/utils/htmlUtils';
+import { getReaderScrollMetrics } from '@/utils/readerScroll';
+import type { ReaderViewportHandle } from '@/types/viewport';
 import type { EpubChapter, TocItem } from '@/types/reader';
 
 const EMPTY_TOC: TocItem[] = [];
+
+function chapterAtPercent(starts: readonly number[], percent: number): number {
+  return Math.max(
+    0,
+    starts.findLastIndex(start => start <= percent),
+  );
+}
+
+function getTextChapterTitle(
+  viewport: ReaderViewportHandle | null,
+  toc: TocItem[],
+  percent: number,
+): string | undefined {
+  const container = viewport?.getScrollContainer();
+  const content = viewport?.getContentElement();
+  if (!container || !content) return toc[0]?.title;
+  const { horizontal, extent, offset } = getReaderScrollMetrics(container);
+  const viewportRect = container.getBoundingClientRect();
+  const edge = horizontal ? 'left' : 'top';
+  const target = (percent / 100) * extent;
+  // A heading near the end can be visible even when it cannot align to the viewport start.
+  const item = toc.findLast(entry => {
+    const heading = entry.targetId && content.ownerDocument.getElementById(entry.targetId);
+    if (!heading || !content.contains(heading) || !heading.getClientRects().length) return false;
+    const headingOffset = offset + heading.getBoundingClientRect()[edge] - viewportRect[edge];
+    return Math.min(extent, headingOffset) <= target;
+  });
+  return item?.title ?? toc[0]?.title;
+}
 
 function estimateEpubReadingMinutes(bookId: string | undefined, chapters: EpubChapter[]): number {
   const wordCount = chapters.reduce((sum, chapter) => {
@@ -46,22 +88,47 @@ export const BottomBar: React.FC = () => {
   );
   const { readingProgress } = useProgress();
   const uiActions = useOptionalUIActions();
+  const isAnyModalOpen = useUISelector(state => state.isAnyModalOpen, undefined, false);
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const navigation = readerScope?.navigation ?? legacyReader?.navigation;
+  const { setCurrentChapterIndex, setPendingAnchor } = useReaderActions();
+  const goToTrigger = useRef<HTMLButtonElement>(null);
+  const [goTo, setGoTo] = useState<{
+    bookId: string;
+    chapterIndex: number;
+    anchor: HTMLButtonElement;
+    pageCount?: number;
+  } | null>(null);
+  if (goTo && (goTo.bookId !== currentBook?.id || goTo.chapterIndex !== currentChapterIndex))
+    setGoTo(null);
 
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
-  const { chapterTicks, epubReadingTimeMinutes } = useMemo(() => {
+  const { chapterTicks, chapterStarts, epubReadingTimeMinutes } = useMemo(() => {
     if (currentBook?.format === 'epub' && chapters) {
       const bookId = currentBook.id;
       const chapterWeights = chapters.map(chapter => getEpubChapterWeight(chapter, bookId));
       const totalLength = chapterWeights.reduce((sum, weight) => sum + weight, 0);
+      let prefix = 0;
+      const chapterStarts = chapterWeights.map(weight => {
+        const start = (prefix / totalLength) * 100;
+        prefix += weight;
+        return start;
+      });
       return {
         chapterTicks: computeChapterTicks(chapters, totalLength, {
           bookId,
           getChapterWeight: (_chapter, index) => chapterWeights[index] ?? 1,
         }),
+        chapterStarts,
         epubReadingTimeMinutes: estimateEpubReadingMinutes(bookId, chapters),
       };
     }
-    return { chapterTicks: computeChapterTicks(toc, 0), epubReadingTimeMinutes: undefined };
+    return {
+      chapterTicks: computeChapterTicks(toc, 0),
+      chapterStarts: [],
+      epubReadingTimeMinutes: undefined,
+    };
   }, [currentBook?.format, currentBook?.id, chapters, toc]);
 
   const tocChapterIndex = useMemo(() => {
@@ -71,6 +138,39 @@ export const BottomBar: React.FC = () => {
       return state?.direct || state?.descendant;
     });
   }, [toc, activeTocId]);
+
+  const openGoTo = () => {
+    if (!currentBook || isAnyModalOpen) return;
+    const viewport = uiActions?.getViewport?.();
+    if (!viewport || !goToTrigger.current) return;
+    setGoTo({
+      bookId: currentBook.id,
+      chapterIndex: currentChapterIndex,
+      anchor: goToTrigger.current,
+      pageCount: viewport.readingMode === 'paginated' ? viewport.getPageCount() : undefined,
+    });
+  };
+
+  const handleGoToShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !currentBook ||
+      isAnyModalOpen ||
+      event.defaultPrevented ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.key.toLowerCase() !== 'g'
+    )
+      return;
+    event.preventDefault();
+    if (!event.repeat) openGoTo();
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => handleGoToShortcut(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   if (!currentBook) return null;
 
@@ -92,46 +192,97 @@ export const BottomBar: React.FC = () => {
     uiActions?.getViewport?.()?.scrollToTop(true);
   };
 
+  const jumpToRatio = (ratio: number, chapterIndex?: number) => {
+    setPendingAnchor(null);
+    navigation?.dispatch({ type: 'position', bookId: currentBook.id, chapterIndex, ratio });
+    if (chapterIndex !== undefined && chapterIndex !== currentChapterIndex)
+      setCurrentChapterIndex(chapterIndex);
+  };
+
+  const jumpToPercent = (percent: number) => {
+    if (currentBook.format !== 'epub') {
+      jumpToRatio(percent / 100);
+    } else if (chapterStarts.length) {
+      const index = chapterAtPercent(chapterStarts, percent);
+      const start = chapterStarts[index];
+      const end = chapterStarts[index + 1] ?? 100;
+      jumpToRatio((percent - start) / (end - start), index);
+    }
+  };
+
+  const getChapterTitle = (percent: number): string | undefined =>
+    currentBook.format === 'epub'
+      ? chapters?.[chapterAtPercent(chapterStarts, percent)]?.title
+      : getTextChapterTitle(uiActions?.getViewport?.() ?? null, toc, percent);
+
+  const jumpTo = (mode: GoToMode, value: number) => {
+    if (mode === 'percent') jumpToPercent(value);
+    else if (mode === 'page') {
+      setPendingAnchor(null);
+      navigation?.dispatch({
+        type: 'position',
+        bookId: currentBook.id,
+        page: value - 1,
+        chapterIndex: currentBook.format === 'epub' ? currentChapterIndex : undefined,
+      });
+    } else if (currentBook.format === 'epub') jumpToRatio(0, value - 1);
+    else {
+      const targetId = toc[value - 1]?.targetId;
+      if (targetId)
+        navigation?.dispatch({
+          type: 'toc',
+          bookId: currentBook.id,
+          targetId,
+          recordHistory: true,
+        });
+    }
+  };
+
   return (
     <footer className="h-7 border-t border-current/15 px-4 flex items-center justify-between text-[11px] select-none bg-inherit z-20 relative shrink-0 font-mono">
       {/* Left: Progress bar & percentage */}
       <div className="flex items-center gap-2.5">
-        <div
-          role="progressbar"
-          aria-label="阅读进度"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={roundedProgress}
-          className="w-28 sm:w-44 h-2 relative border border-current/30 shrink-0 shadow-[0_2px_0_-1px_currentColor]"
-        >
-          <svg className="block w-full h-full overflow-hidden" aria-hidden="true">
-            <rect width={`${roundedProgress}%`} height="100%" className="fill-current opacity-60" />
-            {chapterTicks.map(tick => (
-              <rect
-                key={tick.positionPercent}
-                x={`${tick.positionPercent}%`}
-                width="1"
-                height="100%"
-                className="fill-current opacity-40"
-              >
-                <title>{tick.title}</title>
-              </rect>
-            ))}
-          </svg>
-        </div>
+        <BottomBarScrubber
+          key={currentBook.id}
+          value={roundedProgress}
+          ticks={chapterTicks}
+          getChapterTitle={getChapterTitle}
+          onCommit={jumpToPercent}
+        />
         <span className="font-bold">{roundedProgress}%</span>
       </div>
 
       {/* Center: Chapter, word count & remaining reading time */}
-      <div className="hidden sm:flex items-center gap-3 lg:gap-4 opacity-80 whitespace-nowrap">
-        {chapterCount > 0 ? (
-          <span>
-            章节 {chapterNumber} / {chapterCount}
-          </span>
+      <div className="flex items-center gap-3 lg:gap-4 whitespace-nowrap">
+        <button
+          ref={goToTrigger}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={goTo !== null}
+          aria-keyshortcuts="Control+G Meta+G"
+          title="快速跳转（Ctrl/⌘+G）"
+          onClick={openGoTo}
+          className="px-1 py-0.5 opacity-80 hover:bg-current/10 hover:opacity-100"
+        >
+          {chapterCount > 0 ? `章节 ${chapterNumber} / ${chapterCount}` : '快速跳转'}
+        </button>
+        {wordCount !== undefined && wordCount > 0 ? (
+          <span className="hidden opacity-80 sm:inline">{wordCount.toLocaleString()} 字</span>
         ) : null}
-        {wordCount !== undefined && wordCount > 0 && <span>{wordCount.toLocaleString()} 字</span>}
-        {remainingMinutes !== undefined ? <span>剩余约 {remainingMinutes} 分钟</span> : null}
+        {remainingMinutes !== undefined ? (
+          <span className="hidden opacity-80 sm:inline">剩余约 {remainingMinutes} 分钟</span>
+        ) : null}
       </div>
+      {goTo ? (
+        <GoToPopover
+          anchor={goTo.anchor}
+          progress={roundedProgress}
+          pageCount={goTo.pageCount}
+          chapterCount={chapterCount}
+          onJump={jumpTo}
+          onClose={() => setGoTo(null)}
+        />
+      ) : null}
 
       {/* Right: Scroll to top */}
       <div className="flex items-center gap-2">

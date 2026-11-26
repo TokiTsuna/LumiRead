@@ -369,6 +369,7 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       searchTruncated: false,
       searchTotal: 0,
       handleAddHighlight: async () => true,
+      handleUpdateHighlight: async () => true,
       handleDeleteHighlight: async () => {},
       handleSelectHighlight: () => {},
       handleAddBookmark: async () => {},

@@ -5,6 +5,7 @@ import {
   createEpubCssTemplate,
   EPUB_CSS_SCOPE,
   EPUB_DOMPURIFY_CONFIG,
+  EPUB_NOTEREF_ATTR,
   EPUB_TEXT_ONLY_DOMPURIFY_CONFIG,
   sanitizeAndScopeEpubCss,
 } from '@/utils/sanitizeConfig';
@@ -924,6 +925,11 @@ export async function parseEpub(
       if (!chapterFile) throw new Error(`EPUB 章节已缺失: ${fullChapterPath}`);
       const rawHtml = await zip.readText(chapterFile.name, fullChapterPath, options);
       const chapterDoc = parser.parseFromString(rawHtml, 'text/html');
+      for (const link of chapterDoc.querySelectorAll(
+        'a[epub\\:type~="noteref"], a[role~="doc-noteref"]',
+      )) {
+        link.setAttribute(EPUB_NOTEREF_ATTR, 'true');
+      }
 
       // Extract title from chapter body headings first; <title> (usually the book
       // name or file name) is only a last-resort fallback. Document order would

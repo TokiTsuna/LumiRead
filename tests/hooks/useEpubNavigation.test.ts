@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import type { EpubChapter } from '../../src/types/reader';
+import type { FootnotePreview } from '@/components/FootnotePopover';
 
 type NavigationMode = 'electron' | 'web';
 
@@ -25,6 +26,7 @@ interface NavHarnessOptions {
   chapterIndex?: number;
   contentHtml?: string;
   initialPendingAnchor?: string | null;
+  onFootnotePreview?(preview: FootnotePreview): void;
 }
 
 interface NavHarness {
@@ -160,6 +162,7 @@ async function createNavHarness(options: NavHarnessOptions = {}): Promise<NavHar
       setPendingAnchor,
       baseHtml: contentHtml,
       contentReady,
+      onFootnotePreview: options.onFootnotePreview,
     });
 
     return React.createElement(
@@ -427,6 +430,34 @@ test('useEpubNavigation intercepts external, blocked, and javascript: links (tab
         await harness.cleanup();
       }
     });
+  }
+});
+
+test('useEpubNavigation previews same-chapter EPUB3 noterefs and preserves cross-chapter jumps', async () => {
+  const previews: FootnotePreview[] = [];
+  const harness = await createNavHarness({
+    contentHtml: `<a id="local" href="./ch0.xhtml#note" data-epub-noteref="true">1</a>
+      <a id="remote" href="ch1.xhtml#note" data-epub-noteref="true">2</a>
+      <aside id="note">脚注正文</aside>`,
+    onFootnotePreview: preview => {
+      previews.push(preview);
+    },
+  });
+  try {
+    assert.equal((await harness.click('#local')).defaultPrevented, true);
+    await harness.flushFrames();
+    assert.equal(previews.length, 1);
+    assert.equal(previews[0].target.textContent, '脚注正文');
+    assert.equal(harness.scrollCalls.length, 0);
+    assert.deepEqual(harness.chapterChangeCalls, []);
+    previews[0].jump();
+    await harness.flushFrames();
+    assert.equal(harness.scrollCalls[0]?.id, 'note');
+    await harness.click('#remote');
+    assert.equal(previews.length, 1);
+    assert.deepEqual(harness.chapterChangeCalls, [1]);
+  } finally {
+    await harness.cleanup();
   }
 });
 

@@ -93,7 +93,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
         el.dispatchEvent(new Event('scroll'));
       });
 
-      const progressBar = page.getByRole('progressbar', { name: '阅读进度' });
+      const progressBar = page.getByRole('slider', { name: '阅读进度' });
       await expect
         .poll(async () => Number(await progressBar.getAttribute('aria-valuenow')))
         .toBeGreaterThan(30);
@@ -130,6 +130,15 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       expect(pageMetrics).not.toBeNull();
       expect(pageMetrics!.total).toBeGreaterThanOrEqual(2);
       expect(pageMetrics!.current).toBeGreaterThanOrEqual(2);
+
+      await page.keyboard.press('Control+g');
+      const goTo = page.getByRole('dialog', { name: '快速跳转' });
+      await goTo.getByLabel('跳转方式').selectOption('page');
+      await goTo.getByRole('spinbutton', { name: '页码' }).fill('1');
+      await goTo.getByRole('button', { name: '跳转', exact: true }).click();
+      await expect(pageNav).toContainText(/第 1 \/ \d+ 页/);
+      await page.keyboard.press('Alt+ArrowLeft');
+      await expect(pageNav).toContainText(`第 ${pageMetrics!.current} /`);
 
       // Check UI icons & local image are not distorted in paginated mode.
       const geometry = await page.evaluate(() => {
@@ -261,9 +270,19 @@ test.describe('Core Markdown & EPUB reading flows', () => {
         await selectionToolbar.getByPlaceholder('输入阅读批注与灵感...').fill('E2E 持久化批注验证');
         await selectionToolbar.getByRole('button', { name: '保存高亮' }).click();
 
-        await expect(page.locator('.epub-content mark[data-highlight-id]').first()).toBeVisible();
+        const mark = page.locator('.epub-content mark[data-highlight-id]').first();
+        await expect(mark).toBeVisible();
+        await mark.click();
+        const highlight = page.getByRole('dialog', { name: '高亮详情' });
+        await expect(highlight).toBeVisible();
+        await highlight.getByRole('button', { name: '蓝色' }).click();
+        await expect(mark).toHaveClass(/\bhl-blue\b/);
+        await highlight.getByRole('textbox', { name: '批注' }).fill('E2E 编辑后的批注');
+        await highlight.getByRole('button', { name: '保存批注' }).click();
+        await expect(mark).toHaveAttribute('title', 'E2E 编辑后的批注');
+        await highlight.getByRole('button', { name: '关闭' }).click();
         await page.getByRole('tab', { name: '笔记' }).click();
-        await expect(page.locator('aside')).toContainText('E2E 持久化批注验证');
+        await expect(page.locator('aside')).toContainText('E2E 编辑后的批注');
 
         // Give debounced progress & IndexedDB write queue time to commit before restart.
         await page.waitForTimeout(600);
@@ -285,10 +304,12 @@ test.describe('Core Markdown & EPUB reading flows', () => {
 
         // Restores to chapter 3 with persisted highlight and annotation note intact.
         await expect(page.locator('.epub-content h1')).toHaveText('第三章：全文检索与批注');
-        await expect(page.locator('.epub-content mark[data-highlight-id]').first()).toBeVisible();
+        const mark = page.locator('.epub-content mark[data-highlight-id]').first();
+        await expect(mark).toHaveClass(/\bhl-blue\b/);
+        await expect(mark).toHaveAttribute('title', 'E2E 编辑后的批注');
 
         await page.getByRole('tab', { name: '笔记' }).click();
-        await expect(page.locator('aside')).toContainText('E2E 持久化批注验证');
+        await expect(page.locator('aside')).toContainText('E2E 编辑后的批注');
         await expect(page.locator('aside')).toContainText('第三章持久批注锚点文本');
 
         await secondSession.assertNoRuntimeErrors();

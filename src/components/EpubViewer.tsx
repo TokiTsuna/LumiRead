@@ -1,5 +1,6 @@
 import React, {
   use,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -30,6 +31,7 @@ import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import { EpubChapterHeader } from './epub/EpubChapterHeader';
 import { EpubChapterPagination } from './epub/EpubChapterPagination';
 import { DEFAULT_SETTINGS } from '../services/storage';
+import { FootnotePopover, type FootnotePreview } from '@/components/FootnotePopover';
 
 interface EpubViewerProps {
   bookId?: string;
@@ -176,7 +178,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     contentVersion: `${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
     chapterIndex: currentChapterIndex,
   });
-  const { goPrevPage, goNextPage, goToPage } = pageNavigation;
+  const { goPrevPage, goNextPage, goToPage, metrics } = pageNavigation;
 
   const registerViewport = uiActions?.registerViewport;
   useEffect(() => {
@@ -189,9 +191,10 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       goPrevPage,
       goNextPage,
       goToPage,
+      getPageMetrics: metrics.getState,
     });
     return registerViewport(handle);
-  }, [registerViewport, readingMode, goPrevPage, goNextPage, goToPage]);
+  }, [registerViewport, readingMode, goPrevPage, goNextPage, goToPage, metrics]);
 
   useNavigationExecutor({
     coordinator: navigation,
@@ -201,11 +204,26 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     contentReady,
     contentVersion: baseHtml,
     readingMode,
+    getViewport: uiActions?.getViewport,
     containerRef,
     contentRef,
     onPendingAnchorCleared: () => setPendingAnchor(null),
     primary: true,
   });
+
+  const [footnote, setFootnote] = useState<{
+    chapter: number;
+    html: string;
+    preview: FootnotePreview;
+  } | null>(null);
+  if (footnote && (footnote.chapter !== currentChapterIndex || footnote.html !== baseHtml))
+    setFootnote(null);
+  const openFootnote = useCallback(
+    (preview: FootnotePreview) => {
+      setFootnote({ chapter: currentChapterIndex, html: baseHtml, preview });
+    },
+    [currentChapterIndex, baseHtml],
+  );
 
   useEpubNavigation({
     containerRef,
@@ -221,6 +239,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     contentReady,
     bookId,
     navigation,
+    onFootnotePreview: openFootnote,
   });
 
   useReaderTextSelection({
@@ -331,6 +350,9 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       </div>
       {isPaginated && pagination ? (
         <div className="shrink-0 px-4 sm:px-8 pb-4">{pagination}</div>
+      ) : null}
+      {footnote ? (
+        <FootnotePopover preview={footnote.preview} onClose={() => setFootnote(null)} />
       ) : null}
     </div>
   );

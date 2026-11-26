@@ -2,13 +2,16 @@ import { use, useContext, useLayoutEffect, useRef, useState, type RefObject } fr
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import {
   createNavigationCoordinator,
+  resolveAnchorElement,
   type NavigationCoordinator,
 } from '@/controllers/navigationCoordinator';
+import type { FootnotePreview } from '@/components/FootnotePopover';
 import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import type { EpubChapter } from '@/types/reader';
 import { resolvePath, getDir, matchEpubHref } from '@/utils/epubPaths';
 import { handleReaderLinkClick } from '@/utils/linkNavigation';
 import { safeDecodeURIComponent } from '@/utils/linkUtils';
+import { EPUB_NOTEREF_ATTR } from '@/utils/sanitizeConfig';
 import { showToast } from '@/utils/toastBus';
 
 export interface UseEpubNavigationOptions {
@@ -27,6 +30,7 @@ export interface UseEpubNavigationOptions {
   readingMode?: 'scroll' | 'paginated';
   bookId?: string;
   navigation?: NavigationCoordinator;
+  onFootnotePreview?(preview: FootnotePreview): void;
 }
 
 const safeDecode = safeDecodeURIComponent;
@@ -45,6 +49,7 @@ export function useEpubNavigation({
   readingMode,
   bookId,
   navigation: suppliedNavigation,
+  onFootnotePreview,
 }: UseEpubNavigationOptions): void {
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
@@ -104,10 +109,7 @@ export function useEpubNavigation({
     const el = contentRef.current;
     if (!el) return;
 
-    const handleLinkClick = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest('a');
-      if (!anchor) return;
-
+    const followLink = (e: MouseEvent, anchor: Element, allowPreview: boolean) => {
       const rawHref = anchor.getAttribute('href');
       if (!rawHref) return;
 
@@ -126,54 +128,67 @@ export function useEpubNavigation({
       const rawHash = hashIdx !== -1 ? rawHref.slice(hashIdx + 1) : '';
       const hash = rawHash ? safeDecode(rawHash) : undefined;
 
-      if (rawPath) {
-        const path = safeDecode(rawPath);
-        // Resolve relative paths (../, ./, etc.) against the current chapter directory
-        const resolvedPath = resolvePath(getDir(currentChapter.href), path);
-        const targetChapterIdx = chapters.findIndex(
-          c =>
-            matchEpubHref(c.href, resolvedPath) ||
-            matchEpubHref(c.href, path) ||
-            matchEpubHref(c.href, rawPath) ||
-            c.id === path ||
-            c.id === rawPath,
-        );
-        if (targetChapterIdx !== -1) {
-          if (targetChapterIdx !== currentChapterIndex) {
-            crossChapterAnchorRef.current = hash ?? null;
-            navigation.dispatch({
-              type: 'anchor',
-              bookId,
-              anchor: hash ?? null,
-              chapterIndex: targetChapterIdx,
-              fallbackToTop: true,
-            });
-            onChapterChange(targetChapterIdx);
-            // Always reset the pending anchor for the new chapter: a hash sets a
-            // fresh one, while a no-hash navigation must clear any stale anchor
-            // from the previous chapter so scroll restore is not suppressed.
-            setPendingAnchor(hash ?? null);
-          } else if (hash) {
-            crossChapterAnchorRef.current = null;
-            navigation.dispatch({
-              type: 'anchor',
-              bookId,
-              anchor: hash,
-              chapterIndex: currentChapterIndex,
-              fallbackToTop: false,
-            });
-          }
-        }
-      } else if (hash) {
+      const path = safeDecode(rawPath);
+      const resolvedPath = resolvePath(getDir(currentChapter.href), path);
+      const targetChapterIndex = rawPath
+        ? chapters.findIndex(
+            c =>
+              matchEpubHref(c.href, resolvedPath) ||
+              matchEpubHref(c.href, path) ||
+              matchEpubHref(c.href, rawPath) ||
+              c.id === path ||
+              c.id === rawPath,
+          )
+        : currentChapterIndex;
+      if (targetChapterIndex === -1) return;
+
+      if (targetChapterIndex !== currentChapterIndex) {
+        crossChapterAnchorRef.current = hash ?? null;
+        navigation.dispatch({
+          type: 'anchor',
+          bookId,
+          anchor: hash ?? null,
+          chapterIndex: targetChapterIndex,
+          fallbackToTop: true,
+        });
+        onChapterChange(targetChapterIndex);
+        setPendingAnchor(hash ?? null);
+        return;
+      }
+
+      if (!hash) return;
+      const jump = () => {
         crossChapterAnchorRef.current = null;
         navigation.dispatch({
           type: 'anchor',
           bookId,
           anchor: hash,
           chapterIndex: currentChapterIndex,
-          fallbackToTop: false,
         });
+      };
+      if (
+        allowPreview &&
+        onFootnotePreview &&
+        anchor instanceof window.HTMLElement &&
+        anchor.getAttribute(EPUB_NOTEREF_ATTR) === 'true'
+      ) {
+        const target = resolveAnchorElement(el, hash, 'epub');
+        if (target) {
+          onFootnotePreview({
+            anchor,
+            target,
+            jump,
+            followLink: (event, link) => followLink(event, link, false),
+          });
+          return;
+        }
       }
+      jump();
+    };
+
+    const handleLinkClick = (event: MouseEvent) => {
+      const anchor = event.target instanceof window.Element ? event.target.closest('a') : null;
+      if (anchor) followLink(event, anchor, true);
     };
 
     el.addEventListener('click', handleLinkClick);
@@ -188,5 +203,6 @@ export function useEpubNavigation({
     readingMode,
     bookId,
     navigation,
+    onFootnotePreview,
   ]);
 }

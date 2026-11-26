@@ -259,7 +259,7 @@ export function createBookSessionController(
     if (event.type === 'chapterFailed') {
       const { token, intent } = navigation.getSnapshot();
       if (
-        intent?.recordHistory === false &&
+        (intent?.recordHistory === false || intent?.type === 'position') &&
         intent.bookId === origin?.book.id &&
         'chapterIndex' in intent &&
         intent.chapterIndex === event.target.chapterIndex
@@ -611,9 +611,9 @@ export function createBookSessionController(
     },
   });
 
-  let replayingHistory = false;
   async function navigateHistory(direction: HistoryDirection): Promise<void> {
-    if (replayingHistory || navigation.getSnapshot().intent?.recordHistory === false) return;
+    // The consumed intent marks the replay complete even if reopening is still saving metadata.
+    if (navigation.getSnapshot().intent?.recordHistory === false) return;
     const origin = capturePosition();
     const { currentBook, books } = getState();
     const currentBookId = currentBook?.id;
@@ -641,7 +641,6 @@ export function createBookSessionController(
       );
     clearPendingAnchor();
     let token = dispatchReplay(chapterIndex);
-    replayingHistory = true;
     try {
       if (currentBookId !== bookId)
         await fileActions.handleSelectBook(bookId, { keepPendingAnchor: true });
@@ -660,8 +659,6 @@ export function createBookSessionController(
       navigation.cancel(token);
       console.warn('阅读位置回跳失败', error);
       showToast('无法返回该阅读位置');
-    } finally {
-      replayingHistory = false;
     }
   }
 
