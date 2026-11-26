@@ -50,6 +50,7 @@ LumiRead/
 核心原则：
 
 - **渲染按格式分离，能力按纯函数共享。** Viewer 负责格式特有交互；搜索、高亮注入、净化、进度、存储等下沉到 `services` / `utils`。
+- **界面采用 M3E 色调分层并保护正文排印。** 壳层与控件遵循 Material 3 Expressive 语义表面令牌与弹簧动效（`src/components/ui/m3e.ts`、`src/index.css`），满足五主题 WCAG AA 对比度，同时保持正文排印、`TextDecorationLayer` 偏移与分页布局隔离不变。
 - **领域状态由 Context 分层管理。** `ReaderProvider` 管理当前书、解析结果与文件动作；`ProgressProvider` 管理阅读进度；`AnnotationsProvider` 管理高亮/批注/搜索；`TTSProvider` 管理朗读状态；`UIProvider` 管理界面状态。
 - **Electron 只做安全桥。** 渲染进程不开启 `nodeIntegration`，主进程校验外部链接与文件扩展名后通过 IPC 返回 payload。
 

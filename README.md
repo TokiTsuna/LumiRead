@@ -13,7 +13,7 @@
 [![CI](https://github.com/TokiTsuna/LumiRead/actions/workflows/ci.yml/badge.svg)](https://github.com/TokiTsuna/LumiRead/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-52525B)
 
-> 瑞士极简网格美学 · 100% 离线本地隐私 · 面向深度阅读与技术文档打造
+> Material 3 Expressive 色调分层美学 · 100% 离线本地隐私 · 面向深度阅读与技术文档打造
 
 </div>
 
@@ -35,7 +35,7 @@
 
 ### 深度阅读体验
 
-- **5 套精调阅读主题**：纸白（Paper）/ 羊皮纸（Sepia）/ 暗夜（Dark）/ 森林（Forest）/ 琥珀（Amber），暗色主题与代码块高亮样式（`github` / `github-dark`）自动联动。
+- **5 套精调阅读主题**：纸白（Paper）/ 羊皮纸（Sepia）/ 暗夜（Dark）/ 森林（Forest）/ 琥珀（Amber），基于 M3E 语义表面色阶提供 ≥ 4.5:1 WCAG AA 对比度，暗色主题与代码块高亮样式（`github` / `github-dark`）自动联动。
 - **专业排版控制**：4 套字体栈、字号、行距、字距、段距、版宽、对齐方式、5 套一键排版预设，以及滚动 / 双栏分页切换。
 - **智能目录与防剧透**：自动构建多级 TOC，支持关键词筛选、节点折叠、ScrollSpy 实时追踪与「防剧透模式」（模糊当前进度后的未读章节标题）。
 - **批注、书签与检索**：5 色荧光笔划词高亮与批注、按颜色筛选、一键导出 Markdown 读书笔记、书签管理与跨章节全文搜索。

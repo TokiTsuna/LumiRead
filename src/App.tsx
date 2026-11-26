@@ -33,6 +33,7 @@ import { useProgressSelector } from '@/hooks/useProgress';
 import { useReadingTimer } from '@/hooks/useReadingTimer';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
 import { isTextBookFormat } from '@/utils/bookMetadata';
+import { M3ELoadingIndicator } from '@/components/ui/M3ELoadingIndicator';
 import type { BookFormat } from '@/types/reader';
 
 const ReaderCommandPalette = React.lazy(() =>
@@ -75,11 +76,11 @@ export function resolveViewerSelection(
  * 而非渲染格式不匹配的旧内容。
  */
 const ParseUnavailableNotice: React.FC<ParseUnavailableNoticeProps> = ({ format }) => (
-  <div className="flex flex-1 h-full items-center justify-center p-8 font-sans text-current">
-    <div className="max-w-md border border-current/20 bg-inherit p-6 text-center">
+  <div className="flex flex-1 h-full items-center justify-center p-8 font-sans text-m3e-on-surface">
+    <div className="max-w-md rounded-m3e-lg border border-m3e-outline-variant/65 bg-m3e-container-low p-6 text-center shadow-m3e-1">
       <div className="text-2xl leading-none">📄</div>
       <h2 className="mt-3 text-sm font-bold">当前书籍内容不可用</h2>
-      <p className="mt-2 text-xs leading-relaxed text-current/70">
+      <p className="mt-2 text-xs leading-relaxed text-m3e-on-surface-variant">
         {format === 'markdown' ? 'Markdown' : format.toUpperCase()} 解析结果缺失，
         请从书架重新打开这本书，或换一个文件重试。
       </p>
@@ -98,13 +99,16 @@ export interface WidgetFallbackProps {
  * 退出当前阅读会话，而不必重载整个页面。
  */
 export const WidgetFallback: React.FC<WidgetFallbackProps> = ({ label, onReturnToShelf }) => (
-  <div role="status" className="flex items-center gap-2 px-2 py-1 text-[11px] text-current/50">
+  <div
+    role="status"
+    className="flex items-center gap-2 px-2 py-1 text-[11px] text-m3e-on-surface-variant"
+  >
     <span>{label}异常</span>
     {onReturnToShelf ? (
       <button
         type="button"
         onClick={onReturnToShelf}
-        className="border border-current/20 px-2 py-0.5 text-[11px] cursor-pointer hover:bg-current/10"
+        className="rounded-full border border-m3e-outline-variant px-2.5 py-0.5 text-[11px] text-m3e-on-surface cursor-pointer hover:bg-m3e-state-hover"
       >
         回到书架
       </button>
@@ -149,9 +153,9 @@ export const ReaderLoadingIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="flex items-center gap-2 px-3 py-1 text-[11px] text-current/60 font-sans"
+      className="flex items-center gap-2 px-3 py-1 text-[11px] text-m3e-on-surface-variant font-sans"
     >
-      <span className="inline-block w-2 h-2 rounded-full bg-swiss-red animate-pulse" />
+      <M3ELoadingIndicator size="sm" decorative />
       <span>正在解析书籍…</span>
     </div>
   );
@@ -461,13 +465,13 @@ function SourceReloadNotice(): React.ReactNode {
   return (
     <div
       role="status"
-      className="flex items-center gap-3 border-b border-current/15 px-4 py-2 text-sm"
+      className="flex items-center gap-3 border-b border-m3e-outline-variant/60 bg-m3e-container-low px-4 py-2 text-sm text-m3e-on-surface"
     >
       <span>原文件已在外部修改</span>
       <button
         type="button"
         disabled={reloading}
-        className="border border-current/25 px-2 py-0.5 hover:bg-current/10 disabled:opacity-50"
+        className="rounded-full border border-m3e-outline-variant bg-m3e-container-default px-3 py-1 text-xs font-medium hover:bg-m3e-state-hover disabled:opacity-50 cursor-pointer"
         onClick={() => {
           setReloadingId(sessionId);
           void reloadTextSource(sessionId, bookId)
@@ -532,9 +536,9 @@ function ReaderLayout(): React.ReactNode {
         <div
           data-print-hide
           role="status"
-          className="pointer-events-none fixed inset-0 z-[100] grid place-items-center bg-black/50"
+          className="pointer-events-none fixed inset-0 z-[100] grid place-items-center bg-black/50 backdrop-blur-sm"
         >
-          <div className="border-2 border-dashed border-white bg-black/75 px-10 py-8 text-lg text-white">
+          <div className="rounded-m3e-xl border-2 border-dashed border-m3e-primary bg-m3e-primary-container/95 px-10 py-8 text-lg font-semibold text-m3e-on-primary-container shadow-m3e-3">
             松开以打开书籍
           </div>
         </div>

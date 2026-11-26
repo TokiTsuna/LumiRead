@@ -15,6 +15,7 @@ import { ReaderSettings, THEME_CONFIGS } from '../types/reader';
 import { getFontFamilyClass } from '../utils/typography';
 import { DEFAULT_SETTINGS } from '../services/storage';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
+import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { handleTabListKeyDown } from '@/utils/tabNavigation';
 import { ModalShell } from '@/components/ModalShell';
 import { useSettingsReset } from '../hooks/useSettingsReset';
@@ -70,6 +71,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
     if (!restoring) onClose();
   }
 
+  const activeThemeConfig = THEME_CONFIGS.find(t => t.id === settings.theme);
   const previewTextStyle: React.CSSProperties = {
     fontSize: `${settings.fontSize}px`,
     lineHeight: settings.lineHeight,
@@ -86,76 +88,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
       onClose={closeSettings}
       onExited={() => setActiveTab('typography')}
       titleId={titleId}
-      overlayClassName="p-3 sm:p-6"
-      panelClassName="w-full max-w-2xl max-h-[92vh] text-current border-2 border-current shadow-2xl overflow-hidden flex flex-col relative"
+      overlayClassName="p-3 sm:p-6 backdrop-blur-sm"
+      panelClassName="w-full max-w-2xl max-h-[92vh] text-m3e-on-surface overflow-hidden flex flex-col relative"
     >
       {/* Modal Top Header */}
-      <div className="px-5 py-4 border-b border-current/20 flex items-center justify-between flex-shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-none bg-swiss-red flex items-center justify-center">
-            <Sliders className="w-4 h-4 text-white" />
+      <div className="px-5 py-4 border-b border-m3e-outline-variant/55 bg-m3e-container-low/80 flex items-center justify-between flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="size-9 rounded-m3e-md bg-m3e-primary-container text-m3e-on-primary-container flex items-center justify-center">
+            <Sliders aria-hidden="true" className="w-4 h-4" />
           </div>
           <div>
             <h2
               id={titleId}
-              className="text-sm font-bold tracking-tight text-current flex items-center gap-2"
+              className="text-sm font-bold tracking-tight text-m3e-on-surface flex items-center gap-2"
             >
               <span>阅读器参数设置</span>
               {resetToast && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-none bg-current/10 text-current border border-current/20 ">
+                <span className="rounded-full bg-m3e-secondary-container text-m3e-on-secondary-container px-2.5 py-0.5 text-[10px] font-mono font-semibold">
                   ✓ 已恢复默认
                 </span>
               )}
             </h2>
-            <p className="text-[11px] text-current/80 font-mono">
+            <p className="text-[11px] text-m3e-on-surface-variant font-mono">
               LumiRead Preferences & Aesthetics
             </p>
           </div>
         </div>
 
         <button
+          type="button"
           onClick={closeSettings}
           disabled={restoring}
-          className="w-8 h-8 rounded-none border border-current/20 hover:border-current/30 hover:bg-current/10 flex items-center justify-center text-current/90 hover:text-current transition-all cursor-pointer"
+          className={m3eIconButton({ variant: 'standard', size: 'sm' })}
           title="关闭（Esc）"
           aria-label="关闭设置"
         >
-          <X className="w-4 h-4" />
+          <X aria-hidden="true" className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Swiss Underline Tab Navigation */}
-      <div
-        role="tablist"
-        aria-label="阅读器设置"
-        onKeyDown={handleTabListKeyDown}
-        className="grid grid-cols-5 border-b border-current/25 font-mono text-[11px] flex-shrink-0"
-      >
-        {SETTINGS_TABS.map(tab => {
-          const isActive = activeTab === tab.id;
-          const Icon = tab.Icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`${titleId}-tab-${tab.id}`}
-              aria-controls={`${titleId}-panel-${tab.id}`}
-              aria-selected={isActive}
-              tabIndex={isActive ? 0 : -1}
-              disabled={restoring}
-              onClick={() => setActiveTab(tab.id)}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-r last:border-r-0 border-current/25 transition-all cursor-pointer font-medium ${
-                isActive
-                  ? 'bg-current/10 text-current border-b-2 border-b-accent font-bold'
-                  : 'text-current/80 hover:text-current hover:bg-current/10'
-              }`}
-            >
-              <Icon className="hidden h-3.5 w-3.5 sm:block" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Connected Capsule Tab Navigation */}
+      <div className="px-5 py-2.5 border-b border-m3e-outline-variant/50 bg-m3e-container-low/50 flex-shrink-0">
+        <div
+          role="tablist"
+          aria-label="阅读器设置"
+          onKeyDown={handleTabListKeyDown}
+          className="grid grid-cols-5 gap-1 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-low p-1 text-[11px]"
+        >
+          {SETTINGS_TABS.map(tab => {
+            const isActive = activeTab === tab.id;
+            const Icon = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`${titleId}-tab-${tab.id}`}
+                aria-controls={`${titleId}-panel-${tab.id}`}
+                aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
+                disabled={restoring}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'py-2 px-1.5 flex items-center justify-center gap-1.5 transition-[border-radius,background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary',
+                  isActive
+                    ? 'rounded-full bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                    : 'rounded-m3e-sm first:rounded-l-full last:rounded-r-full text-m3e-on-surface-variant font-medium hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                )}
+              >
+                <Icon aria-hidden="true" className="hidden h-3.5 w-3.5 sm:block" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {SETTINGS_TABS.filter(tab => tab.id !== activeTab).map(tab => (
@@ -178,15 +184,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         {(activeTab === 'typography' || activeTab === 'appearance') && (
           <div className="px-5 pt-3 flex-shrink-0">
             <div
-              className={`p-3.5 rounded-none border transition-all duration-200  relative overflow-hidden ${
-                THEME_CONFIGS.find(t => t.id === settings.theme)?.bg || 'bg-inherit'
-              } ${THEME_CONFIGS.find(t => t.id === settings.theme)?.text || 'text-current'} ${
-                THEME_CONFIGS.find(t => t.id === settings.theme)?.border || 'border-current/20'
-              }`}
+              className={cn(
+                'p-3.5 rounded-m3e-lg border transition-all duration-200 relative overflow-hidden',
+                activeThemeConfig?.bg ?? 'bg-m3e-surface',
+                activeThemeConfig?.text ?? 'text-m3e-on-surface',
+                activeThemeConfig?.border ?? 'border-m3e-outline-variant',
+              )}
             >
-              <div className="flex items-center justify-between text-[10px] font-mono opacity-80 pb-1.5 mb-1.5 border-b border-current/25">
+              <div className="flex items-center justify-between text-[10px] font-mono opacity-90 pb-1.5 mb-1.5 border-b border-current/25">
                 <span className="flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-swiss-red" />
+                  <Sparkles aria-hidden="true" className="w-3 h-3 text-m3e-primary" />
                   <span>实时排版效果预览 (LIVE PREVIEW)</span>
                 </span>
                 <span className="truncate max-w-[280px]">
@@ -209,8 +216,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
                   className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
                   style={previewTextStyle}
                 >
-                  瑞士平面设计追求网格秩序与精简的排版节奏。LumiRead 融合现代 Markdown 与 EPUB
-                  双引擎，为您呈现专注克制的沉浸阅读美学。
+                  Material 3 Expressive 注重柔和色调分层与灵动有序的排版节奏。LumiRead 融合现代
+                  Markdown 与 EPUB 双引擎，为您呈现专注克制的沉浸阅读美学。
                 </p>
                 <p
                   data-settings-preview="paragraph"
@@ -225,7 +232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
         )}
 
         {/* Modal Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6 text-xs text-current">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6 text-xs text-m3e-on-surface">
           {activeTab === 'typography' && (
             <SettingsTypographyTab settings={settings} onUpdateSettings={onUpdateSettings} />
           )}
@@ -250,22 +257,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
       </div>
 
       {/* Modal Bottom Footer Actions */}
-      <div className="px-5 py-3.5 border-t border-current/20 bg-current/10 flex items-center justify-between flex-shrink-0">
+      <div className="px-5 py-3.5 border-t border-m3e-outline-variant/55 bg-m3e-container-low/85 flex items-center justify-between flex-shrink-0">
         <button
+          type="button"
           onClick={handleReset}
           disabled={restoring}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-none border border-current/25 hover:border-current/30 bg-current/10 hover:bg-current/15 text-current/90 hover:text-current text-xs transition-all cursor-pointer"
+          className={m3eButton({ variant: 'outlined', size: 'sm' })}
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
           <span>恢复默认设置</span>
         </button>
 
         <button
+          type="button"
           onClick={closeSettings}
           disabled={restoring}
-          className="flex items-center gap-1.5 px-5 py-1.5 rounded-none bg-swiss-red hover:bg-swiss-red/90 text-white font-bold text-xs transition-all cursor-pointer"
+          className={m3eButton({ variant: 'filled', size: 'sm' })}
         >
-          <Check className="w-3.5 h-3.5" />
+          <Check aria-hidden="true" className="w-3.5 h-3.5" />
           <span>完成</span>
         </button>
       </div>

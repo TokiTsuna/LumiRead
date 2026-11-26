@@ -1,5 +1,6 @@
 import React from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, X } from 'lucide-react';
+import { cn } from '@/components/ui/m3e';
 import type { TocItem } from '../../types/reader';
 import { TocTree } from './TocTree';
 import type { TocActiveState } from './tocUtils';
@@ -44,16 +45,16 @@ export const TocTab: React.FC<TocTabProps> = ({
             aria-label="筛选目录章节"
             value={filterQuery}
             onChange={e => onFilterChange(e.target.value)}
-            className="w-full pl-2.5 pr-7 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40"
+            className="w-full rounded-full border border-m3e-outline-variant/75 bg-m3e-container-default pl-3 pr-7 py-1.5 text-xs text-m3e-on-surface outline-none transition-colors duration-m3e-effects ease-m3e-effects focus:border-m3e-primary focus:bg-m3e-surface placeholder:text-m3e-on-surface-variant"
           />
           {filterQuery && (
             <button
               type="button"
               onClick={() => onFilterChange('')}
               aria-label="清空筛选"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-xs opacity-50 hover:opacity-100 cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-5 items-center justify-center rounded-full text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover cursor-pointer"
             >
-              ✕
+              <X aria-hidden="true" className="size-3" />
             </button>
           )}
         </div>
@@ -63,13 +64,18 @@ export const TocTab: React.FC<TocTabProps> = ({
           aria-pressed={spoilerFreeToc}
           title="防剧透模式：模糊当前阅读进度之后的未读章节标题"
           onClick={onToggleSpoilerFreeToc}
-          className={`shrink-0 p-1.5 border transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-current ${
+          className={cn(
+            'size-8 shrink-0 inline-flex items-center justify-center rounded-full active:rounded-m3e-sm border transition-[border-radius,background-color,color,border-color,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
             spoilerFreeToc
-              ? 'border-current bg-current/10'
-              : 'border-current/20 hover:border-current hover:bg-current/5'
-          }`}
+              ? 'border-transparent bg-m3e-primary-container text-m3e-on-primary-container shadow-m3e-1'
+              : 'border-m3e-outline-variant/75 bg-m3e-container-default text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+          )}
         >
-          {spoilerFreeToc ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          {spoilerFreeToc ? (
+            <EyeOff aria-hidden="true" strokeWidth={2.4} className="w-4 h-4 fill-current/20" />
+          ) : (
+            <Eye aria-hidden="true" strokeWidth={2} className="w-4 h-4" />
+          )}
         </button>
       </div>
 
@@ -85,7 +91,7 @@ export const TocTab: React.FC<TocTabProps> = ({
           onSelect={onSelect}
         />
       ) : (
-        <div className="py-12 text-center text-xs opacity-40">
+        <div className="py-12 text-center text-xs text-m3e-on-surface-variant">
           {toc.length === 0 ? '暂无目录' : '未找到匹配章节'}
         </div>
       )}

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { BookCover } from '@/components/BookCover';
 import { ModalShell } from '@/components/ModalShell';
+import { m3eButton } from '@/components/ui/m3e';
 import { bookMetadataPatchSchema, bookMetadataSchema } from '@/schemas/reader';
 import type { BookMetadata, BookMetadataPatch } from '@/types/reader';
 import { createCoverThumbnail } from '@/utils/coverThumbnail';
@@ -13,7 +14,7 @@ interface BookMetadataModalProps {
 }
 
 const FIELD_CLASS =
-  'w-full min-w-0 border border-current/25 bg-transparent px-2.5 py-1.5 text-sm focus:border-current [color-scheme:light_dark]';
+  'w-full min-w-0 rounded-m3e-md border border-m3e-outline-variant/75 bg-m3e-container-low px-3 py-2 text-sm text-m3e-on-surface focus:border-m3e-primary focus:outline-none [color-scheme:light_dark]';
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 function parseTags(input: string): string[] {
@@ -111,7 +112,7 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
       onClose={close}
       titleId={titleId}
       initialFocusRef={titleRef}
-      panelClassName="max-h-[90vh] w-full max-w-lg overflow-y-auto border border-current/25 p-5 shadow-xl sm:p-6"
+      panelClassName="max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 text-m3e-on-surface sm:p-6"
     >
       <h2 id={titleId} className="mb-5 text-lg font-extrabold tracking-tight">
         编辑书籍资料
@@ -143,7 +144,7 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
                 accept={IMAGE_TYPES.join(',')}
                 disabled={preparing || saving}
                 onChange={event => void prepareCover(event)}
-                className="block w-full text-xs file:mr-2 file:cursor-pointer file:border file:border-current/25 file:bg-transparent file:px-2 file:py-1 file:text-current"
+                className="block w-full text-xs text-m3e-on-surface-variant file:mr-2.5 file:cursor-pointer file:rounded-full file:border file:border-m3e-outline-variant file:bg-m3e-container-default file:px-3 file:py-1 file:text-xs file:font-medium file:text-m3e-on-surface hover:file:bg-m3e-state-hover"
               />
             </label>
           </div>
@@ -169,7 +170,7 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
               name="pinned"
               type="checkbox"
               defaultChecked={initial.pinned}
-              className="accent-swiss-red"
+              className="accent-m3e-primary"
             />
             置顶
           </label>
@@ -185,28 +186,31 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
           />
         </label>
         {preparing ? (
-          <p role="status" className="text-xs">
+          <p role="status" className="text-xs text-m3e-on-surface-variant">
             正在处理封面…
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="text-xs font-semibold">
+          <p
+            role="alert"
+            className="rounded-m3e-md bg-m3e-error-container px-3 py-2 text-xs font-semibold text-m3e-on-error-container"
+          >
             {error}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2 border-t border-current/15 pt-4 text-sm">
+        <div className="flex justify-end gap-2.5 border-t border-m3e-outline-variant/55 pt-4 text-sm">
           <button
             type="button"
             onClick={close}
             disabled={saving}
-            className="border border-current/25 px-3 py-1.5 hover:border-current"
+            className={m3eButton({ variant: 'outlined', size: 'sm' })}
           >
             取消
           </button>
           <button
             type="submit"
             disabled={preparing || saving}
-            className="theme-invert border border-current/25 px-3 py-1.5 font-semibold disabled:opacity-50"
+            className={m3eButton({ variant: 'filled', size: 'sm' })}
           >
             {saving ? '正在保存…' : '保存'}
           </button>

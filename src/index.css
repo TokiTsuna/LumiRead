@@ -572,7 +572,7 @@
 .reader-content [data-tts-active='true'] {
   @apply bg-current/5 transition-colors duration-200;
   /* Inset border avoids changing line wrapping or the pagination geometry. */
-  box-shadow: inset 2px 0 0 theme('colors.swiss.red');
+  box-shadow: inset 2px 0 0 var(--m3e-primary, var(--accent));
 }
 
 .reader-content p {
@@ -960,6 +960,118 @@
 @media (prefers-reduced-motion: reduce) {
   .frontmatter-body {
     transition: opacity 120ms var(--ease-out);
+  }
+}
+
+/* ===== M3E Loading Indicator（多边形轮转形态变换 + reduced-motion 静态圆环）===== */
+@keyframes m3eIndicatorMorph {
+  0%,
+  100% {
+    d: path(
+      'M24 10.1C26.4 10.1 29.1 9.6 31.9 10.3C34.7 11 37 13.3 37.7 16.1C38.4 18.9 37.9 21.6 37.9 24C37.9 26.4 38.4 29.1 37.7 31.9C37 34.7 34.7 37 31.9 37.7C29.1 38.4 26.4 37.9 24 37.9C21.6 37.9 18.9 38.4 16.1 37.7C13.3 37 11 34.7 10.3 31.9C9.6 29.1 10.1 26.4 10.1 24C10.1 21.6 9.6 18.9 10.3 16.1C11 13.3 13.3 11 16.1 10.3C18.9 9.6 21.6 10.1 24 10.1Z'
+    );
+  }
+  20% {
+    d: path(
+      'M24 7C27 7 29.2 10.7 30.1 13.4C31 16.2 31.8 17 34.6 17.9C37.3 18.8 41 21 41 24C41 27 37.3 29.2 34.6 30.1C31.8 31 31 31.8 30.1 34.6C29.2 37.3 27 41 24 41C21 41 18.8 37.3 17.9 34.6C17 31.8 16.2 31 13.4 30.1C10.7 29.2 7 27 7 24C7 21 10.7 18.8 13.4 17.9C16.2 17 17 16.2 17.9 13.4C18.8 10.7 21 7 24 7Z'
+    );
+  }
+  40% {
+    d: path(
+      'M24 7.1C26.9 7.1 29.7 9.2 31.1 11.7C32.5 14.2 33 16.5 34 18.3C35 20 36.8 21.5 38.2 24C39.6 26.5 40.1 29.9 38.6 32.4C37.2 35 34 36.3 31.1 36.3C28.2 36.3 26 35.5 24 35.5C22 35.5 19.8 36.3 16.9 36.3C14 36.3 10.8 35 9.4 32.5C7.9 29.9 8.4 26.5 9.8 24C11.2 21.5 13 20 14 18.3C15 16.5 15.5 14.2 16.9 11.7C18.3 9.2 21.1 7.1 24 7.1Z'
+    );
+  }
+  60% {
+    d: path(
+      'M24 11.5C26.2 11.5 29.8 8.1 32.3 9.5C34.9 11 33.7 15.9 34.8 17.8C35.9 19.6 40.7 21.1 40.7 24C40.7 26.9 35.9 28.4 34.8 30.3C33.7 32.1 34.9 37 32.4 38.5C29.8 39.9 26.2 36.5 24 36.5C21.8 36.5 18.2 39.9 15.7 38.5C13.1 37 14.3 32.1 13.2 30.3C12.1 28.4 7.3 26.9 7.3 24C7.3 21.1 12.1 19.6 13.2 17.8C14.3 15.9 13.1 11 15.6 9.5C18.2 8.1 21.8 11.5 24 11.5Z'
+    );
+  }
+  80% {
+    d: path(
+      'M24 10C26.4 9 29.5 8.6 32.3 9.6C35.1 10.6 37.4 12.9 38.4 15.7C39.4 18.5 39 21.6 38 24C37 26.4 35.3 28.2 33.9 29.7C32.4 31.2 31.2 32.4 29.7 33.9C28.2 35.3 26.4 37 24 38C21.6 39 18.5 39.4 15.7 38.4C12.9 37.4 10.6 35.1 9.6 32.3C8.6 29.5 9 26.4 10 24C11 21.6 12.7 19.8 14.1 18.3C15.6 16.8 16.8 15.6 18.3 14.1C19.8 12.7 21.6 11 24 10Z'
+    );
+  }
+}
+
+@keyframes m3eIndicatorRotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(72deg);
+  }
+  40% {
+    transform: rotate(144deg);
+  }
+  60% {
+    transform: rotate(216deg);
+  }
+  80% {
+    transform: rotate(288deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.m3e-loading-svg {
+  animation: m3eIndicatorRotate 4s var(--m3e-spring-spatial-default) infinite;
+}
+
+.m3e-loading-shape {
+  animation: m3eIndicatorMorph 4s var(--m3e-spring-spatial-default) infinite;
+}
+
+.m3e-loading-reduced-ring {
+  display: none;
+}
+
+/* ===== M3E Wavy Progress（活跃波浪流动 + 暂停/完成平滑拉直）===== */
+@keyframes m3eWavyFlow {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-24px);
+  }
+}
+
+.m3e-wavy-amplitude {
+  transform-origin: 0 6px;
+  transform: scaleY(0.001);
+  transition: transform var(--m3e-duration-spatial-default, 320ms) var(--m3e-spring-spatial-default);
+}
+
+[data-wavy-state='wavy'] .m3e-wavy-amplitude {
+  transform: scaleY(1);
+}
+
+.m3e-wavy-flow {
+  animation: m3eWavyFlow 1.2s linear infinite;
+  animation-play-state: paused;
+}
+
+[data-wavy-state='wavy'] .m3e-wavy-flow {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3e-loading-svg {
+    animation: none;
+  }
+  .m3e-loading-shape {
+    display: none;
+    animation: none;
+  }
+  .m3e-loading-reduced-ring {
+    display: block;
+  }
+  .m3e-wavy-amplitude {
+    transform: scaleY(0.001) !important;
+    transition: none;
+  }
+  .m3e-wavy-flow {
+    animation: none !important;
   }
 }
 

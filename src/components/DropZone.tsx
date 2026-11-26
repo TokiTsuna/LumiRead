@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { UploadCloud, LayoutGrid, List } from 'lucide-react';
+import { cn, m3eButton } from '@/components/ui/m3e';
 import { BookMetadata } from '../types/reader';
 
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
@@ -90,19 +91,26 @@ export const DropZone: React.FC<DropZoneProps> = props => {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 font-sans sm:px-8 lg:px-10">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 font-sans text-m3e-on-surface sm:px-8 lg:px-10">
       <div className="mx-auto w-full max-w-[90rem] space-y-7">
-        <div className="border-b-2 border-current pb-3">
-          <h1 className="text-2xl font-black uppercase tracking-tighter sm:text-3xl">
-            LUMI<span className="text-swiss-red">/</span>READ
-          </h1>
+        <div className="border-b border-m3e-outline-variant/60 pb-4 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h1 className="text-3xl font-black uppercase tracking-tighter text-m3e-on-surface sm:text-4xl">
+              LUMI<span className="text-m3e-primary">/</span>READ
+            </h1>
+            <p className="mt-1 text-xs text-m3e-on-surface-variant">
+              专注离线阅读 · Markdown · EPUB · TXT · HTML
+            </p>
+          </div>
         </div>
 
-        <div className="grid items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(14rem,1fr)]">
+        <div className="grid items-stretch gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(15rem,1fr)]">
           <div
             role="button"
             tabIndex={0}
             aria-label="打开文件"
+            data-drag-active={isDragOver ? 'true' : undefined}
+            data-m3e-motion="spatial"
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
@@ -113,11 +121,12 @@ export const DropZone: React.FC<DropZoneProps> = props => {
                 handleOpenZone();
               }
             }}
-            className={`group flex cursor-pointer items-center gap-3 border-2 border-dashed px-3 py-3 transition-colors sm:px-4 ${
+            className={cn(
+              'group flex cursor-pointer items-center gap-4 rounded-m3e-xl border-2 border-dashed px-5 py-5 transition-[transform,background-color,border-color,box-shadow] duration-m3e-spatial-fast ease-m3e-spatial-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
               isDragOver
-                ? 'border-swiss-red bg-current/5'
-                : 'border-current/25 hover:border-current bg-current/2'
-            }`}
+                ? 'scale-[0.985] bg-m3e-primary-container border-m3e-primary text-m3e-on-primary-container shadow-m3e-2'
+                : 'bg-m3e-container-low border-m3e-outline-variant text-m3e-on-surface shadow-m3e-1 hover:bg-m3e-container-default hover:border-m3e-outline',
+            )}
           >
             <input
               ref={fileInputRef}
@@ -127,67 +136,110 @@ export const DropZone: React.FC<DropZoneProps> = props => {
               className="hidden"
             />
 
-            <div className="theme-invert-on-group flex size-9 shrink-0 items-center justify-center border border-current/50">
-              <UploadCloud aria-hidden="true" className="size-4" />
+            <div className="theme-invert-on-group flex size-12 shrink-0 items-center justify-center rounded-m3e-lg border border-m3e-outline-variant/80 bg-m3e-container-high text-m3e-on-surface transition-colors duration-m3e-effects">
+              <UploadCloud aria-hidden="true" className="size-5" />
             </div>
 
-            <div className="min-w-0">
-              <h3 className="text-xs font-bold tracking-tight sm:text-sm">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold tracking-tight sm:text-base">
                 拖拽文件至此处，或{' '}
-                <span className="underline underline-offset-4">点击选取文件</span>
+                <span className="underline decoration-m3e-primary/70 underline-offset-4">
+                  点击选取文件
+                </span>
               </h3>
-              <p className="font-mono text-[11px] opacity-70">
+              <p
+                className={cn(
+                  'mt-1 font-mono text-[11px]',
+                  isDragOver ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface-variant',
+                )}
+              >
                 支持 Markdown · EPUB · TXT · HTML · MHTML
               </p>
             </div>
+
+            <span
+              aria-hidden="true"
+              className={m3eButton({
+                variant: 'filled',
+                size: 'md',
+                className:
+                  'hidden sm:inline-flex shrink-0 pointer-events-none px-5 py-2.5 text-xs font-semibold',
+              })}
+            >
+              选取文件
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 font-mono text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                Promise.resolve(onOpenSampleMd()).catch(err => {
-                  console.error('Failed to open sample markdown:', err);
-                  showToast('打开 MD 示例失败，请重试');
-                });
-              }}
-              className="flex min-w-0 cursor-pointer flex-col items-start justify-center border border-current/25 px-3 py-2 text-left transition-colors hover:border-current hover:bg-current/5"
-            >
-              <span className="font-bold">MD 示例</span>
-              <span className="text-[10px] opacity-70">Markdown Guide</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                Promise.resolve(onOpenSampleEpub()).catch(err => {
-                  console.error('Failed to open sample EPUB:', err);
-                  showToast('打开 EPUB 示例失败，请重试');
-                });
-              }}
-              className="flex min-w-0 cursor-pointer flex-col items-start justify-center border border-current/25 px-3 py-2 text-left transition-colors hover:border-current hover:bg-current/5"
-            >
-              <span className="font-bold">EPUB 示例</span>
-              <span className="text-[10px] opacity-70">孙子兵法</span>
-            </button>
+          <div className="rounded-m3e-xl border border-m3e-outline-variant/60 bg-m3e-container-low p-4 flex flex-col justify-between gap-3">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-m3e-on-surface-variant">
+              快速体验示例文档
+            </span>
+            <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  Promise.resolve(onOpenSampleMd()).catch(err => {
+                    console.error('Failed to open sample markdown:', err);
+                    showToast('打开 MD 示例失败，请重试');
+                  });
+                }}
+                className={m3eButton({
+                  variant: 'tonal',
+                  size: 'md',
+                  className:
+                    'flex-1 justify-start text-left py-2.5 px-4 flex-col items-start gap-0.5 rounded-full active:rounded-m3e-md',
+                })}
+              >
+                <span className="font-bold">MD 示例</span>
+                <span className="text-[10px] font-normal">Markdown Guide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  Promise.resolve(onOpenSampleEpub()).catch(err => {
+                    console.error('Failed to open sample EPUB:', err);
+                    showToast('打开 EPUB 示例失败，请重试');
+                  });
+                }}
+                className={m3eButton({
+                  variant: 'tonal',
+                  size: 'md',
+                  className:
+                    'flex-1 justify-start text-left py-2.5 px-4 flex-col items-start gap-0.5 rounded-full active:rounded-m3e-md',
+                })}
+              >
+                <span className="font-bold">EPUB 示例</span>
+                <span className="text-[10px] font-normal">孙子兵法</span>
+              </button>
+            </div>
           </div>
         </div>
 
         <section aria-label="书架" className="space-y-4">
-          <div className="flex items-center justify-between gap-3 border-b border-current/20 pb-2">
-            <div className="flex min-w-0 items-baseline gap-3">
-              <h2 className="text-2xl font-extrabold tracking-tight">书架</h2>
-              <span className="font-mono text-xs opacity-70">
+          <div className="flex items-center justify-between gap-3 border-b border-m3e-outline-variant/55 pb-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <h2 className="text-2xl font-extrabold tracking-tight text-m3e-on-surface">书架</h2>
+              <span className="rounded-full bg-m3e-container-high px-2.5 py-0.5 font-mono text-xs font-medium text-m3e-on-surface-variant">
                 {library.visibleBooks.length} 本书
               </span>
             </div>
-            <div role="group" aria-label="书架视图" className="flex border border-current/25">
+            <div
+              role="group"
+              aria-label="书架视图"
+              className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low p-0.5"
+            >
               <button
                 type="button"
                 aria-label="封面网格视图"
                 title="封面网格视图"
                 aria-pressed={view === 'grid'}
                 onClick={() => setView('grid')}
-                className={`p-1.5 ${view === 'grid' ? 'theme-invert' : 'hover:bg-current/10'}`}
+                className={cn(
+                  'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
+                  view === 'grid'
+                    ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
+                    : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                )}
               >
                 <LayoutGrid aria-hidden="true" className="size-4" />
               </button>
@@ -197,7 +249,12 @@ export const DropZone: React.FC<DropZoneProps> = props => {
                 title="列表视图"
                 aria-pressed={view === 'list'}
                 onClick={() => setView('list')}
-                className={`border-l border-current/25 p-1.5 ${view === 'list' ? 'theme-invert' : 'hover:bg-current/10'}`}
+                className={cn(
+                  'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
+                  view === 'list'
+                    ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
+                    : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                )}
               >
                 <List aria-hidden="true" className="size-4" />
               </button>
@@ -216,78 +273,105 @@ export const DropZone: React.FC<DropZoneProps> = props => {
               aria-label="书架书籍"
               className={
                 view === 'grid'
-                  ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] items-start gap-x-4 gap-y-5'
-                  : 'space-y-1'
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,10.5rem),1fr))] items-stretch gap-3.5'
+                  : 'space-y-2'
               }
             >
-              {library.visibleBooks.map(book => (
-                <li
-                  key={book.id}
-                  className={
-                    view === 'grid'
-                      ? 'min-w-0 border-b border-current/20'
-                      : 'flex min-w-0 items-center gap-1 border-b border-current/20'
-                  }
-                >
-                  <button
-                    type="button"
-                    aria-label={`打开《${book.title}》`}
-                    onClick={() => {
-                      Promise.resolve(onSelectBook(book.id)).catch(err => {
-                        console.error('Failed to open book from shelf:', err);
-                        showToast('打开书籍失败，请重试');
-                      });
-                    }}
+              {library.visibleBooks.map(book => {
+                const progressPercent = Math.min(100, Math.max(0, book.readingProgress));
+                return (
+                  <li
+                    key={book.id}
                     className={
                       view === 'grid'
-                        ? 'block w-full min-w-0 cursor-pointer text-left hover:opacity-85'
-                        : 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-1.5 text-left hover:bg-current/5'
+                        ? 'group flex min-w-0 flex-col rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low p-3 text-m3e-on-surface transition-[background-color,border-color,box-shadow] duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant hover:shadow-m3e-1'
+                        : 'flex min-w-0 items-center gap-2 rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low px-3 py-2 text-m3e-on-surface transition-colors duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant'
                     }
                   >
-                    <span className={view === 'grid' ? 'block' : 'block w-9 shrink-0'}>
-                      <BookCover book={book} />
-                    </span>
-                    <span className={view === 'grid' ? 'mt-2 block min-w-0' : 'block min-w-0'}>
-                      <span
-                        title={book.title}
-                        className="block truncate text-sm font-bold tracking-tight"
-                      >
-                        {book.title}
-                      </span>
-                      {book.author ? (
-                        <span className="block truncate text-xs opacity-70">{book.author}</span>
-                      ) : null}
-                      <span className="block truncate font-mono text-[10px] opacity-70">
-                        <span className="uppercase">[{book.format}]</span> · {book.readingProgress}%
-                      </span>
-                    </span>
-                  </button>
-                  <div
-                    className={
-                      view === 'grid'
-                        ? 'flex items-center justify-between gap-1 py-1'
-                        : 'flex shrink-0 items-center gap-1'
-                    }
-                  >
-                    <span
-                      className="hidden min-w-0 truncate text-[10px] opacity-70 sm:block"
-                      title={book.tags?.join(' · ')}
+                    <button
+                      type="button"
+                      aria-label={`打开《${book.title}》`}
+                      onClick={() => {
+                        Promise.resolve(onSelectBook(book.id)).catch(err => {
+                          console.error('Failed to open book from shelf:', err);
+                          showToast('打开书籍失败，请重试');
+                        });
+                      }}
+                      className={
+                        view === 'grid'
+                          ? 'block w-full min-w-0 flex-1 cursor-pointer text-left'
+                          : 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-1 text-left'
+                      }
                     >
-                      {book.tags?.join(' · ')}
-                    </span>
-                    <span className="ml-auto flex shrink-0">
-                      <LibraryBookActions
-                        book={book}
-                        onEdit={library.setEditingId}
-                        onUpdate={reader.handleUpdateBookMetadata}
-                      />
-                    </span>
-                  </div>
-                </li>
-              ))}
+                      <span
+                        className={
+                          view === 'grid'
+                            ? 'block overflow-hidden rounded-m3e-md'
+                            : 'block w-10 shrink-0 overflow-hidden rounded-m3e-sm'
+                        }
+                      >
+                        <BookCover book={book} />
+                      </span>
+                      <span
+                        className={
+                          view === 'grid' ? 'mt-2.5 block min-w-0' : 'block min-w-0 flex-1'
+                        }
+                      >
+                        <span
+                          title={book.title}
+                          className="block truncate text-sm font-bold tracking-tight text-m3e-on-surface"
+                        >
+                          {book.title}
+                        </span>
+                        {book.author ? (
+                          <span className="mt-0.5 block truncate text-xs text-m3e-on-surface-variant">
+                            {book.author}
+                          </span>
+                        ) : null}
+                        <span className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-m3e-on-surface-variant">
+                          <span className="rounded-full bg-m3e-container-highest px-2 py-0.5 font-bold uppercase text-m3e-on-surface-variant">
+                            {book.format}
+                          </span>
+                          <span className="tabular-nums">{progressPercent}%</span>
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-m3e-container-highest"
+                        >
+                          <span
+                            className="block h-full rounded-full bg-m3e-primary transition-[width] duration-m3e-effects"
+                            style={{ width: `${progressPercent}%` }}
+                          />
+                        </span>
+                      </span>
+                    </button>
+                    <div
+                      className={
+                        view === 'grid'
+                          ? 'mt-2 flex items-center justify-between gap-1 border-t border-m3e-outline-variant/40 pt-1.5'
+                          : 'flex shrink-0 items-center gap-1'
+                      }
+                    >
+                      <span
+                        className="hidden min-w-0 truncate text-[10px] text-m3e-on-surface-variant sm:block"
+                        title={book.tags?.join(' · ')}
+                      >
+                        {book.tags?.join(' · ')}
+                      </span>
+                      <span className="ml-auto flex shrink-0">
+                        <LibraryBookActions
+                          book={book}
+                          onEdit={library.setEditingId}
+                          onUpdate={reader.handleUpdateBookMetadata}
+                        />
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
-            <p className="border border-dashed border-current/25 p-8 text-center text-sm opacity-75">
+            <p className="rounded-m3e-xl border border-dashed border-m3e-outline-variant bg-m3e-container-low/60 p-10 text-center text-sm text-m3e-on-surface-variant">
               {shelf.length ? '没有符合条件的书籍' : '书架空空如也，拖入文件即可阅读'}
             </p>
           )}

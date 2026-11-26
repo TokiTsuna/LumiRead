@@ -266,7 +266,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
               type="button"
               onClick={() => handleColorClick(c.id)}
               className={cn(
-                'size-4 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-125 active:scale-95 cursor-pointer',
+                'size-4 rounded-full active:rounded-[6px] border border-black/25 transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-125 active:scale-95 cursor-pointer',
                 c.bg,
               )}
               title={`Highlight with ${c.id}`}
@@ -300,7 +300,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
           aria-label="复制文本"
         >
           {isCopied ? (
-            <Check aria-hidden="true" className="size-3.5 text-emerald-400" />
+            <Check aria-hidden="true" className="size-3.5 text-m3e-primary" />
           ) : (
             <Copy aria-hidden="true" className="size-3.5" />
           )}
@@ -344,12 +344,14 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={selectedColor === c.id}
                   onClick={() => setSelectedColor(c.id)}
                   className={cn(
-                    'size-4 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 cursor-pointer',
+                    'size-4 border border-black/25 transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 cursor-pointer',
                     c.bg,
-                    selectedColor === c.id &&
-                      'scale-125 ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-high',
+                    selectedColor === c.id
+                      ? 'rounded-[6px] scale-125 ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-high'
+                      : 'rounded-full active:rounded-[6px]',
                   )}
                   aria-label={`选择 ${c.id} 颜色`}
                 />

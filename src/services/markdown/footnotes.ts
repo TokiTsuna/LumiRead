@@ -62,7 +62,7 @@ export function transformFootnotesInProtected(
     const ids = refIds.get(safeId) ?? [];
     ids.push(refId);
     refIds.set(safeId, ids);
-    return `<sup><a href="#fn-${escapedId}" id="fnref-${refId}" class="footnote-ref text-swiss-red hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${escapedId}">[${idx}]</a></sup>`;
+    return `<sup><a href="#fn-${escapedId}" id="fnref-${refId}" class="footnote-ref text-m3e-primary hover:underline font-mono text-[10px] font-bold px-0.5" data-footnote-ref="${escapedId}">[${idx}]</a></sup>`;
   });
 
   // Assign sequential index numbers for unreferenced footnote definitions
@@ -88,14 +88,14 @@ export function transformFootnotesInProtected(
       const backrefs = (refIds.get(id) ?? [])
         .map((refId, index) => {
           const title = index === 0 ? '返回正文引用处' : `返回第 ${index + 1} 处正文引用`;
-          return `<a href="#fnref-${refId}" class="footnote-backref text-swiss-red ml-1.5 opacity-60 group-hover:opacity-100 hover:underline inline-block" data-footnote-backref="${refId}" title="${title}">↩</a>`;
+          return `<a href="#fnref-${refId}" class="footnote-backref text-m3e-primary ml-1.5 hover:underline inline-block" data-footnote-backref="${refId}" title="${title}">↩</a>`;
         })
         .join('');
-      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold opacity-60 min-w-[20px]">${idx}.</span><div class="flex-1">${parsedText}${backrefs}</div></li>`;
+      return `<li id="fn-${escapedId}" class="footnote-item group flex items-start gap-1.5 py-0.5"><span class="font-bold text-m3e-on-surface-variant min-w-[20px]">${idx}.</span><div class="flex-1">${parsedText}${backrefs}</div></li>`;
     })
     .join('');
 
-  cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-current/15 text-xs text-current/80 font-sans"><h4 data-lumi-decoration="true" class="text-xs uppercase font-bold tracking-wider mb-3 opacity-60">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
+  cleaned += `\n\n<div class="obsidian-footnotes mt-12 pt-6 border-t border-m3e-outline-variant/55 text-xs text-m3e-on-surface font-sans"><h4 data-lumi-decoration="true" class="text-xs uppercase font-bold tracking-wider mb-3 text-m3e-on-surface-variant">脚注 / Footnotes</h4><ol class="list-none space-y-1">${notesHtml}</ol></div>`;
 
   return cleaned;
 }

@@ -16,7 +16,7 @@ interface PageNavigationBarProps extends PageNavigationControls {
 }
 
 const PAGE_BUTTON_CLASS =
-  'inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-medium text-m3e-on-surface transition-[border-radius,background-color,color,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast enabled:hover:bg-m3e-secondary-container enabled:hover:text-m3e-on-secondary-container active:scale-95 enabled:cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
+  'inline-flex items-center gap-1.5 px-3.5 md:enabled:active:px-[18px] py-1.5 text-[11px] font-medium text-m3e-on-surface transition-[border-radius,background-color,color,transform,padding] duration-m3e-spatial-fast ease-m3e-spatial-fast enabled:hover:bg-m3e-secondary-container enabled:hover:text-m3e-on-secondary-container active:scale-95 enabled:cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
 
 export function PageNavigationBar({
   currentPage,

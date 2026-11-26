@@ -32,20 +32,14 @@ import {
 } from '@/hooks/useReader';
 import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
-import { cn } from '@/components/ui/m3e';
+import { cn, m3eConnectedGroup, m3eConnectedSegment } from '@/components/ui/m3e';
+import { M3ESplitButton } from '@/components/ui/M3ESplitButton';
 import { LocalFileActions } from '@/components/LocalFileActions';
 import type { IElectronAPI } from '@/types/electron';
 import { pdfExportLabel, printDocument } from '@/utils/printDocument';
 
-const GROUP_CLASS =
-  'inline-flex h-8 items-center gap-0.5 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-low/90 p-0.5';
-const SEGMENT_BASE =
-  'inline-flex h-7 items-center justify-center gap-1 rounded-m3e-xs first:rounded-l-full last:rounded-r-full active:rounded-m3e-sm text-xs font-medium transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary enabled:cursor-pointer disabled:opacity-35 disabled:pointer-events-none';
-const SEGMENT_IDLE =
-  'text-[color:var(--m3e-on-surface)] hover:bg-m3e-state-hover active:bg-m3e-state-pressed';
-const SEGMENT_ACTIVE =
-  'rounded-full bg-[var(--m3e-primary-container)] text-[color:var(--m3e-on-primary-container)]';
-const SEGMENT_PRIMARY = 'rounded-full bg-[var(--m3e-primary)] text-[color:var(--m3e-on-primary)]';
+const GROUP_CLASS = m3eConnectedGroup('h-8');
+const ICON_SEGMENT_WIDTH = 'w-7 md:w-auto md:min-w-7 md:px-[7px] md:enabled:active:px-2.5';
 
 interface AlwaysOnTopButtonProps {
   api: IElectronAPI;
@@ -67,7 +61,7 @@ function ReadingInsightsButton() {
         aria-label="阅读统计"
         aria-haspopup="dialog"
         onClick={() => setIsOpen(true)}
-        className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
+        className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
       >
         <ChartNoAxesColumn aria-hidden="true" className="size-3.5" />
       </button>
@@ -123,9 +117,13 @@ function AlwaysOnTopButton({ api }: AlwaysOnTopButtonProps) {
       title={pinned ? '取消窗口置顶' : '窗口置顶'}
       aria-disabled={pending || undefined}
       onClick={() => void toggle()}
-      className={cn(SEGMENT_BASE, 'w-7', pinned ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+      className={m3eConnectedSegment({ active: pinned, className: ICON_SEGMENT_WIDTH })}
     >
-      <Pin aria-hidden="true" className="size-3.5" />
+      <Pin
+        aria-hidden="true"
+        strokeWidth={pinned ? 2.4 : 2}
+        className={cn('size-3.5', pinned ? 'fill-current/20' : undefined)}
+      />
     </button>
   );
 }
@@ -139,10 +137,14 @@ function SidebarToggle() {
       onClick={() => setIsSidebarOpen(prev => !prev)}
       title={isSidebarOpen ? '收起导航 (M)' : '展开导航大纲 (M)'}
       aria-pressed={isSidebarOpen}
-      className={cn(SEGMENT_BASE, 'w-7', isSidebarOpen ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+      className={m3eConnectedSegment({ active: isSidebarOpen, className: ICON_SEGMENT_WIDTH })}
       aria-label="Toggle sidebar"
     >
-      <SidebarIcon aria-hidden="true" className="size-3.5" />
+      <SidebarIcon
+        aria-hidden="true"
+        strokeWidth={isSidebarOpen ? 2.4 : 2}
+        className={cn('size-3.5', isSidebarOpen ? 'fill-current/15' : undefined)}
+      />
     </button>
   );
 }
@@ -162,7 +164,9 @@ function HistoryButtons({ hasBook }: { hasBook: boolean }) {
     () => false,
   );
   if (!hasBook && !canBack && !canForward) return null;
-  const className = cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-6 text-sm leading-none');
+  const className = m3eConnectedSegment({
+    className: 'w-6 md:w-auto md:min-w-6 md:px-1.5 md:enabled:active:px-2.5 text-sm leading-none',
+  });
   return (
     <>
       <button
@@ -271,11 +275,9 @@ const HeaderComponent: React.FC = () => {
               }}
               title="回到书架"
               aria-label="回到书架"
-              className={cn(
-                SEGMENT_BASE,
-                SEGMENT_IDLE,
-                'w-7 sm:w-auto sm:px-2.5 whitespace-nowrap',
-              )}
+              className={m3eConnectedSegment({
+                className: 'w-7 sm:w-auto sm:px-2.5 md:enabled:active:px-3.5 whitespace-nowrap',
+              })}
             >
               <LibraryBig aria-hidden="true" className="size-3.5" />
               <span className="hidden sm:inline">书架</span>
@@ -286,7 +288,9 @@ const HeaderComponent: React.FC = () => {
             onClick={handleOpenFilePicker}
             title="打开本地文档"
             aria-label="打开本地文档"
-            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7 sm:w-auto sm:px-2.5 whitespace-nowrap')}
+            className={m3eConnectedSegment({
+              className: 'w-7 sm:w-auto sm:px-2.5 md:enabled:active:px-3.5 whitespace-nowrap',
+            })}
           >
             <FolderOpen aria-hidden="true" className="size-3.5" />
             <span className="hidden sm:inline text-xs">打开</span>
@@ -330,46 +334,64 @@ const HeaderComponent: React.FC = () => {
         {/* Document tools connected group */}
         <div className={GROUP_CLASS}>
           <ReadingInsightsButton />
-          {currentBook && (
-            <>
-              <button
-                type="button"
-                aria-label={printLabel}
-                aria-keyshortcuts="Control+P Meta+P"
-                title={`${printLabel}（Ctrl/⌘+P）`}
-                onClick={() => void printDocument(getViewport)}
-                className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
-              >
-                <Printer aria-hidden="true" className="size-3.5" />
-              </button>
-              {api?.exportPdf ? (
-                <button
-                  type="button"
-                  aria-label={exportLabel}
-                  title={exportLabel}
-                  onClick={() => void printDocument(getViewport, currentBook.title)}
-                  className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
-                >
-                  <FileDown aria-hidden="true" className="size-3.5" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  Promise.resolve(handleAddBookmark()).catch(err => {
-                    console.error('Failed to add bookmark:', err);
-                    showToast('保存书签失败，请重试');
-                  });
-                }}
-                title="添加书签"
-                className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
-                aria-label="Add Bookmark"
-              >
-                <BookmarkPlus aria-hidden="true" className="size-3.5" />
-              </button>
-            </>
-          )}
+          {currentBook ? (
+            <button
+              type="button"
+              onClick={() => {
+                Promise.resolve(handleAddBookmark()).catch(err => {
+                  console.error('Failed to add bookmark:', err);
+                  showToast('保存书签失败，请重试');
+                });
+              }}
+              title="添加书签"
+              className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
+              aria-label="Add Bookmark"
+            >
+              <BookmarkPlus aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+          {currentBook && !api?.exportPdf ? (
+            <button
+              type="button"
+              aria-label={printLabel}
+              aria-keyshortcuts="Control+P Meta+P"
+              title={`${printLabel}（Ctrl/⌘+P）`}
+              onClick={() => void printDocument(getViewport)}
+              className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
+            >
+              <Printer aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
         </div>
+
+        {currentBook && api?.exportPdf ? (
+          <M3ESplitButton
+            size="sm"
+            variant="tonal"
+            align="end"
+            groupLabel="打印与导出"
+            ariaLabel={exportLabel}
+            title={exportLabel}
+            icon={<FileDown aria-hidden="true" className="size-3.5" />}
+            onPrimaryClick={() => void printDocument(getViewport, currentBook.title)}
+            menuLabel="更多打印与导出选项"
+            items={[
+              {
+                id: 'export-pdf',
+                label: exportLabel,
+                icon: <FileDown className="size-3.5" />,
+                onSelect: () => void printDocument(getViewport, currentBook.title),
+              },
+              {
+                id: 'print',
+                label: printLabel,
+                shortcut: 'Ctrl/⌘+P',
+                icon: <Printer className="size-3.5" />,
+                onSelect: () => void printDocument(getViewport),
+              },
+            ]}
+          />
+        ) : null}
 
         {currentBook ? <LocalFileActions book={currentBook} sessionId={sourceSessionId} /> : null}
 
@@ -381,10 +403,14 @@ const HeaderComponent: React.FC = () => {
               onClick={toggleTts}
               aria-pressed={isPlaying}
               title={isPlaying ? '关闭语音朗读' : '语音朗读 (TTS)'}
-              className={cn(SEGMENT_BASE, 'w-7', isPlaying ? SEGMENT_PRIMARY : SEGMENT_IDLE)}
+              className={m3eConnectedSegment({ primary: isPlaying, className: ICON_SEGMENT_WIDTH })}
               aria-label="Text to speech"
             >
-              <Volume2 aria-hidden="true" className="size-3.5" />
+              <Volume2
+                aria-hidden="true"
+                strokeWidth={isPlaying ? 2.4 : 2}
+                className={cn('size-3.5', isPlaying ? 'fill-current/20' : undefined)}
+              />
             </button>
           )}
 
@@ -393,7 +419,9 @@ const HeaderComponent: React.FC = () => {
             type="button"
             onClick={cycleTheme}
             title={`当前主题: ${currentTheme?.name} (快捷键 T)`}
-            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'px-2 font-mono text-[10px]')}
+            className={m3eConnectedSegment({
+              className: 'px-2 md:enabled:active:px-3 font-mono text-[10px]',
+            })}
             aria-label={`Switch Theme: ${theme}`}
           >
             {theme === 'dark' || theme === 'forest' || theme === 'amber' ? (
@@ -415,15 +443,22 @@ const HeaderComponent: React.FC = () => {
               if (!isZenMode) event.currentTarget.blur();
               toggleZenMode?.();
             }}
-            className={cn(SEGMENT_BASE, 'w-7', isZenMode ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+            className={m3eConnectedSegment({
+              active: Boolean(isZenMode),
+              className: ICON_SEGMENT_WIDTH,
+            })}
           >
-            <Scan aria-hidden="true" className="size-3.5" />
+            <Scan
+              aria-hidden="true"
+              strokeWidth={isZenMode ? 2.4 : 2}
+              className={cn('size-3.5', isZenMode ? 'fill-current/15' : undefined)}
+            />
           </button>
           <button
             type="button"
             onClick={() => setIsSettingsOpen(true)}
             title="排版与阅读设置"
-            className={cn(SEGMENT_BASE, SEGMENT_IDLE, 'w-7')}
+            className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
             aria-label="Reader Settings"
           >
             <SlidersHorizontal aria-hidden="true" className="size-3.5" />
@@ -436,12 +471,19 @@ const HeaderComponent: React.FC = () => {
               aria-pressed={isFullscreen}
               title={isFullscreen ? '退出全屏' : '进入全屏'}
               aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-              className={cn(SEGMENT_BASE, 'w-7', isFullscreen ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+              className={m3eConnectedSegment({
+                active: isFullscreen,
+                className: ICON_SEGMENT_WIDTH,
+              })}
             >
               {isFullscreen ? (
-                <Minimize aria-hidden="true" className="size-3.5" />
+                <Minimize
+                  aria-hidden="true"
+                  strokeWidth={2.4}
+                  className="size-3.5 fill-current/15"
+                />
               ) : (
-                <Maximize aria-hidden="true" className="size-3.5" />
+                <Maximize aria-hidden="true" strokeWidth={2} className="size-3.5" />
               )}
             </button>
           )}

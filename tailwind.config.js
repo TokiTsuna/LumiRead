@@ -25,25 +25,6 @@ export default {
           opacityValue === undefined
             ? 'currentColor'
             : `color-mix(in srgb, currentColor calc(${opacityValue} * 100%), transparent)`,
-        swiss: {
-          red: '#E11D48', // Iconic Swiss International Red / Crimson
-          darkred: '#9F1239',
-          black: '#09090B', // Matte Studio Black
-          surface: '#18181B',
-          gray: {
-            50: '#FAFAFA',
-            100: '#F4F4F5',
-            200: '#E4E4E7',
-            300: '#D4D4D8',
-            400: '#A1A1AA',
-            500: '#71717A',
-            600: '#52525B',
-            700: '#3F3F46',
-            800: '#27272A',
-            900: '#18181B',
-            950: '#09090B',
-          },
-        },
         theme: {
           // C-25：除 paper 外，其它 theme.* 色板已无工具类消费（反色按钮/弹窗
           // 改用 index.css 的 --theme-* 语义令牌）；保留 paper 供既有

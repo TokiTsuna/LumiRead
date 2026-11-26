@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, X, LocateFixed } from 'lucide-react';
-import { m3eIconButton, m3eSegmentedItem } from '@/components/ui/m3e';
+import { cn, m3eIconButton, m3eSegmentedItem } from '@/components/ui/m3e';
+import { M3EWavyProgress } from '@/components/ui/M3EWavyProgress';
 import { TtsState } from '../services/tts';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
 import { useUISelector } from '@/hooks/useUI';
@@ -39,6 +40,8 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
 
   if (!shouldRender || !ttsState) return null;
 
+  const isSpeaking = Boolean(ttsState.isPlaying && !ttsState.isPaused && !isPreparingText);
+
   return (
     <div
       data-open={isVisible || undefined}
@@ -56,12 +59,12 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
       </div>
 
       {/* Progress Bar */}
-      <div className="w-full h-1.5 rounded-full mb-3 overflow-hidden bg-m3e-container-highest">
-        <div
-          className="h-full rounded-full bg-m3e-primary transition-[width] duration-200"
-          style={{ width: `${ttsState.progress}%` }}
-        />
-      </div>
+      <M3EWavyProgress
+        value={isPreparingText ? 0 : ttsState.progress}
+        active={isSpeaking}
+        aria-label="朗读进度"
+        className="mb-3"
+      />
 
       {/* Controls */}
       <div className="flex items-center justify-between gap-2 text-xs">
@@ -75,7 +78,8 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
               onClick={() => onChangeRate?.(r)}
               className={m3eSegmentedItem({
                 selected: rate === r,
-                className: 'px-2 py-0.5 text-[10px] font-mono font-semibold',
+                className:
+                  'px-2 py-0.5 md:enabled:active:px-2.5 text-[10px] font-mono font-semibold',
               })}
             >
               {r}X
@@ -84,30 +88,45 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
         </div>
 
         {/* Media Controls */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={tts?.startFromCurrentPosition}
-            title="从当前屏幕位置开始读"
-            aria-label="从当前屏幕位置开始读"
-            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
-          >
-            <LocateFixed aria-hidden="true" className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onPrev}
-            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
-            title="上一句"
-            aria-label="上一句"
-          >
-            <SkipBack aria-hidden="true" className="size-3.5" />
-          </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/60 bg-m3e-container-low p-0.5">
+            <button
+              type="button"
+              onClick={tts?.startFromCurrentPosition}
+              title="从当前屏幕位置开始读"
+              aria-label="从当前屏幕位置开始读"
+              className={m3eIconButton({ variant: 'standard', size: 'sm' })}
+            >
+              <LocateFixed aria-hidden="true" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onPrev}
+              className={m3eIconButton({ variant: 'standard', size: 'sm' })}
+              title="上一句"
+              aria-label="上一句"
+            >
+              <SkipBack aria-hidden="true" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              className={m3eIconButton({ variant: 'standard', size: 'sm' })}
+              title="下一句"
+              aria-label="下一句"
+            >
+              <SkipForward aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={onTogglePlayPause}
-            className={m3eIconButton({ variant: 'filled', size: 'md' })}
+            data-play-state={isSpeaking ? 'playing' : 'paused'}
+            className={cn(
+              'inline-flex size-10 shrink-0 items-center justify-center bg-m3e-primary text-m3e-on-primary shadow-m3e-2 transition-[border-radius,background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:brightness-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary cursor-pointer',
+              isSpeaking ? 'rounded-m3e-md' : 'rounded-full',
+            )}
             title={ttsState.isPaused ? '继续' : '暂停'}
             aria-label={ttsState.isPaused ? '继续朗读' : '暂停朗读'}
           >
@@ -116,16 +135,6 @@ export const TtsPlayer: React.FC<TtsPlayerProps> = props => {
             ) : (
               <Pause aria-hidden="true" className="size-4 fill-current" />
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onNext}
-            className={m3eIconButton({ variant: 'standard', size: 'sm' })}
-            title="下一句"
-            aria-label="下一句"
-          >
-            <SkipForward aria-hidden="true" className="size-3.5" />
           </button>
         </div>
 

@@ -107,29 +107,29 @@ function processCalloutsAtDepth(html: string, nestingDepth: number): string {
 
     if (isFoldable) {
       result += `
-        <details class="obsidian-callout my-5 border-l-4 rounded-r-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-sm transition-all" ${isDefaultOpen ? 'open' : ''}>
-          <summary class="callout-header flex items-center justify-between px-3.5 py-2 cursor-pointer select-none font-bold text-xs ${style.text} hover:opacity-90">
+        <details class="obsidian-callout my-5 border-l-4 rounded-m3e-md overflow-hidden ${style.border} ${style.bg} font-sans shadow-m3e-1 transition-all" ${isDefaultOpen ? 'open' : ''}>
+          <summary class="callout-header flex items-center justify-between px-4 py-2.5 cursor-pointer select-none font-bold text-xs ${style.text} hover:bg-m3e-state-hover transition-colors">
             <div class="flex items-center gap-2">
               ${style.icon}
               <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
             </div>
-            <span class="callout-fold-indicator text-[10px] opacity-60 font-mono transition-transform duration-200">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            <span class="callout-fold-indicator text-[10px] text-m3e-on-surface-variant font-mono transition-transform duration-200">
+              <svg aria-hidden="true" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
             </span>
           </summary>
-          <div class="callout-content px-4 pb-3.5 pt-1 text-xs leading-relaxed opacity-90 border-t border-current/10">
+          <div class="callout-content px-4 pb-3.5 pt-2 text-xs leading-relaxed border-t border-m3e-outline-variant/40">
             ${processedContent}
           </div>
         </details>
       `;
     } else {
       result += `
-        <div class="obsidian-callout my-5 border-l-4 rounded-r-md p-3.5 ${style.border} ${style.bg} font-sans shadow-sm transition-all">
+        <div class="obsidian-callout my-5 border-l-4 rounded-m3e-md p-4 ${style.border} ${style.bg} font-sans shadow-m3e-1 transition-all">
           <div class="flex items-center gap-2 font-bold text-xs mb-1.5 ${style.text}">
             ${style.icon}
             <span class="callout-title-text font-bold">${escapeHtml(displayTitle)}</span>
           </div>
-          <div class="callout-content text-xs leading-relaxed opacity-90">
+          <div class="callout-content text-xs leading-relaxed">
             ${processedContent}
           </div>
         </div>

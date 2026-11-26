@@ -1,5 +1,7 @@
 import React, { useId } from 'react';
-import { AlignLeft, AlignJustify, Columns, BookOpen } from 'lucide-react';
+import { AlignLeft, AlignJustify, Columns, BookOpen, Check } from 'lucide-react';
+import { cn } from '@/components/ui/m3e';
+import { M3ESwitch } from '@/components/ui/M3ESwitch';
 import { ReaderSettings, FontFamily } from '../../types/reader';
 import { SettingSlider } from './SettingSlider';
 
@@ -161,40 +163,64 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
   return (
     <div className="space-y-6 animate-fade-in">
       {/* 1. Quick Presets */}
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider">
+          <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
             // 一键排版预设 (QUICK PRESETS)
-          </label>
-          <span className="text-[10px] text-current/80">点击即刻应用推荐组合</span>
+          </h3>
+          <span className="text-[10px] text-m3e-on-surface-variant">点击即刻应用推荐组合</span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {presets.map(p => (
-            <button
-              key={p.name}
-              type="button"
-              aria-pressed={isPresetApplied(p)}
-              onClick={() => handleApplyPreset(p)}
-              className="p-2 rounded-none bg-current/10 hover:bg-current/15 border border-current/20 hover:border-current/30 text-left transition-all  cursor-pointer flex flex-col justify-between group"
-            >
-              <div className="flex items-center justify-between w-full mb-1">
-                <span className="text-base">{p.icon}</span>
-                <span className="text-[10px] text-current/80 group-hover:text-current font-mono opacity-0 group-hover:opacity-100 transition-opacity">
-                  应用 →
-                </span>
-              </div>
-              <div className="font-bold text-xs text-current">{p.name}</div>
-              <div className="text-[10px] text-current/80 truncate">{p.desc}</div>
-            </button>
-          ))}
+          {presets.map(p => {
+            const isApplied = isPresetApplied(p);
+            return (
+              <button
+                key={p.name}
+                type="button"
+                aria-pressed={isApplied}
+                onClick={() => handleApplyPreset(p)}
+                className={cn(
+                  'p-2.5 rounded-m3e-lg border text-left transition-[background-color,border-color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98] cursor-pointer flex flex-col justify-between group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                  isApplied
+                    ? 'bg-m3e-primary-container text-m3e-on-primary-container border-m3e-primary shadow-m3e-1'
+                    : 'bg-m3e-container-low text-m3e-on-surface border-m3e-outline-variant/65 hover:bg-m3e-container-default hover:border-m3e-outline',
+                )}
+              >
+                <div className="flex items-center justify-between w-full mb-1">
+                  <span aria-hidden="true" className="text-base">
+                    {p.icon}
+                  </span>
+                  <span
+                    className={cn(
+                      'text-[10px] font-mono transition-opacity',
+                      isApplied
+                        ? 'text-m3e-on-primary-container opacity-100 font-semibold'
+                        : 'text-m3e-on-surface-variant opacity-0 group-hover:opacity-100',
+                    )}
+                  >
+                    {isApplied ? '已启用' : '应用 →'}
+                  </span>
+                </div>
+                <div className="font-bold text-xs">{p.name}</div>
+                <div
+                  className={cn(
+                    'text-[10px] truncate',
+                    isApplied ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface-variant',
+                  )}
+                >
+                  {p.desc}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* 2. Font Family Selection */}
-      <div className="space-y-2">
-        <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
+      <div className="space-y-2.5">
+        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
           // 字体系列 (FONT FAMILY)
-        </label>
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {fontFamilies.map(f => {
             const isSelected = settings.fontFamily === f.id;
@@ -204,21 +230,53 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
                 type="button"
                 aria-pressed={isSelected}
                 onClick={() => onUpdateSettings({ fontFamily: f.id })}
-                className={`p-3 rounded-none border text-left transition-all cursor-pointer relative overflow-hidden ${
+                className={cn(
+                  'p-3.5 rounded-m3e-lg border text-left transition-[background-color,border-color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.99] cursor-pointer relative overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
                   isSelected
-                    ? 'bg-current/15 border-swiss-red ring-1 ring-swiss-red shadow-none'
-                    : 'bg-current/10 border-current/20 hover:border-current/30 hover:bg-current/15'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <div className="font-bold text-xs text-current">{f.name}</div>
-                  <span className="text-[10px] font-mono text-current/80">{f.enName}</span>
-                </div>
-                <div className={`text-xs text-current/80 mb-1 ${f.cssClass}`}>{f.sample}</div>
-                <div className="text-[10px] text-current/80 font-sans">{f.desc}</div>
-                {isSelected && (
-                  <div className="absolute top-2 right-2 w-2 h-2 rounded-none bg-swiss-red" />
+                    ? 'bg-m3e-primary-container text-m3e-on-primary-container border-m3e-primary ring-1 ring-m3e-primary shadow-m3e-1'
+                    : 'bg-m3e-container-low text-m3e-on-surface border-m3e-outline-variant/65 hover:bg-m3e-container-default hover:border-m3e-outline',
                 )}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="font-bold text-xs">{f.name}</div>
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'text-[10px] font-mono',
+                        isSelected
+                          ? 'text-m3e-on-primary-container'
+                          : 'text-m3e-on-surface-variant',
+                      )}
+                    >
+                      {f.enName}
+                    </span>
+                    {isSelected && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex size-4 items-center justify-center rounded-full bg-m3e-primary text-m3e-on-primary"
+                      >
+                        <Check className="size-2.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div
+                  className={cn(
+                    'text-xs mb-1',
+                    f.cssClass,
+                    isSelected ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface',
+                  )}
+                >
+                  {f.sample}
+                </div>
+                <div
+                  className={cn(
+                    'text-[10px] font-sans',
+                    isSelected ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface-variant',
+                  )}
+                >
+                  {f.desc}
+                </div>
               </button>
             );
           })}
@@ -226,10 +284,10 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
       </div>
 
       {/* 3. Sliders Section */}
-      <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-4">
-        <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
+      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-5">
+        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
           // 尺寸与微调参数 (TYPOGRAPHY METRICS)
-        </label>
+        </h3>
 
         {/* 5 份 Slider 统一由 SettingSlider 渲染（label htmlFor / aria-valuetext / ± aria-label） */}
         <SettingSlider
@@ -293,8 +351,8 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
         />
       </div>
 
-      <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-3">
-        <h3 className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider">
+      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-3">
+        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
           TXT 排版净化
         </h3>
         {TXT_TYPOGRAPHY_OPTIONS.map(option => {
@@ -304,30 +362,19 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
           return (
             <div key={option.key} className="flex items-center justify-between gap-4 py-1">
               <div>
-                <div id={labelId} className="font-bold text-xs text-current">
+                <div id={labelId} className="font-bold text-xs text-m3e-on-surface">
                   {option.label}
                 </div>
-                <div id={descriptionId} className="text-[10px] text-current/80">
+                <div id={descriptionId} className="text-[10px] text-m3e-on-surface-variant">
                   {option.description}
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
+              <M3ESwitch
+                checked={enabled}
+                onCheckedChange={next => onUpdateSettings({ [option.key]: next })}
                 aria-labelledby={labelId}
                 aria-describedby={descriptionId}
-                onClick={() => onUpdateSettings({ [option.key]: !enabled })}
-                className={`w-12 h-6 shrink-0 rounded-none transition-colors cursor-pointer relative p-0.5 ${
-                  enabled ? 'bg-swiss-red' : 'bg-current/30'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-none bg-white transition-transform ${
-                    enabled ? 'translate-x-6' : 'translate-x-0'
-                  }`}
-                />
-              </button>
+              />
             </div>
           );
         })}
@@ -336,70 +383,74 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
       {/* 4. Alignment & EPUB Mode */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Text Alignment */}
-        <div className="p-3.5 rounded-none bg-current/10 border border-current/20 space-y-2">
-          <label className="text-[11px] font-mono font-bold text-current/90 uppercase block">
+        <div className="p-3.5 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-2.5">
+          <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase">
             文本对齐方式
-          </label>
-          <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
+          </h3>
+          <div className="flex items-center gap-1 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-default p-1">
             <button
               type="button"
               aria-pressed={settings.textAlign === 'left'}
               onClick={() => onUpdateSettings({ textAlign: 'left' })}
-              className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={cn(
+                'flex-1 py-2 rounded-full text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98]',
                 settings.textAlign === 'left'
-                  ? 'bg-swiss-red text-white font-bold '
-                  : 'text-current/80 hover:text-current'
-              }`}
+                  ? 'bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                  : 'text-m3e-on-surface-variant font-medium hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+              )}
             >
-              <AlignLeft className="w-3.5 h-3.5" />
+              <AlignLeft aria-hidden="true" className="w-3.5 h-3.5" />
               <span>左对齐</span>
             </button>
             <button
               type="button"
               aria-pressed={settings.textAlign === 'justify'}
               onClick={() => onUpdateSettings({ textAlign: 'justify' })}
-              className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={cn(
+                'flex-1 py-2 rounded-full text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98]',
                 settings.textAlign === 'justify'
-                  ? 'bg-swiss-red text-white font-bold '
-                  : 'text-current/80 hover:text-current'
-              }`}
+                  ? 'bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                  : 'text-m3e-on-surface-variant font-medium hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+              )}
             >
-              <AlignJustify className="w-3.5 h-3.5" />
+              <AlignJustify aria-hidden="true" className="w-3.5 h-3.5" />
               <span>两端对齐</span>
             </button>
           </div>
         </div>
 
         {/* Reading Mode */}
-        <div className="p-3.5 rounded-none bg-current/10 border border-current/20 space-y-2">
-          <label className="text-[11px] font-mono font-bold text-current/90 uppercase block">
+        <div className="p-3.5 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-2.5">
+          <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase">
             阅读模式
-          </label>
-          <div className="flex bg-current/10 p-1 rounded-none border border-current/20 gap-1">
+          </h3>
+          <div className="flex items-center gap-1 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-default p-1">
             <button
               type="button"
               aria-pressed={settings.readingMode === 'scroll'}
               onClick={() => onUpdateSettings({ readingMode: 'scroll' })}
-              className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={cn(
+                'flex-1 py-2 rounded-full text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98]',
                 settings.readingMode === 'scroll'
-                  ? 'bg-swiss-red text-white font-bold '
-                  : 'text-current/80 hover:text-current'
-              }`}
+                  ? 'bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                  : 'text-m3e-on-surface-variant font-medium hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+              )}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
               <span>连续滚动</span>
             </button>
             <button
               type="button"
               aria-pressed={settings.readingMode === 'paginated'}
               onClick={() => onUpdateSettings({ readingMode: 'paginated' })}
-              className={`flex-1 py-2 rounded-none font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={cn(
+                'flex-1 py-2 rounded-full text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.98]',
                 settings.readingMode === 'paginated'
-                  ? 'bg-swiss-red text-white font-bold '
-                  : 'text-current/80 hover:text-current'
-              }`}
+                  ? 'bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                  : 'text-m3e-on-surface-variant font-medium hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+              )}
             >
-              <Columns className="w-3.5 h-3.5" />
+              <Columns aria-hidden="true" className="w-3.5 h-3.5" />
               <span>双栏分页</span>
             </button>
           </div>

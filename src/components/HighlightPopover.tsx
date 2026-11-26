@@ -57,20 +57,26 @@ export function HighlightPopover({
         {highlight.text}
       </blockquote>
       <div role="group" aria-label="高亮颜色" className="mb-3 flex items-center gap-2">
-        {COLORS.map(color => (
-          <button
-            key={color.id}
-            type="button"
-            title={color.label}
-            aria-label={color.label}
-            aria-pressed={highlight.color === color.id}
-            onClick={() => void onUpdate(highlight.id, { color: color.id })}
-            className={cn(
-              'size-6 rounded-full border border-black/25 transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-110 active:scale-95 cursor-pointer aria-pressed:ring-2 aria-pressed:ring-m3e-primary aria-pressed:ring-offset-2 ring-offset-m3e-container-high',
-              color.className,
-            )}
-          />
-        ))}
+        {COLORS.map(color => {
+          const isSelected = highlight.color === color.id;
+          return (
+            <button
+              key={color.id}
+              type="button"
+              title={color.label}
+              aria-label={color.label}
+              aria-pressed={isSelected}
+              onClick={() => void onUpdate(highlight.id, { color: color.id })}
+              className={cn(
+                'size-6 border border-black/25 transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:scale-110 active:scale-95 cursor-pointer',
+                color.className,
+                isSelected
+                  ? 'rounded-[6px] ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-high'
+                  : 'rounded-full active:rounded-[6px]',
+              )}
+            />
+          );
+        })}
       </div>
       <form
         onSubmit={event => {

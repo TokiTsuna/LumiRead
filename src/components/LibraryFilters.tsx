@@ -23,7 +23,7 @@ function isLibrarySort(value: string): value is LibrarySort {
 }
 
 const CONTROL =
-  'min-w-0 border border-current/25 bg-transparent px-2 py-1.5 text-xs [color-scheme:light_dark]';
+  'min-w-0 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low px-3 py-1.5 text-xs text-m3e-on-surface focus:border-m3e-primary focus:outline-none [color-scheme:light_dark]';
 
 export function LibraryFilters({
   value,
@@ -49,7 +49,7 @@ export function LibraryFilters({
       >
         <Search
           aria-hidden="true"
-          className="pointer-events-none absolute left-2 top-2 size-3.5 opacity-65"
+          className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-m3e-on-surface-variant"
         />
         <input
           type="search"
@@ -57,7 +57,7 @@ export function LibraryFilters({
           placeholder="搜索书名、作者、标签"
           value={value.query ?? ''}
           onChange={event => onChange({ ...value, query: event.target.value })}
-          className={`${CONTROL} w-full pl-7`}
+          className={`${CONTROL} w-full pl-8`}
         />
       </label>
       <select
@@ -115,13 +115,13 @@ export function LibraryFilters({
           <summary aria-label="按标签筛选" className={`${CONTROL} cursor-pointer`}>
             标签{selectedTags.length ? ` (${selectedTags.length})` : ''}
           </summary>
-          <fieldset className="mt-1 flex max-h-32 flex-col gap-1 overflow-y-auto border border-current/20 p-2 text-xs">
+          <fieldset className="mt-1.5 flex max-h-32 flex-col gap-1 overflow-y-auto rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low p-2.5 text-xs text-m3e-on-surface">
             <legend className="sr-only">筛选标签</legend>
             {tagOptions.map(([key, label]) => (
               <label key={key} className="flex items-center gap-1.5 break-all">
                 <input
                   type="checkbox"
-                  className="accent-swiss-red"
+                  className="accent-m3e-primary"
                   checked={selectedTags.includes(key)}
                   onChange={event =>
                     onChange({
@@ -141,7 +141,7 @@ export function LibraryFilters({
       {value.query || value.format || value.status || selectedTags.length ? (
         <button
           type="button"
-          className="px-1.5 py-1.5 text-xs underline underline-offset-2"
+          className="px-2 py-1.5 text-xs text-m3e-primary underline underline-offset-2 cursor-pointer"
           onClick={() => onChange({ sort: value.sort })}
         >
           清空筛选

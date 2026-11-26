@@ -1,5 +1,6 @@
 import React, { useContext, useId } from 'react';
 import { Play, Square } from 'lucide-react';
+import { cn, m3eButton } from '@/components/ui/m3e';
 import { ReaderSettings } from '../../types/reader';
 import { TTSStoreContext, TTSProvider } from '@/contexts/TTSContext';
 import { useTtsActions, useTtsSelector, useTtsVoices } from '@/hooks/useTTS';
@@ -29,7 +30,7 @@ function SpeechControls({
   const isPlaying = useTtsSelector(state => state.ttsState.isPlaying, undefined, false);
   const onTestTts = () => {
     if (isPlaying) tts?.stop();
-    else tts?.speakSample('欢迎使用 LumiRead，瑞士极简风格双引擎桌面阅读器。', settings);
+    else tts?.speakSample('欢迎使用 LumiRead，现代化双引擎离线桌面阅读器。', settings);
   };
 
   // Group voices by Chinese / English / Other
@@ -42,15 +43,15 @@ function SpeechControls({
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Voice Selector */}
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <label
             htmlFor={voiceSelectId}
-            className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider"
+            className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider"
           >
             // 系统语音引擎选择 (VOICE ENGINE)
           </label>
-          <span className="text-[10px] text-current/80">
+          <span className="text-[10px] text-m3e-on-surface-variant">
             检测到 {systemVoices.length} 个系统发音人
           </span>
         </div>
@@ -60,16 +61,14 @@ function SpeechControls({
             id={voiceSelectId}
             value={settings.ttsVoice || ''}
             onChange={e => onUpdateSettings({ ttsVoice: e.target.value })}
-            className="w-full p-3 rounded-none bg-current/10 border border-current/20 text-current text-xs outline-none focus:border-swiss-red cursor-pointer font-sans"
+            className="w-full rounded-m3e-md border border-m3e-outline-variant/75 bg-m3e-container-low px-3.5 py-2.5 text-xs text-m3e-on-surface outline-none focus:border-m3e-primary cursor-pointer font-sans [color-scheme:light_dark]"
           >
-            <option value="" className="bg-inherit text-current/90">
-              默认智能语音 (优先中文/英文自然语音)
-            </option>
+            <option value="">默认智能语音 (优先中文/英文自然语音)</option>
 
             {zhVoices.length > 0 && (
-              <optgroup label="—— 中文语音 (Chinese) ——" className="bg-inherit text-current/80">
+              <optgroup label="—— 中文语音 (Chinese) ——">
                 {zhVoices.map(v => (
-                  <option key={v.name} value={v.name} className="bg-inherit text-current">
+                  <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
                   </option>
                 ))}
@@ -77,9 +76,9 @@ function SpeechControls({
             )}
 
             {enVoices.length > 0 && (
-              <optgroup label="—— 英文语音 (English) ——" className="bg-inherit text-current/80">
+              <optgroup label="—— 英文语音 (English) ——">
                 {enVoices.map(v => (
-                  <option key={v.name} value={v.name} className="bg-inherit text-current">
+                  <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
                   </option>
                 ))}
@@ -87,9 +86,9 @@ function SpeechControls({
             )}
 
             {otherVoices.length > 0 && (
-              <optgroup label="—— 其他语言语音 ——" className="bg-inherit text-current/80">
+              <optgroup label="—— 其他语言语音 ——">
                 {otherVoices.map(v => (
-                  <option key={v.name} value={v.name} className="bg-inherit text-current/80">
+                  <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
                   </option>
                 ))}
@@ -100,13 +99,13 @@ function SpeechControls({
       </div>
 
       {/* TTS Speed & Pitch */}
-      <div className="p-4 rounded-none bg-current/10 border border-current/20 space-y-4">
-        <label className="text-[11px] font-mono font-bold text-current/90 uppercase tracking-wider block">
+      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-5">
+        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
           // 朗读速度与声调 (PLAYBACK SPEED & PITCH)
-        </label>
+        </h3>
 
         {/* Rate Slider */}
-        <div className="space-y-2">
+        <div className="space-y-3">
           <SettingSlider
             label="朗读语速 (Playback Rate)"
             value={settings.ttsRate}
@@ -118,18 +117,19 @@ function SpeechControls({
           />
 
           {/* Quick Speed Pills */}
-          <div className="flex items-center gap-1.5 pt-1">
+          <div className="flex items-center gap-1 rounded-full border border-m3e-outline-variant/60 bg-m3e-container-default p-1">
             {[0.75, 1.0, 1.25, 1.5, 2.0].map(r => (
               <button
                 key={r}
                 type="button"
                 aria-pressed={settings.ttsRate === r}
                 onClick={() => onUpdateSettings({ ttsRate: r })}
-                className={`flex-1 py-1 rounded-none border text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                className={cn(
+                  'flex-1 py-1.5 rounded-full text-[10px] font-mono font-semibold transition-[background-color,color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 cursor-pointer',
                   settings.ttsRate === r
-                    ? 'bg-swiss-red text-white border-swiss-red'
-                    : 'bg-current/10 border-current/20 text-current/80 hover:text-current hover:bg-current/15'
-                }`}
+                    ? 'bg-m3e-primary-container text-m3e-on-primary-container shadow-m3e-1'
+                    : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                )}
               >
                 {r}x
               </button>
@@ -138,7 +138,7 @@ function SpeechControls({
         </div>
 
         {/* Pitch Slider */}
-        <div className="pt-2 border-t border-current/20">
+        <div className="pt-4 border-t border-m3e-outline-variant/45">
           <SettingSlider
             label="声音音调 (Voice Pitch)"
             value={settings.ttsPitch}
@@ -152,10 +152,10 @@ function SpeechControls({
       </div>
 
       {/* Interactive Audio Test Button */}
-      <div className="p-4 rounded-none bg-current/10 border border-current/20 flex items-center justify-between">
+      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 flex items-center justify-between gap-3">
         <div>
-          <div className="font-bold text-xs text-current">试听发音效果</div>
-          <div className="text-[10px] text-current/90">
+          <div className="font-bold text-xs text-m3e-on-surface">试听发音效果</div>
+          <div className="text-[10px] text-m3e-on-surface-variant">
             使用当前选择的发音人与语速播放一段测试文本
           </div>
         </div>
@@ -163,16 +163,16 @@ function SpeechControls({
         <button
           type="button"
           onClick={onTestTts}
-          className="flex items-center gap-2 px-4 py-2 rounded-none bg-swiss-red hover:bg-swiss-red/90 text-white font-medium text-xs shadow-none transition-all cursor-pointer "
+          className={m3eButton({ variant: isPlaying ? 'tonal' : 'filled', size: 'sm' })}
         >
           {isPlaying ? (
             <>
-              <Square className="w-3.5 h-3.5 fill-current" />
+              <Square aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
               <span>停止播放</span>
             </>
           ) : (
             <>
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Play aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
               <span>测试发音</span>
             </>
           )}

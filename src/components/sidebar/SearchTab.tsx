@@ -1,4 +1,5 @@
 import React from 'react';
+import { X } from 'lucide-react';
 import { VirtualSidebarList } from './VirtualSidebarList';
 import type { SearchMatch } from '../../types/reader';
 import type { SearchHistoryEntry } from '@/services/searchHistory';
@@ -10,7 +11,7 @@ const SEARCH_TOGGLES = [
   { key: 'regex', label: '正则表达式', text: '.*' },
 ] as const;
 const toggleClass =
-  'px-2 py-1 border border-current/20 font-mono hover:bg-current/10 aria-pressed:border-current aria-pressed:bg-current/15';
+  'rounded-m3e-sm border border-m3e-outline-variant/75 bg-m3e-container-default px-2.5 py-1 font-mono text-[11px] text-m3e-on-surface-variant transition-[border-radius,background-color,color,border-color] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:bg-m3e-state-hover hover:text-m3e-on-surface active:rounded-m3e-xs aria-pressed:border-transparent aria-pressed:bg-m3e-secondary-container aria-pressed:text-m3e-on-secondary-container aria-pressed:font-semibold cursor-pointer';
 
 export interface SearchTabProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -59,30 +60,30 @@ export const SearchTab: React.FC<SearchTabProps> = ({
         aria-label="搜索文档全文"
         value={searchInputValue}
         onChange={e => onSearchInputChange(e.target.value)}
-        className="w-full px-2.5 py-1.5 bg-inherit border border-current/20 text-xs outline-none focus:border-current/80 placeholder:text-current/40 pr-16"
+        className="w-full rounded-full border border-m3e-outline-variant/75 bg-m3e-container-default pl-3.5 pr-20 py-1.5 text-xs text-m3e-on-surface outline-none transition-colors duration-m3e-effects ease-m3e-effects focus:border-m3e-primary focus:bg-m3e-surface placeholder:text-m3e-on-surface-variant"
       />
-      <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1">
+      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
         {searchInputValue && (
           <button
             type="button"
             onClick={() => onSearchInputChange('')}
-            className="p-1 text-xs opacity-50 hover:opacity-100 cursor-pointer"
+            className="inline-flex size-6 items-center justify-center rounded-full text-xs text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover cursor-pointer"
             title="清空"
             aria-label="清空搜索"
           >
-            ✕
+            <X aria-hidden="true" className="size-3" />
           </button>
         )}
         <button
           type="submit"
-          className="px-2 py-0.5 border border-current/20 hover:bg-current/10 text-[10px] font-mono cursor-pointer"
+          className="rounded-full bg-m3e-primary text-m3e-on-primary px-2.5 py-1 text-[10px] font-semibold transition-all duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 hover:brightness-105 cursor-pointer"
         >
           查找
         </button>
       </div>
     </form>
 
-    <div role="group" aria-label="搜索选项" className="flex flex-wrap items-center gap-1 text-xs">
+    <div role="group" aria-label="搜索选项" className="flex flex-wrap items-center gap-1.5 text-xs">
       {SEARCH_TOGGLES.map(({ key, label, text }) => (
         <button
           key={key}
@@ -112,15 +113,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
     </div>
 
     {searchHistory.length ? (
-      <details className="border-b border-current/15 pb-2 text-xs">
-        <summary className="cursor-pointer py-1">搜索历史</summary>
+      <details className="rounded-m3e-md border border-m3e-outline-variant/50 bg-m3e-container-default px-2.5 py-1.5 text-xs text-m3e-on-surface">
+        <summary className="cursor-pointer py-1 font-medium">搜索历史</summary>
         <ul className="max-h-32 overflow-auto">
           {searchHistory.map(entry => (
             <li key={entry.query}>
               <button
                 type="button"
                 title={entry.query}
-                className="block w-full truncate px-2 py-1 text-left hover:bg-current/10"
+                className="block w-full truncate rounded-m3e-sm px-2 py-1 text-left text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover cursor-pointer"
                 onClick={event => {
                   event.currentTarget.closest('details')?.removeAttribute('open');
                   onSelectHistory(entry);
@@ -135,16 +136,19 @@ export const SearchTab: React.FC<SearchTabProps> = ({
     ) : null}
 
     {searchError ? (
-      <p role="alert" className="border border-current/30 p-2 text-xs">
+      <p
+        role="alert"
+        className="rounded-m3e-md bg-m3e-error-container text-m3e-on-error-container px-3 py-2 text-xs font-medium"
+      >
         {searchError}
       </p>
     ) : isSearching ? (
-      <div role="status" className="py-12 text-center text-xs opacity-60">
+      <div role="status" className="py-12 text-center text-xs text-m3e-on-surface-variant">
         正在搜索书籍…
       </div>
     ) : searchResults.length > 0 ? (
       <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div className="font-mono text-[10px] opacity-50 pb-1 border-b border-current/10">
+        <div className="font-mono text-[10px] text-m3e-on-surface-variant pb-1.5 border-b border-m3e-outline-variant/45">
           {searchLimited
             ? `已达 50,000 条正则匹配上限，列出其中 ${searchResults.length} 条`
             : searchTruncated
@@ -157,18 +161,18 @@ export const SearchTab: React.FC<SearchTabProps> = ({
           rowHeight={76}
           variableHeight
           renderRow={match => (
-            <div className="border border-current/15 hover:border-current/40 hover:bg-current/5 transition-all text-xs">
+            <div className="rounded-m3e-md border border-m3e-outline-variant/55 bg-m3e-container-default hover:bg-m3e-container-high hover:border-m3e-outline-variant transition-colors duration-m3e-effects ease-m3e-effects text-xs text-m3e-on-surface">
               <button
                 type="button"
                 onClick={() => onSelectResult(match)}
-                className="w-full p-2 text-left cursor-pointer"
+                className="w-full p-2.5 text-left cursor-pointer"
               >
                 {match.chapterTitle && (
-                  <span className="block font-mono text-[10px] opacity-50 mb-1 truncate">
+                  <span className="block font-mono text-[10px] text-m3e-on-surface-variant mb-1 truncate">
                     {match.chapterTitle}
                   </span>
                 )}
-                <span className="line-clamp-2 leading-relaxed opacity-90 block">
+                <span className="line-clamp-2 leading-relaxed block text-m3e-on-surface">
                   {match.snippet}
                 </span>
               </button>
@@ -177,9 +181,11 @@ export const SearchTab: React.FC<SearchTabProps> = ({
         />
       </div>
     ) : searchQuery ? (
-      <div className="py-12 text-center text-xs opacity-40">未找到匹配内容</div>
+      <div className="py-12 text-center text-xs text-m3e-on-surface-variant">未找到匹配内容</div>
     ) : (
-      <div className="py-12 text-center text-xs opacity-40">输入关键词并回车开始搜索</div>
+      <div className="py-12 text-center text-xs text-m3e-on-surface-variant">
+        输入关键词并回车开始搜索
+      </div>
     )}
   </div>
 );

@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { ModalShell } from '@/components/ModalShell';
+import { cn, m3eButton } from '@/components/ui/m3e';
 import { searchCommands, type CommandEntry } from '@/services/commandRegistry';
 import { showToast } from '@/utils/toastBus';
 
@@ -72,8 +73,8 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
       onClose={onClose}
       titleId={titleId}
       initialFocusRef={inputRef}
-      overlayClassName="!items-start px-4 pt-[12vh]"
-      panelClassName="w-full max-w-xl border border-current/30 p-4 shadow-2xl"
+      overlayClassName="!items-start px-4 pt-[12vh] backdrop-blur-sm"
+      panelClassName="w-full max-w-xl p-5 text-m3e-on-surface"
     >
       <div className="mb-3 flex items-center justify-between gap-4">
         <h2 id={titleId} className="text-base font-semibold">
@@ -82,7 +83,7 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
         <button
           type="button"
           onClick={onClose}
-          className="border border-current/30 px-2 py-1 text-xs hover:bg-current/10"
+          className={m3eButton({ variant: 'tonal', size: 'sm', className: 'px-3 py-1 text-xs' })}
         >
           关闭
         </button>
@@ -104,9 +105,9 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
           setIndex(0);
         }}
         onKeyDown={onKeyDown}
-        className="w-full border border-current/40 bg-transparent px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-current"
+        className="w-full rounded-full border border-m3e-outline-variant bg-m3e-container-low px-4 py-2 text-sm text-m3e-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-m3e-primary"
       />
-      <p id={hintId} className="py-2 text-xs">
+      <p id={hintId} className="py-2 text-xs text-m3e-on-surface-variant">
         <kbd>&gt;</kbd> 命令 · <kbd>#</kbd> 大纲 · <kbd>@</kbd> 书籍
       </p>
       <ul
@@ -115,7 +116,7 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
         role="listbox"
         aria-label="搜索结果"
         hidden={!results.length}
-        className="max-h-[48vh] overflow-y-auto overscroll-contain"
+        className="max-h-[48vh] space-y-0.5 overflow-y-auto overscroll-contain"
       >
         {results.map((entry, position) => (
           <li
@@ -127,7 +128,12 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
             onClick={() => {
               if (query === deferredQuery) void activate(entry);
             }}
-            className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm ${position === activeIndex ? 'theme-invert' : 'hover:bg-current/10'}`}
+            className={cn(
+              'flex cursor-pointer items-center justify-between gap-3 rounded-m3e-md px-3.5 py-2 text-sm transition-colors',
+              position === activeIndex
+                ? 'bg-m3e-primary-container text-m3e-on-primary-container font-medium'
+                : 'text-m3e-on-surface hover:bg-m3e-state-hover',
+            )}
           >
             <span className="min-w-0 truncate">{entry.label}</span>
             <span className="shrink-0 text-xs" aria-hidden="true">
@@ -137,7 +143,7 @@ export function CommandPaletteModal({ entries, onClose }: CommandPaletteModalPro
         ))}
       </ul>
       {!results.length && query === deferredQuery ? (
-        <p role="status" className="px-3 py-4 text-sm">
+        <p role="status" className="px-3 py-4 text-sm text-m3e-on-surface-variant">
           没有匹配结果
         </p>
       ) : null}

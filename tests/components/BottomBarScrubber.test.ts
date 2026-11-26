@@ -19,6 +19,10 @@ test('BottomBarScrubber previews a chapter until pointer release or keyboard con
       }),
     );
     const slider = harness.container.querySelector<HTMLElement>('[role="slider"]')!;
+    assert.ok(slider.querySelector('[data-scrubber-handle="true"]'));
+    assert.ok(slider.querySelector('[data-scrubber-gap-mask="true"]'));
+    assert.equal(slider.querySelector('circle[r="5.5"]'), null);
+    assert.equal(harness.container.querySelector('[style]'), null);
     slider.getBoundingClientRect = () => new harness.window.DOMRect(100, 0, 200, 15);
     slider.setPointerCapture = () => {};
     const pointer = (type: string, clientX: number) =>

@@ -47,17 +47,18 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
   if (keys.length === 0) return null;
 
   return (
-    <div className="obsidian-properties-card mb-8 border border-current/15 bg-current/3 rounded-lg overflow-hidden font-sans transition-all text-xs">
+    <div className="obsidian-properties-card mb-8 border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface rounded-m3e-lg overflow-hidden font-sans transition-colors text-xs shadow-m3e-1">
       <button
         type="button"
         aria-expanded={isOpen}
         aria-controls={bodyId}
         onClick={() => setIsOpen(prev => !prev)}
-        className="w-full flex items-center justify-between px-3.5 py-2 bg-current/5 hover:bg-current/10 transition-colors cursor-pointer select-none text-current/80"
+        className="w-full flex items-center justify-between px-4 py-2.5 bg-m3e-container-default/80 hover:bg-m3e-state-hover transition-colors cursor-pointer select-none text-m3e-on-surface"
       >
         <div className="flex items-center gap-2 font-bold tracking-wider uppercase text-[11px]">
           <svg
-            className="w-3.5 h-3.5 text-swiss-red"
+            aria-hidden="true"
+            className="w-3.5 h-3.5 text-m3e-primary"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -70,12 +71,13 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
             />
           </svg>
           <span>PROPERTIES / 文档属性</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-current/10 font-mono opacity-70">
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-m3e-secondary-container text-m3e-on-secondary-container font-mono font-semibold">
             {keys.length}
           </span>
         </div>
         <svg
-          className={`w-4 h-4 transform transition-transform duration-200 opacity-60 ${isOpen ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+          className={`w-4 h-4 transform transition-transform duration-200 text-m3e-on-surface-variant ${isOpen ? 'rotate-180' : ''}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -85,14 +87,14 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
       </button>
 
       <div id={bodyId} className={`frontmatter-body ${isOpen ? 'frontmatter-body--open' : ''}`}>
-        <div className="frontmatter-body__inner p-3.5 divide-y divide-current/10 space-y-2">
+        <div className="frontmatter-body__inner p-4 divide-y divide-m3e-outline-variant/45 space-y-2">
           {keys.map(key => {
             const val = frontmatter[key];
             const isTag = key.toLowerCase() === 'tags' || key.toLowerCase() === 'tag';
 
             return (
               <div key={key} className="flex items-start justify-between gap-4 pt-2 first:pt-0">
-                <span className="font-mono text-[11px] uppercase tracking-wider opacity-80 min-w-[90px] select-none pt-0.5">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-m3e-on-surface-variant min-w-[90px] select-none pt-0.5">
                   {key}
                 </span>
                 <div className="flex-1 text-right flex flex-wrap justify-end gap-1.5">
@@ -102,9 +104,11 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                       return (
                         <span
                           key={itemKey}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-800 dark:text-blue-300 font-medium text-[11px] select-all"
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-m3e-primary-container text-m3e-on-primary-container font-medium text-[11px] select-all"
                         >
-                          <span className="opacity-80">#</span>
+                          <span aria-hidden="true" className="opacity-80">
+                            #
+                          </span>
                           {formatFrontmatterValue(t)}
                         </span>
                       );
@@ -115,7 +119,7 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                       return (
                         <span
                           key={itemKey}
-                          className="inline-block px-1.5 py-0.5 rounded bg-current/10 text-[11px] font-mono"
+                          className="inline-block px-2 py-0.5 rounded-m3e-xs bg-m3e-container-high text-m3e-on-surface text-[11px] font-mono"
                         >
                           {formatFrontmatterValue(item)}
                         </span>
@@ -123,16 +127,16 @@ const FrontmatterPropertiesCard: React.FC<FrontmatterPropertiesCardProps> = ({ f
                     })
                   ) : typeof val === 'boolean' ? (
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                         val
-                          ? 'bg-green-500/20 text-green-600 dark:text-green-400'
-                          : 'bg-red-500/20 text-red-600 dark:text-red-400'
+                          ? 'bg-m3e-tertiary-container text-m3e-on-tertiary-container'
+                          : 'bg-m3e-error-container text-m3e-on-error-container'
                       }`}
                     >
                       {val ? 'TRUE' : 'FALSE'}
                     </span>
                   ) : (
-                    <span className="font-medium text-current/90 break-all select-all">
+                    <span className="font-medium text-m3e-on-surface break-all select-all">
                       {formatFrontmatterValue(val)}
                     </span>
                   )}

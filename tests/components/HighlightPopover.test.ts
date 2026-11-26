@@ -41,9 +41,11 @@ test('HighlightPopover ignores text selections and edits the clicked Highlight',
     );
     const dialog = harness.container.querySelector('[role="dialog"]')!;
     assert.match(dialog.textContent!, /摘录/);
-    await harness.run(() =>
-      dialog.querySelector<HTMLButtonElement>('[aria-label="蓝色"]')!.click(),
-    );
+    const yellowBtn = dialog.querySelector<HTMLButtonElement>('[aria-label="黄色"]')!;
+    const blueBtn = dialog.querySelector<HTMLButtonElement>('[aria-label="蓝色"]')!;
+    assert.equal(yellowBtn.classList.contains('rounded-[6px]'), true);
+    assert.equal(blueBtn.classList.contains('rounded-full'), true);
+    await harness.run(() => blueBtn.click());
     const note = dialog.querySelector('textarea')!;
     assert.equal(note.value, '原批注');
     await harness.run(() => {

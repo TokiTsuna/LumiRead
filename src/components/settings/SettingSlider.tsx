@@ -1,4 +1,6 @@
 import React, { useId } from 'react';
+import { m3eIconButton } from '@/components/ui/m3e';
+import { M3ESlider } from '@/components/ui/M3ESlider';
 
 export interface SettingSliderProps {
   /** 可见标签，同时作为滑块的可访问名称前缀。 */
@@ -46,38 +48,46 @@ export const SettingSlider: React.FC<SettingSliderProps> = ({
     Number(Math.min(max, Math.max(min, next)).toFixed(decimals));
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">
-        <label htmlFor={inputId} className="text-current/90 font-medium">
+        <label htmlFor={inputId} className="text-m3e-on-surface font-medium">
           {label}
         </label>
-        <span className="font-mono text-swiss-red font-bold text-sm">{valueText}</span>
+        <span className="rounded-full bg-m3e-primary-container px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-m3e-on-primary-container">
+          {valueText}
+        </span>
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <button
           type="button"
           aria-label={`减小${label}`}
           onClick={() => onChange(clampValue(value - step))}
-          className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
+          className={m3eIconButton({
+            variant: 'tonal',
+            size: 'sm',
+            className: 'size-7 p-0 text-sm font-bold',
+          })}
         >
           −
         </button>
-        <input
+        <M3ESlider
           id={inputId}
-          type="range"
+          value={value}
           min={min}
           max={max}
           step={step}
-          value={value}
-          aria-valuetext={valueText}
-          onChange={e => onChange(Number(e.target.value))}
-          className="flex-1 accent-swiss-red h-1.5 bg-current/30 rounded-none cursor-pointer"
+          valueText={valueText}
+          onChange={onChange}
         />
         <button
           type="button"
           aria-label={`增大${label}`}
           onClick={() => onChange(clampValue(value + step))}
-          className="w-7 h-7 rounded-none bg-current/10 hover:bg-current/20 border border-current/20 flex items-center justify-center font-bold text-sm cursor-pointer"
+          className={m3eIconButton({
+            variant: 'tonal',
+            size: 'sm',
+            className: 'size-7 p-0 text-sm font-bold',
+          })}
         >
           +
         </button>

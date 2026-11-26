@@ -12,7 +12,7 @@ const HEADING_HTML = `
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path>
       </svg>
     </button>
-    <span class="heading-anchor text-swiss-red/40 group-hover:text-swiss-red select-none text-[0.8em] font-mono">#</span>
+    <span aria-hidden="true" class="heading-anchor text-m3e-primary/50 group-hover:text-m3e-primary select-none text-[0.8em] font-mono">#</span>
     <span class="heading-text flex-1">第一章 标题</span>
   </h2>
   <p class="chapter-body">第一章的正文内容。</p>
@@ -347,7 +347,7 @@ test('99. [M7] 折叠时折叠图标旋转与标题高亮反馈作用于真实 .
 
     // 折叠前：无视觉反馈 class
     assert.equal(foldIcon.classList.contains('-rotate-90'), false);
-    assert.equal(heading.classList.contains('bg-swiss-red/5'), false);
+    assert.equal(heading.classList.contains('bg-m3e-primary/10'), false);
 
     // 折叠
     harness.api.toggleFold(heading);
@@ -363,12 +363,12 @@ test('99. [M7] 折叠时折叠图标旋转与标题高亮反馈作用于真实 .
       'fold icon svg must rotate when section is folded',
     );
     assert.equal(
-      foldIcon.classList.contains('text-swiss-red'),
+      foldIcon.classList.contains('text-m3e-primary'),
       true,
-      'fold icon must be highlighted in red when folded',
+      'fold icon must be highlighted in primary accent when folded',
     );
     assert.equal(
-      heading.classList.contains('bg-swiss-red/5'),
+      heading.classList.contains('bg-m3e-primary/10'),
       true,
       'folded heading must carry the highlight background',
     );
@@ -378,8 +378,8 @@ test('99. [M7] 折叠时折叠图标旋转与标题高亮反馈作用于真实 .
     assert.equal(bodyParagraph.style.display, '', 'chapter body must be restored');
     assert.equal(heading.getAttribute('data-section-folded'), 'false');
     assert.equal(foldIcon.classList.contains('-rotate-90'), false);
-    assert.equal(foldIcon.classList.contains('text-swiss-red'), false);
-    assert.equal(heading.classList.contains('bg-swiss-red/5'), false);
+    assert.equal(foldIcon.classList.contains('text-m3e-primary'), false);
+    assert.equal(heading.classList.contains('bg-m3e-primary/10'), false);
   } finally {
     await harness.cleanup();
   }

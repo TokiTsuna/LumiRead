@@ -14,7 +14,9 @@ test('DropZone dragover 高亮，移入子元素不消高亮，真正离开才�
     const dragover = new app.window.Event('dragover', { bubbles: true, cancelable: true });
     await app.run(() => zone.dispatchEvent(dragover));
     assert.equal(dragover.defaultPrevented, true);
-    assert.equal(zone.classList.contains('border-swiss-red'), true);
+    assert.equal(zone.getAttribute('data-drag-active'), 'true');
+    assert.equal(zone.classList.contains('border-m3e-primary'), true);
+    assert.equal(zone.classList.contains('bg-m3e-primary-container'), true);
     const child = zone.querySelector('h3');
     assert.ok(child);
     const leaveToChild = new app.window.MouseEvent('dragleave', {
@@ -22,7 +24,9 @@ test('DropZone dragover 高亮，移入子元素不消高亮，真正离开才�
       relatedTarget: child,
     });
     await app.run(() => zone.dispatchEvent(leaveToChild));
-    assert.equal(zone.classList.contains('border-swiss-red'), true);
+    assert.equal(zone.getAttribute('data-drag-active'), 'true');
+    assert.equal(zone.classList.contains('border-m3e-primary'), true);
+    assert.equal(zone.classList.contains('bg-m3e-primary-container'), true);
     await app.run(() =>
       zone.dispatchEvent(
         new app.window.MouseEvent('dragleave', {
@@ -31,7 +35,8 @@ test('DropZone dragover 高亮，移入子元素不消高亮，真正离开才�
         }),
       ),
     );
-    assert.equal(zone.classList.contains('border-swiss-red'), false);
+    assert.equal(zone.getAttribute('data-drag-active'), null);
+    assert.equal(zone.classList.contains('border-m3e-primary'), false);
   } finally {
     await app.close();
   }
@@ -66,7 +71,8 @@ test('DropZone 多文件只打开首个并提示，空 drop 不打开，加载 r
       onFileLoaded.mock.calls.map(call => call.arguments),
       [[first]],
     );
-    assert.equal(zone.classList.contains('border-swiss-red'), false);
+    assert.equal(zone.getAttribute('data-drag-active'), null);
+    assert.equal(zone.classList.contains('border-m3e-primary'), false);
     assert.deepEqual(messages, ['一次仅支持打开一个文件，已打开第一个']);
     onFileLoaded.mock.mockImplementation(async () => {
       throw failure;

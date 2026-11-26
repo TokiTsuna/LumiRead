@@ -21,11 +21,11 @@ export const EpubChapterHeader: React.FC<EpubChapterHeaderProps> = ({
 }) => {
   return (
     <div
-      className="mx-auto mb-8 pb-3 border-b border-current/10 flex items-center justify-between text-xs opacity-60 font-mono select-none"
+      className="mx-auto mb-8 pb-3 border-b border-m3e-outline-variant/55 flex items-center justify-between gap-3 text-xs text-m3e-on-surface-variant font-mono select-none"
       style={{ maxWidth: maxWidth >= 1400 ? '100%' : `${maxWidth}px` }}
     >
-      <span className="truncate">{title || 'Chapter'}</span>
-      <span>
+      <span className="truncate font-medium">{title || 'Chapter'}</span>
+      <span className="shrink-0 rounded-full bg-m3e-container-high px-2.5 py-0.5 text-[11px] font-semibold text-m3e-on-surface-variant tabular-nums">
         {current} / {total} 节
       </span>
     </div>

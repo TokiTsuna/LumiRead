@@ -154,8 +154,8 @@ for (const theme of ['paper', 'dark'] as const) {
       );
       assert.ok(serif, '排版设置必须显示真实衬线字体名称');
       assert.equal(serif.getAttribute('aria-pressed'), 'true');
-      assert.equal(serif.classList.contains('bg-current/15'), true);
-      assert.equal(serif.classList.contains('border-swiss-red'), true);
+      assert.equal(serif.classList.contains('bg-m3e-primary-container'), true);
+      assert.equal(serif.classList.contains('border-m3e-primary'), true);
       assert.ok(serif.querySelector('.font-serif'), '字体示例必须使用实际字体类');
       const mono = Array.from(harness.container.querySelectorAll('button')).find(button =>
         button.textContent?.includes('JetBrains Mono'),
@@ -171,9 +171,11 @@ for (const theme of ['paper', 'dark'] as const) {
         }),
       );
       assert.equal(mono.getAttribute('aria-pressed'), 'true');
-      assert.equal(mono.classList.contains('bg-current/15'), true);
+      assert.equal(mono.classList.contains('bg-m3e-primary-container'), true);
+      assert.equal(mono.classList.contains('border-m3e-primary'), true);
       assert.equal(serif.getAttribute('aria-pressed'), 'false');
-      assert.equal(serif.classList.contains('bg-current/15'), false);
+      assert.equal(serif.classList.contains('bg-m3e-primary-container'), false);
+      assert.equal(serif.classList.contains('border-m3e-primary'), false);
       assert.equal(harness.container.querySelector('.text-theme-paper-bg'), null);
     } finally {
       await harness.close();

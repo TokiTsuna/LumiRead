@@ -143,12 +143,12 @@ export async function renderMarkdown(
 
         return `
           <h${depth} id="${id}" class="reader-heading scroll-mt-20 group relative flex items-center gap-2" data-heading-level="${depth}" data-heading-id="${id}" data-heading-slug="${escapeHtml(normalizeHeadingSlug(titleWithMath))}">
-            <button type="button" class="heading-fold-btn -ml-6 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-current/40 hover:text-current hover:bg-current/10 rounded cursor-pointer select-none" aria-expanded="true" data-heading-id="${id}" data-heading-level="${depth}" title="折叠/展开当前章节 (Fold/Unfold Section)">
-              <svg class="w-3.5 h-3.5 fold-icon transform transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <button type="button" class="heading-fold-btn -ml-6 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover rounded-full cursor-pointer select-none" aria-expanded="true" data-heading-id="${id}" data-heading-level="${depth}" title="折叠/展开当前章节 (Fold/Unfold Section)">
+              <svg aria-hidden="true" class="w-3.5 h-3.5 fold-icon transform transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7" />
               </svg>
             </button>
-            <span class="heading-anchor text-swiss-red/40 group-hover:text-swiss-red select-none text-[0.8em] font-mono">#</span>
+            <span aria-hidden="true" class="heading-anchor text-m3e-primary/50 group-hover:text-m3e-primary select-none text-[0.8em] font-mono">#</span>
             <span class="heading-text flex-1">${text}</span>
           </h${depth}>
         `;
@@ -159,7 +159,7 @@ export async function renderMarkdown(
           const checked = !!item.checked;
           return `
             <li class="task-list-item flex items-start gap-2.5 my-1.5 list-none -ml-4">
-              <input type="checkbox" ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-current/30 accent-red-600 focus:ring-red-500 cursor-pointer" />
+              <input type="checkbox" ${checked ? 'checked' : ''} class="task-list-checkbox mt-1 w-4 h-4 rounded border border-m3e-outline accent-m3e-primary focus-visible:outline-m3e-primary cursor-pointer" />
               <div class="task-content flex-1 text-xs ${checked ? 'line-through opacity-60' : ''}">
                 ${inner}
               </div>
@@ -177,26 +177,26 @@ export async function renderMarkdown(
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
           return `
-            <!--LUMI_MERMAID_START-->${makeProtectStart('mermaid')}<div class="lumi-mermaid-container my-6 border border-current/15 bg-current/2 rounded-md overflow-hidden font-sans select-none" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
-              <div class="lumi-mermaid-header flex items-center justify-between px-3 py-1.5 bg-current/5 border-b border-current/10 text-xs font-mono select-none">
-                <div class="flex items-center gap-1.5 font-bold tracking-wider opacity-80 text-[11px]">
-                  <span class="w-2 h-2 bg-swiss-red inline-block"></span>
-                  <span class="text-current">MERMAID DIAGRAM</span>
+            <!--LUMI_MERMAID_START-->${makeProtectStart('mermaid')}<div class="lumi-mermaid-container my-6 border border-m3e-outline-variant/65 bg-m3e-container-low rounded-m3e-md overflow-hidden font-sans select-none shadow-m3e-1" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
+              <div class="lumi-mermaid-header flex items-center justify-between px-3.5 py-2 bg-m3e-container-default border-b border-m3e-outline-variant/50 text-xs font-mono select-none text-m3e-on-surface">
+                <div class="flex items-center gap-2 font-bold tracking-wider text-[11px]">
+                  <span aria-hidden="true" class="size-2 rounded-full bg-m3e-primary inline-block"></span>
+                  <span class="text-m3e-on-surface">MERMAID DIAGRAM</span>
                 </div>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" class="lumi-mermaid-copy-btn flex items-center gap-1 px-2 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors text-[10px] cursor-pointer uppercase font-bold text-current" title="复制 Mermaid 源码">
-                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                  <button type="button" class="lumi-mermaid-copy-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low hover:bg-m3e-state-hover hover:border-m3e-outline transition-colors text-[10px] cursor-pointer uppercase font-bold text-m3e-on-surface" title="复制 Mermaid 源码">
+                    <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                     <span>COPY</span>
                   </button>
-                  <button type="button" class="lumi-mermaid-zoom-btn flex items-center gap-1 px-2 py-0.5 border border-current/20 hover:border-current hover:bg-current/10 transition-colors text-[10px] cursor-pointer uppercase font-bold text-current" title="全屏放大与漫游 (Zoom/Pan)">
-                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
+                  <button type="button" class="lumi-mermaid-zoom-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low hover:bg-m3e-state-hover hover:border-m3e-outline transition-colors text-[10px] cursor-pointer uppercase font-bold text-m3e-on-surface" title="全屏放大与漫游 (Zoom/Pan)">
+                    <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
                     <span>ZOOM</span>
                   </button>
                 </div>
               </div>
               <div class="lumi-mermaid-body p-4 sm:p-6 flex justify-center overflow-x-auto min-h-[100px] items-center">
-                <div class="lumi-mermaid-loading flex items-center gap-2 opacity-50 font-mono text-xs">
-                  <span class="inline-block w-2 h-2 bg-current rounded-full animate-ping"></span>
+                <div class="lumi-mermaid-loading flex items-center gap-2 text-m3e-on-surface-variant font-mono text-xs">
+                  <span aria-hidden="true" class="inline-block size-2 bg-m3e-primary rounded-full animate-ping"></span>
                   <span>RENDERING DIAGRAM...</span>
                 </div>
               </div>
@@ -208,14 +208,14 @@ export async function renderMarkdown(
         const { language: validLang, html: highlighted } = highlightCode(text, baseLang);
 
         return `
-          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-5 border border-current/15 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-sm rounded-sm overflow-hidden">
-            <div class="code-header flex items-center justify-between px-3.5 py-1.5 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-400 select-none font-mono">
-              <span class="font-bold uppercase tracking-wider text-neutral-300">${validLang || 'CODE'}</span>
+          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-5 border border-m3e-outline-variant/65 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-m3e-1 rounded-m3e-md overflow-hidden">
+            <div class="code-header flex items-center justify-between px-4 py-2 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-300 select-none font-mono">
+              <span class="font-bold uppercase tracking-wider text-neutral-200">${validLang || 'CODE'}</span>
               <button
                 type="button"
-                class="copy-code-btn flex items-center gap-1 px-2 py-0.5 border border-white/20 hover:border-white text-neutral-300 hover:text-white transition-colors text-[10px] cursor-pointer uppercase font-bold"
+                class="copy-code-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-white/20 hover:border-white/50 hover:bg-white/10 text-neutral-200 hover:text-white transition-colors text-[10px] cursor-pointer uppercase font-bold"
               >
-                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                 <span>COPY</span>
               </button>
             </div>
@@ -233,14 +233,14 @@ export async function renderMarkdown(
         const bodyRows = token.rows
           .map(
             (row: Tokens.TableCell[]) =>
-              `<tr>${row.map((cell: Tokens.TableCell) => `<td class="px-3 py-2 border-t border-current/15">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
+              `<tr>${row.map((cell: Tokens.TableCell) => `<td class="px-3 py-2 border-t border-m3e-outline-variant/45">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
           )
           .join('');
 
         return `
-          <div class="table-wrapper my-6 overflow-x-auto border border-current/15 rounded-md">
+          <div class="table-wrapper my-6 overflow-x-auto border border-m3e-outline-variant/65 bg-m3e-container-low/40 rounded-m3e-md">
             <table class="min-w-full text-xs">
-              <thead class="bg-current/5 font-bold uppercase tracking-wider"><tr>${headerRows}</tr></thead>
+              <thead class="bg-m3e-container-default/80 font-bold uppercase tracking-wider"><tr>${headerRows}</tr></thead>
               <tbody>${bodyRows}</tbody>
             </table>
           </div>

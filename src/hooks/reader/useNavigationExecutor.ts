@@ -35,9 +35,22 @@ export interface UseNavigationExecutorOptions {
   primary?: boolean;
 }
 
-const ANCHOR_FLASH_CLASSES = ['ring-2', 'ring-swiss-red', 'rounded', 'transition-shadow'] as const;
-const FOOTNOTE_REF_FLASH_CLASSES = ['bg-swiss-red/15', 'rounded', 'transition-colors'] as const;
-const FOOTNOTE_BACKREF_FLASH_CLASSES = ['bg-swiss-red/25', 'rounded', 'transition-colors'] as const;
+const ANCHOR_FLASH_CLASSES = [
+  'ring-2',
+  'ring-m3e-primary',
+  'rounded-m3e-sm',
+  'transition-shadow',
+] as const;
+const FOOTNOTE_REF_FLASH_CLASSES = [
+  'bg-m3e-primary/15',
+  'rounded-m3e-sm',
+  'transition-colors',
+] as const;
+const FOOTNOTE_BACKREF_FLASH_CLASSES = [
+  'bg-m3e-primary/25',
+  'rounded-m3e-sm',
+  'transition-colors',
+] as const;
 
 function scheduleFlashRemoval(
   element: Element,

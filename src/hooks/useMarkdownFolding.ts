@@ -108,11 +108,11 @@ export function useMarkdownFolding(options: UseMarkdownFoldingOptions): UseMarkd
       // Keep the parser's fold indicator in sync with navigation-driven changes too.
       const foldIcon = headingEl.querySelector('.fold-icon');
       if (isFolded) {
-        foldIcon?.classList.add('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.add('bg-swiss-red/5', 'rounded-sm');
+        foldIcon?.classList.add('-rotate-90', 'text-m3e-primary', 'opacity-100');
+        headingEl.classList.add('bg-m3e-primary/10', 'rounded-m3e-sm');
       } else {
-        foldIcon?.classList.remove('-rotate-90', 'text-swiss-red', 'opacity-100');
-        headingEl.classList.remove('bg-swiss-red/5', 'rounded-sm');
+        foldIcon?.classList.remove('-rotate-90', 'text-m3e-primary', 'opacity-100');
+        headingEl.classList.remove('bg-m3e-primary/10', 'rounded-m3e-sm');
       }
       dispatchReaderLayoutChange(headingEl);
     },

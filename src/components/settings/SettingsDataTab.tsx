@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState, type ChangeEvent } from 'react';
+import { m3eButton } from '@/components/ui/m3e';
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import { UIStoreContext } from '@/contexts/UIContext';
 import {
@@ -23,9 +24,6 @@ interface BackupPreview {
   bookmarks: number;
   settings: boolean;
 }
-
-const buttonClass =
-  'border border-current/25 px-3 py-2 font-medium hover:bg-current/10 disabled:opacity-50 enabled:cursor-pointer';
 
 function formatBytes(bytes: number): string {
   const unit = bytes >= 1024 ** 3 ? 'GiB' : 'MiB';
@@ -137,24 +135,40 @@ export function SettingsDataTab({
 
   const disabled = busy || restoring;
   return (
-    <div className="space-y-5">
-      <section className="space-y-2">
-        <h3 className="text-sm font-bold">本地存储</h3>
-        <p>
+    <div className="space-y-4">
+      <section className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4 space-y-2.5">
+        <h3 className="text-sm font-bold text-m3e-on-surface">本地存储</h3>
+        <p className="text-xs text-m3e-on-surface-variant">
           {usage === undefined
             ? '正在读取空间占用…'
             : usage === null
               ? '空间占用暂不可用'
               : `已用 ${formatBytes(usage.usedBytes)} / 总配额 ${formatBytes(usage.quotaBytes)}（${usage.percentage}%）`}
         </p>
+        {usage ? (
+          <div
+            aria-hidden="true"
+            className="h-1.5 w-full overflow-hidden rounded-full bg-m3e-container-highest"
+          >
+            <div
+              className="h-full rounded-full bg-m3e-primary transition-[width] duration-m3e-effects"
+              style={{ width: `${Math.min(100, Math.max(0, usage.percentage))}%` }}
+            />
+          </div>
+        ) : null}
       </section>
-      <section className="space-y-3 border-t border-current/20 pt-4">
-        <h3 className="text-sm font-bold">全库便携备份</h3>
-        <p className="text-current/80">
+      <section className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4 space-y-3">
+        <h3 className="text-sm font-bold text-m3e-on-surface">全库便携备份</h3>
+        <p className="text-xs text-m3e-on-surface-variant">
           备份包含书架、阅读进度、高亮、批注、书签和设置。换设备后可重新打开原文件关联正文。
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className={buttonClass} disabled={disabled} onClick={exportBackup}>
+          <button
+            type="button"
+            className={m3eButton({ variant: 'filled', size: 'sm' })}
+            disabled={disabled}
+            onClick={exportBackup}
+          >
             导出全库备份
           </button>
           <input
@@ -162,21 +176,21 @@ export function SettingsDataTab({
             accept=".json,application/json"
             aria-label="选择备份文件"
             disabled={disabled}
-            className="max-w-full text-xs file:mr-2 file:cursor-pointer file:border file:border-current/25 file:bg-inherit file:px-3 file:py-2 file:text-current"
+            className="max-w-full text-xs text-m3e-on-surface-variant file:mr-2.5 file:cursor-pointer file:rounded-full file:border file:border-m3e-outline-variant file:bg-m3e-container-default file:px-3.5 file:py-1.5 file:text-xs file:font-medium file:text-m3e-on-surface hover:file:bg-m3e-state-hover"
             onChange={selectBackup}
           />
         </div>
         {preview ? (
-          <div className="space-y-3 border border-current/25 p-3">
-            <p className="break-all font-medium">{preview.filename}</p>
-            <p>
+          <div className="space-y-3 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-default p-3.5">
+            <p className="break-all font-medium text-m3e-on-surface">{preview.filename}</p>
+            <p className="text-xs text-m3e-on-surface-variant">
               {preview.books} 本书 · {preview.highlights} 条高亮 · {preview.bookmarks} 个书签 ·{' '}
               {preview.settings ? '含设置' : '无设置'}
             </p>
-            <label className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-m3e-on-surface">
               恢复方式
               <select
-                className="border border-current/25 bg-inherit px-2 py-1 [color-scheme:light_dark]"
+                className="rounded-full border border-m3e-outline-variant bg-m3e-container-low px-3 py-1 text-xs text-m3e-on-surface [color-scheme:light_dark]"
                 value={mode}
                 disabled={disabled}
                 onChange={event => setMode(event.target.value === 'replace' ? 'replace' : 'merge')}
@@ -186,13 +200,17 @@ export function SettingsDataTab({
               </select>
             </label>
             {mode === 'replace' ? (
-              <p className="font-medium">
+              <p className="rounded-m3e-sm bg-m3e-error-container px-3 py-2 text-xs font-medium text-m3e-on-error-container">
                 覆盖将移除备份中缺少的书籍及其离线副本，并替换现有高亮、书签和设置。
               </p>
             ) : null}
             <button
               type="button"
-              className={buttonClass}
+              className={m3eButton({
+                variant: mode === 'replace' ? 'filled' : 'tonal',
+                tone: mode === 'replace' ? 'danger' : 'default',
+                size: 'sm',
+              })}
               disabled={disabled}
               onClick={restoreBackup}
             >
@@ -200,8 +218,17 @@ export function SettingsDataTab({
             </button>
           </div>
         ) : null}
-        <p role="status">{status}</p>
-        {error ? <p role="alert">{error}</p> : null}
+        <p role="status" className="text-xs text-m3e-on-surface-variant">
+          {status}
+        </p>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-m3e-md bg-m3e-error-container px-3 py-2 text-xs font-medium text-m3e-on-error-container"
+          >
+            {error}
+          </p>
+        ) : null}
       </section>
     </div>
   );

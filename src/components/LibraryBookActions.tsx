@@ -1,5 +1,6 @@
 import { Pencil, Pin } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { cn } from '@/components/ui/m3e';
 import type { BookMetadata, BookMetadataPatch } from '@/types/reader';
 import { showToast } from '@/utils/toastBus';
 
@@ -10,7 +11,7 @@ interface LibraryBookActionsProps {
 }
 
 const BUTTON =
-  'inline-flex size-7 shrink-0 items-center justify-center hover:bg-current/10 focus-visible:outline-current';
+  'inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-m3e-primary cursor-pointer transition-colors';
 
 export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookActionsProps): ReactNode {
   const [savingPin, setSavingPin] = useState(false);
@@ -35,7 +36,10 @@ export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookAction
         aria-pressed={Boolean(book.pinned)}
         aria-disabled={savingPin || undefined}
         title={book.pinned ? '取消置顶' : '置顶'}
-        className={`${BUTTON} ${book.pinned ? 'theme-invert' : ''}`}
+        className={cn(
+          BUTTON,
+          book.pinned && 'bg-m3e-primary-container text-m3e-on-primary-container',
+        )}
         onClick={() => void togglePin()}
       >
         <Pin aria-hidden="true" className="size-3.5" />

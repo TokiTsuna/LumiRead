@@ -4,7 +4,8 @@ import { useAnnotationsActions, useAnnotationsSelector } from '@/hooks/useAnnota
 import { useUISelector } from '@/hooks/useUI';
 import { shallowEqual } from '@/state/createStore';
 
-const buttonClass = 'grid size-7 place-items-center border-l border-current/20 hover:bg-current/10';
+const buttonClass =
+  'grid size-7 place-items-center rounded-full text-m3e-on-surface hover:bg-m3e-state-hover transition-colors cursor-pointer';
 
 export function SearchStepperBar() {
   const { total, ordinal, query } = useAnnotationsSelector(
@@ -45,9 +46,12 @@ export function SearchStepperBar() {
     <div
       role="group"
       aria-label="搜索命中导航"
-      className="theme-surface absolute right-4 top-3 z-30 flex items-center border border-current/30 shadow-sm"
+      className="m3e-popover theme-surface absolute right-4 top-3 z-30 flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/75 px-1.5 py-1 text-m3e-on-surface shadow-m3e-2"
     >
-      <output aria-live="polite" className="px-2.5 text-xs tabular-nums font-mono">
+      <output
+        aria-live="polite"
+        className="px-2.5 text-xs tabular-nums font-mono text-m3e-on-surface"
+      >
         {ordinal}/{total}
       </output>
       <button

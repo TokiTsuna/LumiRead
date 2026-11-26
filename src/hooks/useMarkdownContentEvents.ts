@@ -40,7 +40,12 @@ export interface UseMarkdownContentEventsOptions {
 const COPIED_BUTTON_HTML =
   '<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>';
 
-const ANCHOR_FLASH_CLASSES = ['ring-2', 'ring-swiss-red', 'rounded', 'transition-shadow'] as const;
+const ANCHOR_FLASH_CLASSES = [
+  'ring-2',
+  'ring-m3e-primary',
+  'rounded-m3e-sm',
+  'transition-shadow',
+] as const;
 
 function readCopyCodeText(button: HTMLElement): string {
   if (button.classList.contains('lumi-mermaid-copy-btn')) {
@@ -385,9 +390,9 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
           }
           revealFoldScope(targetEl);
           scrollReaderElement(targetEl, { behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/15', 'rounded', 'transition-colors');
+          targetEl.classList.add('bg-m3e-primary/15', 'rounded-m3e-sm', 'transition-colors');
           safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/15', 'rounded', 'transition-colors');
+            targetEl.classList.remove('bg-m3e-primary/15', 'rounded-m3e-sm', 'transition-colors');
           }, 1800);
         };
         if (latest.onFootnotePreview) {
@@ -423,9 +428,9 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         if (targetEl) {
           revealFoldScope(targetEl);
           scrollReaderElement(targetEl, { behavior: 'smooth' });
-          targetEl.classList.add('bg-swiss-red/25', 'rounded', 'transition-colors');
+          targetEl.classList.add('bg-m3e-primary/25', 'rounded-m3e-sm', 'transition-colors');
           safeSetTimeout(() => {
-            targetEl.classList.remove('bg-swiss-red/25', 'rounded', 'transition-colors');
+            targetEl.classList.remove('bg-m3e-primary/25', 'rounded-m3e-sm', 'transition-colors');
           }, 1800);
         }
         return;

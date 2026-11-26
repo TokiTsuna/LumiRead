@@ -483,7 +483,7 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
         await Promise.resolve();
       });
       assert.equal(
-        selectionCopyBtn.querySelector('.text-emerald-400'),
+        selectionCopyBtn.querySelector('.text-m3e-primary'),
         null,
         'TextSelectionMenu 复制失败不得显示成功勾选态',
       );
@@ -510,7 +510,7 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
         await Promise.resolve();
       });
       assert.ok(
-        selectionCopyBtn.querySelector('.text-emerald-400'),
+        selectionCopyBtn.querySelector('.text-m3e-primary'),
         'TextSelectionMenu 复制成功必须显示成功勾选态',
       );
 

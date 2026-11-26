@@ -8,6 +8,7 @@ import React, {
   useId,
 } from 'react';
 import { X } from 'lucide-react';
+import { cn, m3eIconButton } from '@/components/ui/m3e';
 import { BookMetadata, Highlight, SidebarTab } from '../types/reader';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
@@ -253,21 +254,28 @@ const SidebarComponent: React.FC = () => {
   return (
     <aside
       data-open={isSidebarOpen || undefined}
-      className={`sidebar ${isElectron ? 'absolute' : 'fixed'} inset-y-0 left-0 z-40 max-w-[85vw] bg-inherit border-r border-current/15 flex flex-col select-none md:relative font-sans`}
+      className={cn(
+        'sidebar inset-y-0 left-0 z-40 max-w-[85vw] flex flex-col select-none font-sans bg-m3e-container-low text-m3e-on-surface rounded-r-m3e-xl shadow-m3e-3 border-r border-m3e-outline-variant/60 md:relative md:rounded-none md:shadow-none md:border-r md:border-m3e-outline-variant/50',
+        isElectron ? 'absolute' : 'fixed',
+      )}
     >
       {/* Top Header */}
-      <div className="p-3 border-b border-current/15 flex items-center justify-between font-mono text-xs">
-        <div className="flex items-center gap-2 font-bold tracking-wider">
-          <span className="w-2 h-2 bg-swiss-red inline-block" />
+      <div className="px-3.5 py-2.5 border-b border-m3e-outline-variant/45 flex items-center justify-between text-xs">
+        <div className="flex items-center gap-2 font-semibold tracking-wide text-m3e-on-surface">
+          <span aria-hidden="true" className="size-2 rounded-full bg-m3e-primary inline-block" />
           <span>目录导航</span>
         </div>
         <button
           type="button"
           onClick={() => setIsSidebarOpen(false)}
           aria-label="关闭侧边栏"
-          className="p-1 theme-invert-hover md:hidden cursor-pointer"
+          className={m3eIconButton({
+            variant: 'standard',
+            size: 'sm',
+            className: 'size-7 p-1 md:hidden',
+          })}
         >
-          <X className="w-4 h-4" />
+          <X aria-hidden="true" className="w-4 h-4" />
         </button>
       </div>
 

@@ -32,6 +32,7 @@ import { EpubChapterHeader } from './epub/EpubChapterHeader';
 import { EpubChapterPagination } from './epub/EpubChapterPagination';
 import { DEFAULT_SETTINGS } from '../services/storage';
 import { FootnotePopover, type FootnotePreview } from '@/components/FootnotePopover';
+import { M3ELoadingIndicator } from '@/components/ui/M3ELoadingIndicator';
 
 interface EpubViewerProps extends ReaderSearchDecoration {
   bookId?: string;
@@ -335,13 +336,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
             </button>
           </div>
         ) : !contentReady ? (
-          <div role="status" className="mx-auto w-full max-w-2xl space-y-3 px-4 py-8">
-            <span className="sr-only">正在加载章节…</span>
-            <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
-              <div className="h-4 w-3/4 rounded-sm bg-current/10" />
-              <div className="h-4 w-full rounded-sm bg-current/10" />
-              <div className="h-4 w-5/6 rounded-sm bg-current/10" />
-            </div>
+          <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-3 px-4 py-12">
+            <M3ELoadingIndicator size="md" label="正在加载章节…" />
           </div>
         ) : null}
         <article

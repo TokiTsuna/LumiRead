@@ -159,10 +159,45 @@ export function m3eSegmentedItem({
   className,
 }: M3ESegmentedItemOptions = {}): string {
   return cn(
-    'inline-flex items-center justify-center gap-1.5 rounded-full active:rounded-m3e-sm px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-[border-radius,background-color,color,box-shadow] duration-m3e-spatial-fast ease-m3e-spatial-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+    'inline-flex items-center justify-center gap-1.5 rounded-full active:rounded-m3e-sm px-3.5 py-1.5 md:enabled:active:px-4 text-xs font-medium cursor-pointer transition-[border-radius,background-color,color,box-shadow,padding] duration-m3e-spatial-fast ease-m3e-spatial-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
     selected
       ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
       : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
     className,
   );
+}
+
+export interface M3EConnectedSegmentOptions {
+  active?: boolean;
+  primary?: boolean;
+  className?: string;
+}
+
+const CONNECTED_GROUP_BASE =
+  'inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/65 bg-m3e-container-low/90 p-0.5';
+
+const CONNECTED_SEGMENT_BASE =
+  'inline-flex h-7 items-center justify-center gap-1 text-xs font-medium transition-[border-radius,transform,padding] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary enabled:cursor-pointer disabled:opacity-35 disabled:pointer-events-none';
+
+/** Generate Material 3 Expressive connected button group container classes. */
+export function m3eConnectedGroup(className?: string): string {
+  return cn(CONNECTED_GROUP_BASE, className);
+}
+
+/** Generate Material 3 Expressive connected button group segment classes. */
+export function m3eConnectedSegment({
+  active = false,
+  primary = false,
+  className,
+}: M3EConnectedSegmentOptions = {}): string {
+  const shape =
+    active || primary
+      ? 'rounded-full'
+      : 'rounded-m3e-xs first:rounded-l-full last:rounded-r-full active:rounded-m3e-sm';
+  const tone = primary
+    ? 'bg-[var(--m3e-primary)] text-[color:var(--m3e-on-primary)]'
+    : active
+      ? 'bg-[var(--m3e-primary-container)] text-[color:var(--m3e-on-primary-container)]'
+      : 'text-[color:var(--m3e-on-surface)] hover:bg-m3e-state-hover active:bg-m3e-state-pressed';
+  return cn(CONNECTED_SEGMENT_BASE, shape, tone, className);
 }
