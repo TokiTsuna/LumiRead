@@ -1,5 +1,7 @@
 /** ADR-0003 的离线副本上限。 */
 export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
+/** Allows 128 MiB of quoted-printable data with MIME line folding and headers. */
+export const MAX_HTML_ARCHIVE_FILE_BYTES = 400 * 1024 * 1024;
 export const BOOK_ASSET_SCHEME = 'lumiread-asset';
 export const CLIPBOARD_PNG_MAX_BYTES = 64 * 1024 * 1024;
 export const CLIPBOARD_PNG_MAX_PIXELS = 32 * 1024 * 1024;
@@ -12,6 +14,26 @@ interface FileContentBase {
   /** 文件原始字节的 SHA-256。 */
   contentFingerprint: string;
   sessionId?: string;
+  /** Runtime-only path of the source below its authorized Vault root. */
+  vaultRelativePath?: string;
+}
+
+export interface VaultHandle {
+  id: string;
+  realPath: string;
+  name: string;
+  token?: string;
+}
+
+export interface VaultEntry {
+  path: string;
+  kind: 'file' | 'directory';
+}
+
+export interface VaultTree {
+  entries: VaultEntry[];
+  truncated: boolean;
+  expandedWatchOnly: boolean;
 }
 
 export interface BinaryFileContent extends FileContentBase {
@@ -64,6 +86,11 @@ export interface IpcInvokeChannels {
   'window:setAlwaysOnTop': { args: [pinned: boolean]; result: boolean };
   'window:isAlwaysOnTop': { args: []; result: boolean };
   'dialog:openFile': { args: []; result: ElectronFilePayload | null };
+  'dialog:openFolder': { args: []; result: VaultHandle | null };
+  'vault:reopen': { args: [realPath: string, token: string]; result: VaultHandle | null };
+  'vault:listTree': { args: [id: string, expanded: string[]]; result: VaultTree | null };
+  'vault:openFile': { args: [id: string, relativePath: string]; result: SessionFilePayload | null };
+  'vault:close': { args: [id: string]; result: void };
   'document:exportPdf': { args: [defaultFilename: string]; result: string | null };
   'file:readSource': {
     args: [filePath: string, token: string];
@@ -96,6 +123,7 @@ export interface IpcPushEvents {
   'window:stateChange': [isMaximized: boolean];
   'app:openFile': [payload: ElectronFilePayload];
   'source:changed': [sessionId: string];
+  'vault:changed': [id: string];
   'book:epubBudgetExceeded': [
     sessionId: string,
     details: import('./epubBudget').EpubBudgetExceededErrorDetails,
@@ -124,6 +152,12 @@ export interface IElectronAPI {
   onWindowStateChange: Subscribe<'window:stateChange'>;
   onOpenFile: Subscribe<'app:openFile'>;
   openNativeFileDialog: Invoke<'dialog:openFile'>;
+  openNativeFolderDialog?: Invoke<'dialog:openFolder'>;
+  reopenVault?: Invoke<'vault:reopen'>;
+  listVaultTree?: Invoke<'vault:listTree'>;
+  openVaultFile?: Invoke<'vault:openFile'>;
+  closeVault?: Invoke<'vault:close'>;
+  onVaultChanged?: Subscribe<'vault:changed'>;
   exportPdf: Invoke<'document:exportPdf'>;
   readSourceFile: Invoke<'file:readSource'>;
   openDroppedFile(file: File): Promise<SessionFilePayload | null>;

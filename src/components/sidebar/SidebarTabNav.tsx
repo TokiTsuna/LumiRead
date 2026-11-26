@@ -10,25 +10,32 @@ export const SIDEBAR_TABS: ReadonlyArray<{ id: SidebarTab; label: string }> = [
   { id: 'bookmarks', label: '书签' },
 ];
 
+const ELECTRON_SIDEBAR_TABS = [...SIDEBAR_TABS, { id: 'vault', label: '文件' } as const];
+
+export function sidebarTabs(isElectron: boolean): typeof SIDEBAR_TABS {
+  return isElectron ? ELECTRON_SIDEBAR_TABS : SIDEBAR_TABS;
+}
+
 export interface SidebarTabNavProps {
   activeTab: SidebarTab;
   idPrefix: string;
   onSelectTab: (tab: SidebarTab) => void;
+  isElectron?: boolean;
 }
 
-/** B-34：侧栏顶部 5 个 Tab 的导航（纯展示）。 */
 export const SidebarTabNav: React.FC<SidebarTabNavProps> = ({
   activeTab,
   idPrefix,
   onSelectTab,
+  isElectron = false,
 }) => (
   <div
     role="tablist"
     aria-label="阅读器侧栏"
     onKeyDown={handleTabListKeyDown}
-    className="grid grid-cols-5 border-b border-current/15 font-mono text-[11px]"
+    className={`grid ${isElectron ? 'grid-cols-6' : 'grid-cols-5'} border-b border-current/15 font-mono text-[11px]`}
   >
-    {SIDEBAR_TABS.map(tab => (
+    {sidebarTabs(isElectron).map(tab => (
       <button
         key={tab.id}
         type="button"

@@ -23,3 +23,13 @@ ADR-0003 的初版范围扩展到 Electron 主进程的磁盘 ZIP 和自定义�
 较大的 EPUB 与从书架重开的本地 EPUB 只跨 IPC 传递会话、指纹和索引。首次打开和重开
 按需随机读取 ZIP 目录，并以固定大小缓冲区顺序计算现有 SHA-256 指纹。
 桌面页面通过响应头启用含 frame-ancestors 的 CSP，Web 通过 HTML meta 应用 CSP。
+
+## 补充：Vault 根目录授权
+
+单文件打开的资产与 Markdown 跳转边界继续严格限定为 `path.dirname(realPath)`。
+`dialog:openFolder` 通过操作系统原生目录选择器授权 Vault，`vault:reopen` 仅接受由该授权
+签发、与文件来源凭证域隔离的目录凭证。通过 Vault 打开的文件会话绑定
+`assetRootDir = vault.realPath`。渲染进程先把 `../` 图片与 `.md` 链接按当前文档目录
+规范化为 Vault 根相对路径，协议与 IPC 的逐段解码仍拒绝 `..`。主进程对候选路径及
+`realpath` 结果执行 `isStrictlyInside` 检查，Vault 扫描不进入符号链接目录。
+关闭 Vault、主帧导航、渲染进程崩溃和窗口关闭均撤销 Vault 会话并释放目录监听。

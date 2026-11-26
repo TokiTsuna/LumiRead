@@ -105,7 +105,7 @@ for (const theme of ['paper', 'dark'] as const) {
           React.createElement(DropZone, { recentBooks: [] }),
         ),
       );
-      const upload = harness.container.querySelector('[aria-label="打开 Markdown 或 EPUB 文件"]');
+      const upload = harness.container.querySelector('[aria-label="打开文件"]');
       assert.ok(upload);
       const uploadIcon = upload.querySelector('svg')?.parentElement;
       assert.ok(uploadIcon, '上传区域必须渲染图标容器');

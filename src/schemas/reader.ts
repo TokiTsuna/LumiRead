@@ -44,7 +44,7 @@ export const bookMetadataSchema = z.object({
   sourcePath: z.string().optional(),
   sourceToken: z.string().optional(),
   contentFingerprint: z.string().optional(),
-  format: z.enum(['markdown', 'epub', 'txt']),
+  format: z.enum(['markdown', 'epub', 'txt', 'html']),
   fileSize: z.number(),
   coverUrl: coverUrlSchema.optional(),
   tags: z.array(z.string().max(40)).max(20).optional(),

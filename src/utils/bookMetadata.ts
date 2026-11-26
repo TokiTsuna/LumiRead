@@ -20,7 +20,11 @@ export function isEpubBook(book: BookMetadata): book is EpubBookMetadata {
 }
 
 export function isTextBook(book: BookMetadata): book is TextBookMetadata {
-  return book.format === 'markdown' || book.format === 'txt';
+  return isTextBookFormat(book.format);
+}
+
+export function isTextBookFormat(format?: string): format is TextBookMetadata['format'] {
+  return format === 'markdown' || format === 'txt' || format === 'html';
 }
 
 /** The lightweight record owns editable fields even when the payload is older. */

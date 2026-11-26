@@ -137,7 +137,7 @@ test('94. [M10] 净化配置单一事实源：markdownParser 与 sanitizeConfig 
   // 2. 共享 markdown 净化配置包含 FORBID 清单与 URI 白名单
   const shared = sanitizeConfig.MARKDOWN_DOMPURIFY_CONFIG;
   assert.ok(shared, 'sanitizeConfig must export MARKDOWN_DOMPURIFY_CONFIG');
-  assert.deepEqual(shared.FORBID_TAGS, ['script', 'iframe', 'object', 'embed', 'form']);
+  assert.equal(shared.FORBID_TAGS, sanitizeConfig.SHARED_FORBID_TAGS);
   assert.deepEqual(shared.FORBID_ATTR, [
     'onerror',
     'onload',
@@ -382,6 +382,7 @@ test('[M10-2] MARKDOWN 与 EPUB 净化配置共享同一 FORBID 集合（防御�
     'object',
     'embed',
     'form',
+    'annotation-xml',
   ]);
   assert.deepEqual(sanitizeConfig.SHARED_FORBID_ATTR, [
     'onerror',

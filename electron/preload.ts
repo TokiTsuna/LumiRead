@@ -48,6 +48,13 @@ const electronAPI = {
   onWindowStateChange: callback => onPush('window:stateChange', callback),
   onOpenFile: callback => openFileDispatcher.subscribe(callback),
   openNativeFileDialog: () => invoke('dialog:openFile'),
+  openNativeFolderDialog: () => invoke('dialog:openFolder'),
+  reopenVault: (directory: string, token: string) => invoke('vault:reopen', directory, token),
+  listVaultTree: (id: string, expanded: string[]) => invoke('vault:listTree', id, expanded),
+  openVaultFile: (id: string, relative: string) => invoke('vault:openFile', id, relative),
+  closeVault: (id: string) => invoke('vault:close', id),
+  onVaultChanged: (callback: (...args: IpcPushEvents['vault:changed']) => void) =>
+    onPush('vault:changed', callback),
   exportPdf: defaultFilename => invoke('document:exportPdf', defaultFilename),
   readSourceFile: (filePath, token) => invoke('file:readSource', filePath, token),
   openRelativeMarkdown: (id: string, relPath: string) =>

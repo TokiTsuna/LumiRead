@@ -112,7 +112,7 @@ export function createTrustedDropGuard(
       const timestamp = now();
       pruneExpired(timestamp);
       for (const file of Array.from(event.dataTransfer.files)) {
-        if (!/\.(?:md|markdown|txt|epub)$/i.test(file.name)) continue;
+        if (!/\.(?:md|markdown|txt|epub|html?|mhtml)$/i.test(file.name)) continue;
         const filePath = resolvePath(file);
         if (!filePath) continue;
         trustedPaths.delete(filePath);

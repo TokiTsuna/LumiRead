@@ -3,6 +3,7 @@ import {
   scrollReaderElement,
   scrollReaderToRatio,
 } from '@/utils/readerScroll';
+import { isTextBookFormat } from '@/utils/bookMetadata';
 
 export { isHorizontalScrollContainer } from '@/utils/readerScroll';
 
@@ -158,7 +159,7 @@ export function scrollToReaderContainer(containerId: string, ratio: number): boo
  * the immediate update to preserve sub-item highlighting.
  */
 export function shouldDeferTocActiveForFormat(format?: string): boolean {
-  return format === 'markdown' || format === 'txt';
+  return isTextBookFormat(format);
 }
 
 /**

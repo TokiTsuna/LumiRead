@@ -11,7 +11,8 @@ import {
 import type { EpubBudgetExceededError } from '../shared/epubBudget';
 import { openDiskEpubReader, type DiskEpubReader } from './diskEpubReader';
 import { openLocalFile, readFilePayload, statOpenedFile } from './filePayload';
-import { checkFileSizeLimit, isAllowedSourcePath } from './policy';
+import { checkFileSizeLimit, isAllowedSourcePath, isHtmlArchivePath } from './policy';
+import { isStrictlyInside, resolveScopedPath } from './scopedPaths';
 
 const IMAGE_MIME = new Map([
   ['.png', 'image/png'],
@@ -34,10 +35,17 @@ interface BookSession {
   id: string;
   lifetime: AbortController;
   realPath?: string;
-  kind?: 'md' | 'txt' | 'epub';
+  assetRootDir?: string;
+  vault?: VaultBookScope;
+  kind?: 'md' | 'txt' | 'html' | 'epub';
   baseline?: string;
   epub?: DiskEpubReader;
   closeWatch?: () => void;
+}
+
+interface VaultBookScope {
+  realPath: string;
+  signal: AbortSignal;
 }
 
 interface BookSessionsOptions {
@@ -45,24 +53,6 @@ interface BookSessionsOptions {
   onBudgetExceeded?(id: string, error: EpubBudgetExceededError): void;
   onError?(error: unknown): void;
   devOrigin?: string;
-}
-
-function isStrictlyInside(baseDir: string, target: string): boolean {
-  const relative = path.relative(baseDir, target);
-  return (
-    relative !== '' &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
-
-async function resolveScopedPath(baseDir: string, segments: string[]): Promise<string> {
-  const candidate = path.join(baseDir, ...segments);
-  if (!isStrictlyInside(baseDir, candidate)) throw new Error('资源越界');
-  const realPath = await fs.promises.realpath(candidate);
-  if (!isStrictlyInside(baseDir, realPath)) throw new Error('资源越界');
-  return realPath;
 }
 
 function statSignature(stat: Stats): string {
@@ -207,8 +197,8 @@ async function serveMarkdownImage(
   segments: string[],
   corsHeaders: Record<string, string>,
 ): Promise<Response> {
-  if (!session.realPath) return new Response(null, { status: 404 });
-  const baseDir = path.dirname(session.realPath);
+  const baseDir = session.assetRootDir;
+  if (!baseDir) return new Response(null, { status: 404 });
   const realPath = await resolveScopedPath(baseDir, segments);
   const mime = IMAGE_MIME.get(path.extname(segments.at(-1) ?? '').toLowerCase());
   if (!mime || IMAGE_MIME.get(path.extname(realPath).toLowerCase()) !== mime)
@@ -273,26 +263,43 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
     {
       authorizePath,
       cacheSmallEpub = false,
+      vault,
     }: {
       authorizePath?: (realPath: string) => boolean;
       cacheSmallEpub?: boolean;
+      vault?: VaultBookScope;
     } = {},
   ): Promise<FileContentPayload & { sessionId: string }> {
+    vault?.signal.throwIfAborted();
     const retired = [...sessions.keys()].filter(id => id !== active).map(release);
     const id = randomBytes(32).toString('hex');
-    const session: BookSession = { id, lifetime: new AbortController() };
+    const session: BookSession = { id, lifetime: new AbortController(), vault };
     sessions.set(id, session);
     const signal = session.lifetime.signal;
+    const revoke = () => void release(id).catch(reportError);
+    vault?.signal.addEventListener('abort', revoke, { once: true, signal });
     const result = prepare.then(async () => {
       await Promise.all(retired);
       signal.throwIfAborted();
       if (!isAllowedSourcePath(filePath)) throw new Error('不允许读取此文件路径');
       const realPath = await fs.promises.realpath(filePath);
-      if (!isAllowedSourcePath(realPath) || (authorizePath && !authorizePath(realPath)))
+      if (
+        !isAllowedSourcePath(realPath) ||
+        (authorizePath && !authorizePath(realPath)) ||
+        (vault && !isStrictlyInside(vault.realPath, realPath))
+      )
         throw new Error('本地文件路径或凭证不匹配，请重新定位文件');
       session.realPath = realPath;
+      session.assetRootDir = vault?.realPath ?? path.dirname(realPath);
       const extension = path.extname(realPath).toLowerCase();
-      session.kind = extension === '.epub' ? 'epub' : extension === '.txt' ? 'txt' : 'md';
+      session.kind =
+        extension === '.epub'
+          ? 'epub'
+          : extension === '.txt'
+            ? 'txt'
+            : isHtmlArchivePath(realPath)
+              ? 'html'
+              : 'md';
       signal.throwIfAborted();
       const payload =
         session.kind === 'epub'
@@ -307,7 +314,13 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
             )
           : await readText(realPath, session);
       signal.throwIfAborted();
-      return { ...payload, sessionId: id };
+      return {
+        ...payload,
+        sessionId: id,
+        ...(vault
+          ? { vaultRelativePath: path.relative(vault.realPath, realPath).split(path.sep).join('/') }
+          : {}),
+      };
     });
     prepare = result.then(
       () => undefined,
@@ -343,15 +356,15 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
 
   async function openRelativeMarkdown(id: string, relPath: string) {
     const source = id === active ? sessions.get(id) : undefined;
-    if (!source?.realPath || source.kind !== 'md') return null;
+    if (!source?.assetRootDir || source.kind !== 'md') return null;
     const segments = decodeRelativeAssetPath(relPath);
     const isMarkdown = (file: string) => /\.(?:md|markdown)$/i.test(file);
     if (!segments || !isMarkdown(segments.at(-1) ?? '')) return null;
-    const baseDir = path.dirname(source.realPath);
-    const realPath = await resolveScopedPath(baseDir, segments).catch(() => null);
+    const realPath = await resolveScopedPath(source.assetRootDir, segments).catch(() => null);
     if (!realPath || !isMarkdown(realPath) || source.lifetime.signal.aborted) return null;
     return open(realPath, {
       authorizePath: target => target === realPath && !source.lifetime.signal.aborted,
+      vault: source.vault,
     });
   }
 
@@ -400,6 +413,7 @@ export function createBookSessions(options: BookSessionsOptions = {}) {
       return source?.realPath && source.kind !== 'epub'
         ? open(source.realPath, {
             authorizePath: target => target === source.realPath && !source.lifetime.signal.aborted,
+            vault: source.vault,
           })
         : Promise.resolve(null);
     },

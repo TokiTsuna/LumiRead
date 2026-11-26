@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('EPUB保留原生 MathML 命名空间并移除脚本 URI 与 HTML annotation-xml', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory');
+  const { EPUB_DOMPURIFY_CONFIG } = await import('../../src/utils/sanitizeConfig');
+  const clean = sanitizeSafe(
+    '<math><semantics><mfrac href="javascript:void(0)"><mi>x</mi><mn>2</mn></mfrac>' +
+      '<annotation-xml encoding="text/html"><p>Excluded annotation</p></annotation-xml>' +
+      '</semantics></math>',
+    EPUB_DOMPURIFY_CONFIG,
+  );
+  const fragment = JSDOM.fragment(clean);
+  assert.equal(fragment.querySelector('mfrac')?.namespaceURI, 'http://www.w3.org/1998/Math/MathML');
+  assert.equal(fragment.querySelector('mfrac')?.hasAttribute('href'), false);
+  assert.equal(fragment.querySelector('annotation-xml'), null);
+  assert.doesNotMatch(clean, /Excluded annotation/);
+});
+
 test('18. sanitizeFactory 跨环境 DOMPurify 单例与 fail-closed 净化防护 (提示词 A)', async () => {
   const { createPurifier, sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
 

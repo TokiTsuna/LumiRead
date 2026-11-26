@@ -16,6 +16,7 @@ import { isWindowBackground } from './windowState';
 import {
   CLIPBOARD_PNG_MAX_BYTES,
   CLIPBOARD_PNG_MAX_PIXELS,
+  MAX_HTML_ARCHIVE_FILE_BYTES,
   type ElectronFilePayload,
   type IpcInvokeChannels,
   type IpcSendChannels,
@@ -26,7 +27,17 @@ import {
 
 /** File extensions the reader is allowed to open (dialog, argv, macOS open-file). */
 const EDITABLE_TEXT_EXTENSIONS: readonly string[] = ['.md', '.markdown', '.txt'];
-export const ALLOWED_EXTENSIONS: readonly string[] = [...EDITABLE_TEXT_EXTENSIONS, '.epub'];
+export const ALLOWED_EXTENSIONS: readonly string[] = [
+  ...EDITABLE_TEXT_EXTENSIONS,
+  '.epub',
+  '.html',
+  '.htm',
+  '.mhtml',
+];
+
+export function isHtmlArchivePath(filePath: string): boolean {
+  return /\.(?:html?|mhtml)$/i.test(path.extname(filePath));
+}
 
 export function isEditableTextPath(filePath: string): boolean {
   return EDITABLE_TEXT_EXTENSIONS.includes(path.extname(filePath).toLowerCase());
@@ -96,8 +107,12 @@ function isSafeWindowsSegment(segment: string): boolean {
   return !/^\.\.[ .]*$/.test(segment) && !WINDOWS_DEVICE_NAME.test(segment);
 }
 
-/** 仅允许各平台的本地绝对路径，拒绝设备、共享路径和穿越。 */
 export function isAllowedSourcePath(filePath: string, platform = process.platform): boolean {
+  return isAllowedDirectoryPath(filePath, platform) && isAllowedExtension(filePath, platform);
+}
+
+/** 仅允许各平台的本地绝对路径，拒绝设备、共享路径和穿越。 */
+export function isAllowedDirectoryPath(filePath: string, platform = process.platform): boolean {
   if (!filePath || filePath.length > 32767 || filePath.includes('\0')) return false;
   const windows = platform === 'win32';
   const localPath = windows && filePath.startsWith('\\\\?\\') ? filePath.slice(4) : filePath;
@@ -107,8 +122,6 @@ export function isAllowedSourcePath(filePath: string, platform = process.platfor
   } else if (!localPath.startsWith('/') || localPath.startsWith('//')) {
     return false;
   }
-  if (!isAllowedExtension(localPath, platform)) return false;
-
   const separator = windows ? /[\\/]/ : /\//;
   let decoded = localPath;
   for (let pass = 0; pass < 4; pass++) {
@@ -137,11 +150,23 @@ export function isAllowedExternalUrl(url: string): boolean {
  * Throws when a file exceeds the payload budget for its kind. The exact-equal
  * boundary is allowed; only `+1` byte is rejected.
  */
-export function checkFileSizeLimit(sizeBytes: number, isBinary: boolean): void {
-  const maxBytes = isBinary ? MAX_EPUB_SIZE_BYTES : MAX_TEXT_SIZE_BYTES;
+export function checkFileSizeLimit(
+  sizeBytes: number,
+  isBinary: boolean,
+  isHtmlArchive = false,
+): void {
+  const maxBytes = isHtmlArchive
+    ? MAX_HTML_ARCHIVE_FILE_BYTES
+    : isBinary
+      ? MAX_EPUB_SIZE_BYTES
+      : MAX_TEXT_SIZE_BYTES;
   if (sizeBytes > maxBytes) {
     const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
-    const limitLabel = isBinary ? 'EPUB 支持的 500MB' : '文本文件支持的 50MB';
+    const limitLabel = isHtmlArchive
+      ? '网页归档支持的 400 MiB'
+      : isBinary
+        ? 'EPUB 支持的 500MB'
+        : '文本文件支持的 50MB';
     throw new Error(`文件过大（${sizeMb} MB），超过 ${limitLabel} 上限`);
   }
 }
@@ -302,6 +327,13 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
     activate(id: string | null): void;
     release(id: string): Promise<void>;
   };
+  localVaults?: {
+    choose(window: W): Promise<InvokeResult<'dialog:openFolder'>>;
+    reopen(...args: InvokeArgs<'vault:reopen'>): Promise<InvokeResult<'vault:reopen'>>;
+    listTree(...args: InvokeArgs<'vault:listTree'>): Promise<InvokeResult<'vault:listTree'>>;
+    openFile(...args: InvokeArgs<'vault:openFile'>): Promise<InvokeResult<'vault:openFile'>>;
+    close(id: string): void;
+  };
   setWindowBackground?(color: string): void;
   writeClipboardPng?(png: ArrayBuffer): boolean;
 }
@@ -311,10 +343,11 @@ export interface IpcHandlers {
 }
 
 const OPEN_FILE_FILTERS: OpenDialogOptionsLike['filters'] = [
-  { name: '所有支持格式 (*.md; *.epub; *.txt)', extensions: ['md', 'markdown', 'epub', 'txt'] },
+  { name: '所有支持格式', extensions: ALLOWED_EXTENSIONS.map(extension => extension.slice(1)) },
   { name: 'Markdown 文档 (*.md; *.markdown)', extensions: ['md', 'markdown'] },
   { name: 'EPUB 电子书 (*.epub)', extensions: ['epub'] },
   { name: '纯文本文件 (*.txt)', extensions: ['txt'] },
+  { name: '网页归档 (*.html; *.htm; *.mhtml)', extensions: ['html', 'htm', 'mhtml'] },
   { name: '所有文件 (*.*)', extensions: ['*'] },
 ];
 
@@ -587,6 +620,59 @@ function registerBookSessionChannels(ipc: IpcRegistrar, deps: IpcHandlerDependen
   });
 }
 
+function registerVaultChannels<W extends IpcWindow>(
+  ipc: IpcRegistrar,
+  deps: IpcHandlerDependencies<W>,
+): void {
+  const vaults = deps.localVaults;
+  if (!vaults) return;
+  const trusted = deps.isTrustedSender;
+  async function confirmVault(
+    event: IpcSenderEvent,
+    open: () => Promise<InvokeResult<'dialog:openFolder'>>,
+  ) {
+    const vault = await open();
+    if (trusted(event)) return vault;
+    if (vault) vaults?.close(vault.id);
+    return null;
+  }
+
+  ipc.handle('dialog:openFolder', event => {
+    const window = deps.getWindow();
+    return trusted(event) && window && !window.isDestroyed()
+      ? confirmVault(event, () => vaults.choose(window))
+      : null;
+  });
+  ipc.handle('vault:reopen', (event, directory, token) =>
+    trusted(event) &&
+    typeof directory === 'string' &&
+    isAllowedDirectoryPath(directory) &&
+    typeof token === 'string' &&
+    /^[a-f0-9]{64}$/.test(token)
+      ? confirmVault(event, () => vaults.reopen(directory, token))
+      : null,
+  );
+  ipc.handle('vault:listTree', async (event, id, expanded) => {
+    if (
+      !trusted(event) ||
+      !isSessionId(id) ||
+      !Array.isArray(expanded) ||
+      expanded.length > 1000 ||
+      !expanded.every(item => typeof item === 'string' && item.length <= 32_767)
+    )
+      return null;
+    const tree = await vaults.listTree(id, expanded);
+    return trusted(event) ? tree : null;
+  });
+  ipc.handle('vault:openFile', async (event, id, relative) => {
+    if (!trusted(event) || !isSessionId(id) || typeof relative !== 'string') return null;
+    return confirmOpenedFile(deps, event, await vaults.openFile(id, relative));
+  });
+  ipc.handle('vault:close', (event, id) => {
+    if (trusted(event) && isSessionId(id)) vaults.close(id);
+  });
+}
+
 function isClipboardPng(value: unknown): value is ArrayBuffer {
   if (
     !(value instanceof ArrayBuffer) ||
@@ -619,6 +705,7 @@ export function createIpcHandlers<W extends IpcWindow>(
       registerOpenFileDialogChannel(ipc, deps);
       registerPdfExport(ipc, deps);
       registerBookSessionChannels(ipc, deps);
+      registerVaultChannels(ipc, deps);
       ipc.handle(
         'clipboard:writePng',
         (event, png) =>

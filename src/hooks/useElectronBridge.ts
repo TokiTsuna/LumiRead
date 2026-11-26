@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent } from 'react';
 import { useReaderActions } from './useReader';
 import type { ElectronFilePayload } from '@/types/electron';
 import { showToast } from '../utils/toastBus';
+import { vaultController } from '@/controllers/vaultController';
 
 export function useElectronBridge() {
   const { openFilePayload } = useReaderActions();
@@ -20,6 +21,10 @@ export function useElectronBridge() {
 
     // 先安装接收器，再允许主进程派发积压的系统打开请求。
     api.rendererReady();
-    return unsubscribe;
+    const disconnectVault = vaultController.connect();
+    return () => {
+      unsubscribe();
+      disconnectVault?.();
+    };
   }, []);
 }

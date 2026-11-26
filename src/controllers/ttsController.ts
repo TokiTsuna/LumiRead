@@ -1,6 +1,7 @@
 import type { BookMetadata, ChapterChangeSource, ReaderSettings } from '@/types/reader';
 import type { ReaderViewportHandle } from '@/types/viewport';
 import type { MarkdownParseResult } from '@/services/markdownParser';
+import { isTextBookFormat } from '@/utils/bookMetadata';
 import type { EpubParseResult } from '@/services/epubParser';
 import { createStore } from '@/state/createStore';
 import { ttsService, splitTextIntoSentences, type TtsService, type TtsState } from '@/services/tts';
@@ -367,7 +368,7 @@ export function createTtsController(options: TtsControllerOptions) {
       return;
     }
 
-    if ((format === 'markdown' || format === 'txt') && mdParseResult) {
+    if (isTextBookFormat(format) && mdParseResult) {
       const requestId = ++preparationRequest;
       setIsPreparingText(true);
       const plainText = mdParseResult.plainText;

@@ -24,7 +24,8 @@ import {
   shouldCacheBookContent,
   type BookSource,
 } from '@/services/bookSource';
-import type { DiskEpubSource } from '../../shared/ipcContract';
+import { MAX_HTML_ARCHIVE_FILE_BYTES, type DiskEpubSource } from '../../shared/ipcContract';
+import { toBinaryString } from '../../shared/textEncoding';
 
 /** M1：落在 bookMeta 的进度优先，旧 books 中未迁移的可选字段保留。 */
 export function applyBookMetaProgress(
@@ -83,7 +84,7 @@ export interface HandleFileLoadedOptions {
   source?: 'drop' | 'input';
 }
 type ResolvedBookContent =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; fingerprint?: string }
   | { kind: 'epub'; bytes: ArrayBuffer }
   | { kind: 'disk-epub'; data: DiskEpubSource; offlineArchive?: ArrayBuffer };
 
@@ -92,10 +93,12 @@ function resolvedContentSize(content: ResolvedBookContent): number {
   return content.kind === 'epub' ? content.bytes.byteLength : content.data.fileSize;
 }
 
-function fingerprintContent(content: ResolvedBookContent, name: string): Promise<string> {
+async function fingerprintContent(content: ResolvedBookContent, name: string): Promise<string> {
   if (content.kind === 'epub') return computeBufferFingerprint(content.bytes);
   if (content.kind === 'text')
-    return computeTextFingerprintForFile(content.text, name, content.text.length);
+    return (
+      content.fingerprint ?? computeTextFingerprintForFile(content.text, name, content.text.length)
+    );
   throw new Error('磁盘 EPUB 缺少内容指纹');
 }
 
@@ -109,7 +112,8 @@ interface BookFileInput {
   isBinary?: boolean;
   fileSize?: number;
   sessionId?: string;
-  readContent(isEpub: boolean): Promise<ResolvedBookContent | null>;
+  vaultRelativePath?: string;
+  readContent(format: BookFormat): Promise<ResolvedBookContent | null>;
 }
 
 interface InFlightRequest {
@@ -140,11 +144,13 @@ function inputFromPayload(payload: ElectronFilePayload): BookFileInput {
     sourceToken: payload.sourceToken,
     fileSize: payload.fileSize,
     sessionId: payload.sessionId,
+    vaultRelativePath: payload.vaultRelativePath,
     contentFingerprint: payload.contentFingerprint,
     legacyTextFingerprint: payload.isBinary ? undefined : payload.legacyTextFingerprint,
     persistence: payload.persistence,
     isBinary: payload.isBinary,
-    async readContent(isEpub) {
+    async readContent(format) {
+      const isEpub = format === 'epub';
       if (isEpub && payload.isBinary && payload.diskEpub)
         return {
           kind: 'disk-epub',
@@ -165,13 +171,15 @@ function getInputFormat({ name, isBinary }: BookFileInput): BookFormat | null {
   const ext = name.split('.').pop()?.toLowerCase();
   if (isBinary || ext === 'epub') return 'epub';
   if (ext === 'txt') return 'txt';
+  if (ext === 'html' || ext === 'htm' || ext === 'mhtml') return 'html';
   if (ext === 'md' || ext === 'markdown') return 'markdown';
   return null;
 }
 
 async function resolveBookIdentity(input: BookFileInput, fingerprint: string, format: BookFormat) {
-  const identityFingerprint = input.legacyTextFingerprint ?? fingerprint;
-  const bookId = 'book-' + identityFingerprint;
+  const identityFingerprint =
+    format === 'html' ? fingerprint : (input.legacyTextFingerprint ?? fingerprint);
+  const bookId = (format === 'html' ? 'book-html-' : 'book-') + identityFingerprint;
   if (input.sourcePath) {
     const byPath = await StorageService.getBookMetaByPath(input.sourcePath);
     // 内容变化时不继承其他书的进度和标注。
@@ -426,14 +434,23 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
   ): Promise<void> => {
     const format = getInputFormat(input);
     if (!format) {
-      showToast('仅支持打开 .md, .markdown, .epub, .txt 格式文件');
+      showToast('支持 Markdown、EPUB、TXT、HTML 和 MHTML 文件');
       return;
     }
     const isEpub = format === 'epub';
-    const maxSize = isEpub ? maxWebEpubSizeBytes : maxWebTextSizeBytes;
+    const maxSize =
+      format === 'html'
+        ? MAX_HTML_ARCHIVE_FILE_BYTES
+        : isEpub
+          ? maxWebEpubSizeBytes
+          : maxWebTextSizeBytes;
     if (input.fileSize !== undefined && input.fileSize > maxSize) {
       showToast(
-        isEpub ? 'EPUB 文件过大（超过 500MB），无法打开' : '文本文件过大（超过 50MB），无法打开',
+        format === 'html'
+          ? '网页归档过大（超过 400 MiB），无法打开'
+          : isEpub
+            ? 'EPUB 文件过大（超过 500MB），无法打开'
+            : '文本文件过大（超过 50MB），无法打开',
       );
       return;
     }
@@ -441,7 +458,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     let content: ResolvedBookContent;
     let fingerprint: string;
     try {
-      const resolved = await input.readContent(isEpub);
+      const resolved = await input.readContent(format);
       if (!resolved || !request.isCurrent()) return;
       content = resolved;
       fingerprint = input.contentFingerprint ?? (await fingerprintContent(content, input.name));
@@ -546,6 +563,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       const loaded = await loadMarkdownContent(content.text, bookToOpen, request.seq, {
         signal: request.signal,
         ...(input.sessionId ? { sourceSessionId: input.sessionId } : {}),
+        vaultRelativePath: input.vaultRelativePath,
       });
       if (loaded) request.keepSession();
       if (!loaded || !request.isCurrent()) return;
@@ -595,16 +613,20 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           {
             name: file.name,
             fileSize: file.size,
-            async readContent(isEpub) {
+            async readContent(format) {
               if (needsTrustedDrop) {
                 showToast('无法读取此大文件，请使用“打开文件”选择本地文件');
                 return null;
               }
               const bytes = await file.arrayBuffer();
               if (!request.isCurrent()) return null;
-              return isEpub
-                ? { kind: 'epub', bytes }
-                : { kind: 'text', text: (await decodeTextBufferAsync(bytes)).text };
+              if (format === 'epub') return { kind: 'epub', bytes };
+              const fingerprint =
+                format === 'html' ? await computeBufferFingerprint(bytes) : undefined;
+              const text = /\.mhtml$/i.test(file.name)
+                ? toBinaryString(new Uint8Array(bytes))
+                : (await decodeTextBufferAsync(bytes)).text;
+              return { kind: 'text', text, fingerprint };
             },
           },
           request,
@@ -897,6 +919,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           };
           reloaded = await loadMarkdownContent(payload.content, updated, request.seq, {
             sourceSessionId: payload.sessionId,
+            vaultRelativePath: payload.vaultRelativePath,
             signal: request.signal,
           });
           if (!reloaded) return;

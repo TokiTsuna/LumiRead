@@ -26,7 +26,8 @@ import {
 import { normalizeSearchQuery, validateSearchQuery, type SearchOptions } from '@/utils/textMatches';
 import { HighlightsTab } from './sidebar/HighlightsTab';
 import { BookmarksTab } from './sidebar/BookmarksTab';
-import { SIDEBAR_TABS, SidebarTabNav } from './sidebar/SidebarTabNav';
+import { sidebarTabs, SidebarTabNav } from './sidebar/SidebarTabNav';
+import { VaultTab } from './sidebar/VaultTab';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
 import {
@@ -69,7 +70,7 @@ const SidebarComponent: React.FC = () => {
     }),
     shallowEqual,
   );
-  const { selectTocItem, handleSelectBook, handleDeleteBook } = useReaderActions();
+  const { selectTocItem, handleSelectBook, handleDeleteBook, openFilePayload } = useReaderActions();
 
   const {
     highlights,
@@ -272,19 +273,22 @@ const SidebarComponent: React.FC = () => {
 
       <SidebarTabNav
         activeTab={sidebarTab}
+        isElectron={isElectron}
         idPrefix={idPrefix}
         onSelectTab={(tab: SidebarTab) => setSidebarTab(tab)}
       />
 
-      {SIDEBAR_TABS.filter(tab => tab.id !== sidebarTab).map(tab => (
-        <div
-          key={tab.id}
-          role="tabpanel"
-          hidden
-          id={`${idPrefix}-panel-${tab.id}`}
-          aria-labelledby={`${idPrefix}-tab-${tab.id}`}
-        />
-      ))}
+      {sidebarTabs(isElectron)
+        .filter(tab => tab.id !== sidebarTab)
+        .map(tab => (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            hidden
+            id={`${idPrefix}-panel-${tab.id}`}
+            aria-labelledby={`${idPrefix}-tab-${tab.id}`}
+          />
+        ))}
       <div
         key={sidebarTab}
         role="tabpanel"
@@ -293,6 +297,7 @@ const SidebarComponent: React.FC = () => {
         tabIndex={0}
         className="flex min-h-0 flex-1 flex-col p-3"
       >
+        {isElectron && sidebarTab === 'vault' ? <VaultTab onOpenFile={openFilePayload} /> : null}
         {sidebarTab === 'toc' && (
           <TocTab
             toc={toc}

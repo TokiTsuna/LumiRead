@@ -15,6 +15,17 @@ export function verifySourceFileToken(filePath: string, token: string, key: Buff
   );
 }
 
+export function createVaultToken(realPath: string, key: Buffer): string {
+  return createHmac('sha256', key).update('v1:dir:\0').update(realPath).digest('hex');
+}
+
+export function verifyVaultToken(realPath: string, token: string, key: Buffer): boolean {
+  return (
+    /^[a-f0-9]{64}$/.test(token) &&
+    timingSafeEqual(Buffer.from(token, 'hex'), Buffer.from(createVaultToken(realPath, key), 'hex'))
+  );
+}
+
 const KEY_BYTES = 32;
 const ENCRYPTED_HEADER = Buffer.from('LumiRead source-file-key v1\n');
 

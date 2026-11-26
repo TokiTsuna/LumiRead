@@ -10,6 +10,10 @@ export async function renderDocument(
   signal?: AbortSignal,
 ): Promise<RawDocument> {
   signal?.throwIfAborted();
+  if (request.format === 'html') {
+    const { renderHtmlArchive } = await import('./renderHtmlArchive');
+    return renderHtmlArchive(request.source, signal);
+  }
   const source =
     typeof request.source === 'string'
       ? request.source

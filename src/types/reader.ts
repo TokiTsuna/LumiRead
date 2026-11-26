@@ -18,7 +18,7 @@ export type {
   ThemeMode,
 } from '@/schemas/reader';
 
-export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks';
+export type SidebarTab = 'toc' | 'library' | 'search' | 'highlights' | 'bookmarks' | 'vault';
 
 export interface ThemeConfig {
   id: ThemeMode;
@@ -83,7 +83,7 @@ export interface TocItem {
 }
 
 export type ChapterChangeSource = 'user' | 'tts';
-export type TextBookMetadata = BookMetadata & { format: 'markdown' | 'txt' };
+export type TextBookMetadata = BookMetadata & { format: 'markdown' | 'txt' | 'html' };
 export type EpubBookMetadata = BookMetadata & { format: 'epub' };
 
 export type ActiveDocument =

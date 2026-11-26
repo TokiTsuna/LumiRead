@@ -8,6 +8,7 @@ import { ProgressStoreContext } from '@/contexts/ProgressContext';
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import { TTSStoreContext } from '@/contexts/TTSContext';
 import { UIStoreContext } from '@/contexts/UIContext';
+import { vaultController } from '@/controllers/vaultController';
 import { StorageService } from '@/services/storage';
 import { TtsService, ttsService } from '@/services/tts';
 import type { BookMetadata } from '@/types/reader';
@@ -110,13 +111,37 @@ async function createEpub(text: string): Promise<Uint8Array> {
 for (const format of ['markdown', 'epub'] as const) {
   test(`${format} 正文、ReaderLayout 和 Header 在划词、侧栏切换、TOC 和 TTS 逐句更新时零渲染`, async t => {
     const onOpenFile = t.mock.fn(() => () => {});
+    let vaultChanged: ((id: string) => void) | undefined;
+    let addedFile = false;
     const playback = mockPlayback(t);
     const frames = createAnimationFrames();
     const dom = await createDomHarness({
       overrides: { ...frames.overrides, SpeechSynthesisUtterance: FakeUtterance },
       windowOverrides: {
         ...frames.overrides,
-        electronAPI: { onOpenFile, rendererReady() {}, isElectron: false },
+        electronAPI: {
+          onOpenFile,
+          rendererReady() {},
+          isElectron: true,
+          isAlwaysOnTop: async () => false,
+          reopenVault: async () => null,
+          openNativeFolderDialog: async () => ({
+            id: 'render-vault',
+            name: 'Notes',
+            realPath: '/notes',
+          }),
+          listVaultTree: async () => ({
+            entries: addedFile ? [{ kind: 'file', path: 'Added.md' }] : [],
+            truncated: false,
+            expandedWatchOnly: false,
+          }),
+          onVaultChanged: (listener: (id: string) => void) => {
+            vaultChanged = listener;
+            return () => {
+              vaultChanged = undefined;
+            };
+          },
+        },
       },
     });
     const trace = traceRenders(dom.container);
@@ -170,6 +195,19 @@ for (const format of ['markdown', 'epub'] as const) {
       assert.equal(
         dom.container.querySelector('[aria-label="Toggle sidebar"]')?.getAttribute('title'),
         '展开导航大纲 (M)',
+      );
+      await dom.run(() => ui.actions.setIsSidebarOpen(true));
+      await expectIsolated(() => ui.actions.setSidebarTab('vault'));
+      await expectIsolated(() => vaultController.choose());
+      await expectIsolated(async () => {
+        addedFile = true;
+        assert.ok(vaultChanged);
+        vaultChanged('render-vault');
+        await flushAsyncWork();
+      });
+      assert.match(
+        dom.container.querySelector('[aria-label="Vault 文件"]')?.textContent ?? '',
+        /Added\.md/,
       );
       await expectIsolated(() => reader.actions.setActiveTocId('scroll-spy-heading'));
 
@@ -243,6 +281,7 @@ for (const format of ['markdown', 'epub'] as const) {
       await dom.run(() => ui.actions.updateSettings({ readingMode: originalMode }));
     } finally {
       try {
+        await dom.run(() => vaultController.close());
         await dom.unmount();
         await Promise.all([libraryWriteQueue.flushBarrier(), settingsWriteQueue.flushBarrier()]);
       } finally {

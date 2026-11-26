@@ -3,7 +3,8 @@ import type { TocItem } from '@/types/reader';
 import type { SearchHeading } from '@/utils/documentStream';
 import { sanitizeSafe } from '@/utils/sanitizeFactory';
 import { parseDocument } from './engine/documentWorkerClient';
-import { bookAssetUrl, relativeMarkdownReference } from '../../shared/bookAssetPaths';
+import { bookAssetUrl } from '../../shared/bookAssetPaths';
+import { documentRelativeReference } from '@/utils/vaultPaths';
 
 export { MARKDOWN_ALLOWED_URI_REGEXP, MARKDOWN_DOMPURIFY_CONFIG } from '@/utils/sanitizeConfig';
 export async function extractFrontmatter(markdown: string): Promise<{
@@ -31,12 +32,14 @@ export interface MarkdownParseResult {
   frontmatter: Record<string, unknown> | null;
   /** Runtime-only capability. Never stored in the bookshelf. */
   sourceSessionId?: string;
+  vaultRelativePath?: string;
 }
 
 export async function parseMarkdown(
   source: string | ArrayBuffer,
   signal?: AbortSignal,
   sourceSessionId?: string,
+  vaultRelativePath?: string,
 ): Promise<MarkdownParseResult> {
   const result = await parseDocument({ format: 'markdown', source }, signal);
   if (!sourceSessionId || !result.html.includes('<img')) return result;
@@ -45,7 +48,7 @@ export async function parseMarkdown(
   for (const image of template.content.querySelectorAll<HTMLImageElement>('img[src]')) {
     const raw = image.getAttribute('src') ?? '';
     if (/^(?:[a-z][\w+.-]*:|#)/i.test(raw)) continue;
-    const ref = relativeMarkdownReference(raw);
+    const ref = documentRelativeReference(raw, vaultRelativePath);
     if (ref) image.setAttribute('src', bookAssetUrl('md', sourceSessionId, ref.segments));
     else image.removeAttribute('src');
   }

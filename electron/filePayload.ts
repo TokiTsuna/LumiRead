@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { BinaryFileContent, TextFileContent } from '../shared/ipcContract';
 import jschardet from 'jschardet';
 import { decodeTextBuffer, type DecodedTextResult } from '../shared/textEncoding';
-import { checkFileSizeLimit, isAllowedSourcePath } from './policy';
+import { checkFileSizeLimit, isAllowedSourcePath, isHtmlArchivePath } from './policy';
 
 type BufferedFileContent = BinaryFileContent | TextFileContent;
 
@@ -81,6 +81,12 @@ export function createFilePayload(
     });
   }
   if (isEpubPath(filePath)) return buildBinaryPayload(filePath, rawData, contentFingerprint);
+  if (path.extname(filePath).toLowerCase() === '.mhtml') {
+    return buildTextPayload(filePath, rawData.toString('latin1'), {
+      fileSize: rawData.byteLength,
+      contentFingerprint,
+    });
+  }
 
   const { text, isNonUtf8, hasBom } = decodeLocalTextBuffer(rawData);
   return buildTextPayload(
@@ -126,7 +132,7 @@ async function readOpenedFile(
   minimumSize: number,
 ): Promise<BufferedFileContent> {
   const before = await statOpenedFile(fh, realPath);
-  checkFileSizeLimit(before.size, isEpubPath(realPath));
+  checkFileSizeLimit(before.size, isEpubPath(realPath), isHtmlArchivePath(realPath));
   if (before.size < minimumSize) throw new Error('文件大小低于主进程读取阈值');
   const buffer = Buffer.allocUnsafeSlow(before.size);
   const hash = createHash('sha256');

@@ -10,7 +10,7 @@ import { SANITIZE_EXTRAS } from './protectTokens';
  * 防御深度不一致，一旦调整 ALLOWED_TAGS 或升级 DOMPurify 改变默认值，
  * EPUB 路径会先失守。统一为单一来源，任何一侧不得再省略。
  */
-export const SHARED_FORBID_TAGS = ['script', 'iframe', 'object', 'embed', 'form'];
+export const SHARED_FORBID_TAGS = ['script', 'iframe', 'object', 'embed', 'form', 'annotation-xml'];
 export const SHARED_FORBID_ATTR = [
   'onerror',
   'onload',
@@ -524,7 +524,7 @@ export const MARKDOWN_ALLOWED_URI_REGEXP =
  * documentStream re-sanitization). Single Source of Truth (M10): both call
  * sites must import this object instead of keeping their own copies.
  */
-function freezeSanitizeConfig<T extends Record<string, unknown>>(config: T): T {
+export function freezeSanitizeConfig<T extends Record<string, unknown>>(config: T): T {
   for (const value of Object.values(config)) {
     if (Array.isArray(value)) Object.freeze(value);
   }
@@ -594,6 +594,8 @@ export const TXT_DOMPURIFY_CONFIG = freezeSanitizeConfig({
 export const EPUB_NOTEREF_ATTR = 'data-epub-noteref';
 
 export const EPUB_DOMPURIFY_CONFIG = freezeSanitizeConfig({
+  // SVG filter primitives were enabled by DOMPurify's default allowlist.
+  USE_PROFILES: Object.freeze({ html: true, svg: true, svgFilters: true, mathMl: true }),
   ADD_TAGS: [
     'svg',
     'image',

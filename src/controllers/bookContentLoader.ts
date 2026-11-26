@@ -105,6 +105,7 @@ export interface BookLoadOptions {
   keepPendingAnchor?: boolean;
   signal?: AbortSignal;
   sourceSessionId?: string;
+  vaultRelativePath?: string;
 }
 
 function yieldToReader(signal: AbortSignal): Promise<void> {
@@ -291,20 +292,25 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       // Parse first so a failure does not destroy the currently displayed
       // book's active assets (e.g. EPUB blob URLs). TXT books use the
       // plain-text pipeline so Markdown syntax characters stay literal.
-      const parser =
-        textBook.format === 'txt'
-          ? await import('@/services/textParser')
-          : await import('@/services/markdownParser');
-      if (!isCurrent()) return false;
       let parseSettings = textSettings;
       let result: MarkdownParseResult;
-      if ('parsePlainTextAsync' in parser) {
+      if (textBook.format === 'txt') {
+        const { parsePlainTextAsync } = await import('@/services/textParser');
         do {
           parseSettings = textSettings;
-          result = await parser.parsePlainTextAsync(rawText, parseSettings, signal);
+          result = await parsePlainTextAsync(rawText, parseSettings, signal);
         } while (isCurrent() && parseSettings !== textSettings);
+      } else if (textBook.format === 'html') {
+        const { parseDocument } = await import('@/services/engine/documentWorkerClient');
+        result = await parseDocument({ format: 'html', source: rawText }, signal);
       } else {
-        result = await parser.parseMarkdown(rawText, signal, opts?.sourceSessionId);
+        const { parseMarkdown } = await import('@/services/markdownParser');
+        result = await parseMarkdown(
+          rawText,
+          signal,
+          opts?.sourceSessionId,
+          opts?.vaultRelativePath,
+        );
       }
       if (!isCurrent()) return false;
 
@@ -346,7 +352,9 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
           : null;
       commitBookOpen({
         format: 'text',
-        result: sourceSessionId ? { ...result, sourceSessionId } : result,
+        result: sourceSessionId
+          ? { ...result, sourceSessionId, vaultRelativePath: opts?.vaultRelativePath }
+          : result,
         book: committedMetadata,
         chapterIndex: committedChapterIndex,
         sequence: seq,
@@ -355,8 +363,12 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       return true;
     } catch (err) {
       if (isCurrent()) {
-        console.error('Markdown parse failed:', err);
-        showToast('Markdown 解析失败，请检查文件内容');
+        console.error('文档解析失败', err);
+        showToast(
+          textBook.format === 'html' && err instanceof Error
+            ? err.message
+            : 'Markdown 解析失败，请检查文件内容',
+        );
       }
       return false;
     } finally {

@@ -15,6 +15,7 @@ import {
 } from '@/utils/textMatches';
 import { createRegexWorker } from '@/services/engine/searchWorkerClient';
 import type { EpubResourceSession } from '@/services/epubSession';
+import { isTextBookFormat } from '@/utils/bookMetadata';
 
 export { decodeHtmlEntities };
 
@@ -223,7 +224,7 @@ function* documentCorpora(
         blockBreaks: chapter.blockBreaks,
       };
     }
-  } else if (book.format === 'markdown' || book.format === 'txt') {
+  } else if (isTextBookFormat(book.format)) {
     const text = mdSearchText ?? plainText ?? '';
     yield range
       ? {

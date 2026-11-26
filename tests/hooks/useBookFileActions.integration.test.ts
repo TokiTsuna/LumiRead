@@ -947,7 +947,7 @@ await describe('Book file actions integration', async () => {
       assert.deepEqual(toasts, [
         '无法读取文本文件内容',
         '无法读取 EPUB 文件内容',
-        '仅支持打开 .md, .markdown, .epub, .txt 格式文件',
+        '支持 Markdown、EPUB、TXT、HTML 和 MHTML 文件',
       ]);
       assert.equal(harness.state().currentBook, null);
       assert.equal(harness.state().books.length, 0);

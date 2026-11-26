@@ -7,7 +7,8 @@ import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
 import { handleReaderLinkClick } from '@/utils/linkNavigation';
 import { safeDecodeURIComponent } from '../utils/linkUtils';
-import { relativeMarkdownReference } from '../../shared/bookAssetPaths';
+import { documentRelativeReference } from '@/utils/vaultPaths';
+import { vaultController } from '@/controllers/vaultController';
 import { releaseBookSession } from '@/services/bookSource';
 import { useSafeTimeout } from './useSafeTimeout';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -109,52 +110,68 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
   const legacyReader = readerScope ? undefined : use(ReaderContext);
   const navigation = suppliedNavigation ?? readerScope?.navigation ?? legacyReader?.navigation;
 
-  const openRelativeMarkdown = useEffectEvent(async (href: string): Promise<void> => {
-    const ref = relativeMarkdownReference(href);
-    if (!ref || !/\.(?:md|markdown)$/i.test(ref.segments.at(-1) ?? '')) return;
-    const api = window.electronAPI;
-    const getDocument = () => readerScope?.store.getState().session.document;
-    const opened = getDocument();
-    const id =
-      opened?.kind === 'text'
-        ? opened.result.sourceSessionId
-        : legacyReader?.mdParseResult?.sourceSessionId;
-    const openFile = readerScope?.actions.openFilePayload ?? legacyReader?.openFilePayload;
-    if (!id || !openFile || !api?.openRelativeMarkdown) return;
-    try {
-      const payload = await api.openRelativeMarkdown(id, ref.encodedPath);
-      const latest = getDocument();
-      if (latest?.kind === 'text' && latest.result.sourceSessionId !== id) {
-        releaseBookSession(payload?.sessionId);
+  const openLocalMarkdown = useEffectEvent(
+    async (href: string, wikiHeading?: string): Promise<void> => {
+      const api = window.electronAPI;
+      const getSession = () => readerScope?.store.getState().session;
+      const session = getSession();
+      const opened = session?.document;
+      const result = opened?.kind === 'text' ? opened.result : legacyReader?.mdParseResult;
+      const id = result?.sourceSessionId;
+      const openFile = readerScope?.actions.openFilePayload ?? legacyReader?.openFilePayload;
+      if (wikiHeading !== undefined && (!api?.openVaultFile || !openFile)) {
+        showToast(`未在本地书架找到文档: "${href}"`);
         return;
       }
-      if (opened && latest?.kind !== 'text') {
-        releaseBookSession(payload?.sessionId);
-        return;
-      }
-      if (!payload) {
-        showToast('无法打开相对 Markdown 链接');
-        return;
-      }
-      await openFile(payload);
-      const current = getDocument();
+      const ref =
+        wikiHeading === undefined
+          ? documentRelativeReference(href, result?.vaultRelativePath)
+          : null;
       if (
-        ref.hash &&
-        current?.kind === 'text' &&
-        current.result.sourceSessionId === payload.sessionId
-      ) {
-        navigation?.dispatch({
-          type: 'anchor',
-          bookId: current.book.id,
-          anchor: safeDecodeURIComponent(ref.hash),
-          highlightFlash: true,
-        });
+        !openFile ||
+        (wikiHeading === undefined &&
+          (!id ||
+            !api?.openRelativeMarkdown ||
+            !ref ||
+            !/\.(?:md|markdown)$/i.test(ref.segments.at(-1) ?? '')))
+      )
+        return;
+      const failure = ref ? '无法打开相对 Markdown 链接' : `未找到本地文档: "${href}"`;
+      try {
+        const payload =
+          ref && id
+            ? await api?.openRelativeMarkdown?.(id, ref.encodedPath)
+            : await vaultController.openWikiTarget(href, result?.vaultRelativePath);
+        if (getSession()?.epoch !== session?.epoch) {
+          releaseBookSession(payload?.sessionId);
+          return;
+        }
+        if (!payload) {
+          showToast(failure);
+          return;
+        }
+        await openFile(payload);
+        const current = getSession()?.document;
+        const anchor = wikiHeading || (ref?.hash ? safeDecodeURIComponent(ref.hash) : '');
+        if (
+          anchor &&
+          current?.kind === 'text' &&
+          current.result.sourceSessionId === payload.sessionId
+        ) {
+          navigation?.dispatch({
+            type: 'anchor',
+            bookId: current.book.id,
+            anchor,
+            highlightFlash: true,
+            recordHistory: false,
+          });
+        }
+      } catch (error) {
+        console.warn(failure, error);
+        showToast(failure);
       }
-    } catch (error) {
-      console.warn('无法打开相对 Markdown 链接', error);
-      showToast('无法打开相对 Markdown 链接');
-    }
-  });
+    },
+  );
 
   // B-30：books/currentBook 随每次进度落库重建、其余回调随 Context 值重建。
   // 这些高频身份走 ref，内容区 click/change 监听只在挂载时绑定一次，避免
@@ -341,9 +358,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
                 recordHistory: false,
               });
             }
-          } else {
-            latest.showToast(`未在本地书架找到文档: "${targetDoc}"`);
-          }
+          } else await openLocalMarkdown(targetDoc, targetHeading);
           return;
         }
       }
@@ -460,7 +475,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
 
       e.preventDefault();
       e.stopPropagation();
-      await openRelativeMarkdown(href);
+      await openLocalMarkdown(href);
     };
 
     // B-30：change 也走 ref 转发，handleTaskChange 身份变化同样不应重绑监听。

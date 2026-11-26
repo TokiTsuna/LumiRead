@@ -10,7 +10,8 @@ LumiRead 是一个 **轻量级现代化 Markdown & EPUB 双引擎桌面阅读器
 
 | 术语                                 | 含义                                                                                                             |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `BookFormat`                         | 文档格式：`markdown` / `epub` / `txt`                                                                            |
+| `BookFormat`                         | 文档格式：`markdown` / `epub` / `txt` / `html`                                                                   |
+| Vault                                | 通过 Electron 原生目录选择器授权的本地文件夹。通过 Vault 打开的文档可在根目录内解析相对图片与 Markdown 链接      |
 | `BookMetadata` / `BookData`          | 书籍元数据与运行时数据；`sourcePath` 用于 Electron 下的书架稳定身份                                              |
 | `MarkdownViewer` / `EpubViewer`      | 两个独立的格式专属 Viewer，不合并为统一 ReaderViewer（见 ADR-0002）                                              |
 | 分域 Context                         | `UIProvider`、`ReaderProvider`、`ProgressProvider`、`AnnotationsProvider`、`TTSProvider`，由 `AppProviders` 组合 |
@@ -58,7 +59,7 @@ LumiRead/
 - **ADR-0001 已废弃**：统一 `ReaderDocument` + `ReaderViewer` 方案未落地，仅作历史记录。
 - **ADR-0003 已接受**：Electron 本地大文件保存带凭证的来源引用；EPUB 使用按需章节/资源会话，保留 v3 数据库与浏览器离线副本兼容。
 - **ADR-0004 已接受**：Electron 通过作用域会话提供本地 Markdown 图片与磁盘 EPUB 条目，保留沙箱、共享 EPUB 解析及浏览器回退。
-- 未来新增格式（TXT/PDF/HTML）时，先新增解析器与 Viewer；只有出现第三个格式且共享逻辑重复明显时，才重新评估轻量统一抽象。
+- TXT 与 HTML/MHTML 通过各自按需加载的解析器接入 `MarkdownViewer` 的大纲、搜索、高亮与 TTS；EPUB 保留独立 Viewer。
 
 ## 工程化约定
 

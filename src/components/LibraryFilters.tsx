@@ -75,6 +75,7 @@ export function LibraryFilters({
         <option value="epub">EPUB</option>
         <option value="markdown">MD</option>
         <option value="txt">TXT</option>
+        <option value="html">HTML</option>
       </select>
       <select
         aria-label="按阅读状态筛选"

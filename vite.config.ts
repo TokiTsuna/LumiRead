@@ -112,6 +112,11 @@ export default defineConfig(({ command, mode }) => ({
         // Separate eager storage/sanitization from the lazy format engines.
         manualChunks(id) {
           const moduleId = id.replace(/\\/g, '/');
+          if (moduleId.endsWith('/html-archive-sanitize.ts')) return 'html-archive-sanitize';
+          if (
+            /\/(?:renderHtmlArchive|htmlArchiveMime)\.ts$|\/node_modules\/parse5\//.test(moduleId)
+          )
+            return 'html-archive';
           if (moduleId.includes('commonjsHelpers') || moduleId.includes('vite/preload-helper'))
             return 'vendor';
           if (!moduleId.includes('/node_modules/') || /\.css(?:\?|$)/.test(moduleId)) return;

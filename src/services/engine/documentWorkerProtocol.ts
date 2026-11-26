@@ -7,6 +7,7 @@ export interface PlainTextParseOptions {
 
 export type DocumentWorkerRequest =
   | { format: 'markdown'; source: string | ArrayBuffer }
+  | { format: 'html'; source: string | ArrayBuffer }
   | { format: 'txt'; source: string | ArrayBuffer; options?: PlainTextParseOptions };
 
 export interface RawDocument {

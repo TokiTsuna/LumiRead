@@ -32,6 +32,8 @@ import { shallowEqual } from '@/state/createStore';
 import { useProgressSelector } from '@/hooks/useProgress';
 import { useReadingTimer } from '@/hooks/useReadingTimer';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
+import { isTextBookFormat } from '@/utils/bookMetadata';
+import type { BookFormat } from '@/types/reader';
 
 const ReaderCommandPalette = React.lazy(() =>
   import('@/components/ReaderCommandPalette').then(module => ({
@@ -40,7 +42,7 @@ const ReaderCommandPalette = React.lazy(() =>
 );
 
 interface ParseUnavailableNoticeProps {
-  format: 'markdown' | 'txt' | 'epub';
+  format: BookFormat;
 }
 
 export type ViewerSelection = 'epub-viewer' | 'markdown-viewer' | 'dropzone' | 'unavailable';
@@ -60,7 +62,7 @@ export function resolveViewerSelection(
   if (currentBook?.format === 'epub') {
     return hasEpubParseResult ? 'epub-viewer' : 'unavailable';
   }
-  if (currentBook?.format === 'markdown' || currentBook?.format === 'txt') {
+  if (isTextBookFormat(currentBook?.format)) {
     return hasMdParseResult ? 'markdown-viewer' : 'unavailable';
   }
   return 'dropzone';
@@ -78,7 +80,7 @@ const ParseUnavailableNotice: React.FC<ParseUnavailableNoticeProps> = ({ format 
       <div className="text-2xl leading-none">📄</div>
       <h2 className="mt-3 text-sm font-bold">当前书籍内容不可用</h2>
       <p className="mt-2 text-xs leading-relaxed text-current/70">
-        {format === 'epub' ? 'EPUB' : format === 'txt' ? 'TXT' : 'Markdown'} 解析结果缺失，
+        {format === 'markdown' ? 'Markdown' : format.toUpperCase()} 解析结果缺失，
         请从书架重新打开这本书，或换一个文件重试。
       </p>
     </div>
@@ -571,7 +573,7 @@ function ReaderLayout(): React.ReactNode {
       <input
         ref={hiddenFileInputRef}
         type="file"
-        accept=".md,.markdown,.epub,.txt"
+        accept=".md,.markdown,.epub,.txt,.html,.htm,.mhtml"
         className="hidden"
         onChange={e => {
           if (e.target.files && e.target.files.length > 0) {

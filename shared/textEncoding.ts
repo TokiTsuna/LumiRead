@@ -58,7 +58,7 @@ const MIN_HIGH_BYTE_PAIRING = 0.85;
  * jschardet 3.x accepts a Node Buffer or a binary string (one char per byte).
  * The renderer process has no Buffer, so build the binary string in chunks (M8).
  */
-function toBinaryString(bytes: Uint8Array): string {
+export function toBinaryString(bytes: Uint8Array): string {
   let binary = '';
   const CHUNK_SIZE = 8192;
   for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {

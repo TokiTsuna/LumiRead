@@ -71,9 +71,11 @@ async function sanitizeDocument(
   const config =
     format === 'txt'
       ? TXT_DOMPURIFY_CONFIG
-      : raw.hasMath
-        ? MARKDOWN_DOMPURIFY_CONFIG
-        : MARKDOWN_NO_MATH_DOMPURIFY_CONFIG;
+      : format === 'html'
+        ? (await import('./html-archive-sanitize')).HTML_ARCHIVE_DOMPURIFY_CONFIG
+        : raw.hasMath
+          ? MARKDOWN_DOMPURIFY_CONFIG
+          : MARKDOWN_NO_MATH_DOMPURIFY_CONFIG;
   const result: string[] = [];
   const sections = new Set(raw.sectionStarts);
   const paragraphJoins = new Set(raw.paragraphJoins);

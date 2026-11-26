@@ -26,10 +26,17 @@ import {
   type PersistentFilePayload,
   type SessionFilePayload,
 } from '../shared/ipcContract';
-import { createSourceFileToken, verifySourceFileToken, loadSourceFileKey } from './sourceFiles';
+import {
+  createSourceFileToken,
+  verifySourceFileToken,
+  loadSourceFileKey,
+  createVaultToken,
+  verifyVaultToken,
+} from './sourceFiles';
 import { extractFilePathFromArgv } from './fileArguments';
 import { createPendingOpenFileQueue } from './openFileDispatcher';
 import { createBookSessions } from './bookSessions';
+import { createVaultSessions } from './vaultSessions';
 import { createDesktopLogger } from './logger';
 import { getPortableRoot, resolvePortableUserDataDir } from './portableMode';
 import {
@@ -91,6 +98,7 @@ if (portableDir) {
 let mainWindow: BrowserWindow | null = null;
 let canCreateWindow = false;
 let readyFrame: WebFrameMain | null = null;
+let rendererGeneration = 0;
 let sourceFileKey: Buffer | undefined;
 let reportedKeyFailure = false;
 let logDesktop: ReturnType<typeof createDesktopLogger> = console.error;
@@ -112,6 +120,14 @@ const bookSessions = createBookSessions({
         trigger: error.trigger,
       });
     }
+  },
+});
+
+const vaultSessions = createVaultSessions({
+  books: bookSessions,
+  onError: error => logDesktop('Vault 目录监听错误', error),
+  onChanged(id) {
+    if (readyFrame && !readyFrame.isDestroyed()) sendPush(readyFrame, 'vault:changed', id);
   },
 });
 
@@ -224,7 +240,9 @@ function markRendererReady(window: BrowserWindow): void {
 function clearRendererReady(window: BrowserWindow): void {
   if (mainWindow !== window) return;
   readyFrame = null;
+  rendererGeneration++;
   openFiles.clearRendererReady();
+  vaultSessions.clear();
   void bookSessions.clear().catch(error => logDesktop('关闭本地会话失败', error));
 }
 
@@ -497,11 +515,43 @@ function startPrimaryInstance(): void {
       ...bookSessions,
       async openRelativeMarkdown(id, relPath) {
         const payload = await bookSessions.openRelativeMarkdown(id, relPath);
-        return payload ? signNativePayload(payload) : null;
+        if (!payload) return null;
+        return payload.vaultRelativePath
+          ? { ...payload, persistence: 'session' }
+          : signNativePayload(payload);
       },
       async reload(id) {
         const payload = await bookSessions.reload(id);
         return payload ? { ...payload, persistence: 'session' } : null;
+      },
+    },
+    localVaults: {
+      ...vaultSessions,
+      async choose(window) {
+        const generation = rendererGeneration;
+        const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+          title: '打开文件夹或 Obsidian Vault',
+          properties: ['openDirectory'],
+        });
+        if (canceled || !filePaths[0] || generation !== rendererGeneration) return null;
+        const vault = await vaultSessions.open(filePaths[0]);
+        const key = getSourceFileKey();
+        return key ? { ...vault, token: createVaultToken(vault.realPath, key) } : vault;
+      },
+      async reopen(directory, token) {
+        const key = getSourceFileKey();
+        if (!key || !verifyVaultToken(directory, token, key)) return null;
+        try {
+          return {
+            ...(await vaultSessions.open(directory, realPath =>
+              verifyVaultToken(realPath, token, key),
+            )),
+            token,
+          };
+        } catch (error) {
+          logDesktop('无法重新打开 Vault', error);
+          return null;
+        }
       },
     },
   }).register(ipcMain);

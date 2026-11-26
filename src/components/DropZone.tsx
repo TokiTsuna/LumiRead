@@ -102,7 +102,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
           <div
             role="button"
             tabIndex={0}
-            aria-label="打开 Markdown 或 EPUB 文件"
+            aria-label="打开文件"
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
@@ -122,7 +122,7 @@ export const DropZone: React.FC<DropZoneProps> = props => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".md,.markdown,.epub,.txt"
+              accept=".md,.markdown,.epub,.txt,.html,.htm,.mhtml"
               onChange={handleFileInputChange}
               className="hidden"
             />
@@ -136,7 +136,9 @@ export const DropZone: React.FC<DropZoneProps> = props => {
                 拖拽文件至此处，或{' '}
                 <span className="underline underline-offset-4">点击选取文件</span>
               </h3>
-              <p className="font-mono text-[11px] opacity-70">支持 .md · .epub · .txt 格式</p>
+              <p className="font-mono text-[11px] opacity-70">
+                支持 Markdown · EPUB · TXT · HTML · MHTML
+              </p>
             </div>
           </div>
 

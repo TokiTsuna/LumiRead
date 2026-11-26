@@ -45,6 +45,7 @@
     "lucide-react": "^1.16.0",
     "marked": "^15.0.7",
     "mermaid": "^11.4.1",
+    "parse5": "8.0.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.0.2",
