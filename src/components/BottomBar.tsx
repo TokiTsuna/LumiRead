@@ -31,6 +31,10 @@ import type { TocItem } from '@/types/reader';
 
 const EMPTY_TOC: TocItem[] = [];
 
+interface BottomBarProps {
+  autoScroll?: React.ReactNode;
+}
+
 function chapterAtPercent(starts: readonly number[], percent: number): number {
   return Math.max(
     0,
@@ -77,7 +81,7 @@ function headingPercent(
   return Math.min(100, Math.max(0, (100 * position) / extent));
 }
 
-export const BottomBar: React.FC = () => {
+export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
   const {
     currentBook,
     mdParseResult,
@@ -291,7 +295,7 @@ export const BottomBar: React.FC = () => {
   };
 
   return (
-    <footer className="h-9 border-t border-m3e-outline-variant/60 bg-m3e-surface/95 px-4 flex items-center justify-between text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
+    <footer className="h-9 border-t border-m3e-outline-variant/60 bg-m3e-surface/95 px-2 sm:px-4 flex items-center justify-between text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
       {/* Left: Progress bar & percentage */}
       <div className="flex items-center gap-2.5">
         <BottomBarScrubber
@@ -347,6 +351,7 @@ export const BottomBar: React.FC = () => {
 
       {/* Right: Scroll to top */}
       <div className="flex items-center gap-2">
+        {autoScroll}
         <button
           type="button"
           onClick={handleScrollToTop}

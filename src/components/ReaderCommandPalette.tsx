@@ -10,11 +10,13 @@ import { pdfExportLabel, printDocument } from '@/utils/printDocument';
 interface ReaderCommandPaletteProps {
   onClose: () => void;
   onExportNotes: () => void;
+  onStartRsvp: () => void;
 }
 
 export function ReaderCommandPalette({
   onClose,
   onExportNotes,
+  onStartRsvp,
 }: ReaderCommandPaletteProps): ReactNode {
   const { books, toc, currentBook } = useReaderSelector(
     state => ({ books: state.books, toc: state.toc, currentBook: state.currentBook }),
@@ -65,6 +67,7 @@ export function ReaderCommandPalette({
   );
   command('export-notes', '导出笔记', onExportNotes, '高亮与批注', 'export notes');
   if (currentBook) {
+    command('rsvp', 'ORP 焦点速读', onStartRsvp, 'RSVP', 'speed reading');
     command(
       'print',
       currentBook.format === 'epub' ? '打印当前章节' : '打印文档',

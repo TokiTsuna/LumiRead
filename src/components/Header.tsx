@@ -19,6 +19,7 @@ import {
   LibraryBig,
   FileDown,
   Printer,
+  Gauge,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
@@ -193,7 +194,11 @@ function HistoryButtons({ hasBook }: { hasBook: boolean }) {
   );
 }
 
-const HeaderComponent: React.FC = () => {
+interface HeaderProps {
+  onStartRsvp?: () => void;
+}
+
+const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
   const { cycleTheme, setIsSettingsOpen, toggleFullscreen, toggleZenMode, getViewport } =
     useUIActions();
   const { theme, isFullscreen, isZenMode } = useUISelector(
@@ -397,6 +402,18 @@ const HeaderComponent: React.FC = () => {
 
         {/* App / reading mode connected group */}
         <div className={GROUP_CLASS}>
+          {currentBook && onStartRsvp ? (
+            <button
+              type="button"
+              aria-label="ORP 焦点速读"
+              aria-haspopup="dialog"
+              title="ORP 焦点速读"
+              onClick={() => onStartRsvp()}
+              className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
+            >
+              <Gauge aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
           {currentBook && (
             <button
               type="button"

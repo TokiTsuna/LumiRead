@@ -14,7 +14,7 @@ function isInputControl(target: EventTarget | null): boolean {
   );
 }
 
-export function useHotkeys(toggleCommandPalette?: () => void): void {
+export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?: () => void): void {
   const ui = useContext(UIStoreContext);
   const tts = useContext(TTSStoreContext);
   const legacyUI = ui ? undefined : use(UIContext);
@@ -117,6 +117,13 @@ export function useHotkeys(toggleCommandPalette?: () => void): void {
     }
 
     switch (e.key) {
+      case 'a':
+      case 'A':
+        if (viewport && toggleAutoScroll && !hasModifiers && !e.shiftKey) {
+          e.preventDefault();
+          if (!e.repeat) toggleAutoScroll();
+        }
+        break;
       case 'm':
       case 'M':
         if (!hasModifiers) {

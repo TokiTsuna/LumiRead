@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Edit3, Copy, Volume2, X, Check } from 'lucide-react';
+import { Edit3, Copy, Volume2, X, Check, Gauge } from 'lucide-react';
 import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
@@ -17,6 +17,7 @@ interface TextSelectionMenuProps {
     selectionOverride?: TextSelectionData | null,
   ) => Promise<boolean | void> | boolean | void;
   onSpeakText?: (text: string) => void;
+  onStartRsvp?: (selection: TextSelectionData) => void;
 }
 
 export interface SelectionRect {
@@ -189,7 +190,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     rect,
     window.innerWidth,
     window.innerHeight,
-    MENU_WIDTH,
+    MENU_WIDTH + (props.onStartRsvp ? 32 : 0),
     menuHeight,
   );
 
@@ -319,6 +320,22 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
         >
           <Volume2 aria-hidden="true" className="size-3.5" />
         </button>
+
+        {props.onStartRsvp ? (
+          <button
+            type="button"
+            onClick={() => {
+              props.onStartRsvp?.(selection);
+              onClose();
+            }}
+            className={m3eIconButton({ variant: 'standard', size: 'sm', className: 'size-7 p-1' })}
+            title="从选中文字开始速读"
+            aria-label="从选中文字开始速读"
+            aria-haspopup="dialog"
+          >
+            <Gauge aria-hidden="true" className="size-3.5" />
+          </button>
+        ) : null}
 
         {/* Close toolbar */}
         <button

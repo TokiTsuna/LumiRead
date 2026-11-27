@@ -2,6 +2,7 @@ export const READER_SHORTCUTS = [
   { keys: ['J', '↓', '→'], label: '向下滚动 / 下一页' },
   { keys: ['K', '↑', '←'], label: '向上滚动 / 上一页' },
   { keys: ['Page Down', 'Page Up'], label: '按屏向下 / 向上翻页' },
+  { keys: ['A'], label: '启动 / 暂停自动滚屏' },
   { keys: ['Space'], label: '暂停 / 继续朗读' },
   { keys: ['M'], label: '展开 / 收起侧边栏' },
   { keys: ['Z'], label: '切换禅模式' },

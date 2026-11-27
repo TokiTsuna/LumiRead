@@ -154,7 +154,8 @@ function intersects(rect: DOMRect, viewport: DOMRect): boolean {
   );
 }
 
-function visibleTextOffset(node: Text, viewport: DOMRect): number | null | undefined {
+/** First intersecting UTF-16 offset, or undefined when Range geometry is unavailable. */
+export function getVisibleTextOffset(node: Text, viewport: DOMRect): number | null | undefined {
   const range = node.ownerDocument.createRange();
   if (!range.getClientRects) return undefined;
   range.selectNodeContents(node);
@@ -204,7 +205,7 @@ export function getTtsScreenPosition(
       const visible = (rects.length ? rects : [block.getBoundingClientRect()]).some(rect =>
         intersects(rect, viewport),
       );
-      const offset = horizontal && visible ? visibleTextOffset(node, viewport) : undefined;
+      const offset = horizontal && visible ? getVisibleTextOffset(node, viewport) : undefined;
       // 有 Range 几何时必须命中文本片段，不能误选同段在上一页的文字节点。
       if (visible && offset !== null) {
         anchorOffset = length + compact(raw.slice(0, offset ?? 0)).length;

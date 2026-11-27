@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { waitForFontsReady } from '../utils/fonts';
-import { READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
+import { getReaderPageStep, READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
 import { createStore, useStoreSelector, type Store } from '@/state/createStore';
 
 /**
@@ -44,25 +44,12 @@ export interface PageNavigationController extends Omit<UsePageNavigationResult, 
 
 const INITIAL_METRICS: PageMetrics = { currentPage: 0, pageCount: 1, pageWidth: 0 };
 
-/** 页步长 = 一页可视宽度 + 跨页的 column-gap（列间间隙只在页内消费一半）。 */
-function readColumnGap(content: HTMLElement | null): number {
-  if (!content || typeof getComputedStyle !== 'function') return 0;
-  try {
-    const computed = getComputedStyle(content);
-    const raw = computed.columnGap || computed.gap || '0';
-    const gap = Number.parseFloat(raw);
-    return Number.isFinite(gap) && gap > 0 ? gap : 0;
-  } catch {
-    return 0;
-  }
-}
-
 function computeMetrics(
   container: HTMLElement,
   content: HTMLElement | null,
 ): PageMetrics & { pageStep: number } {
   const pageWidth = Math.max(1, container.clientWidth);
-  const pageStep = pageWidth + readColumnGap(content);
+  const pageStep = getReaderPageStep(container, content);
   const totalWidth = Math.max(container.scrollWidth, pageWidth);
   // 最后一页从 (pageCount-1)*step 开始，其可视宽度仍是一个 pageWidth。
   const pageCount = Math.max(1, Math.ceil((totalWidth - pageWidth) / pageStep) + 1);

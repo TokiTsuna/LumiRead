@@ -148,6 +148,19 @@ export function getReaderScrollMetrics(container: HTMLElement, axis?: ScrollAxis
   return { horizontal, size, extent, offset };
 }
 
+/** Consecutive pages are separated by the same gap as the columns within a page. */
+export function getReaderPageStep(container: HTMLElement, content: HTMLElement | null): number {
+  const width = Math.max(1, container.clientWidth);
+  if (!content || typeof getComputedStyle !== 'function') return width;
+  try {
+    const style = getComputedStyle(content);
+    const gap = Number.parseFloat(style.columnGap || style.gap || '0');
+    return width + (Number.isFinite(gap) ? Math.max(0, gap) : 0);
+  } catch {
+    return width;
+  }
+}
+
 export function normalizeScrollRatio(ratio: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
 }

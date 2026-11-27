@@ -1,7 +1,10 @@
 import React from 'react';
 import { AppProviders } from './contexts/AppProviders';
+import { ReaderStoreContext } from '@/contexts/ReaderContext';
+import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useElectronBridge } from './hooks/useElectronBridge';
+import { useAutoScroll } from '@/hooks/useAutoScroll';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useTtsSelector } from '@/hooks/useTTS';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
@@ -16,6 +19,7 @@ import { DeleteConfirmDialog } from '@/components/sidebar/DeleteConfirmDialog';
 import { ToastHost } from './components/ToastHost';
 import { TtsPlayer } from './components/TtsPlayer';
 import { BottomBar } from './components/BottomBar';
+import { AutoScrollBar } from '@/components/AutoScrollBar';
 import { SearchStepperBar } from '@/components/SearchStepperBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
@@ -34,13 +38,28 @@ import { useReadingTimer } from '@/hooks/useReadingTimer';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
 import { isTextBookFormat } from '@/utils/bookMetadata';
 import { M3ELoadingIndicator } from '@/components/ui/M3ELoadingIndicator';
-import type { BookFormat } from '@/types/reader';
+import type { BookFormat, TextSelectionData } from '@/types/reader';
+import type { ReaderViewportHandle } from '@/types/viewport';
+import { captureRsvpSource, type RsvpSource } from '@/utils/rsvpPosition';
 
 const ReaderCommandPalette = React.lazy(() =>
   import('@/components/ReaderCommandPalette').then(module => ({
     default: module.ReaderCommandPalette,
   })),
 );
+
+const RsvpReaderModal = React.lazy(() =>
+  import('@/components/RsvpReaderModal').then(module => ({ default: module.RsvpReaderModal })),
+);
+
+interface RsvpRequest {
+  sessionKey: string;
+  viewport: ReaderViewportHandle;
+  source: RsvpSource;
+  navigation: NavigationCoordinator;
+  bookId: string;
+  chapterIndex?: number;
+}
 
 interface ParseUnavailableNoticeProps {
   format: BookFormat;
@@ -187,24 +206,51 @@ function ToastBoundary(): React.ReactNode {
   );
 }
 
-function ReaderModals(): React.ReactNode {
+interface ReaderControlsProps {
+  rsvp: RsvpRequest | null;
+  onStartRsvp: () => void;
+  onCloseRsvp: () => void;
+}
+
+function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps): React.ReactNode {
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [exportNotesOpen, setExportNotesOpen] = React.useState(false);
-  useHotkeys(() => setPaletteOpen(open => !open));
-  const theme = useUISelector(state => state.settings.theme);
-  const mediaSessionKey = useReaderSelector(
-    state => `${state.openSequence}:${state.currentBook?.id}:${state.currentChapterIndex}`,
+  const { getViewport } = useUIActions();
+  const { theme, readingMode, isAnyModalOpen } = useUISelector(
+    state => ({
+      theme: state.settings.theme,
+      readingMode: state.settings.readingMode,
+      isAnyModalOpen: state.isAnyModalOpen,
+    }),
+    shallowEqual,
   );
+  const sessionKey = useReaderSelector(state =>
+    state.mdParseResult || state.epubParseResult
+      ? `${state.openSequence}:${state.currentBook?.id}:${state.currentChapterIndex}`
+      : null,
+  );
+  const autoScroll = useAutoScroll({
+    getViewport,
+    sessionKey,
+    readingMode,
+    suspended: isAnyModalOpen || paletteOpen || rsvp !== null,
+  });
+  useHotkeys(() => setPaletteOpen(open => !open), autoScroll.toggle);
   return (
     <>
+      <BottomBarBoundary
+        autoScroll={
+          sessionKey ? <AutoScrollBar {...autoScroll} canScroll={readingMode === 'scroll'} /> : null
+        }
+      />
       <ErrorBoundary resetKey={theme}>
         <SettingsModal />
       </ErrorBoundary>
       <ErrorBoundary resetKey={theme}>
         <HelpModal />
       </ErrorBoundary>
-      <ErrorBoundary resetKey={mediaSessionKey}>
-        <ReaderMediaLightbox key={mediaSessionKey} />
+      <ErrorBoundary resetKey={sessionKey}>
+        <ReaderMediaLightbox key={sessionKey} />
       </ErrorBoundary>
       {paletteOpen ? (
         <ErrorBoundary>
@@ -212,11 +258,24 @@ function ReaderModals(): React.ReactNode {
             <ReaderCommandPalette
               onClose={() => setPaletteOpen(false)}
               onExportNotes={() => setExportNotesOpen(true)}
+              onStartRsvp={onStartRsvp}
             />
           </React.Suspense>
         </ErrorBoundary>
       ) : null}
       {exportNotesOpen ? <CommandNotesExport onClose={() => setExportNotesOpen(false)} /> : null}
+      {rsvp ? (
+        <ErrorBoundary
+          onError={() => {
+            showToast('无法打开速读，请重试');
+            onCloseRsvp();
+          }}
+        >
+          <React.Suspense fallback={null}>
+            <RsvpReaderModal {...rsvp} onClose={onCloseRsvp} />
+          </React.Suspense>
+        </ErrorBoundary>
+      ) : null}
     </>
   );
 }
@@ -336,7 +395,7 @@ function ReadingTimer() {
   return null;
 }
 
-function BottomBarBoundary(): React.ReactNode {
+function BottomBarBoundary({ autoScroll }: { autoScroll: React.ReactNode }): React.ReactNode {
   const isZenMode = useUISelector(state => state.isZenMode);
   const chapterKey = useReaderSelector(
     state => `${state.currentBook?.id}-${state.currentChapterIndex}`,
@@ -357,7 +416,7 @@ function BottomBarBoundary(): React.ReactNode {
         }
       >
         <WidgetBoundary label="底栏" resetKey={chapterKey} onReturnToShelf={resetReaderSession}>
-          <BottomBar />
+          <BottomBar autoScroll={autoScroll} />
         </WidgetBoundary>
       </div>
       {isZenMode && hasBook ? <ZenProgress /> : null}
@@ -489,9 +548,15 @@ function SourceReloadNotice(): React.ReactNode {
 }
 
 function ReaderLayout(): React.ReactNode {
-  const sessionKey = useReaderSelector(
-    state => `${state.currentBook?.id ?? 'none'}-${state.openSequence}`,
+  const { sessionKey, currentChapterIndex } = useReaderSelector(
+    state => ({
+      sessionKey: `${state.currentBook?.id ?? 'none'}-${state.openSequence}`,
+      currentChapterIndex: state.currentChapterIndex,
+    }),
+    shallowEqual,
   );
+  const reader = React.useContext(ReaderStoreContext);
+  const { getViewport } = useUIActions();
   const {
     hiddenFileInputRef,
     handleFileLoaded,
@@ -499,6 +564,36 @@ function ReaderLayout(): React.ReactNode {
   } = useReaderActions();
   const dragDepth = React.useRef(0);
   const [draggingBook, setDraggingBook] = React.useState(false);
+  const [rsvp, setRsvp] = React.useState<RsvpRequest | null>(null);
+  if (
+    rsvp &&
+    (rsvp.sessionKey !== sessionKey ||
+      (rsvp.chapterIndex !== undefined && rsvp.chapterIndex !== currentChapterIndex))
+  ) {
+    setRsvp(null);
+  }
+
+  const startRsvp = React.useCallback(
+    (selection?: TextSelectionData) => {
+      const state = reader?.getState();
+      const book = state?.currentBook;
+      const viewport = getViewport();
+      const source = viewport ? captureRsvpSource(viewport, selection) : null;
+      if (!reader || !state || !book || !viewport || !source) {
+        showToast('当前位置没有可速读的正文');
+        return;
+      }
+      setRsvp({
+        sessionKey: `${book.id}-${state.openSequence}`,
+        viewport,
+        source,
+        navigation: reader.navigation,
+        bookId: book.id,
+        chapterIndex: book.format === 'epub' ? state.currentChapterIndex : undefined,
+      });
+    },
+    [getViewport, reader],
+  );
 
   return (
     <div
@@ -544,7 +639,7 @@ function ReaderLayout(): React.ReactNode {
         </div>
       ) : null}
       <WidgetBoundary label="顶栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
-        <Header />
+        <Header onStartRsvp={startRsvp} />
       </WidgetBoundary>
 
       <div className="reader-print-shell flex flex-1 overflow-hidden relative">
@@ -561,7 +656,7 @@ function ReaderLayout(): React.ReactNode {
           </ErrorBoundary>
 
           <WidgetBoundary label="划词菜单" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
-            <TextSelectionMenu />
+            <TextSelectionMenu onStartRsvp={startRsvp} />
             <ReaderHighlightBoundary key={sessionKey} />
           </WidgetBoundary>
           <TtsPlayerBoundary />
@@ -570,7 +665,7 @@ function ReaderLayout(): React.ReactNode {
         </main>
       </div>
 
-      <BottomBarBoundary />
+      <ReaderControls rsvp={rsvp} onStartRsvp={startRsvp} onCloseRsvp={() => setRsvp(null)} />
       <ReadingTimer />
 
       {/* Hidden File Input for Web File Picker Fallback */}
@@ -589,8 +684,6 @@ function ReaderLayout(): React.ReactNode {
           e.target.value = '';
         }}
       />
-
-      <ReaderModals />
     </div>
   );
 }
