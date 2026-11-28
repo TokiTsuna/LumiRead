@@ -335,6 +335,8 @@ test('MermaidModal 与 TextSelectionMenu 复制成功与失败反馈：成功显
       cycleTheme: () => {},
       sidebarTab: 'toc',
       setSidebarTab: () => {},
+      sidebarWidth: 288,
+      setSidebarWidth: () => {},
       isSidebarOpen: false,
       setIsSidebarOpen: () => {},
       isSettingsOpen: false,

@@ -15,7 +15,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       const heading = page.locator('.epub-content h1');
       await expect(heading).toHaveText('第一章：序幕与启程');
       await page.keyboard.press('Control+f');
-      const input = page.getByRole('textbox', { name: '搜索文档全文' });
+      const input = page.getByRole('searchbox', { name: '搜索文档全文' });
       await expect(input).toBeFocused();
       const regex = page.getByRole('button', { name: '正则表达式' });
       await regex.click();
@@ -280,7 +280,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
 
         // Full-text search across unopened Chapter 3.
         await page.getByRole('tab', { name: '搜索' }).click();
-        const searchInput = page.getByRole('textbox', { name: '搜索文档全文' });
+        const searchInput = page.getByRole('searchbox', { name: '搜索文档全文' });
         await searchInput.fill('LUMINEBULA_SEARCH_TOKEN');
         await page.getByRole('button', { name: '查找' }).click();
 

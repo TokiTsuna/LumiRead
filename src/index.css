@@ -1032,10 +1032,14 @@
     transition: opacity 120ms var(--ease-out);
   }
   .sidebar[data-open='true'] {
-    width: 18rem;
+    width: var(--sidebar-width, 18rem);
     @starting-style {
       opacity: 0;
     }
+  }
+  /* Keep the reader's flex allocation constant until the resize is committed. */
+  .sidebar[data-open='true'][data-resizing] {
+    margin-inline-end: calc(var(--sidebar-committed-width) - var(--sidebar-width));
   }
 }
 @media (prefers-reduced-motion: reduce) {

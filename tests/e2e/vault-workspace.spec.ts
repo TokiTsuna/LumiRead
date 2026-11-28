@@ -128,10 +128,13 @@ test('MHTML 通过原生文件对话框和 Worker 打开，复用大纲和搜索
       await expect(content.locator('img[alt="Remote image"]')).not.toHaveAttribute('src');
 
       await page.getByRole('tab', { name: '搜索' }).click();
-      const search = page.getByRole('textbox', { name: '搜索文档全文' });
+      const search = page.getByRole('searchbox', { name: '搜索文档全文' });
       await search.fill('Offline archive phrase');
       await search.press('Enter');
       await expect(content.locator('[data-search-index]').first()).toHaveText(
+        'Offline archive phrase',
+      );
+      await expect(page.getByRole('list', { name: '搜索结果' }).locator('mark')).toHaveText(
         'Offline archive phrase',
       );
       await handle.assertNoRuntimeErrors();

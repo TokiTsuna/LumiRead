@@ -680,11 +680,13 @@ test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称�
   try {
     const tocFilter = harness.container.querySelector('input[aria-label="筛选目录章节"]');
     assert.ok(tocFilter);
-    const guideList = harness.container.querySelector('[data-toc-level="2"].border-l-2');
-    assert.ok(guideList, '二级目录必须渲染瑞士引导线');
-    assert.equal(guideList.getAttribute('style'), null, '目录引导线不得使用内联 style');
-    assert.ok(guideList.className.includes('border-current'), '引导线使用主题色 border-current');
-    assert.ok(guideList.className.includes('opacity-95'));
+    const guideRow = harness.container.querySelector('[data-toc-level="2"]');
+    const rail = guideRow?.querySelector('[data-toc-rail="1"]');
+    assert.ok(rail, '二级目录必须渲染祖先导轨');
+    assert.equal(guideRow?.getAttribute('style'), null, '目录行不得使用内联 style');
+    assert.equal(rail.getAttribute('style'), null, '目录引导线不得使用内联 style');
+    assert.ok(rail.className.includes('bg-m3e-outline-variant/75'));
+    assert.ok(rail.classList.contains('bottom-0'), '导轨连续延伸到下一行');
 
     // 全文搜索输入与清空按钮。
     await harness.setOptions({ sidebarTab: 'search' });
@@ -698,23 +700,71 @@ test('C-46/C-41 筛选、全文搜索、颜色筛选控件具备可访问名称�
       '搜索清空按钮必须有可访问名称',
     );
 
-    // 笔记颜色筛选 select。
+    // 笔记颜色筛选。
     await harness.setOptions({ sidebarTab: 'highlights' });
-    const select = harness.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="按高亮颜色筛选笔记"]',
+    const colors = harness.container.querySelector(
+      '[role="group"][aria-label="按高亮颜色筛选笔记"]',
     );
-    assert.ok(select);
-    assert.ok(
-      select.className.includes('[color-scheme:light_dark]'),
-      'select 交由 color-scheme 渲染',
-    );
-    for (const option of Array.from(select.querySelectorAll('option'))) {
-      assert.equal(
-        option.getAttribute('class'),
-        null,
-        `option 不得硬编码深色类：${option.textContent}`,
+    assert.ok(colors);
+    assert.equal(colors.querySelectorAll('button[aria-pressed]').length, 6);
+    const all = colors.querySelector('button[aria-pressed="true"]');
+    assert.equal(all?.textContent?.trim(), '全部');
+    const green = colors.querySelector<HTMLButtonElement>('button[aria-label="清新绿"]');
+    assert.ok(green);
+    assert.equal(green.getAttribute('aria-pressed'), 'false');
+    assert.ok(green.querySelector('.bg-emerald-400'));
+    await harness.React.act(async () => green.click());
+    assert.equal(green.getAttribute('aria-pressed'), 'true');
+    assert.equal(all?.getAttribute('aria-pressed'), 'false');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('大纲批量折叠保留唯一根节点，定位当前章节会展开其祖先并清空筛选', async () => {
+  const toc = [
+    {
+      id: 'root',
+      title: '文档',
+      level: 1,
+      children: [
+        {
+          id: 'branch',
+          title: '子节',
+          level: 2,
+          children: [
+            {
+              id: 'active',
+              title: '当前章节',
+              level: 3,
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const harness = await mountSidebar({ toc, activeTocId: 'active' });
+  try {
+    const click = async (label: string) => {
+      const button = harness.container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
       );
-    }
+      assert.ok(button, label);
+      await harness.React.act(async () => button.click());
+    };
+    const activeRow = () => harness.container.querySelector('[aria-current="location"]');
+    await click('全部折叠');
+    assert.match(harness.container.textContent ?? '', /子节/);
+    assert.equal(activeRow(), null);
+    const filter =
+      harness.container.querySelector<HTMLInputElement>('[aria-label="筛选目录章节"]')!;
+    await setInputValue(harness.React, filter, '无结果');
+    await click('定位当前章节');
+    assert.equal(filter.value, '');
+    assert.match(activeRow()?.textContent ?? '', /当前章节/);
+    assert.ok(
+      activeRow()?.closest('[data-toc-level]')?.querySelector('[data-toc-rail="1"].rounded-b-full'),
+    );
   } finally {
     await harness.cleanup();
   }

@@ -148,8 +148,11 @@ export function m3eChip({
     selected
       ? 'border-transparent bg-m3e-secondary-container text-m3e-on-secondary-container'
       : 'border-m3e-outline-variant bg-m3e-container-low text-m3e-on-surface-variant',
+    interactive && 'cursor-pointer active:rounded-m3e-xs focus-visible:outline-2',
     interactive &&
-      'cursor-pointer active:rounded-m3e-xs hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+      (selected
+        ? 'focus-visible:-outline-offset-2 focus-visible:outline-m3e-on-secondary-container'
+        : 'hover:bg-m3e-state-hover focus-visible:outline-offset-2 focus-visible:outline-m3e-primary'),
     className,
   );
 }

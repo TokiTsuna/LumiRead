@@ -360,7 +360,7 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
     await page.keyboard.press('ArrowRight');
     await expect.poll(async () => Math.abs(await left())).toBeLessThanOrEqual(1);
     await page.keyboard.press('Control+f');
-    const search = page.getByRole('textbox').filter({ visible: true }).last();
+    const search = page.getByRole('searchbox', { name: '搜索文档全文' });
     await search.fill('软件');
     await search.press('Enter');
     await expect(content.locator('mark.search-highlight')).toHaveCount(2);

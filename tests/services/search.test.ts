@@ -889,6 +889,28 @@ test('EPUB 摘要截断为 20 条时正文仍完整高亮，摘要 matchIndex �
   }
 });
 
+test('SearchMatch 摘要范围区分重复命中，并保留正则匹配原文', () => {
+  const book = makeSearchBook('snippet-range', 'markdown');
+  const { matches } = searchDocumentOutcome(book, '先 Needle 再 needle', undefined, 'needle');
+  assert.deepEqual(
+    matches.map(({ snippet, snippetMatch }) => {
+      assert.ok(snippetMatch);
+      return snippet.slice(snippetMatch.start, snippetMatch.end);
+    }),
+    ['Needle', 'needle'],
+  );
+
+  const text = `${'长'.repeat(44)}Code   123 End`;
+  const result = searchDocumentOutcome(book, text, undefined, 'Code\\s+\\d+', undefined, {
+    regex: true,
+  }).matches[0];
+  assert.ok(result?.snippetMatch);
+  assert.equal(
+    result.snippet.slice(result.snippetMatch.start, result.snippetMatch.end),
+    'Code 123',
+  );
+});
+
 test('B-05 Markdown 命中语义不变，同时提供截断元数据', () => {
   const book = makeSearchBook('b05-markdown', 'markdown');
   const text = Array.from({ length: 70 }, () => 'lumen').join(' ');

@@ -45,6 +45,7 @@ export function buildTocIndex(toc: TocItem[]): {
   rows: IndexedTocItem[];
   isUnread(id: string, readThrough: number | undefined): boolean;
   unreadAfter(active: string | null): number | undefined;
+  ancestryFor(id: string): string[];
   activeFlags(active: string | null): Map<string, TocActiveState>;
 } {
   const rows: IndexedTocItem[] = [];
@@ -101,6 +102,13 @@ export function buildTocIndex(toc: TocItem[]): {
   return {
     rows,
     unreadAfter,
+    ancestryFor(id) {
+      const ancestors: string[] = [];
+      for (let parent = ids.get(id)?.parent; parent; parent = parent.parent) {
+        ancestors.push(parent.id);
+      }
+      return ancestors;
+    },
     isUnread(id, readThrough) {
       return readThrough !== undefined && (ids.get(id)?.index ?? 0) > readThrough;
     },
@@ -186,6 +194,19 @@ export function formatTocNumber(level: number, index: number, parentPrefix: stri
   return parentPrefix ? `${parentPrefix}.${index + 1}` : String(index + 1);
 }
 
+export function collectCollapseAllTargets(toc: TocItem[]): string[] {
+  const targets: string[] = [];
+  function visit(items: TocItem[]): void {
+    for (const item of items) {
+      if (!item.children?.length) continue;
+      targets.push(item.id);
+      visit(item.children);
+    }
+  }
+  visit(toc);
+  return toc.length === 1 && targets.length > 1 ? targets.slice(1) : targets;
+}
+
 /**
  * 侧栏日期格式化纯函数：侧栏多处显示 `new Date(ts).toLocaleDateString()`，
  * 集中后可按传入 locale 单测，也避免在 render 体内重复构造日期格式器。
@@ -207,12 +228,27 @@ export function highlightColorDotClass(color: string): string {
     case 'yellow':
       return 'bg-yellow-400';
     case 'green':
-      return 'bg-green-400';
+      return 'bg-emerald-400';
     case 'blue':
       return 'bg-blue-400';
     case 'pink':
       return 'bg-pink-400';
     default:
       return 'bg-purple-400';
+  }
+}
+
+export function highlightColorBorderClass(color: string): string {
+  switch (color) {
+    case 'yellow':
+      return 'border-yellow-400';
+    case 'green':
+      return 'border-emerald-400';
+    case 'blue':
+      return 'border-blue-400';
+    case 'pink':
+      return 'border-pink-400';
+    default:
+      return 'border-purple-400';
   }
 }

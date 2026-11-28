@@ -1,5 +1,14 @@
-import { useDeferredValue, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, FileText, Folder } from 'lucide-react';
+import { useDeferredValue, useMemo, useState, type ReactElement } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderX,
+  RefreshCw,
+  SearchX,
+} from 'lucide-react';
 import { cn, m3eButton } from '@/components/ui/m3e';
 import { VirtualSidebarList } from './VirtualSidebarList';
 import { vaultController } from '@/controllers/vaultController';
@@ -7,22 +16,41 @@ import { useStoreSelector } from '@/state/createStore';
 import { showToast } from '@/utils/toastBus';
 import { vaultAncestorsExpanded } from '@/utils/vaultPaths';
 import type { SessionFilePayload, VaultEntry } from '../../../shared/ipcContract';
+import { SidebarTabPane } from './primitives/SidebarTabPane';
+import { SidebarSearchField } from './primitives/SidebarSearchField';
+import { SidebarMetaStrip } from './primitives/SidebarMetaStrip';
+import { SidebarNotice } from './primitives/SidebarNotice';
+import { SidebarEmptyState } from './primitives/SidebarEmptyState';
+import { SidebarLoadingState } from './primitives/SidebarLoadingState';
+import { SidebarListItem } from './primitives/SidebarListItem';
+import { SidebarRowAction } from './primitives/SidebarRowActions';
 
 interface VaultTabProps {
   onOpenFile(payload: SessionFilePayload): Promise<void>;
   controller?: typeof vaultController;
+  activeSourcePath?: string;
 }
 
 const INDENT = [
-  'pl-0',
-  'pl-3',
-  'pl-6',
-  'pl-9',
-  'pl-12',
-  'pl-[60px]',
-  'pl-[72px]',
-  'pl-[84px]',
-  'pl-24',
+  'ml-0',
+  'ml-3',
+  'ml-6',
+  'ml-9',
+  'ml-12',
+  'ml-[60px]',
+  'ml-[72px]',
+  'ml-[84px]',
+  'ml-24',
+];
+const RAIL_LEFT = [
+  'left-[13px]',
+  'left-[25px]',
+  'left-[37px]',
+  'left-[49px]',
+  'left-[61px]',
+  'left-[73px]',
+  'left-[85px]',
+  'left-[97px]',
 ];
 
 function visibleRows(entries: VaultEntry[], expanded: ReadonlySet<string>, query: string) {
@@ -36,17 +64,33 @@ function visibleRows(entries: VaultEntry[], expanded: ReadonlySet<string>, query
   });
 }
 
-export function VaultTab({ onOpenFile, controller = vaultController }: VaultTabProps) {
+function activeRelativePath(root: string, source: string | undefined): string | undefined {
+  if (!source) return undefined;
+  const prefix = root.replaceAll('\\', '/').replace(/\/+$/, '') + '/';
+  const path = source.replaceAll('\\', '/');
+  const windows = /^[a-z]:\//i.test(prefix) || prefix.startsWith('//');
+  const comparable = windows ? path.toLowerCase() : path;
+  const base = windows ? prefix.toLowerCase() : prefix;
+  return comparable.startsWith(base) ? path.slice(prefix.length) : undefined;
+}
+
+export function VaultTab({
+  onOpenFile,
+  controller = vaultController,
+  activeSourcePath,
+}: VaultTabProps): ReactElement {
   const { vault, tree, expanded, choosing, error } = useStoreSelector(
     controller.store,
     state => state,
   );
   const [query, setQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const deferredQuery = useDeferredValue(query).trim().toLowerCase();
   const rows = useMemo(
     () => visibleRows(tree.entries, expanded, deferredQuery),
     [tree.entries, expanded, deferredQuery],
   );
+  const activePath = vault ? activeRelativePath(vault.realPath, activeSourcePath) : undefined;
 
   async function openFile(path: string): Promise<void> {
     try {
@@ -59,115 +103,167 @@ export function VaultTab({ onOpenFile, controller = vaultController }: VaultTabP
     }
   }
 
+  async function refresh(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await controller.refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
-    <>
-      <div className="mb-2.5 flex flex-wrap gap-1.5 text-xs">
-        <button
-          type="button"
-          className={m3eButton({ variant: 'tonal', size: 'sm', className: 'px-3 py-1 text-xs' })}
-          disabled={choosing}
-          onClick={() => void controller.choose()}
-        >
-          打开文件夹
-        </button>
-        {vault ? (
+    <SidebarTabPane
+      headerBar={
+        vault ? (
+          <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-m3e-outline-variant/40 px-2.5">
+            <FolderOpen aria-hidden="true" className="size-3.5 shrink-0 text-m3e-primary" />
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold" title={vault.realPath}>
+              {vault.name}
+            </span>
+            <div className="flex items-center">
+              <SidebarRowAction
+                aria-label="刷新"
+                title="刷新"
+                disabled={choosing || refreshing}
+                onClick={() => void refresh()}
+              >
+                <RefreshCw aria-hidden="true" className="size-3.5" />
+              </SidebarRowAction>
+              <SidebarRowAction
+                aria-label="打开文件夹"
+                title="打开文件夹"
+                disabled={choosing}
+                onClick={() => void controller.choose()}
+              >
+                <Folder aria-hidden="true" className="size-3.5" />
+              </SidebarRowAction>
+              <SidebarRowAction
+                aria-label="关闭文件夹"
+                title="关闭文件夹"
+                disabled={choosing}
+                onClick={() => void controller.close()}
+              >
+                <FolderX aria-hidden="true" className="size-3.5" />
+              </SidebarRowAction>
+            </div>
+          </div>
+        ) : null
+      }
+      toolbar={
+        vault || error ? (
           <>
-            <button
-              type="button"
-              className={m3eButton({
-                variant: 'outlined',
-                size: 'sm',
-                className: 'px-3 py-1 text-xs',
-              })}
-              onClick={() => void controller.refresh()}
-            >
-              刷新
-            </button>
-            <button
-              type="button"
-              className={m3eButton({
-                variant: 'outlined',
-                size: 'sm',
-                className: 'px-3 py-1 text-xs',
-              })}
-              disabled={choosing}
-              onClick={() => void controller.close()}
-            >
-              关闭文件夹
-            </button>
+            {vault ? (
+              <SidebarSearchField
+                label="筛选文件"
+                placeholder="筛选文件"
+                value={query}
+                onChange={setQuery}
+              />
+            ) : null}
+            {error ? <SidebarNotice tone="error">{error}</SidebarNotice> : null}
           </>
-        ) : null}
-      </div>
-      {error ? (
-        <p
-          role="status"
-          className="mb-2 rounded-m3e-md bg-m3e-error-container px-2.5 py-1.5 text-xs text-m3e-on-error-container"
-        >
-          {error}
-        </p>
+        ) : null
+      }
+      metaStrip={
+        vault && (tree.truncated || tree.expandedWatchOnly) ? (
+          <SidebarMetaStrip className="border-0">
+            {tree.truncated ? '已达到目录扫描上限' : '自动监听已展开的目录，可手动刷新全部'}
+          </SidebarMetaStrip>
+        ) : null
+      }
+    >
+      {choosing || refreshing ? (
+        <SidebarLoadingState label={choosing ? '正在打开文件夹…' : '正在刷新文件…'} />
       ) : null}
-      {vault ? (
-        <>
-          <p
-            className="mb-2 truncate text-sm font-semibold text-m3e-on-surface"
-            title={vault.realPath}
-          >
-            {vault.name}
-          </p>
-          <input
-            type="search"
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-            aria-label="筛选文件"
-            placeholder="筛选文件"
-            className="mb-2 w-full rounded-full border border-m3e-outline-variant/75 bg-m3e-container-default px-3 py-1.5 text-xs text-m3e-on-surface outline-none focus:border-m3e-primary focus:bg-m3e-surface placeholder:text-m3e-on-surface-variant"
+      {!vault ? (
+        choosing ? null : (
+          <SidebarEmptyState
+            icon={FolderOpen}
+            title="尚未打开本地文件夹"
+            description="打开 Vault 后，阅读时可直接访问相对图片与 Markdown 链接。"
+            action={
+              <button
+                type="button"
+                aria-label="打开文件夹"
+                onClick={() => void controller.choose()}
+                className={m3eButton({
+                  variant: 'tonal',
+                  size: 'sm',
+                  className: 'motion-reduce:active:scale-100',
+                })}
+              >
+                打开文件夹
+              </button>
+            }
           />
-          {tree.truncated ? (
-            <p className="mb-2 text-xs text-m3e-on-surface-variant">已达到目录扫描上限</p>
-          ) : null}
-          {tree.expandedWatchOnly ? (
-            <p className="mb-2 text-xs text-m3e-on-surface-variant">
-              自动监听已展开的目录，可手动刷新全部
-            </p>
-          ) : null}
-          {deferredQuery && rows.length === 0 ? (
-            <p className="text-xs text-m3e-on-surface-variant">没有匹配的文件</p>
-          ) : null}
-          <VirtualSidebarList
-            items={rows}
-            rowHeight={30}
-            label="Vault 文件"
-            renderRow={row => {
-              const isDirectory = row.kind === 'directory';
-              const isExpanded = expanded.has(row.path);
-              const Icon = isDirectory ? Folder : FileText;
-              const Chevron = isExpanded ? ChevronDown : ChevronRight;
-              return (
-                <button
-                  type="button"
-                  title={row.path}
-                  aria-expanded={isDirectory ? isExpanded : undefined}
-                  className={cn(
-                    'flex h-full w-full items-center gap-1.5 rounded-m3e-sm px-1.5 text-left text-xs text-m3e-on-surface hover:bg-m3e-state-hover cursor-pointer',
-                    deferredQuery ? '' : INDENT[row.depth],
-                  )}
-                  onClick={() =>
-                    isDirectory ? controller.toggle(row.path) : void openFile(row.path)
-                  }
-                >
-                  {isDirectory ? <Chevron size={12} aria-hidden="true" /> : null}
-                  <Icon
-                    size={14}
+        )
+      ) : deferredQuery && !rows.length ? (
+        <SidebarEmptyState icon={SearchX} title="没有匹配的文件" />
+      ) : (
+        <VirtualSidebarList
+          items={rows}
+          rowHeight={30}
+          rowGapClassName=""
+          label="Vault 文件"
+          renderRow={row => {
+            const isDirectory = row.kind === 'directory';
+            const isExpanded = expanded.has(row.path);
+            const isCurrent = !isDirectory && activePath === row.path;
+            const depth = deferredQuery ? 0 : Math.min(row.depth, INDENT.length - 1);
+            const Icon = isDirectory ? Folder : FileText;
+            const Chevron = isExpanded ? ChevronDown : ChevronRight;
+            return (
+              <div className="relative flex h-full items-stretch">
+                {RAIL_LEFT.slice(0, depth).map((left, index) => (
+                  <span
+                    key={left}
                     aria-hidden="true"
-                    className="shrink-0 text-m3e-on-surface-variant"
+                    data-vault-rail={index + 1}
+                    className={cn(
+                      'pointer-events-none absolute inset-y-0 z-10 w-px bg-m3e-outline-variant/50',
+                      left,
+                    )}
                   />
-                  <span className="truncate">{deferredQuery ? row.path : row.name}</span>
-                </button>
-              );
-            }}
-          />
-        </>
-      ) : null}
-    </>
+                ))}
+                <SidebarListItem
+                  variant="row"
+                  active={isCurrent}
+                  className={cn('min-w-0 flex-1', INDENT[depth])}
+                >
+                  <button
+                    type="button"
+                    title={row.path}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    aria-expanded={isDirectory ? isExpanded : undefined}
+                    className={cn(
+                      'flex h-full w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-m3e-sm px-1.5 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2',
+                      isCurrent
+                        ? 'font-semibold text-m3e-on-primary-container focus-visible:outline-m3e-on-primary-container'
+                        : 'focus-visible:outline-m3e-primary',
+                    )}
+                    onClick={() =>
+                      isDirectory ? controller.toggle(row.path) : void openFile(row.path)
+                    }
+                  >
+                    <span className="flex w-3.5 shrink-0 justify-center" aria-hidden="true">
+                      {isDirectory ? <Chevron className="size-3" /> : null}
+                    </span>
+                    <Icon
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        isCurrent ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface-variant',
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{deferredQuery ? row.path : row.name}</span>
+                  </button>
+                </SidebarListItem>
+              </div>
+            );
+          }}
+        />
+      )}
+    </SidebarTabPane>
   );
 }

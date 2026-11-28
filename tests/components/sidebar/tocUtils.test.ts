@@ -60,7 +60,7 @@ test('B-34 formatBookmarkProgress 解析 location 百分比并兜底 0%', () => 
 
 test('B-34 highlightColorDotClass 覆盖五种颜色并回退紫色', () => {
   assert.equal(highlightColorDotClass('yellow'), 'bg-yellow-400');
-  assert.equal(highlightColorDotClass('green'), 'bg-green-400');
+  assert.equal(highlightColorDotClass('green'), 'bg-emerald-400');
   assert.equal(highlightColorDotClass('blue'), 'bg-blue-400');
   assert.equal(highlightColorDotClass('pink'), 'bg-pink-400');
   assert.equal(highlightColorDotClass('purple'), 'bg-purple-400');

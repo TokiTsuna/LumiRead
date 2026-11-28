@@ -129,6 +129,7 @@ export interface SearchMatch {
   chapterTitle?: string;
   targetId?: string;
   snippet: string;
+  snippetMatch?: { start: number; end: number };
   matchIndex: number;
   rawText: string;
 }

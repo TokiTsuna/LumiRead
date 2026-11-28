@@ -138,16 +138,26 @@ type SearchBook = Pick<BookMetadata, 'id' | 'format'> & Partial<BookMetadata>;
 const MAX_RESULTS = 60;
 const MAX_EPUB_CHAPTER_RESULTS = 20;
 
-function buildSnippet(text: string, start: number, end: number): string {
+function buildSnippet(
+  text: string,
+  start: number,
+  end: number,
+): Pick<SearchMatch, 'snippet' | 'snippetMatch'> {
   const windowStart = Math.max(0, start - 40);
   // A regex may match most of a chapter; never copy that into a Sidebar row.
   const windowEnd = Math.min(text.length, end + 40, windowStart + 160);
-  const body = text
-    .slice(windowStart, windowEnd)
-    .split(SEARCH_BLOCK_SEPARATOR)
-    .join(' ')
-    .replace(/\s+/g, ' ');
-  return (windowStart > 0 ? '...' : '') + body + (windowEnd < text.length ? '...' : '');
+  const raw = text.slice(windowStart, windowEnd).split(SEARCH_BLOCK_SEPARATOR).join(' ');
+  const collapse = (value: string) => value.replace(/\s+/g, ' ');
+  const prefix = windowStart > 0 ? '...' : '';
+  const before = collapse(raw.slice(0, start - windowStart));
+  const sharedSpace = before.endsWith(' ') && /^\s/.test(raw.slice(start - windowStart));
+  return {
+    snippet: prefix + collapse(raw) + (windowEnd < text.length ? '...' : ''),
+    snippetMatch: {
+      start: prefix.length + before.length - Number(sharedSpace),
+      end: prefix.length + collapse(raw.slice(0, end - windowStart)).length,
+    },
+  };
 }
 
 function createOutcome(query: string, textRange?: CorpusMatch) {
@@ -168,7 +178,7 @@ function createOutcome(query: string, textRange?: CorpusMatch) {
               ? `search-md-${count}`
               : `search-epub-${chapterIndex}-${count}`,
           ...(chapterIndex === undefined ? {} : { chapterIndex, chapterTitle: title }),
-          snippet: buildSnippet(text, start, end),
+          ...buildSnippet(text, start, end),
           matchIndex: count,
           rawText: options.regex ? query : query.replace(/\s+/g, ' '),
         });

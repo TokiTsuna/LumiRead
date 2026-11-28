@@ -41,6 +41,8 @@ import { normalizeSearchQuery, validateSearchQuery, type SearchOptions } from '@
 import { HighlightsTab } from './sidebar/HighlightsTab';
 import { BookmarksTab } from './sidebar/BookmarksTab';
 import { sidebarTabs, SidebarTabNav } from './sidebar/SidebarTabNav';
+import { SidebarResizeHandle } from './sidebar/SidebarResizeHandle';
+import { DEFAULT_SIDEBAR_WIDTH } from '@/contexts/UIContext';
 import { VaultTab } from './sidebar/VaultTab';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
@@ -62,7 +64,11 @@ type PendingDelete =
   | { kind: 'highlight'; id: string }
   | { kind: 'bookmark'; id: string };
 
-function LiveAssetsPanel(): React.ReactElement {
+function LiveAssetsPanel({
+  children,
+}: {
+  children: (assetsContent: React.ReactElement, count: number) => React.ReactElement;
+}): React.ReactElement {
   const uiActions = useOptionalUIActions();
   const getViewport = uiActions?.getViewport;
   const readerScope = useContext(ReaderStoreContext);
@@ -129,22 +135,29 @@ function LiveAssetsPanel(): React.ReactElement {
     [navigation, bookId, format, chapterIndex, getViewport],
   );
 
-  return <AssetsTab assets={assets} onSelectAsset={handleSelectAsset} />;
+  return children(<AssetsTab assets={assets} onSelectAsset={handleSelectAsset} />, assets.length);
 }
 
 const SidebarComponent: React.FC = () => {
-  const { isSidebarOpen, sidebarTab, searchFocusRequest, spoilerFreeToc, scriptConversion } =
-    useUISelector(
-      state => ({
-        isSidebarOpen: state.isSidebarOpen,
-        sidebarTab: state.sidebarTab,
-        searchFocusRequest: state.searchFocusRequest,
-        scriptConversion: state.settings.scriptConversion,
-        spoilerFreeToc: state.settings.spoilerFreeToc,
-      }),
-      shallowEqual,
-    );
-  const { setIsSidebarOpen, setSidebarTab, updateSettings } = useUIActions();
+  const {
+    isSidebarOpen,
+    sidebarTab,
+    sidebarWidth,
+    searchFocusRequest,
+    spoilerFreeToc,
+    scriptConversion,
+  } = useUISelector(
+    state => ({
+      isSidebarOpen: state.isSidebarOpen,
+      sidebarTab: state.sidebarTab,
+      sidebarWidth: state.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH,
+      searchFocusRequest: state.searchFocusRequest,
+      scriptConversion: state.settings.scriptConversion,
+      spoilerFreeToc: state.settings.spoilerFreeToc,
+    }),
+    shallowEqual,
+  );
+  const { setIsSidebarOpen, setSidebarTab, setSidebarWidth, updateSettings } = useUIActions();
   const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
   const {
@@ -194,12 +207,19 @@ const SidebarComponent: React.FC = () => {
   const [highlightQuery, setHighlightQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [collapsedItems, setCollapsedItems] = useState<Record<string, boolean>>({});
+  const [tocScrollRequest, setTocScrollRequest] = useState<{ key: string; nonce: number }>();
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const idPrefix = useId();
   const deferredFilter = useDeferredValue(tocFilter);
   const deferredHighlightQuery = useDeferredValue(highlightQuery).trim().toLowerCase();
   const previousFocusRequest = useRef(searchFocusRequest);
+  const applySidebarWidth = useCallback(
+    (sidebar: HTMLElement | null) => {
+      sidebar?.style.setProperty('--sidebar-width', `${sidebarWidth}px`);
+    },
+    [sidebarWidth],
+  );
 
   // Conditional children have attached their refs before the parent's layout effect.
   // Prevent focus from scrolling the reader while the sidebar is transitioning.
@@ -274,6 +294,17 @@ const SidebarComponent: React.FC = () => {
     [visibleIndex, activeTocId],
   );
   const readThrough = tocIndex.unreadAfter(activeTocId);
+  function locateActiveToc(): void {
+    const row = readThrough === undefined ? undefined : tocIndex.rows[readThrough];
+    if (!row) return;
+    setTocFilter('');
+    setCollapsedItems(previous => {
+      const next = { ...previous };
+      for (const id of tocIndex.ancestryFor(row.id)) delete next[id];
+      return next;
+    });
+    setTocScrollRequest(previous => ({ key: row.id, nonce: (previous?.nonce ?? 0) + 1 }));
+  }
   const isUnread = useCallback(
     (id: string) => tocIndex.isUnread(id, readThrough),
     [tocIndex, readThrough],
@@ -363,172 +394,197 @@ const SidebarComponent: React.FC = () => {
 
   // Keep the narrow desktop drawer within the reader, below the window controls.
   const isElectron = typeof window !== 'undefined' && window.electronAPI?.isElectron === true;
+  const drawerPosition = isElectron ? 'absolute' : 'fixed';
+  const activeTabLabel = sidebarTabs(isElectron).find(tab => tab.id === sidebarTab)?.label;
   return (
-    <aside
-      data-open={isSidebarOpen || undefined}
-      className={cn(
-        'sidebar inset-y-0 left-0 z-40 max-w-[85vw] flex flex-col select-none font-sans bg-m3e-container-low text-m3e-on-surface rounded-r-m3e-xl shadow-m3e-3 border-r border-m3e-outline-variant/60 md:relative md:rounded-none md:shadow-none md:border-r md:border-m3e-outline-variant/50',
-        isElectron ? 'absolute' : 'fixed',
-      )}
-    >
-      {/* Top Header */}
-      <div className="px-3.5 py-2.5 border-b border-m3e-outline-variant/45 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-2 font-semibold tracking-wide text-m3e-on-surface">
-          <span aria-hidden="true" className="size-2 rounded-full bg-m3e-primary inline-block" />
-          <span>目录导航</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setIsSidebarOpen(false)}
-          aria-label="关闭侧边栏"
-          className={m3eIconButton({
-            variant: 'standard',
-            size: 'sm',
-            className: 'size-7 p-1 md:hidden',
-          })}
-        >
-          <X aria-hidden="true" className="w-4 h-4" />
-        </button>
-      </div>
-
-      <SidebarTabNav
-        activeTab={sidebarTab}
-        isElectron={isElectron}
-        idPrefix={idPrefix}
-        onSelectTab={(tab: SidebarTab) => setSidebarTab(tab)}
-      />
-
-      {sidebarTabs(isElectron)
-        .filter(tab => tab.id !== sidebarTab)
-        .map(tab => (
-          <div
-            key={tab.id}
-            role="tabpanel"
-            hidden
-            id={`${idPrefix}-panel-${tab.id}`}
-            aria-labelledby={`${idPrefix}-tab-${tab.id}`}
-          />
-        ))}
+    <>
       <div
-        key={sidebarTab}
-        role="tabpanel"
-        id={`${idPrefix}-panel-${sidebarTab}`}
-        aria-labelledby={`${idPrefix}-tab-${sidebarTab}`}
-        tabIndex={0}
-        className="flex min-h-0 flex-1 flex-col p-3"
-      >
-        {isElectron && sidebarTab === 'vault' ? <VaultTab onOpenFile={openFilePayload} /> : null}
-        {sidebarTab === 'toc' && (
-          <TocTab
-            toc={toc}
-            filteredToc={filteredToc}
-            activeFlags={tocActiveMap}
-            spoilerFreeToc={spoilerFreeToc ?? false}
-            isUnread={isUnread}
-            isFiltering={deferredFilter.trim().length > 0}
-            onToggleSpoilerFreeToc={toggleSpoilerFreeToc}
-            collapsedItems={collapsedItems}
-            filterQuery={tocFilter}
-            onFilterChange={setTocFilter}
-            onToggleCollapse={toggleCollapse}
-            onSelect={selectTocItem}
-            subView={tocSubView}
-            onSubViewChange={setTocSubView}
-            assetsContent={<LiveAssetsPanel />}
-          />
+        aria-hidden="true"
+        data-print-hide=""
+        className={cn(
+          'inset-0 z-30 bg-[var(--theme-overlay)] md:hidden',
+          drawerPosition,
+          isSidebarOpen ? undefined : 'hidden',
         )}
-
-        {sidebarTab === 'library' && (
-          <LibraryTab
-            books={books}
-            currentBookId={currentBook?.id}
-            onOpenBook={handleOpenBook}
-            onRequestDeleteBook={requestDeleteBook}
-          />
-        )}
-
-        {sidebarTab === 'search' && (
-          <SearchTab
-            searchInputRef={searchInputRef}
-            searchInputValue={searchInputVal}
-            onSearchInputChange={handleSearchInputChange}
-            onSearchSubmit={event => {
-              event.preventDefault();
-              submitSearch(searchInputVal, searchOptions);
-            }}
-            searchOptions={searchOptions}
-            onSearchOptionsChange={changeSearchOptions}
-            searchHistory={searchHistory}
-            onSelectHistory={selectSearchHistory}
-            searchError={searchDetails?.error}
-            searchLimited={searchDetails?.outcome?.limited}
-            searchQuery={searchQuery}
-            searchResults={searchResults}
-            searchTruncated={searchTruncated}
-            searchTotal={searchTotal}
-            isSearching={isSearching}
-            onSelectResult={handleSelectSearchResult}
-          />
-        )}
-
-        {sidebarTab === 'highlights' && (
-          <HighlightsTab
-            highlights={highlights}
-            filteredHighlights={filteredHighlights}
-            colorFilter={highlightColorFilter}
-            onColorFilterChange={setHighlightColorFilter}
-            query={highlightQuery}
-            onQueryChange={setHighlightQuery}
-            formatText={convert === originalText ? undefined : convert}
-            onExport={() => setExportOpen(true)}
-            onSelectHighlight={handleSelectHighlight}
-            onUpdateHighlight={handleUpdateHighlight}
-            onRequestDeleteHighlight={requestDeleteHighlight}
-          />
-        )}
-
-        {sidebarTab === 'bookmarks' && (
-          <BookmarksTab
-            bookmarks={bookmarks}
-            canAddBookmark={Boolean(currentBook)}
-            onAddBookmark={async () => {
-              try {
-                await handleAddBookmark();
-              } catch (error) {
-                console.error('保存书签失败', error);
-                showToast('保存书签失败，请重试');
-              }
-            }}
-            onSelectBookmark={handleSelectBookmark}
-            onRequestDeleteBookmark={bookmark => {
-              setPendingDelete({ kind: 'bookmark', id: bookmark.id });
-            }}
-          />
-        )}
-      </div>
-
-      <DeleteConfirmDialog
-        open={pendingDelete !== null}
-        title={deleteDialogCopy.title}
-        message={deleteDialogCopy.message}
-        onConfirm={handleConfirmDelete}
-        onCancel={cancelDelete}
+        onClick={() => setIsSidebarOpen(false)}
       />
-      {exportOpen ? (
-        <ExportHighlightsModal
-          highlights={highlights}
-          filtered={filteredHighlights}
-          initialScope={
-            !currentBook || !highlights.length
-              ? 'library'
-              : highlightColorFilter === 'all' && !deferredHighlightQuery
-                ? 'book'
-                : 'filtered'
-          }
-          onClose={() => setExportOpen(false)}
+      <aside
+        ref={applySidebarWidth}
+        aria-label="阅读器侧边栏"
+        data-open={isSidebarOpen || undefined}
+        inert={!isSidebarOpen}
+        className={cn(
+          'sidebar inset-y-0 left-0 z-40 flex shrink-0 flex-col select-none font-sans bg-m3e-container-low text-m3e-on-surface rounded-r-m3e-xl shadow-m3e-3 border-r border-m3e-outline-variant/45 md:relative md:rounded-none md:shadow-none',
+          drawerPosition,
+        )}
+      >
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-m3e-outline-variant/40 px-3 text-xs md:hidden">
+          <span className="font-semibold">{activeTabLabel}</span>
+          <button
+            type="button"
+            onClick={() => setIsSidebarOpen(false)}
+            aria-label="关闭侧边栏"
+            className={m3eIconButton({
+              variant: 'standard',
+              size: 'sm',
+              className: 'size-7 p-1 motion-reduce:active:scale-100',
+            })}
+          >
+            <X aria-hidden="true" className="w-4 h-4" />
+          </button>
+        </div>
+
+        <SidebarTabNav
+          activeTab={sidebarTab}
+          isElectron={isElectron}
+          idPrefix={idPrefix}
+          onSelectTab={(tab: SidebarTab) => setSidebarTab(tab)}
         />
-      ) : null}
-    </aside>
+
+        {sidebarTabs(isElectron)
+          .filter(tab => tab.id !== sidebarTab)
+          .map(tab => (
+            <div
+              key={tab.id}
+              role="tabpanel"
+              hidden
+              id={`${idPrefix}-panel-${tab.id}`}
+              aria-labelledby={`${idPrefix}-tab-${tab.id}`}
+            />
+          ))}
+        <div
+          key={sidebarTab}
+          role="tabpanel"
+          id={`${idPrefix}-panel-${sidebarTab}`}
+          aria-labelledby={`${idPrefix}-tab-${sidebarTab}`}
+          tabIndex={0}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {isElectron && sidebarTab === 'vault' ? (
+            <VaultTab onOpenFile={openFilePayload} activeSourcePath={currentBook?.sourcePath} />
+          ) : null}
+          {sidebarTab === 'toc' && (
+            <LiveAssetsPanel>
+              {(assetsContent, assetsCount) => (
+                <TocTab
+                  toc={toc}
+                  filteredToc={filteredToc}
+                  activeFlags={tocActiveMap}
+                  activeTocId={activeTocId}
+                  onLocateActive={locateActiveToc}
+                  scrollToKeyRequest={deferredFilter.trim() ? undefined : tocScrollRequest}
+                  spoilerFreeToc={spoilerFreeToc ?? false}
+                  isUnread={isUnread}
+                  isFiltering={deferredFilter.trim().length > 0}
+                  onToggleSpoilerFreeToc={toggleSpoilerFreeToc}
+                  collapsedItems={collapsedItems}
+                  filterQuery={tocFilter}
+                  onFilterChange={setTocFilter}
+                  onToggleCollapse={toggleCollapse}
+                  onSetCollapsedItems={setCollapsedItems}
+                  onSelect={selectTocItem}
+                  subView={tocSubView}
+                  onSubViewChange={setTocSubView}
+                  assetsContent={assetsContent}
+                  assetsCount={assetsCount}
+                />
+              )}
+            </LiveAssetsPanel>
+          )}
+
+          {sidebarTab === 'library' && (
+            <LibraryTab
+              books={books}
+              currentBookId={currentBook?.id}
+              onOpenBook={handleOpenBook}
+              onRequestDeleteBook={requestDeleteBook}
+            />
+          )}
+
+          {sidebarTab === 'search' && (
+            <SearchTab
+              searchInputRef={searchInputRef}
+              searchInputValue={searchInputVal}
+              onSearchInputChange={handleSearchInputChange}
+              onSearchSubmit={event => {
+                event.preventDefault();
+                submitSearch(searchInputVal, searchOptions);
+              }}
+              searchOptions={searchOptions}
+              onSearchOptionsChange={changeSearchOptions}
+              searchHistory={searchHistory}
+              onSelectHistory={selectSearchHistory}
+              searchError={searchDetails?.error}
+              searchLimited={searchDetails?.outcome?.limited}
+              searchQuery={searchQuery}
+              searchResults={searchResults}
+              searchTruncated={searchTruncated}
+              searchTotal={searchTotal}
+              isSearching={isSearching}
+              onSelectResult={handleSelectSearchResult}
+            />
+          )}
+
+          {sidebarTab === 'highlights' && (
+            <HighlightsTab
+              highlights={highlights}
+              filteredHighlights={filteredHighlights}
+              colorFilter={highlightColorFilter}
+              onColorFilterChange={setHighlightColorFilter}
+              query={highlightQuery}
+              onQueryChange={setHighlightQuery}
+              formatText={convert === originalText ? undefined : convert}
+              onExport={() => setExportOpen(true)}
+              onSelectHighlight={handleSelectHighlight}
+              onUpdateHighlight={handleUpdateHighlight}
+              onRequestDeleteHighlight={requestDeleteHighlight}
+            />
+          )}
+
+          {sidebarTab === 'bookmarks' && (
+            <BookmarksTab
+              bookmarks={bookmarks}
+              canAddBookmark={Boolean(currentBook)}
+              onAddBookmark={async () => {
+                try {
+                  await handleAddBookmark();
+                } catch (error) {
+                  console.error('保存书签失败', error);
+                  showToast('保存书签失败，请重试');
+                }
+              }}
+              onSelectBookmark={handleSelectBookmark}
+              onRequestDeleteBookmark={bookmark => {
+                setPendingDelete({ kind: 'bookmark', id: bookmark.id });
+              }}
+            />
+          )}
+        </div>
+
+        <DeleteConfirmDialog
+          open={pendingDelete !== null}
+          title={deleteDialogCopy.title}
+          message={deleteDialogCopy.message}
+          onConfirm={handleConfirmDelete}
+          onCancel={cancelDelete}
+        />
+        {exportOpen ? (
+          <ExportHighlightsModal
+            highlights={highlights}
+            filtered={filteredHighlights}
+            initialScope={
+              !currentBook || !highlights.length
+                ? 'library'
+                : highlightColorFilter === 'all' && !deferredHighlightQuery
+                  ? 'book'
+                  : 'filtered'
+            }
+            onClose={() => setExportOpen(false)}
+          />
+        ) : null}
+        <SidebarResizeHandle width={sidebarWidth} onWidthChange={setSidebarWidth} />
+      </aside>
+    </>
   );
 };
 

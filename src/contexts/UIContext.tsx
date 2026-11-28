@@ -12,6 +12,28 @@ import { replayM3eTokens } from '@/utils/m3eThemeOverrides';
 export { nextThemeInCycle } from '@/controllers/settingsController';
 export { isEqualSettings } from '@/schemas/reader';
 
+export const DEFAULT_SIDEBAR_WIDTH = 288;
+export const MIN_SIDEBAR_WIDTH = 260;
+export const MAX_SIDEBAR_WIDTH = 400;
+const SIDEBAR_WIDTH_KEY = 'lumiread-sidebar-width';
+
+export function clampSidebarWidth(width: number): number {
+  return Number.isFinite(width)
+    ? Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width)))
+    : DEFAULT_SIDEBAR_WIDTH;
+}
+
+function loadSidebarWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    return saved?.trim() ? clampSidebarWidth(Number(saved)) : DEFAULT_SIDEBAR_WIDTH;
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn('无法读取侧边栏宽度', error);
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
 export interface UIContextType {
   settings: ReaderSettings;
   updateSettings: (partial: Partial<ReaderSettings>) => void;
@@ -19,6 +41,8 @@ export interface UIContextType {
   cycleTheme: () => void;
   sidebarTab: SidebarTab;
   setSidebarTab: (tab: SidebarTab) => void;
+  sidebarWidth: number;
+  setSidebarWidth: (width: number) => void;
   isSidebarOpen: boolean;
   setIsSidebarOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   isSettingsOpen: boolean;
@@ -59,6 +83,7 @@ export type UIState = Pick<
   UIContextType,
   | 'settings'
   | 'sidebarTab'
+  | 'sidebarWidth'
   | 'isSidebarOpen'
   | 'isSettingsOpen'
   | 'isHelpOpen'
@@ -80,6 +105,7 @@ function createUIScope() {
   const store = createStore<UIState>({
     settings: DEFAULT_SETTINGS,
     sidebarTab: 'toc',
+    sidebarWidth: loadSidebarWidth(),
     isSidebarOpen: true,
     isSettingsOpen: false,
     isHelpOpen: false,
@@ -124,6 +150,15 @@ function createUIScope() {
     resetSettings: settings.resetSettings,
     cycleTheme: settings.cycleTheme,
     setSidebarTab: tab => set('sidebarTab', tab),
+    setSidebarWidth(width) {
+      const next = clampSidebarWidth(width);
+      set('sidebarWidth', next);
+      try {
+        window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next));
+      } catch (error) {
+        if (import.meta.env.DEV) console.warn('无法保存侧边栏宽度', error);
+      }
+    },
     setIsSidebarOpen(open) {
       const state = store.getState();
       const next = typeof open === 'function' ? open(state.isSidebarOpen) : open;

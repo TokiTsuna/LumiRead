@@ -32,6 +32,8 @@ function makeMockUi(settings: ReaderSettings): UIContextType {
     cycleTheme: () => {},
     sidebarTab: 'toc',
     setSidebarTab: () => {},
+    sidebarWidth: 288,
+    setSidebarWidth: () => {},
     isSidebarOpen: true,
     setIsSidebarOpen: () => {},
     isSettingsOpen: true,

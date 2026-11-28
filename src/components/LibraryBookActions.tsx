@@ -3,17 +3,26 @@ import { useState, type ReactNode } from 'react';
 import { cn } from '@/components/ui/m3e';
 import type { BookMetadata, BookMetadataPatch } from '@/types/reader';
 import { showToast } from '@/utils/toastBus';
+import { sidebarRowActionClass } from '@/components/sidebar/primitives/SidebarRowActions';
 
 interface LibraryBookActionsProps {
   book: BookMetadata;
   onEdit: (id: string) => void;
   onUpdate: (id: string, patch: BookMetadataPatch) => Promise<boolean>;
+  sidebar?: boolean;
+  activeRow?: boolean;
 }
 
 const BUTTON =
   'inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-m3e-primary cursor-pointer transition-colors';
 
-export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookActionsProps): ReactNode {
+export function LibraryBookActions({
+  book,
+  onEdit,
+  onUpdate,
+  sidebar,
+  activeRow,
+}: LibraryBookActionsProps): ReactNode {
   const [savingPin, setSavingPin] = useState(false);
   const togglePin = async () => {
     if (savingPin) return;
@@ -28,6 +37,7 @@ export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookAction
       setSavingPin(false);
     }
   };
+  const buttonClass = sidebar ? sidebarRowActionClass({ activeRow }) : BUTTON;
   return (
     <>
       <button
@@ -37,8 +47,11 @@ export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookAction
         aria-disabled={savingPin || undefined}
         title={book.pinned ? '取消置顶' : '置顶'}
         className={cn(
-          BUTTON,
-          book.pinned && 'bg-m3e-primary-container text-m3e-on-primary-container',
+          buttonClass,
+          book.pinned &&
+            (activeRow
+              ? 'bg-m3e-on-primary-container/10'
+              : 'bg-m3e-primary-container text-m3e-on-primary-container hover:bg-m3e-primary-container hover:text-m3e-on-primary-container active:bg-m3e-primary-container focus-visible:-outline-offset-2 focus-visible:outline-m3e-on-primary-container'),
         )}
         onClick={() => void togglePin()}
       >
@@ -49,7 +62,7 @@ export function LibraryBookActions({ book, onEdit, onUpdate }: LibraryBookAction
         aria-label={`编辑《${book.title}》`}
         aria-haspopup="dialog"
         title="编辑书籍资料"
-        className={BUTTON}
+        className={buttonClass}
         onClick={() => onEdit(book.id)}
       >
         <Pencil aria-hidden="true" className="size-3.5" />

@@ -168,6 +168,10 @@ test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可�
         }
       }
       await page.getByRole('button', { name: '关闭侧边栏' }).click({ trial: true });
+      await expect(page.getByRole('tablist', { name: '阅读器侧栏' })).toHaveCSS(
+        'border-bottom-color',
+        'rgba(0, 0, 0, 0)',
+      );
       await header.getByRole('button', { name: 'Reader Settings' }).click({ trial: true });
       await expect(close).toBeInViewport({ ratio: 1 });
       await handle.assertNoRuntimeErrors();
@@ -177,6 +181,45 @@ test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可�
     }
   } finally {
     removeUserDataDir(portableRoot);
+  }
+});
+
+test('侧栏导航高度固定，拖拽和键盘可调宽，重载后保留宽度并可双击复位', async () => {
+  const handle = await launchLumiRead({ filePath: FIXTURE_EPUB });
+  try {
+    const { page } = handle;
+    const sidebar = page.getByRole('complementary', { name: '阅读器侧边栏' });
+    const navigation = sidebar.getByRole('tablist');
+    const resize = sidebar.getByRole('separator', { name: '调整侧边栏宽度' });
+    const reader = page.getByRole('main');
+    await expect(page.locator('.reader-content')).toBeVisible();
+    await expect(resize).toBeVisible();
+    await expect(navigation).toHaveCSS('height', '46px');
+    await expect(sidebar).toHaveCSS('width', '288px');
+    await expect(sidebar).toHaveCSS('transition-property', 'opacity');
+    const bounds = await resize.boundingBox();
+    if (!bounds) throw new Error('侧栏拖拽手柄没有可用位置');
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    const before = (await reader.boundingBox())!;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 72, y);
+    await expect(sidebar).toHaveCSS('width', '360px');
+    expect((await reader.boundingBox())?.width).toBe(before.width);
+    await page.mouse.up();
+    await expect.poll(async () => (await reader.boundingBox())?.width).toBe(before.width - 72);
+    await resize.press('End');
+    await expect(sidebar).toHaveCSS('width', '400px');
+
+    await page.reload();
+    await expect(resize).toHaveAttribute('aria-valuenow', '400');
+    await expect(sidebar).toHaveCSS('width', '400px');
+    await resize.dblclick();
+    await expect(sidebar).toHaveCSS('width', '288px');
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
   }
 });
 
