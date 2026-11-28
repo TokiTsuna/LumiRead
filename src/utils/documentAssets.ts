@@ -101,9 +101,10 @@ function extractCodeAsset(
   const langMatch = classText.match(/\b(?:language|lang)-([a-z0-9+#._-]+)\b/i);
   let lang = langMatch?.[1]?.toLowerCase() ?? '';
   if (!lang && isWrapper) {
-    const headerLang = target.querySelector('.code-header > span')?.textContent?.trim() ?? '';
-    if (headerLang && headerLang.toLowerCase() !== 'code') {
-      lang = headerLang.toLowerCase();
+    const headerLang =
+      target.querySelector('.code-header > span')?.textContent?.trim().toLowerCase() ?? '';
+    if (!/^(?:code|text|plain\s+text)$/.test(headerLang)) {
+      lang = headerLang;
     }
   }
 

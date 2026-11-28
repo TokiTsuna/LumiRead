@@ -1,43 +1,55 @@
 import test, { before, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 
-test('Markdown 按围栏语言加载高亮，保留常用别名与未知语言的文本兜底', async () => {
+test('Markdown 按围栏语言加载高亮并显示规范化语言名', async () => {
+  const { JSDOM } = await import('jsdom');
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const examples = [
-    ['JS', 'const value = 123;'],
-    ['ts', 'interface Example { value: string }'],
-    ['tsx', 'const element = <div>Hi</div>;'],
-    ['jsx', 'const element = <div>Hi</div>;'],
-    ['py', 'def hello(): return 123'],
-    ['rs', 'fn main() { let value = 123; }'],
-    ['go', 'package main'],
-    ['java', 'public class Demo {}'],
-    ['c', 'int main(void) { return 0; }'],
-    ['c++', 'int main() { return 0; }'],
-    ['cs', 'public class Demo {}'],
-    ['sql', 'SELECT id FROM books;'],
-    ['sh', 'echo "${HOME}"'],
-    ['json', '{"hello": true}'],
-    ['yml', 'hello: true'],
-    ['html', '<p>Hello</p>'],
-    ['css', 'p { color: red; }'],
-    ['md', '# Hello'],
-    ['diff', '+a new line'],
+    ['JS', 'JavaScript', 'const value = 123;'],
+    ['ts', 'TypeScript', 'interface Example { value: string }'],
+    ['tsx', 'TSX', 'const element = <div>Hi</div>;'],
+    ['jsx', 'JSX', 'const element = <div>Hi</div>;'],
+    ['py', 'Python', 'def hello(): return 123'],
+    ['rs', 'Rust', 'fn main() { let value = 123; }'],
+    ['go', 'Go', 'package main'],
+    ['java', 'Java', 'public class Demo {}'],
+    ['c', 'C', 'int main(void) { return 0; }'],
+    ['cpp', 'C++', 'int main() { return 0; }'],
+    ['c++', 'C++', 'int main() { return 0; }'],
+    ['cs', 'C#', 'public class Demo {}'],
+    ['c#', 'C#', 'public class Demo {}'],
+    ['sql', 'SQL', 'SELECT id FROM books;'],
+    ['sh', 'Bash', 'echo "${HOME}"'],
+    ['bash', 'Bash', 'echo "${HOME}"'],
+    ['json', 'JSON', '{"hello": true}'],
+    ['yml', 'YAML', 'hello: true'],
+    ['yaml', 'YAML', 'hello: true'],
+    ['html', 'HTML', '<p>Hello</p>'],
+    ['css', 'CSS', 'p { color: red; }'],
+    ['md', 'Markdown', '# Hello'],
+    ['diff', 'Diff', '+a new line'],
+    ['toml', 'TOML', '[server]\nport = 8080'],
+    ['ini', 'INI', '[server]\nport = 8080'],
+    ['dockerfile', 'Dockerfile', 'FROM alpine\nRUN echo "ready"'],
+    ['graphql', 'GraphQL', 'query Books { books { id } }'],
+    ['kotlin', 'Kotlin', 'val answer = 42'],
+    ['swift', 'Swift', 'let answer = 42'],
+    ['scss', 'SCSS', '$accent: #eee;\n.book { color: $accent; }'],
   ];
   const fence = '~'.repeat(3);
-  const markdown = examples.map(([language, code]) => `${fence}${language}\n${code}\n${fence}`);
-  markdown.push(`${fence}unknown-language\n<x>&\n${fence}`);
+  const markdown = examples.map(([language, , code]) => `${fence}${language}\n${code}\n${fence}`);
   const { html } = await parseMarkdown(markdown.join('\n\n'));
-  const codes = Array.from(
-    html.matchAll(/<code class="hljs(?: language-([^"]+))?">([\s\S]*?)<\/code>/g),
-  );
-  assert.equal(codes.length, examples.length + 1);
-  for (const [index, [language]] of examples.entries()) {
-    assert.equal(codes[index][1], language.toLowerCase());
-    assert.match(codes[index][2], /class="hljs-/, language);
+  const blocks = JSDOM.fragment(html).querySelectorAll('.code-block-wrapper');
+  assert.equal(blocks.length, examples.length);
+  for (const [index, [language, label]] of examples.entries()) {
+    const headerLabel = blocks[index].querySelector('.code-header > span');
+    const code = blocks[index].querySelector('.code-pre > code');
+    assert.equal(headerLabel?.textContent, label, language);
+    assert.equal(headerLabel?.classList.contains('uppercase'), false);
+    assert.equal(code?.className, `hljs language-${language.toLowerCase()}`);
+    assert.match(code.innerHTML, /class="hljs-/, language);
+    if (language === 'dockerfile') assert.ok(code.querySelector('.language-bash'));
   }
-  assert.equal(codes.at(-1)?.[1], undefined);
-  assert.equal(codes.at(-1)?.[2], '&lt;x&gt;&amp;');
 });
 
 test('Markdown 在代码围栏内保留美元符号，遇到正文公式才加载 KaTeX', async () => {
@@ -525,9 +537,17 @@ test('Markdown 无语言或未知语言代码块安全转义为纯文本并保�
   const { parseMarkdown } = await import('../../src/services/markdownParser.ts');
   const source = 'const html = \'<img src="x" onerror="alert(1)">\';\nif (a < b && b > 0) {}';
 
-  for (const language of ['', 'lumi-unregistered-language']) {
-    const result = await parseMarkdown(`\`\`\`${language}\n${source}\n\`\`\``);
+  const examples = [
+    ['', 'Text'],
+    ['nix title="default.nix"', 'nix'],
+    ['Custom<em>&"', 'Custom<em>&"'],
+  ];
+  for (const [info, label] of examples) {
+    const result = await parseMarkdown(`\`\`\`${info}\n${source}\n\`\`\``);
     const fragment = JSDOM.fragment(result.html);
+    const headerLabel = fragment.querySelector('.code-header > span');
+    assert.equal(headerLabel?.textContent, label);
+    assert.equal(headerLabel.childElementCount, 0);
     const code = fragment.querySelector(
       'div.code-block-wrapper > .code-body > pre.code-pre.overflow-x-auto > code',
     );

@@ -7,6 +7,7 @@ import {
 } from '@/controllers/navigationCoordinator';
 import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
 import { useSkimMode } from '@/hooks/reader/useSkimMode';
+import { useCodeLineNumbers } from '@/hooks/useCodeLineNumbers';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
 
@@ -33,6 +34,7 @@ export function MarkdownViewerContent({
 }: MarkdownViewerContentProps) {
   // Only a new sanitized body may replace the DOM; annotations decorate it in place.
   const htmlObject = useMemo(() => ({ __html: baseHtml }), [baseHtml]);
+  useCodeLineNumbers(contentRef, settings.showCodeLineNumbers === true, baseHtml);
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
   const [fallbackNavigation] = useState(createNavigationCoordinator);

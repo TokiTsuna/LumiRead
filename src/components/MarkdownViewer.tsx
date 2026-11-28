@@ -44,6 +44,7 @@ import { useMarkdownContentEvents } from '../hooks/useMarkdownContentEvents';
 import { useMarkdownScrollProgress } from '../hooks/useMarkdownScrollProgress';
 import { FrontmatterPropertiesCard } from './markdown/FrontmatterPropertiesCard';
 import { MarkdownViewerContent } from './markdown/MarkdownViewerContent';
+import { WideTableModal } from '@/components/markdown/WideTableModal';
 import { DEFAULT_SETTINGS } from '../services/storage';
 
 interface MarkdownViewerProps extends ReaderSearchDecoration {
@@ -98,7 +99,9 @@ function MarkdownEnhancements({
 
   const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal();
   const [footnote, setFootnote] = useState<{ html: string; preview: FootnotePreview } | null>(null);
+  const [wideTable, setWideTable] = useState<{ source: string; tableHtml: string } | null>(null);
   if (footnote && footnote.html !== baseHtml) setFootnote(null);
+  if (wideTable && wideTable.source !== baseHtml) setWideTable(null);
 
   const { hydrateMermaidContainers, hydrateMermaidForPrint } = useMermaidHydration({
     contentRef,
@@ -126,6 +129,7 @@ function MarkdownEnhancements({
     },
     hydrateMermaidContainers,
     openMermaidModal,
+    openWideTable: table => setWideTable({ source: baseHtml, tableHtml: table.outerHTML }),
     showToast,
     toggleFold,
     handleTaskChange,
@@ -141,6 +145,9 @@ function MarkdownEnhancements({
         svgHtml={modalDiagram?.svgHtml ?? ''}
         code={modalDiagram?.code ?? ''}
       />
+      {wideTable ? (
+        <WideTableModal tableHtml={wideTable.tableHtml} onClose={() => setWideTable(null)} />
+      ) : null}
       {footnote ? (
         <FootnotePopover preview={footnote.preview} onClose={() => setFootnote(null)} />
       ) : null}

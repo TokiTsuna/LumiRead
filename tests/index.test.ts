@@ -106,6 +106,8 @@ const registeredTestFiles = [
   'hooks/useBookmarks.test.ts',
   'hooks/useMermaidHydration.test.ts',
   'components/MarkdownMermaidHydration.test.ts',
+  'components/MarkdownCodeLineNumbers.test.ts',
+  'components/MarkdownTableTools.test.ts',
   'hooks/usePresence.test.ts',
   'hooks/useModalFocusTrap.test.ts',
   'hooks/useHotkeys.test.ts',

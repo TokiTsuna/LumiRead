@@ -20,6 +20,12 @@ const loaders = {
   css: () => import('highlight.js/lib/languages/css'),
   markdown: () => import('highlight.js/lib/languages/markdown'),
   diff: () => import('highlight.js/lib/languages/diff'),
+  ini: () => import('highlight.js/lib/languages/ini'),
+  dockerfile: () => import('highlight.js/lib/languages/dockerfile'),
+  graphql: () => import('highlight.js/lib/languages/graphql'),
+  kotlin: () => import('highlight.js/lib/languages/kotlin'),
+  swift: () => import('highlight.js/lib/languages/swift'),
+  scss: () => import('highlight.js/lib/languages/scss'),
 } satisfies Record<string, () => Promise<{ default: LanguageFn }>>;
 
 type Language = keyof typeof loaders;
@@ -70,17 +76,76 @@ const aliases = new Map<string, Language>([
   ['mkdown', 'markdown'],
   ['mkd', 'markdown'],
   ['patch', 'diff'],
+  ['toml', 'ini'],
+]);
+
+const languageLabels: Record<Language, string> = {
+  javascript: 'JavaScript',
+  typescript: 'TypeScript',
+  python: 'Python',
+  rust: 'Rust',
+  go: 'Go',
+  java: 'Java',
+  c: 'C',
+  cpp: 'C++',
+  csharp: 'C#',
+  sql: 'SQL',
+  bash: 'Bash',
+  shell: 'Shell',
+  json: 'JSON',
+  yaml: 'YAML',
+  xml: 'XML',
+  css: 'CSS',
+  markdown: 'Markdown',
+  diff: 'Diff',
+  ini: 'INI',
+  dockerfile: 'Dockerfile',
+  graphql: 'GraphQL',
+  kotlin: 'Kotlin',
+  swift: 'Swift',
+  scss: 'SCSS',
+};
+
+// Some fences describe a distinct format even when they share a highlighter.
+const labelOverrides = new Map([
+  ['jsx', 'JSX'],
+  ['tsx', 'TSX'],
+  ['html', 'HTML'],
+  ['xhtml', 'XHTML'],
+  ['svg', 'SVG'],
+  ['rss', 'RSS'],
+  ['jsonc', 'JSONC'],
+  ['json5', 'JSON5'],
+  ['zsh', 'Zsh'],
+  ['text', 'Text'],
+  ['toml', 'TOML'],
 ]);
 
 let hljs: HLJSApi | undefined;
 const pending = new Map<Language, Promise<void>>();
 
+function readFenceLanguage(info: string): string {
+  return info.trim().split(/\s+/, 1)[0] ?? '';
+}
+
 export function readCodeLanguage(info: string): string {
-  return info.trim().split(/\s+/, 1)[0].toLowerCase();
+  return readFenceLanguage(info).toLowerCase();
 }
 
 function resolveLanguage(name: string): Language | undefined {
   return Object.hasOwn(loaders, name) ? (name as Language) : aliases.get(name);
+}
+
+export function formatCodeLanguageLabel(rawLang: string): string {
+  const language = readFenceLanguage(rawLang);
+  if (!language) return 'Text';
+
+  const name = language.toLowerCase();
+  const override = labelOverrides.get(name);
+  if (override) return override;
+
+  const resolved = resolveLanguage(name);
+  return resolved ? languageLabels[resolved] : language;
 }
 
 export async function preloadCodeLanguages(fences: Iterable<string>): Promise<void> {
@@ -90,7 +155,7 @@ export async function preloadCodeLanguages(fences: Iterable<string>): Promise<vo
     const language = resolveLanguage(name);
     if (language) languages.add(language);
     if (name === 'jsx' || name === 'tsx') languages.add('xml');
-    if (language === 'shell') languages.add('bash');
+    if (language === 'shell' || language === 'dockerfile') languages.add('bash');
   }
   if (languages.size === 0) return;
   const core = (hljs ??= (await import('highlight.js/lib/core')).default);

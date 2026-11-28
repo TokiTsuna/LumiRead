@@ -23,6 +23,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
   onUpdateSettings,
 }) => {
   const mermaidToggleLabelId = useId();
+  const codeLineNumbersToggleLabelId = useId();
   const dynamicToggleLabelId = useId();
   const coverToggleLabelId = useId();
   const dynamicEnabled = settings.m3eDynamicEnabled ?? false;
@@ -165,6 +166,16 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
             checked={settings.enableMermaid}
             onCheckedChange={next => onUpdateSettings({ enableMermaid: next })}
             aria-labelledby={mermaidToggleLabelId}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 py-1">
+          <span id={codeLineNumbersToggleLabelId} className="font-bold text-xs text-m3e-on-surface">
+            显示代码行号
+          </span>
+          <M3ESwitch
+            checked={settings.showCodeLineNumbers ?? false}
+            onCheckedChange={showCodeLineNumbers => onUpdateSettings({ showCodeLineNumbers })}
+            aria-labelledby={codeLineNumbersToggleLabelId}
           />
         </div>
       </div>

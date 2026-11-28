@@ -4,7 +4,7 @@ export function renderMermaidDisabledHtml(rawCode: string): string {
   return `
     <div class="w-full p-3.5 bg-m3e-container-default border border-m3e-outline-variant/55 font-mono text-xs rounded-m3e-md text-left text-m3e-on-surface">
       <div class="text-[10px] text-m3e-on-surface-variant mb-1.5">// Mermaid 图表已禁用（可在设置中开启）</div>
-      <pre class="overflow-x-auto text-[11px] p-2.5 bg-m3e-container-highest rounded-m3e-sm border border-m3e-outline-variant/45 text-m3e-on-surface font-mono">${escapeHtml(rawCode)}</pre>
+      <pre class="lumi-mermaid-source text-[11px] p-2.5 bg-m3e-container-highest rounded-m3e-sm border border-m3e-outline-variant/45 text-m3e-on-surface">${escapeHtml(rawCode)}</pre>
     </div>
   `;
 }
@@ -33,7 +33,7 @@ export function renderMermaidErrorHtml(errorMsg: string, sourceCode?: string): s
         </div>
         <details class="w-full text-left text-xs mt-2">
           <summary class="cursor-pointer font-mono text-[10px] text-m3e-on-error-container uppercase select-none">// 查看图表源码</summary>
-          <pre class="mt-2 p-3 bg-m3e-container-highest border border-m3e-outline-variant/50 rounded-m3e-sm font-mono text-[10px] overflow-x-auto leading-relaxed text-m3e-on-surface">${escapeHtml(sourceCode)}</pre>
+          <pre class="lumi-mermaid-source mt-2 p-3 bg-m3e-container-highest border border-m3e-outline-variant/50 rounded-m3e-sm text-[10px] leading-relaxed text-m3e-on-surface">${escapeHtml(sourceCode)}</pre>
         </details>
       `
       : '';

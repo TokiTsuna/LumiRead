@@ -2,7 +2,7 @@ import { use, useContext, useEffect, useEffectEvent, useRef } from 'react';
 import type { RefObject } from 'react';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
-import { scrollReaderElement } from '@/utils/readerScroll';
+import { dispatchReaderLayoutChange, scrollReaderElement } from '@/utils/readerScroll';
 import type { BookMetadata } from '../types/reader';
 import { renderMermaidSvgSafe } from '../services/mermaidService';
 import { handleReaderLinkClick } from '@/utils/linkNavigation';
@@ -14,6 +14,7 @@ import { useSafeTimeout } from './useSafeTimeout';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { revealFoldScope } from '@/utils/readerNavigation';
 import type { FootnotePreview } from '@/components/FootnotePopover';
+import { formatTableForClipboard } from '@/utils/tableClipboard';
 import {
   findBestWikiTargetBook,
   findMarkdownHeading,
@@ -30,6 +31,7 @@ export interface UseMarkdownContentEventsOptions {
   settings: { theme: string; enableMermaid: boolean };
   hydrateMermaidContainers(targetContainer?: HTMLElement): Promise<void>;
   openMermaidModal(svgHtml: string, code: string): void;
+  openWideTable?(table: HTMLTableElement): void;
   showToast(msg: string): void;
   toggleFold(headingEl: HTMLElement): void;
   handleTaskChange(e: Event): void;
@@ -91,7 +93,7 @@ async function copyCodeButtonWithFeedback(
  * useMarkdownContentEvents
  *
  * Owns the delegated DOM event handling for Markdown viewer content:
- * copy-code buttons, Mermaid copy/zoom/retry, section folding, WikiLinks,
+ * code and table controls, Mermaid copy/zoom/retry, section folding, WikiLinks,
  * footnote/backreference navigation, task-list checkbox changes, and standard
  * anchor-link interception.
  */
@@ -105,6 +107,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     settings,
     hydrateMermaidContainers,
     openMermaidModal,
+    openWideTable,
     showToast,
     toggleFold,
     handleTaskChange,
@@ -190,6 +193,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     settings,
     hydrateMermaidContainers,
     openMermaidModal,
+    openWideTable,
     showToast,
     toggleFold,
     handleTaskChange,
@@ -205,6 +209,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
       settings,
       hydrateMermaidContainers,
       openMermaidModal,
+      openWideTable,
       showToast,
       toggleFold,
       handleTaskChange,
@@ -219,6 +224,7 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     settings,
     hydrateMermaidContainers,
     openMermaidModal,
+    openWideTable,
     showToast,
     toggleFold,
     handleTaskChange,
@@ -226,7 +232,6 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     onFootnotePreview,
   ]);
 
-  // Main Event Delegation Hub: Copy Buttons, Zoom Modal, Section Folding, WikiLinks, Task Checkboxes, Footnotes
   useEffect(() => {
     const contentEl = contentRef.current;
     if (!contentEl) return;
@@ -234,6 +239,56 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     const handleClick = async (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       const latest = delegatedRef.current;
+
+      const tableButton = target.closest('button.table-tool-btn');
+      if (tableButton) {
+        const table = tableButton
+          .closest('.table-wrapper')
+          ?.querySelector<HTMLTableElement>(':scope > .table-scroll > table');
+        if (!table || !contentEl.contains(table)) return;
+
+        const action = tableButton.getAttribute('data-table-action');
+        if (action === 'expand') {
+          latest.openWideTable?.(table);
+        } else if (action === 'markdown' || action === 'tsv') {
+          const copied = await copyTextToClipboard(formatTableForClipboard(table, action));
+          const format = action === 'markdown' ? 'Markdown' : 'TSV';
+          latest.showToast(copied ? `已复制 ${format} 表格` : '复制失败，请重试');
+        }
+        return;
+      }
+
+      const codeFoldBtn = target.closest('button.code-fold-btn');
+      if (codeFoldBtn) {
+        const wrapper = codeFoldBtn.closest('.code-block-wrapper[data-code-line-count]');
+        if (!wrapper || !contentEl.contains(wrapper) || wrapper.closest('.epub-content--paginated'))
+          return;
+
+        const expanded = wrapper.toggleAttribute('data-code-expanded');
+        codeFoldBtn.setAttribute('aria-expanded', String(expanded));
+        codeFoldBtn.textContent = expanded
+          ? '收起'
+          : `展开全部 ${wrapper.getAttribute('data-code-line-count')} 行`;
+        dispatchReaderLayoutChange(wrapper);
+        if (!expanded) codeFoldBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
+
+      const wrapBtn = target.closest('button.code-wrap-btn');
+      if (wrapBtn) {
+        const wrapper = wrapBtn.closest('.code-block-wrapper');
+        if (!wrapper || !contentEl.contains(wrapper)) return;
+
+        const wrap = wrapper.getAttribute('data-code-wrap') !== 'true';
+        if (wrap) {
+          wrapper.setAttribute('data-code-wrap', 'true');
+        } else {
+          wrapper.removeAttribute('data-code-wrap');
+        }
+        wrapBtn.setAttribute('aria-pressed', String(wrap));
+        dispatchReaderLayoutChange(wrapper);
+        return;
+      }
 
       // 1 & 2. Copy Code button in standard code blocks and Mermaid header
       const copyBtn = target.closest('.copy-code-btn, .lumi-mermaid-copy-btn');

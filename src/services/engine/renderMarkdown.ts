@@ -1,13 +1,19 @@
 import { applyTextRules, type TextRules } from '@/utils/textCleanupRules';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import { Marked, Parser, type Tokens } from 'marked';
+import {
+  formatCodeLanguageLabel,
+  highlightCode,
+  preloadCodeLanguages,
+  readCodeLanguage,
+} from '@/services/markdown/codeHighlight';
 import type { TocItem } from '@/types/reader';
+import { countCodeLines } from '@/utils/codeLines';
 import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '@/utils/htmlUtils';
 import { normalizeHeadingSlug } from '@/utils/wikiLinks';
 import { makeProtectStart, makeProtectEnd } from '@/utils/protectTokens';
 import { chunkDocumentHtml, type RawDocument } from './documentWorkerProtocol';
 import { KatexNotReadyError, preloadKatex, transformMathInProtected } from '../markdown/math';
-import { highlightCode, preloadCodeLanguages, readCodeLanguage } from '../markdown/codeHighlight';
 import { transformObsidianHighlightsInProtected } from '../markdown/highlights';
 import { transformWikiLinksInProtected } from '../markdown/wikilinks';
 import { transformFootnotesInProtected } from '../markdown/footnotes';
@@ -15,6 +21,12 @@ import { protectCodeBlocks } from '../markdown/protectCodeBlocks';
 import { processObsidianCallouts } from '../markdown/callouts';
 
 type TableColumnClass = 'lumi-col--narrow' | 'lumi-col--label' | 'lumi-col--wide';
+
+const TABLE_TOOLBAR = `<div class="table-toolbar select-none font-sans" data-lumi-decoration="true" aria-hidden="true">
+  <button type="button" class="table-tool-btn select-none" data-lumi-decoration="true" aria-hidden="true" data-table-action="markdown" title="复制为 Markdown">MD</button>
+  <button type="button" class="table-tool-btn select-none" data-lumi-decoration="true" aria-hidden="true" data-table-action="tsv" title="复制为 TSV">TSV</button>
+  <button type="button" class="table-tool-btn select-none" data-lumi-decoration="true" aria-hidden="true" data-table-action="expand" title="全屏宽表" aria-haspopup="dialog">全屏</button>
+</div>`;
 
 const WIDE_TABLE_CHARACTER =
   /[\p{Script=Han}\u3000-\u312f\u31a0-\u31bf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6b\uff01-\uff60\uffe0-\uffe6]/u;
@@ -221,8 +233,8 @@ export async function renderMarkdown(
       },
       code(token) {
         const text = 'text' in token ? token.text : '';
-        const lang = 'lang' in token ? token.lang : '';
-        const baseLang = readCodeLanguage(lang || '');
+        const lang = token.lang ?? '';
+        const baseLang = readCodeLanguage(lang);
 
         if (baseLang === 'mermaid') {
           const cleanCode = text.trim();
@@ -257,19 +269,34 @@ export async function renderMarkdown(
         }
 
         const { language: validLang, html: highlighted } = highlightCode(text, baseLang);
+        const languageLabel = escapeHtml(formatCodeLanguageLabel(lang));
+        const lineCount = countCodeLines(text);
+        const foldable = lineCount > 40;
 
         return `
-          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden">
+          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden"${foldable ? ` data-code-line-count="${lineCount}"` : ''}>
             <div class="code-header flex items-center justify-between gap-2 px-3.5 py-2 bg-m3e-container-default border-b border-m3e-outline-variant/55 text-m3e-on-surface-variant select-none font-mono">
-              <span class="text-[11px] font-semibold uppercase tracking-wider">${validLang || 'CODE'}</span>
-              <button type="button" class="copy-code-btn">
-                <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                <span>COPY</span>
-              </button>
+              <span class="text-[11px] font-medium tracking-wide text-m3e-on-surface-variant">${languageLabel}</span>
+              <div class="code-actions flex items-center gap-1.5">
+                <button type="button" class="code-wrap-btn min-h-6 justify-center" aria-pressed="false" title="切换自动换行" aria-label="切换自动换行">
+                  <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h15a3 3 0 1 1 0 6h-4m2-3-3 3 3 3M3 18h6" /></svg>
+                </button>
+                <button type="button" class="copy-code-btn">
+                  <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                  <span>COPY</span>
+                </button>
+              </div>
             </div>
             <div class="code-body relative">
               <pre class="code-pre overflow-x-auto"><code class="hljs${validLang ? ` language-${validLang}` : ''}">${highlighted}</code></pre>
             </div>
+            ${
+              foldable
+                ? `<div class="code-fold-footer" data-print-hide>
+              <button type="button" class="code-fold-btn select-none cursor-pointer rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low px-3 py-1 text-xs font-medium text-m3e-on-surface hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary" data-lumi-decoration="true" aria-hidden="true" aria-expanded="false">展开全部 ${lineCount} 行</button>
+            </div>`
+                : ''
+            }
           </div>${makeProtectEnd('code')}<!--LUMI_CODE_END-->
         `;
       },
@@ -286,10 +313,10 @@ export async function renderMarkdown(
         const headerCells = token.header.map(renderCell).join('');
         const bodyRows = token.rows.map(row => `<tr>${row.map(renderCell).join('')}</tr>`).join('');
 
-        // Adjoin the scroll wrapper to the table so it adds no text to the reading corpus.
+        // Adjoin the toolbar and scroll wrapper so removing the decoration adds no text.
         return `
-          <div class="table-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden">
-            <div class="table-scroll"><table class="lumi-table" data-cols="${colCount}">
+          <div class="table-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden" tabindex="0">
+            ${TABLE_TOOLBAR}<div class="table-scroll${token.rows.length > 25 ? ' table-scroll--tall' : ''}"><table class="lumi-table" data-cols="${colCount}">
               <thead><tr>${headerCells}</tr></thead>
               <tbody>${bodyRows}</tbody>
             </table></div>

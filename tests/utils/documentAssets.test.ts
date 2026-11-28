@@ -17,7 +17,7 @@ test('提取 4 类技术资产并保持文档顺序、去重与非破坏性数�
       <h1 id="heading-0">架构概览</h1>
       <p>前导说明文字，用于验证高亮语料偏移零变动。</p>
       <div class="code-block-wrapper">
-        <div class="code-header"><span>TS</span></div>
+        <div class="code-header"><span>TypeScript</span></div>
         <pre><code class="hljs language-ts">export function createStore() {
   return {};
 }</code></pre>
@@ -157,6 +157,40 @@ test('提取 4 类技术资产并保持文档顺序、去重与非破坏性数�
     // 幂等重复扫描：不产生额外锚点或错位
     const secondPass = extractDocumentAssets(article);
     assert.deepEqual(secondPass, assets);
+  } finally {
+    await dom.close();
+  }
+});
+
+test('代码资产忽略通用顶栏语言标签并保留显式未知语言', async () => {
+  const dom = await createDomHarness();
+  try {
+    const article = dom.document.createElement('article');
+    const examples = [
+      ['CoDe', 'legacy source'],
+      [' TeXt ', 'plain source'],
+      ['pLaIn TeXt', ''],
+      ['toml', 'enabled = true'],
+    ];
+    article.innerHTML = examples
+      .map(
+        ([label, source]) => `<div class="code-block-wrapper">
+          <div class="code-header"><span>${label}</span></div>
+          <pre><code class="hljs">${source}</code></pre>
+        </div>`,
+      )
+      .join('');
+    dom.container.appendChild(article);
+
+    assert.deepEqual(
+      extractDocumentAssets(article).map(({ title, meta }) => ({ title, meta })),
+      [
+        { title: 'legacy source', meta: 'CODE · 1 行' },
+        { title: 'plain source', meta: 'CODE · 1 行' },
+        { title: '代码块 #3', meta: 'CODE · 1 行' },
+        { title: 'toml · enabled = true', meta: 'TOML · 1 行' },
+      ],
+    );
   } finally {
     await dom.close();
   }

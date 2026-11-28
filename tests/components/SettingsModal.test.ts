@@ -119,6 +119,20 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
       String(!DEFAULT_SETTINGS.enableMermaid),
     );
 
+    const lineNumbersSwitch = Array.from(
+      app.document.body.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    ).find(button => {
+      const labelId = button.getAttribute('aria-labelledby');
+      return labelId && app.document.getElementById(labelId)?.textContent === '显示代码行号';
+    });
+    assert.ok(lineNumbersSwitch);
+    assert.equal(lineNumbersSwitch.getAttribute('aria-checked'), 'false');
+    await app.run(() => lineNumbersSwitch.click());
+    assert.equal(lineNumbersSwitch.getAttribute('aria-checked'), 'true');
+    await app.run(() => clock.advance(250));
+    await serializedWriteQueue.flush();
+    assert.equal((await StorageService.getSettings()).showCodeLineNumbers, true);
+
     await app.run(() => tab('语音与朗读').click());
     assert.equal(tab('语音与朗读').getAttribute('aria-selected'), 'true');
     assert.equal(app.document.body.querySelector('[data-settings-preview="body"]'), null);

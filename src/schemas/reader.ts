@@ -18,6 +18,7 @@ const settingsFieldSchemas = {
   textAlign: z.enum(['left', 'justify']),
   readingMode: z.enum(['scroll', 'paginated']),
   enableMermaid: z.boolean(),
+  showCodeLineNumbers: z.boolean().optional(),
   m3eDynamicEnabled: z.boolean().optional(),
   m3eFollowCover: z.boolean().optional(),
   m3eSeed: hexColorSchema.optional(),
@@ -198,6 +199,7 @@ function isSettingsFieldKey(key: string): key is SettingsFieldKey {
 
 const settingsKeys = Object.keys(settingsFieldSchemas).filter(isSettingsFieldKey);
 const settingsComparisonDefaults: Partial<ReaderSettings> = {
+  showCodeLineNumbers: false,
   m3eDynamicEnabled: false,
   m3eFollowCover: false,
   m3eSeed: DEFAULT_M3E_SEED,

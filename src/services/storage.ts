@@ -95,6 +95,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   textAlign: 'left',
   readingMode: 'scroll',
   enableMermaid: true,
+  showCodeLineNumbers: false,
   m3eDynamicEnabled: false,
   m3eFollowCover: false,
   m3eSeed: DEFAULT_M3E_SEED,

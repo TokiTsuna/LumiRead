@@ -473,6 +473,7 @@ function ReaderContent(): React.ReactNode {
       writingMode: settings.writingMode,
       enableMermaid:
         viewer === 'markdown-viewer' ? settings.enableMermaid : DEFAULT_SETTINGS.enableMermaid,
+      showCodeLineNumbers: viewer === 'markdown-viewer' && settings.showCodeLineNumbers === true,
     }),
     shallowEqual,
   );

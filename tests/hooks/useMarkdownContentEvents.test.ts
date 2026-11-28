@@ -1,4 +1,4 @@
-import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createDomHarness, trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +7,7 @@ import { useMarkdownContentEvents } from '../../src/hooks/useMarkdownContentEven
 import { useMarkdownFolding } from '../../src/hooks/useMarkdownFolding';
 import type { BookMetadata } from '../../src/types/reader.ts';
 import { parseMarkdown } from '../../src/services/markdownParser';
+import { READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
 
 function makeBook(id: string, title: string): BookMetadata {
   return {
@@ -28,6 +29,7 @@ interface WikiLinkHarnessOptions {
 }
 
 interface WikiLinkHarnessResult {
+  container: HTMLElement;
   onSelectBookCalls: { bookId: string; opts?: { keepPendingAnchor?: boolean } }[];
   pendingAnchors: (string | null)[];
   toasts: string[];
@@ -102,6 +104,7 @@ async function renderWikiLinkHarness(
   });
 
   return {
+    container,
     onSelectBookCalls,
     pendingAnchors,
     toasts,
@@ -125,6 +128,111 @@ async function renderWikiLinkHarness(
     },
   };
 }
+
+test('Markdown 净化保留软换行按钮，委托点击只切换所属代码块并通知布局变更', async () => {
+  const harness = await createDomHarness();
+  try {
+    const { html } = await parseMarkdown('```js\nconst first = 1;\n```\n\n```\nsecond\n```');
+
+    function Harness() {
+      const contentRef = React.useRef<HTMLElement | null>(null);
+      useMarkdownContentEvents({
+        contentRef,
+        books: [],
+        currentBook: null,
+        onSelectBook: async () => {},
+        setPendingAnchor: () => {},
+        settings: { theme: 'paper', enableMermaid: false },
+        hydrateMermaidContainers: async () => {},
+        openMermaidModal: () => {},
+        showToast: () => {},
+        toggleFold: () => {},
+        handleTaskChange: () => {},
+      });
+      return React.createElement('article', {
+        ref: contentRef,
+        dangerouslySetInnerHTML: { __html: html },
+      });
+    }
+
+    await harness.render(React.createElement(Harness));
+    const [first, second] = harness.container.querySelectorAll('.code-block-wrapper');
+    assert.ok(first && second);
+    const button = first.querySelector<HTMLButtonElement>(
+      '.code-header > .code-actions > button.code-wrap-btn',
+    );
+    const icon = button?.querySelector('svg path');
+    assert.ok(button && icon);
+    assert.ok(button.nextElementSibling?.classList.contains('copy-code-btn'));
+    assert.equal(button.type, 'button');
+    assert.equal(button.title, '切换自动换行');
+    assert.equal(button.getAttribute('aria-label'), '切换自动换行');
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(first.hasAttribute('data-code-wrap'), false);
+
+    const layoutChanges: Array<{ target: EventTarget | null; wrap: string | null }> = [];
+    harness.container.addEventListener(READER_LAYOUT_CHANGE_EVENT, event => {
+      layoutChanges.push({ target: event.target, wrap: first.getAttribute('data-code-wrap') });
+    });
+
+    await harness.run(() =>
+      icon.dispatchEvent(new harness.window.MouseEvent('click', { bubbles: true })),
+    );
+    assert.equal(first.getAttribute('data-code-wrap'), 'true');
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(second.hasAttribute('data-code-wrap'), false);
+    assert.equal(second.querySelector('.code-wrap-btn')?.getAttribute('aria-pressed'), 'false');
+
+    await harness.run(() => button.click());
+    assert.equal(first.hasAttribute('data-code-wrap'), false);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(layoutChanges, [
+      { target: first, wrap: 'true' },
+      { target: first, wrap: null },
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('Markdown 超过 40 行才折叠代码，委托切换保留完整源码并通知布局', async () => {
+  const lines = Array.from({ length: 41 }, (_, index) => `line ${index + 1}`);
+  const short = lines.slice(0, 40).join('\n');
+  const long = lines.join('\n');
+  const { html } = await parseMarkdown(`~~~\n${short}\n~~~\n\n~~~\n${long}\n~~~`);
+  const harness = await renderWikiLinkHarness({ contentHtml: html, books: [], currentBook: null });
+  try {
+    const [first, second] = harness.container.querySelectorAll('.code-block-wrapper');
+    assert.ok(first && second);
+    assert.equal(first.querySelector('.code-fold-btn'), null);
+    const button = second.querySelector<HTMLButtonElement>('button.code-fold-btn');
+    const pre = second.querySelector('pre');
+    assert.ok(button && pre);
+    assert.equal(pre.contains(button), false);
+    assert.equal(pre.textContent, long);
+    assert.equal(button.getAttribute('data-lumi-decoration'), 'true');
+    assert.equal(button.getAttribute('aria-hidden'), 'true');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(button.textContent, '展开全部 41 行');
+
+    const layoutTargets: Array<EventTarget | null> = [];
+    harness.container.addEventListener(READER_LAYOUT_CHANGE_EVENT, event => {
+      layoutTargets.push(event.target);
+    });
+    await React.act(() => button.click());
+    assert.equal(second.hasAttribute('data-code-expanded'), true);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(button.textContent, '收起');
+    await React.act(() => button.click());
+    assert.equal(second.hasAttribute('data-code-expanded'), false);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(button.textContent, '展开全部 41 行');
+    assert.equal(pre.textContent, long);
+    assert.deepEqual(layoutTargets, [second, second]);
+  } finally {
+    await harness.cleanup();
+  }
+});
 
 test('C-07 [[mynote#H]] 大小写不一致的页内链接不触发整书重载', async () => {
   const currentBook = makeBook('book-my-note', 'MyNote');
