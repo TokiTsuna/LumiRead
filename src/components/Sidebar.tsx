@@ -177,6 +177,7 @@ const SidebarComponent: React.FC = () => {
     handleSelectHighlight,
     handleUpdateHighlight,
     handleDeleteHighlight,
+    handleAddBookmark,
     handleSelectBookmark,
     handleDeleteBookmark,
     handleSearch,
@@ -489,6 +490,15 @@ const SidebarComponent: React.FC = () => {
         {sidebarTab === 'bookmarks' && (
           <BookmarksTab
             bookmarks={bookmarks}
+            canAddBookmark={Boolean(currentBook)}
+            onAddBookmark={async () => {
+              try {
+                await handleAddBookmark();
+              } catch (error) {
+                console.error('保存书签失败', error);
+                showToast('保存书签失败，请重试');
+              }
+            }}
             onSelectBookmark={handleSelectBookmark}
             onRequestDeleteBookmark={bookmark => {
               setPendingDelete({ kind: 'bookmark', id: bookmark.id });

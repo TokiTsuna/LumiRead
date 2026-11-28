@@ -1,8 +1,10 @@
 import { use, useContext, useEffect, useEffectEvent } from 'react';
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { TTSContext, TTSStoreContext } from '@/contexts/TTSContext';
+import { useOptionalAnnotationsActions } from '@/hooks/useAnnotations';
 import { useOptionalReaderActions } from '@/hooks/useReader';
 import { printDocument } from '@/utils/printDocument';
+import { showToast } from '@/utils/toastBus';
 
 function isInputControl(target: EventTarget | null): boolean {
   return (
@@ -20,10 +22,34 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
   const legacyUI = ui ? undefined : use(UIContext);
   const legacyTts = tts ? undefined : use(TTSContext);
   const navigateHistory = useOptionalReaderActions()?.navigateHistory;
+  const handleAddBookmark = useOptionalAnnotationsActions()?.handleAddBookmark;
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     const uiState = ui?.store.getState() ?? legacyUI;
     const uiActions = ui?.actions ?? legacyUI;
+    const key = e.key.toLowerCase();
+    const commandModifier = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    if (commandModifier && key === 'd') {
+      const handled = e.defaultPrevented;
+      e.preventDefault();
+      if (
+        !handled &&
+        !e.isComposing &&
+        !e.repeat &&
+        !uiState?.isAnyModalOpen &&
+        !uiState?.isBossVeilOpen &&
+        uiActions?.getViewport?.() &&
+        handleAddBookmark
+      ) {
+        void Promise.resolve()
+          .then(handleAddBookmark)
+          .catch(error => {
+            console.error('保存书签失败', error);
+            showToast('保存书签失败，请重试');
+          });
+      }
+      return;
+    }
     const ttsState = tts?.store.getState().ttsState ?? legacyTts?.ttsState;
     const ttsActions = tts?.actions ?? legacyTts;
     if (!uiState || !uiActions) return;
@@ -41,7 +67,6 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
     } = uiActions;
     const { isSettingsOpen, isHelpOpen, isAnyModalOpen, isZenMode, isBossVeilOpen } = uiState;
     if (e.defaultPrevented || e.isComposing) return;
-    const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === 'h') {
       e.preventDefault();
       e.stopPropagation();
@@ -65,7 +90,6 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
       return;
     }
     const viewport = getViewport?.() ?? null;
-    const commandModifier = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
     if (commandModifier && key === 'k' && toggleCommandPalette) {
       e.preventDefault();
       if (!e.repeat && (!isAnyModalOpen || uiActions.isTopModal('command-palette'))) {

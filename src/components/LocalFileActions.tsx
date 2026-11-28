@@ -1,8 +1,11 @@
 import { FolderSearch, Pencil } from 'lucide-react';
 import { cn } from '@/components/ui/m3e';
 import type { BookMetadata } from '@/types/reader';
-import { showToast } from '@/utils/toastBus';
-import type { LocalFileTarget } from '../../shared/ipcContract';
+import {
+  getLocalFileTarget,
+  LOCAL_FILE_ACTION_LABELS,
+  runLocalFileAction,
+} from '@/utils/localFileActions';
 
 interface LocalFileActionsProps {
   book: BookMetadata;
@@ -13,32 +16,15 @@ interface LocalFileActionsProps {
 export function LocalFileActions({ book, sessionId, inLibrary }: LocalFileActionsProps) {
   const api = typeof window === 'undefined' ? undefined : window.electronAPI;
   if (!api?.isElectron) return null;
-  const { sourcePath, sourceToken, format, title } = book;
-  const target: LocalFileTarget | undefined = sessionId
-    ? { kind: 'session', sessionId }
-    : sourcePath && sourceToken
-      ? { kind: 'source', path: sourcePath, token: sourceToken }
-      : undefined;
+  const { format, title } = book;
+  const target = getLocalFileTarget(book, sessionId);
   if (!target) return null;
 
-  const revealLabel = '在资源管理器中显示';
-  const editLabel = '在外部编辑器中打开';
+  const { revealFile: revealLabel, openInExternalEditor: editLabel } = LOCAL_FILE_ACTION_LABELS;
   const bookLabel = inLibrary ? `《${title}》` : '';
   const buttonClass = inLibrary
     ? 'inline-flex size-6 items-center justify-center rounded-full active:rounded-m3e-xs text-m3e-on-surface hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-m3e-primary cursor-pointer'
     : 'inline-flex h-7 w-7 items-center justify-center rounded-m3e-xs first:rounded-l-full last:rounded-r-full active:rounded-m3e-sm text-m3e-on-surface hover:bg-m3e-state-hover active:bg-m3e-state-pressed transition-[border-radius,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary cursor-pointer';
-
-  const run = async (
-    action: 'revealFile' | 'openInExternalEditor',
-    label: string,
-  ): Promise<void> => {
-    try {
-      if (await api[action](target)) return;
-    } catch (error) {
-      console.error(label, error);
-    }
-    showToast(`${label}失败，请检查文件是否仍可访问`);
-  };
 
   return (
     <div
@@ -53,7 +39,7 @@ export function LocalFileActions({ book, sessionId, inLibrary }: LocalFileAction
         className={buttonClass}
         title={revealLabel}
         aria-label={`${revealLabel}${bookLabel}`}
-        onClick={() => void run('revealFile', revealLabel)}
+        onClick={() => void runLocalFileAction(api, target, 'revealFile')}
       >
         <FolderSearch aria-hidden="true" className="size-3.5" />
       </button>
@@ -63,7 +49,7 @@ export function LocalFileActions({ book, sessionId, inLibrary }: LocalFileAction
           className={buttonClass}
           title={editLabel}
           aria-label={`${editLabel}${bookLabel}`}
-          onClick={() => void run('openInExternalEditor', editLabel)}
+          onClick={() => void runLocalFileAction(api, target, 'openInExternalEditor')}
         >
           <Pencil aria-hidden="true" className="size-3.5" />
         </button>

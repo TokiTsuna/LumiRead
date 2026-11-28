@@ -24,7 +24,6 @@ import { AutoScrollBar } from '@/components/AutoScrollBar';
 import { SearchStepperBar } from '@/components/SearchStepperBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
-import { HelpModal } from './components/HelpModal';
 import { BossKeyVeil } from '@/components/BossKeyVeil';
 import {
   MediaLightboxModal,
@@ -47,6 +46,12 @@ import { captureRsvpSource, type RsvpSource } from '@/utils/rsvpPosition';
 const ReaderCommandPalette = React.lazy(() =>
   import('@/components/ReaderCommandPalette').then(module => ({
     default: module.ReaderCommandPalette,
+  })),
+);
+
+const ReadingInsightsModal = React.lazy(() =>
+  import('@/components/ReadingInsightsModal').then(module => ({
+    default: module.ReadingInsightsModal,
   })),
 );
 
@@ -217,6 +222,7 @@ interface ReaderControlsProps {
 function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps): React.ReactNode {
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [exportNotesOpen, setExportNotesOpen] = React.useState(false);
+  const [insightsOpen, setInsightsOpen] = React.useState(false);
   const { getViewport } = useUIActions();
   const { theme, readingMode, isAnyModalOpen, isBossVeilOpen } = useUISelector(
     state => ({
@@ -250,9 +256,6 @@ function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps)
       <ErrorBoundary resetKey={theme}>
         <SettingsModal />
       </ErrorBoundary>
-      <ErrorBoundary resetKey={theme}>
-        <HelpModal />
-      </ErrorBoundary>
       <ErrorBoundary resetKey={sessionKey}>
         <ReaderMediaLightbox key={sessionKey} />
       </ErrorBoundary>
@@ -263,11 +266,24 @@ function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps)
               onClose={() => setPaletteOpen(false)}
               onExportNotes={() => setExportNotesOpen(true)}
               onStartRsvp={onStartRsvp}
+              onOpenInsights={() => setInsightsOpen(true)}
             />
           </React.Suspense>
         </ErrorBoundary>
       ) : null}
       {exportNotesOpen ? <CommandNotesExport onClose={() => setExportNotesOpen(false)} /> : null}
+      {insightsOpen ? (
+        <ErrorBoundary
+          onError={() => {
+            showToast('无法打开阅读统计，请重试');
+            setInsightsOpen(false);
+          }}
+        >
+          <React.Suspense fallback={null}>
+            <ReadingInsightsModal onClose={() => setInsightsOpen(false)} />
+          </React.Suspense>
+        </ErrorBoundary>
+      ) : null}
       {rsvp ? (
         <ErrorBoundary
           onError={() => {

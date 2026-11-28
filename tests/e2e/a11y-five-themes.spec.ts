@@ -50,7 +50,10 @@ test.describe('Five-theme pixel-level A11y gate', () => {
 
         for (const theme of FIVE_THEMES) {
           // Open settings modal and select the target theme.
-          await page.getByRole('button', { name: /Reader Settings/i }).click();
+          await page
+            .getByRole('banner')
+            .getByRole('button', { name: 'Reader Settings', exact: true })
+            .click();
           const dialog = page.getByRole('dialog');
           await expect(dialog).toBeVisible();
 

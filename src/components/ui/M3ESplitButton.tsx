@@ -11,6 +11,13 @@ import {
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/components/ui/m3e';
+import { computePopoverPosition } from '@/components/ui/popoverPosition';
+
+export {
+  computePopoverPosition as computeSplitMenuPosition,
+  type PopoverRect as SplitMenuRect,
+  type PopoverPosition as SplitMenuPosition,
+} from '@/components/ui/popoverPosition';
 
 export type M3ESplitButtonVariant = 'filled' | 'tonal' | 'outlined';
 export type M3ESplitButtonSize = 'sm' | 'md';
@@ -41,21 +48,6 @@ export interface M3ESplitButtonProps {
   className?: string;
 }
 
-export interface SplitMenuRect {
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-}
-
-export interface SplitMenuPosition {
-  top: number;
-  left: number;
-}
-
-const MENU_GAP = 6;
-const VIEWPORT_MARGIN = 8;
-
 const VARIANT_CLASSES: Record<M3ESplitButtonVariant, string> = {
   filled: 'bg-m3e-primary text-m3e-on-primary shadow-m3e-1 hover:brightness-105',
   tonal:
@@ -66,34 +58,6 @@ const VARIANT_CLASSES: Record<M3ESplitButtonVariant, string> = {
 
 const SEGMENT_BASE =
   'inline-flex items-center justify-center font-medium select-none transition-[border-radius,background-color,color,transform,padding] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary enabled:cursor-pointer disabled:opacity-40 disabled:pointer-events-none';
-
-/**
- * Clamp a floating split-button menu into the viewport, flipping above the anchor
- * when space below is insufficient.
- */
-export function computeSplitMenuPosition(
-  anchorRect: SplitMenuRect,
-  viewportW: number,
-  viewportH: number,
-  menuW: number,
-  menuH: number,
-  align: 'start' | 'end' = 'end',
-): SplitMenuPosition {
-  const belowTop = anchorRect.bottom + MENU_GAP;
-  let top: number;
-  if (belowTop + menuH <= viewportH - VIEWPORT_MARGIN) {
-    top = belowTop;
-  } else if (anchorRect.top - MENU_GAP - menuH >= VIEWPORT_MARGIN) {
-    top = anchorRect.top - MENU_GAP - menuH;
-  } else {
-    top = Math.max(VIEWPORT_MARGIN, viewportH - menuH - VIEWPORT_MARGIN);
-  }
-
-  const preferredLeft = align === 'end' ? anchorRect.right - menuW : anchorRect.left;
-  const maxLeft = Math.max(VIEWPORT_MARGIN, viewportW - menuW - VIEWPORT_MARGIN);
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(maxLeft, preferredLeft));
-  return { top, left };
-}
 
 /**
  * Material 3 Expressive two-segment split button with a 2px center gap, morphing trailing trigger
@@ -132,7 +96,7 @@ export function M3ESplitButton({
     const positionMenu = () => {
       const anchorRect = anchor.getBoundingClientRect();
       const menuRect = menu.getBoundingClientRect();
-      const { top, left } = computeSplitMenuPosition(
+      const { top, left } = computePopoverPosition(
         anchorRect,
         window.innerWidth,
         window.innerHeight,

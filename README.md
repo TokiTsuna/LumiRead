@@ -4,8 +4,8 @@
 
 **轻量级现代化 Markdown & EPUB 双引擎离线桌面阅读器**
 
-![Version](https://img.shields.io/badge/version-1.2.0-E11D48)
-![Codename](https://img.shields.io/badge/codename-Lumen%20Mentis-18181B)
+![Version](https://img.shields.io/badge/version-1.3.0-E11D48)
+![Codename](https://img.shields.io/badge/codename-Saga-18181B)
 ![Electron](https://img.shields.io/badge/Electron-43-47848F)
 ![React](https://img.shields.io/badge/React-19-61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6)
@@ -19,7 +19,7 @@
 
 ---
 
-## ✨ v1.2.0 核心特性
+## ✨ v1.3.0 核心特性
 
 ### 双引擎离线阅读
 
@@ -65,10 +65,10 @@
 
 ### 下载安装
 
-前往 [GitHub Releases](https://github.com/TokiTsuna/LumiRead/releases) 获取 **v1.2.0** 正式版（附 `SHA256SUMS.txt` 校验和）：
+前往 [GitHub Releases](https://github.com/TokiTsuna/LumiRead/releases) 查看已发布的 Windows 下载。可用对应 Release 附带的 `SHA256SUMS.txt` 校验下载文件。
 
-- `LumiRead-Setup-1.2.0.exe` — Windows NSIS 安装版
-- `LumiRead-Portable-1.2.0.exe` — Windows 便携版
+- `LumiRead-Setup-<版本>.exe` — Windows NSIS 安装版
+- `LumiRead-Portable-<版本>.exe` — Windows 便携版
 
 ### 本地开发
 
@@ -302,7 +302,7 @@ LumiRead/
 
 <div align="center">
 
-**LumiRead 1.2.0 “Lumen Mentis”**
+**LumiRead 1.3.0 “Saga”**
 
 Made with ❤️ for deep readers.
 

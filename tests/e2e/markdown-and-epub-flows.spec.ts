@@ -51,7 +51,11 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       await expect(input).toHaveValue(query);
       await expect(stepper.getByRole('status')).toHaveText('0/3');
 
-      await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+      await page.getByRole('button', { name: '更多操作' }).click();
+      await page
+        .getByRole('menu', { name: '更多操作' })
+        .getByRole('menuitem', { name: '阅读统计', exact: true })
+        .click();
       const insights = page.getByRole('dialog', { name: '阅读统计' });
       await expect(insights.getByRole('listitem')).toHaveCount(84);
       await expect(insights.getByText('连续阅读')).toBeVisible();

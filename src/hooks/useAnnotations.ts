@@ -16,9 +16,13 @@ export function useAnnotations(): AnnotationsContextType {
   return context;
 }
 
-export function useAnnotationsActions(): AnnotationsActions {
+export function useOptionalAnnotationsActions(): AnnotationsActions | undefined {
   const scope = useContext(AnnotationsStoreContext);
-  const actions = scope ? scope.actions : use(AnnotationsContext);
+  return scope ? scope.actions : use(AnnotationsContext);
+}
+
+export function useAnnotationsActions(): AnnotationsActions {
+  const actions = useOptionalAnnotationsActions();
   if (!actions) throw new Error('useAnnotationsActions must be used within an AnnotationsProvider');
   return actions;
 }

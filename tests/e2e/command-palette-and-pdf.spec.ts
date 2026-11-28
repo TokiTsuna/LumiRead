@@ -41,7 +41,7 @@ test('Ctrl+K 打开和关闭命令面板，可切换主题并跳转到 Markdown 
   try {
     const { page } = handle;
     await expect(page.locator('.reader-content h1')).toBeVisible();
-    const opener = page.getByRole('button', { name: '打开本地文档' });
+    const opener = page.getByRole('button', { name: '更多操作' });
     await opener.focus();
     await page.keyboard.press('Control+k');
     await expect(palette(page).getByRole('combobox')).toBeFocused();
@@ -175,7 +175,11 @@ test('分页 EPUB 展平正文并通过顶栏导出当前章节', async ({}, tes
     await page.emulateMedia({ media: null });
 
     await stubSaveDialog(app, destination);
-    await page.getByRole('button', { name: '导出当前章节为 PDF' }).click();
+    await page.getByRole('button', { name: '更多操作' }).click();
+    await page
+      .getByRole('menu', { name: '更多操作' })
+      .getByRole('menuitem', { name: '导出当前章节为 PDF' })
+      .click();
     await readExportedPdf(destination);
     await handle.assertNoRuntimeErrors();
   } finally {

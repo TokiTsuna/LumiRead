@@ -1,4 +1,4 @@
-import { trackReactRoot } from '../helpers/jsdomHarness.ts';
+import { createDomHarness, trackReactRoot } from '../helpers/jsdomHarness.ts';
 import { flushAsyncWork } from '../helpers/async.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import 'fake-indexeddb/auto';
@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import type { JSDOM } from 'jsdom';
 import type { Root } from 'react-dom/client';
 import type { UIContextType } from '../../src/contexts/UIContext';
+import type { AnnotationsContextType } from '@/contexts/AnnotationsContext';
 import type { TTSContextType } from '../../src/contexts/TTSContext';
 import type { TextSelectionData } from '../../src/types/reader';
 import { createReaderViewportHandle } from '../../src/types/viewport';
@@ -417,6 +418,96 @@ test('Ctrl/Cmd+F 每次只发出一次聚焦请求，输入框聚焦时仍生效
   } finally {
     await harness.cleanup();
   }
+});
+
+test('Ctrl/⌘+D 拦截浏览器默认行为，仅在可阅读时添加书签并提示保存失败', async t => {
+  const app = await createDomHarness();
+  t.after(app.close);
+  const React = await import('react');
+  const { UIProvider } = await import('@/contexts/UIContext');
+  const { AnnotationsContext } = await import('@/contexts/AnnotationsContext');
+  const { useUIActions } = await import('@/hooks/useUI');
+  const { useHotkeys } = await import('@/hooks/useHotkeys');
+  const { subscribeToast } = await import('@/utils/toastBus');
+
+  let ui!: ReturnType<typeof useUIActions>;
+  function Hotkeys() {
+    ui = useUIActions();
+    useHotkeys();
+    return React.createElement('textarea');
+  }
+
+  const render = (annotations?: AnnotationsContextType) =>
+    app.render(
+      React.createElement(
+        UIProvider,
+        null,
+        React.createElement(
+          AnnotationsContext.Provider,
+          { value: annotations },
+          React.createElement(Hotkeys),
+        ),
+      ),
+    );
+
+  let saved = 0;
+  let fail = false;
+  const annotations = {
+    handleAddBookmark: async () => {
+      if (fail) throw new Error('bookmark write failed');
+      saved++;
+    },
+  } as AnnotationsContextType;
+  const messages: string[] = [];
+  t.after(subscribeToast(message => messages.push(message)));
+  const press = async (init: KeyboardEventInit, key = 'd') => {
+    const event = new app.window.KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    await app.run(() => app.container.querySelector('textarea')!.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+
+  await render();
+  const unregisterViewport = ui.registerViewport(
+    createReaderViewportHandle({
+      format: 'markdown',
+      readingMode: 'scroll',
+      containerRef: { current: app.container },
+      contentRef: { current: null },
+    }),
+  );
+  assert.equal(await press({ ctrlKey: true }), true, '无 AnnotationsProvider 时仍拦截');
+  await render(annotations);
+  assert.equal(await press({ ctrlKey: true }), true);
+  assert.equal(await press({ metaKey: true }, 'D'), true);
+  assert.equal(saved, 2);
+
+  assert.equal(await press({ ctrlKey: true, repeat: true }), true);
+  assert.equal(await press({ ctrlKey: true, shiftKey: true }), false);
+  assert.equal(await press({}), false);
+  const unregisterModal = await app.run(() => ui.registerModal('bookmark-test'));
+  assert.equal(await press({ metaKey: true }), true, '模态打开时仍拦截');
+  await app.run(unregisterModal);
+  assert.equal(saved, 2);
+
+  await app.run(() => ui.setIsBossVeilOpen(true));
+  assert.equal(await press({ ctrlKey: true }), true, '老板键遮罩打开时仍拦截');
+  assert.equal(saved, 2);
+  await app.run(() => ui.setIsBossVeilOpen(false));
+
+  fail = true;
+  t.mock.method(console, 'error', () => {});
+  assert.equal(await press({ ctrlKey: true }), true);
+  assert.deepEqual(messages, ['保存书签失败，请重试']);
+  fail = false;
+
+  unregisterViewport();
+  assert.equal(await press({ metaKey: true }), true, '书架上仍拦截');
+  assert.equal(saved, 2);
 });
 
 test('滚动模式所有阅读导航键每次只滚动一次，PageUp/PageDown 按视口高度移动', async () => {

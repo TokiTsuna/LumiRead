@@ -19,6 +19,12 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
+export const M3E_POPOVER_CLASSES =
+  'm3e-popover fixed z-50 max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-m3e-lg border border-m3e-outline-variant/75 bg-m3e-container-high/95 p-1 font-sans text-xs text-m3e-on-surface shadow-m3e-3 backdrop-blur-md outline-none select-none';
+
+export const M3E_MENU_ITEM_CLASSES =
+  'flex w-full items-center gap-2 rounded-m3e-sm px-2.5 py-1.5 text-left transition-colors enabled:cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-m3e-primary disabled:opacity-40';
+
 export type M3EButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text';
 export type M3EButtonSize = 'sm' | 'md';
 export type M3EButtonTone = 'default' | 'danger';

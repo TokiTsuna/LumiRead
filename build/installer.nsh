@@ -1,11 +1,12 @@
 ; ==============================================================================
 ; LumiRead Custom NSIS MUI2 Installer Script
-; Aesthetic: Material 3 Expressive · Paper Warm Editorial
+; Aesthetic: Material 3 Expressive · Saga
 ; ==============================================================================
 
 !include "FileFunc.nsh"
 
-; Seamless M3E Paper Warm Editorial palette matching installerSidebar & installerHeader
+; Seamless M3E paper surface matching installerSidebar & installerHeader
+!define LUMIREAD_CODENAME "Saga"
 !define MUI_BGCOLOR "FDFBF7"
 !define MUI_TEXTCOLOR "1C1917"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
@@ -14,7 +15,7 @@
 !define MUI_ABORTWARNING
 
 !macro customHeader
-  BrandingText "LumiRead ${VERSION} · M3E 双引擎离线桌面阅读器"
+  BrandingText "LumiRead ${VERSION} · ${LUMIREAD_CODENAME}"
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -35,7 +36,7 @@
 !macro customWelcomePage
   !insertmacro skipPageIfUpdated
   !define MUI_WELCOMEPAGE_TITLE "欢迎安装 LumiRead"
-  !define MUI_WELCOMEPAGE_TEXT "LumiRead ${VERSION}（Lumen Mentis）是一款轻量、离线优先的现代桌面阅读器，融合 Material 3 Expressive 视觉层级与双引擎排版渲染。$\r$\n$\r$\n原生支持 Markdown、EPUB、TXT 与 HTML/MHTML 文档，内置 Vault 本地工作区、划词批注、语音朗读与 PDF 导出。$\r$\n$\r$\n点击「下一步」设置安装目录与系统集成选项。"
+  !define MUI_WELCOMEPAGE_TEXT "LumiRead ${VERSION}（${LUMIREAD_CODENAME}）是一款轻量、离线优先的现代桌面阅读器，融合 Material 3 Expressive 视觉层级与双引擎排版渲染。$\r$\n$\r$\n原生支持 Markdown、EPUB、TXT 与 HTML/MHTML 文档，内置 Vault 本地工作区、划词批注、语音朗读与 PDF 导出。$\r$\n$\r$\n点击「下一步」设置安装目录与系统集成选项。"
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 

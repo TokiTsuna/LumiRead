@@ -1,36 +1,49 @@
 import type { ReactNode } from 'react';
 import { CommandPaletteModal } from '@/components/CommandPaletteModal';
+import { useOptionalAnnotationsActions } from '@/hooks/useAnnotations';
+import { toggleAlwaysOnTop } from '@/hooks/useAlwaysOnTop';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
-import { useUIActions } from '@/hooks/useUI';
+import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
+import { useUIActions, useUISelector } from '@/hooks/useUI';
 import type { CommandEntry } from '@/services/commandRegistry';
 import { shallowEqual } from '@/state/createStore';
 import { THEME_CONFIGS, type TocItem } from '@/types/reader';
 import { pdfExportLabel, printDocument } from '@/utils/printDocument';
+import { showToast } from '@/utils/toastBus';
 
 interface ReaderCommandPaletteProps {
   onClose: () => void;
   onExportNotes: () => void;
   onStartRsvp: () => void;
+  onOpenInsights: () => void;
 }
 
 export function ReaderCommandPalette({
   onClose,
   onExportNotes,
   onStartRsvp,
+  onOpenInsights,
 }: ReaderCommandPaletteProps): ReactNode {
   const { books, toc, currentBook } = useReaderSelector(
     state => ({ books: state.books, toc: state.toc, currentBook: state.currentBook }),
     shallowEqual,
   );
-  const { handleOpenFilePicker, handleSelectBook, selectTocItem } = useReaderActions();
+  const { handleOpenFilePicker, handleSelectBook, selectTocItem, resetReaderSession } =
+    useReaderActions();
+  const isZenMode = useUISelector(state => state.isZenMode);
   const {
     cycleTheme,
     updateSettings,
     toggleZenMode,
+    setIsZenMode,
     toggleSkimMode,
     setIsSidebarOpen,
     getViewport,
   } = useUIActions();
+  const handleAddBookmark = useOptionalAnnotationsActions()?.handleAddBookmark;
+  const toggleTts = useTtsActions()?.toggleTts;
+  const isTtsActive = useTtsSelector(state => state.ttsState.isPlaying || state.isPreparingText);
+  const api = typeof window === 'undefined' ? undefined : window.electronAPI;
   const entries: CommandEntry[] = [];
   function command(
     id: string,
@@ -73,7 +86,43 @@ export function ReaderCommandPalette({
     'toggle sidebar',
   );
   command('export-notes', '导出笔记', onExportNotes, '高亮与批注', 'export notes');
+  command('insights', '阅读统计与热力图', onOpenInsights, '阅读时长', 'reading insights');
+  if (api?.isElectron) {
+    command('always-on-top', '切换窗口置顶', () => toggleAlwaysOnTop(api), 'always on top', 'pin');
+  }
   if (currentBook) {
+    command(
+      'shelf',
+      '回到书架',
+      () => {
+        if (isZenMode) setIsZenMode(false);
+        resetReaderSession();
+      },
+      'return to shelf',
+    );
+    command(
+      'bookmark',
+      '添加当前书签',
+      async () => {
+        try {
+          await handleAddBookmark?.();
+        } catch (error) {
+          console.error('保存书签失败', error);
+          showToast('保存书签失败，请重试');
+        }
+      },
+      'bookmark',
+    );
+    if (toggleTts) {
+      command(
+        'tts',
+        isTtsActive ? '停止朗读' : '语音朗读',
+        toggleTts,
+        '语音朗读',
+        'TTS',
+        'read aloud',
+      );
+    }
     command('rsvp', 'ORP 焦点速读', onStartRsvp, 'RSVP', 'speed reading');
     command(
       'print',
@@ -81,7 +130,7 @@ export function ReaderCommandPalette({
       () => printDocument(getViewport),
       'print',
     );
-    if (window.electronAPI?.exportPdf) {
+    if (api?.exportPdf) {
       command(
         'export-pdf',
         pdfExportLabel(currentBook.format),

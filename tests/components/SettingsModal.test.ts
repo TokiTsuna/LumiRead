@@ -160,6 +160,9 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.equal(tab('快捷键指南').getAttribute('aria-selected'), 'true');
     assert.match(app.document.body.textContent ?? '', /全局键盘快捷键/);
     const keys = Array.from(app.document.body.querySelectorAll('kbd'), key => key.textContent);
+    assert.match(app.document.body.textContent ?? '', /添加当前位置书签/);
+    assert.ok(keys.includes('Ctrl + D'));
+    assert.ok(keys.includes('⌘ + D'));
     assert.ok(keys.includes('Space'));
     assert.ok(keys.includes('Page Up'));
     assert.ok(keys.includes('Page Down'));

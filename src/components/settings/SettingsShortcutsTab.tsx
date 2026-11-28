@@ -1,5 +1,6 @@
 import React from 'react';
 import { READER_SHORTCUTS } from '@/constants/shortcuts';
+import { codename, version } from '../../../package.json';
 
 export const SettingsShortcutsTab: React.FC = () => {
   return (
@@ -37,7 +38,7 @@ export const SettingsShortcutsTab: React.FC = () => {
             LM
           </div>
           <span className="font-bold text-m3e-on-surface text-xs">
-            LumiRead 1.2.0 “Lumen Mentis”
+            LumiRead {version} “{codename}”
           </span>
           <span className="rounded-full bg-m3e-container-high px-2 py-0.5 text-[10px] text-m3e-on-surface-variant font-mono">
             Universal Edition

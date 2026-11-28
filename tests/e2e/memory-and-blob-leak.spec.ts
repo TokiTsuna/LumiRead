@@ -106,7 +106,11 @@ test.describe('Memory & Blob URL leak probe', () => {
 
       const openFileViaDialog = async (filePath: string) => {
         await setNextDialogFile(filePath);
-        await page.getByRole('button', { name: '打开本地文档' }).click();
+        await page.getByRole('button', { name: '更多操作' }).click();
+        await page
+          .getByRole('menu', { name: '更多操作' })
+          .getByRole('menuitem', { name: '打开本地文档…', exact: true })
+          .click();
       };
 
       const deleteActiveBookFromLibrary = async (bookTitle: string) => {

@@ -208,9 +208,20 @@ test('Sidebar 结构索引点击资产展开折叠节与闭合 details，Skim Mo
     const initialCorpus = buildTextNodeIndex(article, 'markdown').corpus;
     const initialElementCount = article.querySelectorAll('*').length;
 
-    const skimBtn = app.document.querySelector<HTMLButtonElement>('button[aria-label="骨架速览"]')!;
+    const moreActions = app.document.querySelector<HTMLButtonElement>(
+      'button[aria-label="更多操作"]',
+    );
+    assert.ok(moreActions);
+    await app.run(() => moreActions.click());
+    const skimItem = Array.from(
+      app.document.querySelectorAll<HTMLButtonElement>(
+        '[role="menu"][aria-label="更多操作"] [role="menuitemcheckbox"]',
+      ),
+    ).find(button => button.textContent === '骨架速览');
+    assert.ok(skimItem);
+    await app.run(() => skimItem.click());
+    const skimBtn = app.document.querySelector<HTMLButtonElement>('button[aria-label="骨架速览"]');
     assert.ok(skimBtn);
-    await app.run(() => skimBtn.click());
     assert.equal(skimBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(article.classList.contains('reader-content--skim'), true);
     assert.equal(

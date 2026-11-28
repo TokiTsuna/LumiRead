@@ -12,6 +12,8 @@ import {
   measureVectorText,
 } from '../../build/generate-installer-assets.js';
 
+const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
+
 function readBmpHeader(buffer) {
   assert.equal(buffer.subarray(0, 2).toString('ascii'), 'BM');
   return {
@@ -30,10 +32,10 @@ function readBmpPixel(buffer, width, height, x, y) {
   return [buffer[idx + 2], buffer[idx + 1], buffer[idx]];
 }
 
-test('安装器位图生成器输出 2x HiDPI M3E 纸白 BMP 并保持边缘与 MUI_BGCOLOR 一致', () => {
-  const sidebar = generateInstallerSidebar('1.2.0');
-  const uninstaller = generateUninstallerSidebar('1.2.0');
-  const header = generateInstallerHeader('1.2.0');
+test('安装器位图与当前版本生成结果一致，保留 2x HiDPI BMP 与 MUI 纸白边缘', () => {
+  const sidebar = generateInstallerSidebar();
+  const uninstaller = generateUninstallerSidebar();
+  const header = generateInstallerHeader();
 
   const sidebarMeta = readBmpHeader(sidebar);
   assert.equal(sidebarMeta.width, SIDEBAR_SIZE.width);
@@ -53,39 +55,38 @@ test('安装器位图生成器输出 2x HiDPI M3E 纸白 BMP 并保持边缘与 
   assert.equal(headerMeta.bpp, 24);
   assert.equal(headerMeta.fileSize, header.length);
 
-  // Seamless #fdfbf7 border matching MUI_BGCOLOR "FDFBF7".
-  assert.deepEqual(
-    readBmpPixel(sidebar, SIDEBAR_SIZE.width, SIDEBAR_SIZE.height, SIDEBAR_SIZE.width - 1, 200),
-    PAPER_PALETTE.bg,
-  );
-  assert.deepEqual(
-    readBmpPixel(uninstaller, SIDEBAR_SIZE.width, SIDEBAR_SIZE.height, SIDEBAR_SIZE.width - 1, 200),
-    PAPER_PALETTE.bg,
-  );
+  for (const [file, generated, { width, height }] of [
+    ['installerSidebar.bmp', sidebar, SIDEBAR_SIZE],
+    ['uninstallerSidebar.bmp', uninstaller, SIDEBAR_SIZE],
+    ['installerHeader.bmp', header, HEADER_SIZE],
+  ]) {
+    assert.ok(readFileSync(join(process.cwd(), 'build', file)).equals(generated), file);
+    for (let y = 0; y < height; y++) {
+      assert.deepEqual(readBmpPixel(generated, width, height, width - 1, y), PAPER_PALETTE.bg);
+    }
+  }
   assert.deepEqual(
     readBmpPixel(header, HEADER_SIZE.width, HEADER_SIZE.height, 2, 2),
     PAPER_PALETTE.bg,
   );
+  assert.ok(!sidebar.equals(uninstaller));
 });
 
 test('矢量字体度量确保所有侧栏与顶栏文案严格不越界', () => {
-  // Feature card inner text box: card width 280px, text starts at offset 60px -> 204px usable width.
-  for (const title of ['MARKDOWN + EPUB', 'VAULT + ARCHIVES', 'M3E READING CRAFT']) {
-    assert.ok(measureVectorText(title, 13, 0.13) < 204, `标题 ${title} 必须留在卡片安全区内`);
-  }
-  for (const sub of ['KATEX  MERMAID  PAGED', 'TXT  HTML  MHTML', '5 THEMES  TTS  NOTES']) {
-    assert.ok(measureVectorText(sub, 9.5, 0.14) < 204, `副标题 ${sub} 必须留在卡片安全区内`);
-  }
-  assert.ok(88 + measureVectorText('LUMIREAD', 19, 0.14) < HEADER_SIZE.width - 20);
-  assert.ok(88 + measureVectorText('V1.2.0  INSTALLER', 9.5, 0.16) + 24 < HEADER_SIZE.width - 16);
+  const codename = pkg.codename.toUpperCase();
+  assert.ok(28 + measureVectorText(codename, 52, 0.13) < SIDEBAR_SIZE.width - 28);
+  assert.ok(96 + measureVectorText('LUMIREAD', 23, 0.13) < HEADER_SIZE.width - 28);
+  assert.ok(
+    96 + measureVectorText(`${codename}  ·  V${pkg.version}`, 12, 0.14) < HEADER_SIZE.width - 28,
+  );
 });
 
 test('installer.nsh 与 package.json 配置 M3E MUI2 向导、自定义选项页及 7 种文档关联', () => {
   const nsh = readFileSync(join(process.cwd(), 'build', 'installer.nsh'), 'utf8');
-  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
 
   for (const token of [
     'MUI_BGCOLOR "FDFBF7"',
+    `LUMIREAD_CODENAME "${pkg.codename}"`,
     'AspectFitHeight',
     'customWelcomePage',
     'customPageAfterChangeDir',

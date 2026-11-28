@@ -117,7 +117,7 @@ test('MHTML 通过原生文件对话框和 Worker 打开，复用大纲和搜索
     try {
       const { page } = handle;
       await choosePath(handle, archive, 'openFile');
-      await page.getByRole('button', { name: '打开本地文档' }).click();
+      await page.getByRole('button', { name: '打开文件', exact: true }).click();
       const content = page.locator('.reader-content');
       await expect(content.getByRole('heading', { name: 'Archived Page' })).toBeVisible();
       await expect(page.getByRole('tabpanel', { name: '大纲' })).toContainText('Archived Page');

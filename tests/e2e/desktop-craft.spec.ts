@@ -1,11 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createIsolatedUserDataDir,
   FIXTURE_EPUB,
-  FIXTURE_MD,
   launchLumiRead,
   removeUserDataDir,
 } from './helpers/electronApp';
@@ -48,44 +47,94 @@ function pinContrast(pin: Locator): Promise<number> {
       }, 0);
     };
     const style = getComputedStyle(button);
-    const background =
-      button.getAttribute('aria-pressed') === 'true'
-        ? style.backgroundColor
-        : getComputedStyle(button.closest('header') ?? button).backgroundColor;
     const fg = luminance(style.color);
-    const bg = luminance(background);
+    const bg = luminance(style.backgroundColor);
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
   });
 }
 
-test('打开长标题文档后，最窄窗口的关闭按钮完整可见且可点击', async () => {
+async function openMoreActions(page: Page): Promise<Locator> {
+  await page.getByRole('banner').getByRole('button', { name: '更多操作' }).click();
+  const menu = page.getByRole('menu', { name: '更多操作' });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可点击', async () => {
   test.skip(process.platform === 'darwin', 'macOS uses native traffic-light controls');
   const portableRoot = createIsolatedUserDataDir('lumiread-narrow-window-');
   try {
+    const title =
+      'A deliberately long document title to verify truncation when the reader and window controls occupy the same header';
+    const filePath = join(portableRoot, `${title}.md`);
+    writeFileSync(filePath, '# Narrow window');
     const handle = await launchLumiRead({
       portableExecutableDir: portableRoot,
-      filePath: FIXTURE_MD,
+      filePath,
+      windowSize: { width: 840, height: 650 },
     });
     try {
       const { app, page } = handle;
       await expect(page.locator('.reader-content h1')).toBeVisible();
-      await expect(page.getByRole('button', { name: '在外部编辑器中打开' })).toBeVisible();
       const header = page.getByRole('banner');
       const close = header.getByRole('button', { name: '关闭窗口' });
+      const menu = await openMoreActions(page);
+      await expect(menu.getByRole('menuitem', { name: '在外部编辑器中打开' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: /后退阅读位置/ })).toBeDisabled();
+      await expect(menu.getByRole('menuitem', { name: /前进阅读位置/ })).toBeDisabled();
+      await expect(menu.getByRole('menuitemcheckbox', { name: /禅模式/ })).toBeVisible();
+      await expect(header.getByRole('button', { name: '禅模式' })).toBeHidden();
+      await expect(header.getByText('MD', { exact: true })).toBeHidden();
+      await menu.getByRole('menuitemcheckbox', { name: '骨架速览' }).press('Enter');
+      await expect(header.getByRole('button', { name: '骨架速览', pressed: true })).toBeVisible();
+      await openMoreActions(page);
+      const pinItem = menu.getByRole('menuitemcheckbox', { name: '窗口置顶' });
+      await expect(pinItem).toBeEnabled();
+      await pinItem.press('Enter');
+      await expect(header.getByRole('button', { name: '窗口置顶', pressed: true })).toBeVisible();
+
       for (const zoom of [1, 2.5]) {
-        const contentWidth = await app.evaluate(({ BrowserWindow }, zoom) => {
+        const { minimumWidth, contentWidth } = await app.evaluate(({ BrowserWindow }, zoom) => {
           const window = BrowserWindow.getAllWindows()[0];
-          const [width] = window.getMinimumSize();
-          window.setBounds({ ...window.getBounds(), width });
+          const [minimumWidth] = window.getMinimumSize();
+          window.setBounds({ ...window.getBounds(), width: minimumWidth });
           window.webContents.setZoomFactor(zoom);
-          return window.getContentBounds().width;
+          return { minimumWidth, contentWidth: window.getContentBounds().width };
         }, zoom);
         await expect
           .poll(() => page.evaluate(() => window.innerWidth))
           .toBeLessThanOrEqual(Math.ceil(contentWidth / zoom));
+        const { scrollWidth, clientWidth } = await header.evaluate(element => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        }));
+        expect(scrollWidth, `Zoom ${zoom}×`).toBeLessThanOrEqual(clientWidth);
+        if (zoom === 1) {
+          expect(minimumWidth).toBe(840);
+          // Windows DPI rounding can make the content bounds one DIP narrower.
+          expect(Math.abs(contentWidth - minimumWidth)).toBeLessThanOrEqual(1);
+          const boxes = [];
+          for (const zone of ['navigation', 'title', 'actions', 'window-controls']) {
+            const box = await header.locator(`[data-header-zone="${zone}"]`).boundingBox();
+            expect(box, zone).not.toBeNull();
+            boxes.push(box!);
+          }
+          for (let i = 1; i < boxes.length; i += 1) {
+            expect(boxes[i - 1].x + boxes[i - 1].width).toBeLessThanOrEqual(boxes[i].x + 1);
+          }
+          expect(boxes[1].width).toBeGreaterThanOrEqual(180);
+          const documentTitle = header.getByTitle(title, { exact: true });
+          await expect(documentTitle).toHaveText(title);
+          expect(
+            await documentTitle.evaluate(element => element.scrollWidth > element.clientWidth),
+          ).toBe(true);
+          const titleRegion = header.locator('[data-header-zone="title"]');
+          await expect(header).toHaveCSS('-webkit-app-region', 'drag');
+          await expect(titleRegion).not.toHaveCSS('-webkit-app-region', 'no-drag');
+        }
         for (const label of ['最小化窗口', '最大化窗口', '关闭窗口']) {
           const button = header.getByRole('button', { name: label });
-          await expect(button).toBeInViewport({ ratio: 1, timeout: 2500 });
+          await expect(button, `Zoom ${zoom}×`).toBeInViewport({ ratio: 1, timeout: 2500 });
           await button.click({ trial: true, timeout: 2500 });
         }
       }
@@ -133,8 +182,9 @@ test('便携启动器隔离单实例锁、IndexedDB 和日志目录，并跳过�
       expect(existsSync(join(handle.userDataDir, 'IndexedDB'))).toBe(false);
       expect((await readCalls()).recent).toEqual([]);
 
-      const pin = page.getByRole('button', { name: '窗口置顶' });
-      await pin.click();
+      const menu = await openMoreActions(page);
+      await menu.getByRole('menuitemcheckbox', { name: '窗口置顶' }).click();
+      const pin = page.getByRole('banner').getByRole('button', { name: '窗口置顶' });
       await expect(pin).toHaveAttribute('aria-pressed', 'true');
       await handle.assertNoRuntimeErrors();
     } finally {
@@ -143,10 +193,11 @@ test('便携启动器隔离单实例锁、IndexedDB 和日志目录，并跳过�
 
     const reopened = await launchLumiRead({ portableExecutableDir: portableRoot });
     try {
-      await expect(reopened.page.getByRole('button', { name: '窗口置顶' })).toHaveAttribute(
-        'aria-pressed',
-        'false',
-      );
+      await expect(reopened.page.getByRole('button', { name: '窗口置顶' })).toHaveCount(0);
+      const menu = await openMoreActions(reopened.page);
+      const pin = menu.getByRole('menuitemcheckbox', { name: '窗口置顶' });
+      await expect(pin).toBeEnabled();
+      await expect(pin).not.toBeChecked();
       expect(
         await reopened.app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0]?.isAlwaysOnTop(),
@@ -179,17 +230,34 @@ test('置顶与本地文件操作可访问，五主题通过 axe-core，编辑�
       const nativePinState = () =>
         app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isAlwaysOnTop());
       const themeSwitch = header.getByRole('button', { name: /Switch Theme/ });
+      const themeMenu = page.getByRole('menu', { name: '选择阅读主题' });
+      const moreTrigger = header.getByRole('button', { name: '更多操作' });
+      const moreMenu = page.getByRole('menu', { name: '更多操作' });
+      const pinItem = moreMenu.getByRole('menuitemcheckbox', { name: '窗口置顶' });
+      await themeSwitch.press('ArrowDown');
+      await expect(themeMenu.getByRole('menuitemradio', { name: /纸白日间/ })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(themeMenu).toHaveCount(0);
+      await expect(header.getByRole('button', { name: 'Reader Settings' })).toBeFocused();
+      await expect(pin).toHaveCount(0);
+      await moreTrigger.press('ArrowUp');
+      await expect(pinItem).toBeFocused();
+      await expect(pinItem).not.toBeChecked();
+      await pinItem.press('Space');
+      await expect(moreTrigger).toBeFocused();
+
       const findings: string[] = [];
-      for (const theme of ['paper', 'sepia', 'dark', 'forest', 'amber']) {
+      const themes = [
+        { id: 'paper', name: '纸白日间' },
+        { id: 'sepia', name: '羊皮纸' },
+        { id: 'dark', name: '暗夜深空' },
+        { id: 'forest', name: '森林静谧' },
+        { id: 'amber', name: '暮光琥珀' },
+      ];
+      for (const [index, { id: theme }] of themes.entries()) {
         await expect(themeSwitch).toHaveAccessibleName(`Switch Theme: ${theme}`);
-        await expect(pin).toHaveAttribute('aria-pressed', 'false');
-        await expect(pin).toBeEnabled();
-        expect(await pinContrast(pin), `${theme} unpressed pin contrast`).toBeGreaterThanOrEqual(3);
-        await pin.focus();
-        await pin.press('Space');
         await expect(pin).toHaveAttribute('aria-pressed', 'true');
-        await expect(pin).toBeFocused();
-        expect(await pinContrast(pin), `${theme} pressed pin contrast`).toBeGreaterThanOrEqual(3);
+        expect(await pinContrast(pin), `${theme} active pin contrast`).toBeGreaterThanOrEqual(3);
         expect(await nativePinState()).toBe(true);
 
         const result = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
@@ -200,15 +268,27 @@ test('置顶与本地文件操作可访问，五主题通过 axe-core，编辑�
             );
           }
         }
-        await pin.click();
-        await expect(pin).toHaveAttribute('aria-pressed', 'false');
-        expect(await nativePinState()).toBe(false);
-        await themeSwitch.click();
+        const nextTheme = themes[index + 1];
+        if (nextTheme) {
+          await themeSwitch.click();
+          await themeMenu.getByRole('menuitemradio', { name: new RegExp(nextTheme.name) }).click();
+          await expect(themeSwitch).toBeFocused();
+        }
       }
       expect(findings).toEqual([]);
+      await openMoreActions(page);
+      await expect(pinItem).toBeChecked();
+      await page.keyboard.press('Escape');
+      await pin.click();
+      await expect(pin).toHaveCount(0);
+      expect(await nativePinState()).toBe(false);
+      await themeSwitch.press('t');
+      await expect(themeSwitch).toHaveAccessibleName('Switch Theme: paper');
 
-      await header.getByRole('button', { name: '在资源管理器中显示' }).click();
-      await header.getByRole('button', { name: '在外部编辑器中打开' }).click();
+      await openMoreActions(page);
+      await moreMenu.getByRole('menuitem', { name: '在资源管理器中显示' }).click();
+      await openMoreActions(page);
+      await moreMenu.getByRole('menuitem', { name: '在外部编辑器中打开' }).click();
       const expectedRecent =
         process.platform === 'win32' || process.platform === 'darwin' ? [filePath] : [];
       await expect
@@ -221,8 +301,10 @@ test('置顶与本地文件操作可访问，五主题通过 axe-core，编辑�
 
       expect(await handle.spawnSecondInstance(FIXTURE_EPUB)).toBe(0);
       await expect(page.locator('.epub-content h1')).toBeVisible();
-      await expect(header.getByRole('button', { name: '在资源管理器中显示' })).toBeVisible();
-      await expect(header.getByRole('button', { name: '在外部编辑器中打开' })).toHaveCount(0);
+      await openMoreActions(page);
+      await expect(moreMenu.getByRole('menuitem', { name: '在资源管理器中显示' })).toBeVisible();
+      await expect(moreMenu.getByRole('menuitem', { name: '在外部编辑器中打开' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
       await page.getByRole('tab', { name: '书架' }).click();
       const libraryEdit = page.getByRole('button', { name: /^在外部编辑器中打开《/ });
       // 有系统凭证时，切到 EPUB 后仍可通过书架操作已保存的 Markdown 来源。

@@ -27,13 +27,10 @@ export const PAPER_PALETTE = {
   onPrimaryContainer: [111, 11, 37], // #6f0b25 (--m3e-on-primary-container)
   secondaryContainer: [235, 227, 213], // #ebe3d5 (--m3e-secondary-container)
   tertiaryContainer: [254, 240, 210], // #fef0d2 (--m3e-tertiary-container)
-  amberAccent: [154, 68, 8], // #9a4408
   ink: [28, 25, 23], // #1c1917 (--m3e-on-surface)
   inkMuted: [87, 83, 78], // #57534e (--m3e-on-surface-variant)
   outline: [120, 113, 108], // #78716c (--m3e-outline)
   outlineVariant: [214, 208, 198], // #d6d0c6 (--m3e-outline-variant)
-  sageBg: [220, 252, 231], // #dcfce7
-  sageText: [22, 101, 52], // #166534
 };
 
 function clamp(value, min, max) {
@@ -792,193 +789,95 @@ function drawPillTag(canvas, x, y, text, height, bgRgb, textRgb) {
   return pillW;
 }
 
-function drawFeatureCard(canvas, x, y, w, h, accentBg, accentDot, title, subtitle) {
-  canvas.fillShadowRoundedRect(x, y, w, h, 18, 12, 3, PAPER_PALETTE.ink, 0.055);
-  canvas.fillRoundedRect(x, y, w, h, 18, PAPER_PALETTE.cardLowest, 0.96);
-  canvas.strokeRoundedRect(x, y, w, h, 18, 1.1, PAPER_PALETTE.outlineVariant, 0.85);
+function drawSagaCover(canvas, uninstalling) {
+  const cover = uninstalling ? PAPER_PALETTE.secondaryContainer : PAPER_PALETTE.primaryContainer;
+  const detail = uninstalling ? PAPER_PALETTE.outline : PAPER_PALETTE.primary;
 
-  // Soft tonal badge circle on left
-  canvas.fillRoundedRect(x + 14, y + 18, 34, 34, 12, accentBg, 1);
-  canvas.fillCircle(x + 31, y + 35, 6.5, accentDot, 1);
+  canvas.fillRoundedRect(24, 110, 280, 282, 40, PAPER_PALETTE.cardLow);
+  canvas.fillCircle(228, 187, 47, PAPER_PALETTE.tertiaryContainer);
+  canvas.fillM3EClover(157, 250, 92, 12, 5, Math.PI / 10, cover);
+  canvas.fillCircle(86, 324, 23, PAPER_PALETTE.cardLowest, 0.9);
+  canvas.fillCircle(255, 323, 9, detail, 0.62);
+  canvas.fillCircle(62, 166, 4, detail, 0.64);
+  canvas.fillSegmentCapsule(238, 150, 238, 172, 2.7, detail);
+  canvas.fillSegmentCapsule(227, 161, 249, 161, 2.7, detail);
 
-  // Title & subtitle strictly measured within card bounds (inner width = w - 70)
-  drawVectorText(canvas, title, x + 60, y + 19, 13, 2.05, PAPER_PALETTE.ink, {
-    tracking: 0.13,
-  });
-  drawVectorText(canvas, subtitle, x + 60, y + 41, 9.5, 1.45, PAPER_PALETTE.inkMuted, {
-    tracking: 0.14,
-  });
+  drawBookEmblem(canvas, 102, 188, 124, uninstalling);
 }
 
-export function generateInstallerSidebar(version = packageJson.version) {
+function generateSagaSidebar(version, uninstalling) {
   const { width, height } = SIDEBAR_SIZE;
   const canvas = new AntiAliasedCanvas(width, height, PAPER_PALETTE.bg);
-
-  // Seamless warm paper surface blending cleanly into MUI_BGCOLOR #fdfbf7 at right edge
+  const caption = uninstalling ? 'LOCAL DATA KEPT' : 'OFFLINE READER';
+  const accent = uninstalling ? PAPER_PALETTE.inkMuted : PAPER_PALETTE.onPrimaryContainer;
   canvas.fillLinearGradient(
     0,
     0,
     width,
     height,
-    PAPER_PALETTE.bgWarmTop,
-    PAPER_PALETTE.bgWarmBottom,
+    uninstalling ? PAPER_PALETTE.stoneTop : PAPER_PALETTE.bgWarmTop,
+    uninstalling ? PAPER_PALETTE.stoneBottom : PAPER_PALETTE.bgWarmBottom,
     PAPER_PALETTE.bg,
-    18,
-  );
-  canvas.fillM3EClover(292, 62, 68, 15, 4, Math.PI / 8, PAPER_PALETTE.primaryContainer, 0.42);
-  canvas.fillM3EClover(36, 540, 56, 13, 4, 0, PAPER_PALETTE.tertiaryContainer, 0.48);
-
-  // Vertical hairline divider near right edge while keeping x = width-1 exact #fdfbf7
-  canvas.fillRect(width - 2, 24, 1, height - 48, PAPER_PALETTE.outlineVariant, 0.55);
-
-  // Top hero brand emblem + wordmark
-  drawBookEmblem(canvas, 24, 28, 60, false);
-  drawVectorText(canvas, 'LUMIREAD', 98, 34, 21, 3.2, PAPER_PALETTE.ink, { tracking: 0.15 });
-  drawPillTag(
-    canvas,
-    98,
-    65,
-    'LUMEN MENTIS',
-    21,
-    PAPER_PALETTE.primaryContainer,
-    PAPER_PALETTE.onPrimaryContainer,
-  );
-
-  // Subtle horizontal editorial divider
-  canvas.fillRect(24, 114, 280, 1, PAPER_PALETTE.outlineVariant, 0.75);
-
-  // M3E Tonal Feature Cards
-  drawFeatureCard(
-    canvas,
-    24,
-    136,
-    280,
-    76,
-    PAPER_PALETTE.primaryContainer,
-    PAPER_PALETTE.primary,
-    'MARKDOWN + EPUB',
-    'KATEX  MERMAID  PAGED',
-  );
-  drawFeatureCard(
-    canvas,
-    24,
-    228,
-    280,
-    76,
-    PAPER_PALETTE.tertiaryContainer,
-    PAPER_PALETTE.amberAccent,
-    'VAULT + ARCHIVES',
-    'TXT  HTML  MHTML',
-  );
-  drawFeatureCard(
-    canvas,
-    24,
-    320,
-    280,
-    76,
-    PAPER_PALETTE.secondaryContainer,
-    PAPER_PALETTE.inkMuted,
-    'M3E READING CRAFT',
-    '5 THEMES  TTS  NOTES',
-  );
-
-  // Compact offline guarantee banner
-  canvas.fillRoundedRect(24, 424, 280, 74, 18, PAPER_PALETTE.cardLow, 0.95);
-  canvas.strokeRoundedRect(24, 424, 280, 74, 18, 1, PAPER_PALETTE.outlineVariant, 0.75);
-  canvas.fillCircle(42, 449, 4.5, PAPER_PALETTE.primary, 1);
-  drawVectorText(canvas, 'OFFLINE DESKTOP', 56, 443, 11.5, 1.85, PAPER_PALETTE.ink, {
-    tracking: 0.14,
-  });
-  drawVectorText(canvas, 'LOCAL INDEXEDDB  SANDBOX', 56, 467, 9, 1.4, PAPER_PALETTE.inkMuted, {
-    tracking: 0.12,
-  });
-
-  // Footer rule + version pill
-  canvas.fillRect(24, 540, 280, 1, PAPER_PALETTE.outlineVariant, 0.75);
-  drawPillTag(
-    canvas,
-    24,
-    562,
-    `V${version}  X64`,
     22,
+  );
+
+  drawVectorText(canvas, 'LUMIREAD', 28, 45, 21, 3.15, PAPER_PALETTE.ink, { tracking: 0.13 });
+  drawPillTag(
+    canvas,
+    uninstalling ? 196 : 231,
+    43,
+    uninstalling ? 'UNINSTALL' : 'SETUP',
+    26,
+    uninstalling ? PAPER_PALETTE.containerHigh : PAPER_PALETTE.primary,
+    uninstalling ? PAPER_PALETTE.ink : PAPER_PALETTE.cardLowest,
+  );
+
+  drawSagaCover(canvas, uninstalling);
+  drawVectorText(canvas, packageJson.codename.toUpperCase(), 28, 423, 52, 6.1, accent, {
+    tracking: 0.13,
+  });
+  drawVectorText(canvas, caption, 30, 495, 14, 2.2, PAPER_PALETTE.inkMuted, { tracking: 0.12 });
+
+  canvas.fillRect(28, 538, 272, 1, PAPER_PALETTE.outlineVariant);
+  drawPillTag(
+    canvas,
+    28,
+    558,
+    `V${version}  ·  X64`,
+    26,
     PAPER_PALETTE.secondaryContainer,
     PAPER_PALETTE.ink,
   );
-  drawVectorText(canvas, 'SETUP', 246, 567, 11, 1.8, PAPER_PALETTE.primary, { tracking: 0.16 });
 
   return createBmpBuffer(width, height, (x, y) => canvas.getPixel(x, y));
 }
 
+export function generateInstallerSidebar(version = packageJson.version) {
+  return generateSagaSidebar(version, false);
+}
+
 export function generateUninstallerSidebar(version = packageJson.version) {
-  const { width, height } = SIDEBAR_SIZE;
-  const canvas = new AntiAliasedCanvas(width, height, PAPER_PALETTE.bg);
-
-  canvas.fillLinearGradient(
-    0,
-    0,
-    width,
-    height,
-    PAPER_PALETTE.stoneTop,
-    PAPER_PALETTE.stoneBottom,
-    PAPER_PALETTE.bg,
-    18,
-  );
-  canvas.fillM3EClover(290, 66, 62, 13, 4, Math.PI / 8, PAPER_PALETTE.secondaryContainer, 0.55);
-  canvas.fillRect(width - 2, 24, 1, height - 48, PAPER_PALETTE.outlineVariant, 0.55);
-
-  drawBookEmblem(canvas, 24, 28, 60, true);
-  drawVectorText(canvas, 'LUMIREAD', 98, 34, 21, 3.2, PAPER_PALETTE.ink, { tracking: 0.15 });
-  drawPillTag(canvas, 98, 65, 'UNINSTALLER', 21, PAPER_PALETTE.containerHigh, PAPER_PALETTE.inkMuted);
-
-  canvas.fillRect(24, 114, 280, 1, PAPER_PALETTE.outlineVariant, 0.75);
-
-  // Summary card
-  canvas.fillShadowRoundedRect(24, 140, 280, 176, 18, 12, 3, PAPER_PALETTE.ink, 0.05);
-  canvas.fillRoundedRect(24, 140, 280, 176, 18, PAPER_PALETTE.cardLowest, 0.96);
-  canvas.strokeRoundedRect(24, 140, 280, 176, 18, 1.1, PAPER_PALETTE.outlineVariant, 0.85);
-
-  drawVectorText(canvas, 'CLEAN REMOVAL', 44, 162, 13.5, 2.1, PAPER_PALETTE.ink, {
-    tracking: 0.14,
-  });
-  drawVectorText(canvas, 'PROGRAM FILES', 44, 194, 10, 1.5, PAPER_PALETTE.inkMuted, {
-    tracking: 0.14,
-  });
-  drawVectorText(canvas, 'SHORTCUTS  MENUS', 44, 218, 10, 1.5, PAPER_PALETTE.inkMuted, {
-    tracking: 0.14,
-  });
-  drawPillTag(canvas, 44, 254, 'LOCAL DATA KEPT', 24, PAPER_PALETTE.sageBg, PAPER_PALETTE.sageText);
-
-  canvas.fillRect(24, 540, 280, 1, PAPER_PALETTE.outlineVariant, 0.75);
-  drawPillTag(
-    canvas,
-    24,
-    562,
-    `V${version}  X64`,
-    22,
-    PAPER_PALETTE.secondaryContainer,
-    PAPER_PALETTE.inkMuted,
-  );
-  drawVectorText(canvas, 'LUMIREAD', 208, 567, 11, 1.75, PAPER_PALETTE.inkMuted, { tracking: 0.14 });
-
-  return createBmpBuffer(width, height, (x, y) => canvas.getPixel(x, y));
+  return generateSagaSidebar(version, true);
 }
 
 export function generateInstallerHeader(version = packageJson.version) {
   const { width, height } = HEADER_SIZE;
   const canvas = new AntiAliasedCanvas(width, height, PAPER_PALETTE.bg);
 
-  // Subtle decorative clover on right margin while keeping seamless #fdfbf7 edges
-  canvas.fillM3EClover(286, 22, 46, 10, 4, Math.PI / 6, PAPER_PALETTE.primaryContainer, 0.42);
-  drawBookEmblem(canvas, 22, 31, 52, false);
-  drawVectorText(canvas, 'LUMIREAD', 88, 33, 19, 2.9, PAPER_PALETTE.ink, { tracking: 0.14 });
-  drawPillTag(
+  canvas.fillRoundedRect(14, 14, 272, 86, 28, PAPER_PALETTE.cardLow);
+  canvas.fillM3EClover(264, 69, 16, 4, 5, Math.PI / 10, PAPER_PALETTE.primaryContainer);
+  canvas.fillCircle(273, 78, 5, PAPER_PALETTE.tertiaryContainer);
+  drawBookEmblem(canvas, 25, 25, 64);
+  drawVectorText(canvas, 'LUMIREAD', 96, 31, 23, 3.3, PAPER_PALETTE.ink, { tracking: 0.13 });
+  drawVectorText(
     canvas,
-    88,
-    62,
-    `V${version}  INSTALLER`,
-    20,
-    PAPER_PALETTE.primaryContainer,
+    `${packageJson.codename.toUpperCase()}  ·  V${version}`,
+    96,
+    66,
+    12,
+    1.9,
     PAPER_PALETTE.onPrimaryContainer,
+    { tracking: 0.14 },
   );
 
   return createBmpBuffer(width, height, (x, y) => canvas.getPixel(x, y));
@@ -991,5 +890,5 @@ if (isCliEntry) {
   fs.writeFileSync(path.join(buildDir, 'installerSidebar.bmp'), generateInstallerSidebar());
   fs.writeFileSync(path.join(buildDir, 'uninstallerSidebar.bmp'), generateUninstallerSidebar());
   fs.writeFileSync(path.join(buildDir, 'installerHeader.bmp'), generateInstallerHeader());
-  console.log('Successfully generated M3E Paper Warm Editorial installer bitmaps in build/.');
+  console.log(`Generated LumiRead ${packageJson.version} ${packageJson.codename} M3E installer bitmaps.`);
 }

@@ -46,6 +46,7 @@ const bookmarkFixture: Bookmark = {
 };
 
 interface DeleteCalls {
+  addBookmark: number;
   deleteBook: string[];
   deleteHighlight: string[];
   deleteBookmark: string[];
@@ -62,7 +63,16 @@ interface SidebarHarness {
   cleanup: () => Promise<void>;
 }
 
-async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
+interface SidebarOptions {
+  bookmarks?: Bookmark[];
+  currentBook?: BookMetadata | null;
+  addBookmark?: () => Promise<void>;
+}
+
+async function mountSidebar(
+  tab: SidebarTab,
+  { bookmarks = [bookmarkFixture], currentBook = book, addBookmark }: SidebarOptions = {},
+): Promise<SidebarHarness> {
   const dom = (
     await installDomGlobals({
       globals: false,
@@ -93,6 +103,7 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
   const { AnnotationsContext } = await import('../../../src/contexts/AnnotationsContext');
 
   const calls: DeleteCalls = {
+    addBookmark: 0,
     deleteBook: [],
     deleteHighlight: [],
     deleteBookmark: [],
@@ -127,7 +138,7 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
 
   const reader = {
     books: [book],
-    currentBook: book,
+    currentBook,
     toc: [] as TocItem[],
     activeTocId: null,
     selectTocItem: () => {},
@@ -142,7 +153,7 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
 
   const annotations = {
     highlights: [highlightFixture],
-    bookmarks: [bookmarkFixture],
+    bookmarks,
     searchQuery: '',
     setSearchQuery: () => {},
     searchResults: [] as SearchMatch[],
@@ -154,6 +165,10 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
       calls.deleteHighlight.push(id);
     },
     handleExportHighlights: () => {},
+    handleAddBookmark: async () => {
+      calls.addBookmark++;
+      await addBookmark?.();
+    },
     handleSelectBookmark: (bm: Bookmark) => {
       calls.selectBookmark.push(bm);
     },
@@ -203,6 +218,61 @@ async function mountSidebar(tab: SidebarTab): Promise<SidebarHarness> {
 function dialog(container: HTMLElement): HTMLElement | null {
   return container.ownerDocument.querySelector<HTMLElement>('[data-confirm-dialog]');
 }
+
+test('书签侧栏在空态与列表上方提供添加当前书签按钮，未打开书籍时隐藏', async () => {
+  const findAddButton = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('添加当前书签'),
+    );
+
+  for (const bookmarks of [[], [bookmarkFixture]]) {
+    const harness = await mountSidebar('bookmarks', { bookmarks });
+    try {
+      const button = findAddButton(harness.container);
+      assert.ok(button);
+      if (bookmarks.length) {
+        const list = harness.container.querySelector('[aria-label="书签"]');
+        assert.ok(list);
+        assert.ok(
+          button.compareDocumentPosition(list) &
+            harness.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      } else {
+        assert.match(harness.container.textContent ?? '', /上方「添加当前书签」.*Ctrl\/⌘\+D/);
+      }
+      await harness.React.act(async () => button.click());
+      assert.equal(harness.calls.addBookmark, 1);
+    } finally {
+      await harness.cleanup();
+    }
+  }
+
+  const shelf = await mountSidebar('bookmarks', { currentBook: null, bookmarks: [] });
+  try {
+    assert.equal(findAddButton(shelf.container), undefined);
+  } finally {
+    await shelf.cleanup();
+  }
+});
+
+test('书签侧栏添加失败时显示保存失败提示', async t => {
+  const harness = await mountSidebar('bookmarks', {
+    bookmarks: [],
+    addBookmark: async () => {
+      throw new Error('bookmark write failed');
+    },
+  });
+  t.after(harness.cleanup);
+  t.mock.method(console, 'error', () => {});
+  const messages: string[] = [];
+  const { subscribeToast } = await import('@/utils/toastBus');
+  t.after(subscribeToast(message => messages.push(message)));
+
+  const button = harness.container.querySelector<HTMLButtonElement>('button[aria-keyshortcuts]');
+  assert.ok(button);
+  await harness.React.act(async () => button.click());
+  assert.deepEqual(messages, ['保存书签失败，请重试']);
+});
 
 function confirmButton(container: HTMLElement): HTMLButtonElement {
   const button = container.ownerDocument.querySelector<HTMLButtonElement>('[data-confirm-action]');
