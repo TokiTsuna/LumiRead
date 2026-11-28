@@ -38,7 +38,7 @@ export interface UseMarkdownContentEventsOptions {
 }
 
 const COPIED_BUTTON_HTML =
-  '<svg class="w-3 h-3 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span class="text-emerald-400 font-bold">COPIED</span>';
+  '<svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span>COPIED</span>';
 
 const ANCHOR_FLASH_CLASSES = [
   'ring-2',
@@ -76,13 +76,14 @@ async function copyCodeButtonWithFeedback(
     return;
   }
 
-  if (!button.dataset.originalHtml) {
-    button.dataset.originalHtml = button.innerHTML;
-  }
-  const originalHtml = button.dataset.originalHtml;
+  if (button.getAttribute('data-copied') === 'true') return;
+
+  const originalHtml = button.innerHTML;
   button.innerHTML = COPIED_BUTTON_HTML;
+  button.setAttribute('data-copied', 'true');
   safeSetTimeout(() => {
     button.innerHTML = originalHtml;
+    button.removeAttribute('data-copied');
   }, 1800);
 }
 

@@ -58,6 +58,54 @@ before(async () => {
   await preloadKatex();
 });
 
+test('Markdown 表格保留 GFM 对齐、表头语义、双层容器和列宽分类', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { parseMarkdown, MARKDOWN_DOMPURIFY_CONFIG } =
+    await import('../../src/services/markdownParser.ts');
+  const { sanitizeSafe } = await import('../../src/utils/sanitizeFactory.ts');
+  const { html } = await parseMarkdown(
+    [
+      '| ID | 视觉角色 | Description | Opt |',
+      '| :--- | :---: | ---: | --- |',
+      '| **ＡＢＣ** | 布局术语 | long-token-that-exceeds-twenty | a |',
+      '| [ID](https://example.com/long-path) | 阅读模式 | long-token-that-exceeds-twenty | b |',
+      '| &amp; | 配色方案 | long-token-that-exceeds-twenty | c |',
+      '| `X` | 编辑视图 | long-token-that-exceeds-twenty | rare-unbroken-long-value |',
+      '',
+      '| 视觉角色 | Description |',
+      '| --- | --- |',
+      '| 阅读模式 | long-token-that-exceeds-twenty |',
+    ].join('\n'),
+  );
+  assert.ok(MARKDOWN_DOMPURIFY_CONFIG.ADD_ATTR.includes('scope'));
+  for (const markup of [html, sanitizeSafe(html, MARKDOWN_DOMPURIFY_CONFIG)]) {
+    const fragment = JSDOM.fragment(markup);
+    const tables = fragment.querySelectorAll('.table-wrapper > .table-scroll > table.lumi-table');
+    assert.equal(tables.length, 2);
+    assert.equal(tables[0].parentNode?.childNodes.length, 1, '滚动容器不插入额外文本节点');
+    assert.equal(tables[0].getAttribute('data-cols'), '4');
+    assert.equal(tables[1].getAttribute('data-cols'), '2');
+    assert.equal(tables[1].querySelector('[class^="lumi-col--"]'), null);
+    assert.equal(tables[0].querySelector('thead.uppercase, thead.tracking-wider'), null);
+    assert.equal(tables[0].classList.contains('text-xs'), false);
+    assert.equal(tables[0].querySelectorAll('thead th[scope="col"]').length, 4);
+
+    for (const row of tables[0].querySelectorAll('tr')) {
+      const cells = Array.from(row.children);
+      assert.deepEqual(
+        cells.map(cell => cell.getAttribute('data-align')),
+        ['left', 'center', 'right', 'left'],
+      );
+      assert.deepEqual(
+        cells.map(cell => cell.className),
+        ['lumi-col--narrow', 'lumi-col--label', 'lumi-col--wide', ''],
+      );
+    }
+    assert.equal(tables[0].querySelector('td code')?.textContent, 'X');
+    assert.equal(tables[0].querySelector('td strong')?.textContent, 'ＡＢＣ');
+  }
+});
+
 const PREPROCESSING_DOCUMENT = [
   '---',
   'title: 预处理顺序',
@@ -480,9 +528,11 @@ test('Markdown 无语言或未知语言代码块安全转义为纯文本并保�
   for (const language of ['', 'lumi-unregistered-language']) {
     const result = await parseMarkdown(`\`\`\`${language}\n${source}\n\`\`\``);
     const fragment = JSDOM.fragment(result.html);
-    const code = fragment.querySelector('pre > code');
-    assert.ok(code, '保留 pre/code 结构');
-    assert.ok(code.classList.contains('hljs'), '保留 hljs 样式类');
+    const code = fragment.querySelector(
+      'div.code-block-wrapper > .code-body > pre.code-pre.overflow-x-auto > code',
+    );
+    assert.ok(code, '代码块保留受保护的 div 外层，且 pre 是滚动容器');
+    assert.equal(code.className, 'hljs', '未知语言只保留 hljs 样式类');
     assert.equal(code.childElementCount, 0, '纯文本代码不得生成语法高亮 span 或 HTML 元素');
     assert.equal(code.textContent, source, 'HTML、引号与 & 必须作为原始代码显示');
     assert.equal(

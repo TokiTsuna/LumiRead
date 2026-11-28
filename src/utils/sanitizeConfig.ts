@@ -551,6 +551,7 @@ export const MARKDOWN_DOMPURIFY_CONFIG = freezeSanitizeConfig({
     'align',
     'colspan',
     'rowspan',
+    'scope',
     'title',
     'open',
     'type',

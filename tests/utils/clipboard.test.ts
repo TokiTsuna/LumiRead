@@ -205,7 +205,7 @@ test('copyTextToClipboard：execCommand 抛出异常且无 clipboard API 时记�
   }
 });
 
-test('代码块与 Mermaid 复制按钮：成功出现 COPIED 视觉反馈，失败触发 Toast 而非静默吞错', async () => {
+test('代码块与 Mermaid 复制按钮：COPIED 状态在 1800ms 后恢复，失败触发 Toast', async t => {
   const harness = await createDomHarness();
   const errorCapture = captureConsoleError();
   let shouldSucceed = true;
@@ -269,23 +269,31 @@ test('代码块与 Mermaid 复制按钮：成功出现 COPIED 视觉反馈，失
     ) as HTMLButtonElement | null;
     assert.ok(codeBtn && mermaidBtn);
 
-    // 1. 走 execCommand 兜底成功：按钮应出现 COPIED 反馈且不弹失败 Toast
-    shouldSucceed = true;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     await harness.run(async () => {
-      codeBtn.dispatchEvent(
-        new harness.window.MouseEvent('click', { bubbles: true, cancelable: true }),
-      );
+      codeBtn.click();
+      mermaidBtn.click();
       await Promise.resolve();
     });
     assert.ok(codeBtn.textContent?.includes('COPIED'), '代码块复制成功后必须出现 COPIED 反馈');
+    for (const button of [codeBtn, mermaidBtn]) {
+      assert.equal(button.textContent, 'COPIED');
+      assert.equal(button.getAttribute('data-copied'), 'true');
+    }
     assert.deepEqual(toasts, []);
 
-    // 2. 彻底失败（writeText 拒绝且 execCommand 返回 false）：不得出现 COPIED，必须触发 Toast
+    t.mock.timers.tick(1799);
+    assert.equal(codeBtn.getAttribute('data-copied'), 'true');
+    t.mock.timers.tick(1);
+    for (const button of [codeBtn, mermaidBtn]) {
+      assert.equal(button.textContent, 'COPY');
+      assert.equal(button.hasAttribute('data-copied'), false);
+    }
+
+    // Both clipboard APIs fail. Restore feedback must not reappear.
     shouldSucceed = false;
     await harness.run(async () => {
-      mermaidBtn.dispatchEvent(
-        new harness.window.MouseEvent('click', { bubbles: true, cancelable: true }),
-      );
+      mermaidBtn.click();
       await Promise.resolve();
     });
     assert.equal(
@@ -293,8 +301,10 @@ test('代码块与 Mermaid 复制按钮：成功出现 COPIED 视觉反馈，失
       false,
       '复制失败时不得伪造 COPIED 视觉反馈',
     );
+    assert.equal(mermaidBtn.hasAttribute('data-copied'), false);
     assert.deepEqual(toasts, ['复制失败，请重试']);
   } finally {
+    t.mock.timers.reset();
     errorCapture.restore();
     restoreNavigator();
     await harness.close();

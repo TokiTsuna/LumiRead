@@ -16,13 +16,6 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/source-serif-4/latin-400.css';
 import '@fontsource/source-serif-4/latin-400-italic.css';
 import '@fontsource/source-serif-4/latin-600.css';
-import githubLightUrl from 'highlight.js/styles/github.min.css?url';
-import githubDarkUrl from 'highlight.js/styles/github-dark.min.css?url';
-import { registerCodeThemeUrls, applyCodeTheme } from './utils/codeTheme';
-
-// 注册代码高亮样式表 URL，并先按默认主题 paper（浅色）应用，避免首屏代码无样式。
-registerCodeThemeUrls({ github: githubLightUrl, 'github-dark': githubDarkUrl });
-applyCodeTheme('paper');
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -58,6 +58,42 @@ test('正文叠层复用文本索引，跨节点高亮与搜索清理保留原�
   }
 });
 
+test('Markdown 表格新增滚动容器后保留单元格和后续正文的高亮偏移', async () => {
+  const env = await installDomGlobals({ globals: false });
+  try {
+    const table =
+      '<table><thead><tr><th>标题</th></tr></thead><tbody><tr><td>单元格目标</td></tr></tbody></table>';
+    const wrap = (content: string): string =>
+      `<p>前文</p><div class="table-wrapper">${content}</div><p>后续正文</p>`;
+    const previousCorpus = buildMatchCorpus(wrap(`\n${table}\n`));
+    const root = env.document.createElement('article');
+    root.innerHTML = wrap(`\n<div class="table-scroll">${table}</div>\n`);
+    const layer = createTextDecorationLayer(root, 'markdown');
+    assert.equal(layer.index.corpus, previousCorpus);
+
+    layer.update([highlight('表格', '单元格目标')], '目标');
+    assert.equal(root.querySelector('td mark[data-search-index]')?.textContent, '目标');
+    for (const [selector, text] of [
+      ['td', '单元格目标'],
+      ['p:last-child', '后续正文'],
+    ]) {
+      const node = root.querySelector(selector);
+      assert.ok(node);
+      const range = env.document.createRange();
+      range.selectNodeContents(node);
+      const startOffset = previousCorpus.indexOf(text);
+      assert.deepEqual(layer.resolveDomRange(range), {
+        startOffset,
+        endOffset: startOffset + text.length,
+        text,
+      });
+    }
+    layer.clear();
+  } finally {
+    env.restore();
+  }
+});
+
 test('正文叠层沿用出现次数、重叠优先级、颜色白名单和搜索索引', async () => {
   const env = await installDomGlobals({ globals: false });
   try {

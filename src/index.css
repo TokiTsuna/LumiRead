@@ -399,6 +399,63 @@
   --m3e-on-tertiary-container: #d7ecc6;
 }
 
+/* Syntax colors for the M3E low-container surface. */
+:root,
+.theme-paper {
+  --code-fg: #1c1917;
+  --code-keyword: #be123c;
+  --code-title: #6d28d9;
+  --code-const: #0369a1;
+  --code-string: #166534;
+  --code-builtin: #9a3412;
+  --code-comment: #57534e;
+  --code-tag: #047857;
+}
+
+.theme-sepia {
+  --code-fg: #3d3425;
+  --code-keyword: #9f1239;
+  --code-title: #5b21b6;
+  --code-const: #075985;
+  --code-string: #166534;
+  --code-builtin: #9a3412;
+  --code-comment: #5c4f3b;
+  --code-tag: #14532d;
+}
+
+.theme-dark {
+  --code-fg: #e4e4e7;
+  --code-keyword: #fb7185;
+  --code-title: #c4b5fd;
+  --code-const: #7dd3fc;
+  --code-string: #86efac;
+  --code-builtin: #fdba74;
+  --code-comment: #9ca3af;
+  --code-tag: #6ee7b7;
+}
+
+.theme-forest {
+  --code-fg: #e2f5ec;
+  --code-keyword: #fda4af;
+  --code-title: #d8b4fe;
+  --code-const: #7dd3fc;
+  --code-string: #6ee7b7;
+  --code-builtin: #fcd34d;
+  --code-comment: #86b5a0;
+  --code-tag: #5eead4;
+}
+
+.theme-amber {
+  --code-fg: #f7e6c4;
+  --code-keyword: #fb923c;
+  --code-title: #e9d5ff;
+  --code-const: #93c5fd;
+  --code-string: #a3e635;
+  --code-builtin: #fbbf24;
+  --code-comment: #b89f82;
+  --code-tag: #6ee7b7;
+}
+
 /* M3E reduced-motion: downgrade spatial springs to zero-overshoot easing and disable scale/offset */
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -467,6 +524,37 @@
   break-inside: avoid !important;
   page-break-inside: avoid !important;
 }
+@media screen {
+  .epub-content--paginated:not(.epub-content) :is(.table-wrapper, .code-block-wrapper) {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .reader-content.epub-content--paginated:not(.epub-content)
+    :is(.table-scroll, .table-wrapper:not(:has(> .table-scroll))) {
+    max-height: calc(100vh - 14rem);
+    overflow-y: auto;
+  }
+
+  .reader-content.epub-content--paginated:not(.epub-content) .code-block-wrapper {
+    /* The header and wrapper borders also consume part of the column height. */
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 14rem);
+  }
+
+  .reader-content.epub-content--paginated:not(.epub-content) .code-block-wrapper > .code-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .reader-content.epub-content--paginated:not(.epub-content)
+    :is(.code-pre, .code-block-wrapper > pre) {
+    max-height: calc(100vh - 16.5rem);
+    overflow-y: auto;
+  }
+}
 .epub-content--paginated
   :is(img, video, figure svg, .mermaid-svg-container svg, .epub-content svg) {
   max-height: calc(100vh - 14rem) !important;
@@ -495,11 +583,41 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: currentColor;
-  opacity: 0.2;
+  background: color-mix(in srgb, var(--m3e-outline, currentColor) 32%, transparent);
 }
 ::-webkit-scrollbar-thumb:hover {
-  opacity: 0.5;
+  background: color-mix(in srgb, var(--m3e-outline, currentColor) 55%, transparent);
+}
+
+/* Also style wrappers from markup without a dedicated scroll element. */
+.reader-content:not(.epub-content)
+  :is(
+    .table-scroll,
+    .table-wrapper:not(:has(> .table-scroll)),
+    .code-pre,
+    .code-block-wrapper > pre
+  ) {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.reader-content:not(.epub-content)
+  :is(
+    .table-scroll,
+    .table-wrapper:not(:has(> .table-scroll)),
+    .code-pre,
+    .code-block-wrapper > pre
+  )::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.reader-content:not(.epub-content)
+  :is(
+    .table-scroll,
+    .table-wrapper:not(:has(> .table-scroll)),
+    .code-pre,
+    .code-block-wrapper > pre
+  )::-webkit-scrollbar-thumb {
+  border-radius: 6px;
 }
 
 /* Swiss Editorial Typography in Reader Body */
@@ -536,6 +654,23 @@
 [data-writing-mode='vertical-rl'] .reader-content > .reader-section {
   content-visibility: visible;
   contain-intrinsic-size: none;
+}
+[data-writing-mode='vertical-rl']
+  .reader-content:not(:where(.epub-content))
+  :is(.table-wrapper, .code-block-wrapper) {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  max-width: min(85vw, 52rem);
+  max-height: 100%;
+}
+
+@media screen {
+  [data-writing-mode='vertical-rl']
+    .reader-content:not(.epub-content)
+    .table-wrapper:has(> .table-scroll) {
+    display: flex;
+    flex-direction: column;
+  }
 }
 
 .reader-content {
@@ -774,7 +909,12 @@
       .table-wrapper,
       figure,
       figcaption
-    ),
+    ) {
+    max-height: none;
+    opacity: 1;
+    cursor: auto;
+  }
+
   .reader-content--skim
     :is(
       pre,
@@ -827,16 +967,265 @@
 
 .reader-content code:not(pre code) {
   @apply font-mono;
+  background-color: var(--m3e-surface-container);
+  color: var(--m3e-on-surface);
+  border: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 55%, transparent);
+  border-radius: 6px;
+  padding: 0.12em 0.38em;
   font-size: 0.85em;
-  background-color: rgba(0, 0, 0, 0.06);
-  padding: 0.15em 0.4em;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
-.theme-dark .reader-content code:not(pre code),
-.theme-forest .reader-content code:not(pre code),
-.theme-amber .reader-content code:not(pre code) {
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+
+.reader-content:not(.epub-content) table {
+  table-layout: auto;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: clamp(0.8125rem, 0.875em, 1.05rem);
+  line-height: 1.65;
+  letter-spacing: 0;
+}
+
+.reader-content:not(.epub-content) table:not(.lumi-table) {
+  @apply rounded-m3e-md;
+  border: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 65%, transparent);
+  background-color: var(--m3e-surface-container-low);
+  color: var(--m3e-on-surface);
+}
+
+.reader-content:not(.epub-content) table :is(th, td) {
+  vertical-align: top;
+  padding: 0.72em 0.95em;
+  text-align: left;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.reader-content:not(.epub-content) table :is(th, td):first-child {
+  padding-left: 1.1em;
+}
+
+.reader-content:not(.epub-content) table :is(th, td):last-child {
+  padding-right: 1.1em;
+}
+
+.reader-content:not(.epub-content) table :is(th, td):is([data-align='center'], [align='center']) {
+  text-align: center;
+}
+
+.reader-content:not(.epub-content) table :is(th, td):is([data-align='right'], [align='right']) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-content:not(.epub-content) table thead {
+  background-color: var(--m3e-surface-container);
+  color: var(--m3e-on-surface);
+}
+
+.reader-content:not(.epub-content) table thead th {
+  font-weight: 600;
+  font-size: 0.94em;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+  border-bottom: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 75%, transparent);
+}
+
+.reader-content:not(.epub-content) table tbody tr + tr td {
+  border-top: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 42%, transparent);
+}
+
+@media screen {
+  .reader-content:not(.epub-content) table.lumi-table .lumi-col--narrow {
+    min-width: 4.5em;
+    white-space: nowrap;
+  }
+
+  .reader-content:not(.epub-content) table.lumi-table .lumi-col--label {
+    min-width: 10.5em;
+  }
+
+  .reader-content:not(.epub-content) table.lumi-table .lumi-col--wide {
+    min-width: 14em;
+  }
+
+  .reader-content:not(.epub-content)
+    table.lumi-table[data-cols]:not(
+      [data-cols='1'],
+      [data-cols='2'],
+      [data-cols='3'],
+      [data-cols='4']
+    )
+    .lumi-col--label {
+    min-width: 8.5em;
+  }
+
+  .reader-content:not(.epub-content)
+    table.lumi-table[data-cols]:not(
+      [data-cols='1'],
+      [data-cols='2'],
+      [data-cols='3'],
+      [data-cols='4']
+    )
+    .lumi-col--wide {
+    min-width: 12em;
+  }
+
+  .reader-content:not(.epub-content) table:not(.lumi-table) :is(th, td):first-child {
+    min-width: 7.5em;
+  }
+}
+
+.reader-content:not(.epub-content) :is(td, th) code:not(pre code) {
+  border: none;
+  border-radius: 4px;
+  padding: 0.08em 0.35em;
+  font-size: 0.88em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.reader-content:not(.epub-content) td code:not(pre code) {
+  background-color: var(--m3e-surface-container-high);
+}
+
+.reader-content:not(.epub-content) th code:not(pre code) {
+  background-color: var(--m3e-surface-container-highest);
+  font-weight: 500;
+}
+
+.reader-content:not(.epub-content) .code-block-wrapper {
+  letter-spacing: 0;
+  text-align: left;
+  font-size: clamp(12.5px, 0.875em, 16.5px);
+  line-height: 1.65;
+}
+
+.reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn) {
+  @apply flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase;
+  border: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 75%, transparent);
+  background: var(--m3e-surface-container-low);
+  color: var(--m3e-on-surface);
+}
+
+.reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn):hover {
+  background: var(--m3e-state-hover);
+}
+
+.reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn):active {
+  background: var(--m3e-state-pressed);
+}
+
+.reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn):focus-visible {
+  outline: 2px solid var(--m3e-primary);
+  outline-offset: 2px;
+}
+
+.reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn)[data-copied='true'] {
+  background: var(--m3e-primary-container);
+  color: var(--m3e-on-primary-container);
+  border-color: transparent;
+}
+
+.reader-content:not(.epub-content) :is(.code-pre, pre:has(> code)) {
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* Include padding in the scrollable width, even after the longest line. */
+.reader-content:not(.epub-content) pre code {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  font-size: inherit;
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 0.95rem 1.25rem 1.05rem;
+  font-family: 'Maple Mono NF CN', Consolas, Monaco, monospace;
+  font-variant-ligatures: none;
+  tab-size: 2;
+}
+
+.reader-content .hljs {
+  --code-add-fg: var(--code-string);
+  --code-del-fg: var(--code-keyword);
+}
+
+.reader-content .hljs,
+.reader-content .hljs .hljs-subst {
+  color: var(--code-fg);
+}
+
+.reader-content .hljs .hljs-variable.language_,
+.reader-content
+  .hljs
+  :is(.hljs-doctag, .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-type) {
+  color: var(--code-keyword);
+}
+
+.reader-content .hljs :is(.hljs-title, .hljs-section) {
+  color: var(--code-title);
+}
+
+.reader-content
+  .hljs
+  :is(
+    .hljs-attr,
+    .hljs-attribute,
+    .hljs-literal,
+    .hljs-meta,
+    .hljs-number,
+    .hljs-operator,
+    .hljs-variable,
+    .hljs-selector-attr,
+    .hljs-selector-class,
+    .hljs-selector-id
+  ) {
+  color: var(--code-const);
+}
+
+.reader-content .hljs :is(.hljs-regexp, .hljs-string) {
+  color: var(--code-string);
+}
+
+.reader-content .hljs :is(.hljs-built_in, .hljs-bullet, .hljs-symbol) {
+  color: var(--code-builtin);
+}
+
+.reader-content .hljs :is(.hljs-comment, .hljs-code, .hljs-formula) {
+  color: var(--code-comment);
+}
+
+.reader-content
+  .hljs
+  :is(.hljs-tag, .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo) {
+  color: var(--code-tag);
+}
+
+.reader-content .hljs :is(.hljs-comment, .hljs-emphasis) {
+  font-style: italic;
+}
+
+.reader-content .hljs :is(.hljs-section, .hljs-strong) {
+  font-weight: 600;
+}
+
+.reader-content .hljs .hljs-addition {
+  color: var(--code-add-fg);
+  background-color: color-mix(in srgb, var(--code-add-fg) 12%, transparent);
+}
+
+.reader-content .hljs .hljs-deletion {
+  color: var(--code-del-fg);
+  background-color: color-mix(in srgb, var(--code-del-fg) 12%, transparent);
 }
 
 /* KaTeX custom styles */
@@ -1328,7 +1717,6 @@
     :is(
       pre,
       blockquote,
-      table,
       figure,
       .code-block-wrapper,
       .lumi-mermaid-container,
@@ -1338,6 +1726,42 @@
     break-inside: avoid;
     overflow: visible !important;
     box-shadow: none !important;
+  }
+
+  .reader-content:not(.epub-content) :is(.table-wrapper, .table-scroll) {
+    overflow: visible !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    border-radius: 0;
+    break-inside: auto;
+  }
+
+  .reader-content.epub-content--paginated table {
+    break-inside: auto !important;
+  }
+
+  .reader-content:not(.epub-content) table :is(td, th),
+  .reader-content:not(.epub-content) :is(td, th) code:not(pre code) {
+    overflow-wrap: anywhere;
+  }
+
+  .reader-content:not(.epub-content)
+    table.lumi-table[data-cols]:not(
+      [data-cols='1'],
+      [data-cols='2'],
+      [data-cols='3'],
+      [data-cols='4']
+    ) {
+    /* A long cell should wrap without squeezing the other columns off the page. */
+    table-layout: fixed;
+  }
+
+  .reader-content thead {
+    display: table-header-group;
+  }
+
+  .reader-content tr {
+    break-inside: avoid;
   }
 
   .reader-content img {
@@ -1352,11 +1776,19 @@
     overflow-wrap: anywhere;
   }
 
+  .reader-content:not(.epub-content) pre code {
+    width: auto;
+  }
+
   .reader-content :is(.code-block-wrapper, .code-header, .hljs, .hljs span, code:not(pre code)) {
     background: #f4f4f5 !important;
     color: #27272a !important;
     border-color: #d4d4d8 !important;
     print-color-adjust: exact;
+  }
+
+  .reader-content .code-header {
+    break-after: avoid;
   }
 
   .reader-content .code-header > span {

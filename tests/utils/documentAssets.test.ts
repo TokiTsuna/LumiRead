@@ -48,13 +48,15 @@ test('提取 4 类技术资产并保持文档顺序、去重与非破坏性数�
       <pre class="katex-error">unrendered</pre>
       <math display="block"><mi>x</mi><mo>=</mo><mn>1</mn></math>
       <div class="table-wrapper">
-        <table>
-          <thead><tr><th>字段</th><th>类型</th><th>默认值</th></tr></thead>
-          <tbody>
-            <tr><td>enableGamepad</td><td>boolean</td><td>true</td></tr>
-            <tr><td>readingMode</td><td>string</td><td>scroll</td></tr>
-          </tbody>
-        </table>
+        <div class="table-scroll">
+          <table class="lumi-table" data-cols="3">
+            <thead><tr><th>字段</th><th>类型</th><th>默认值</th></tr></thead>
+            <tbody>
+              <tr><td>enableGamepad</td><td>boolean</td><td>true</td></tr>
+              <tr><td>readingMode</td><td>string</td><td>scroll</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
       <pre><code class="language-python">print("hello")</code></pre>
     `;
@@ -65,6 +67,10 @@ test('提取 4 类技术资产并保持文档顺序、去重与非破坏性数�
     const corpusAfter = buildTextNodeIndex(article, 'markdown').corpus;
 
     assert.equal(corpusAfter, corpusBefore, '资产索引不得破坏或改写正文语料文本');
+    assert.equal(
+      queryDocumentAssetElement(article, 'lumi-asset-table-1'),
+      article.querySelector('.table-wrapper'),
+    );
 
     assert.deepEqual(
       assets.map(item => ({

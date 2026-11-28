@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { contrastRatio } from '../helpers/colorContrast';
 import { FIXTURE_MD, launchLumiRead } from './helpers/electronApp';
 
 const FIVE_THEMES = [
@@ -9,6 +10,42 @@ const FIVE_THEMES = [
   { id: 'forest', label: '森林静谧' },
   { id: 'amber', label: '暮光琥珀' },
 ] as const;
+
+function rgbToHex(color: string): string {
+  const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)?.slice(1);
+  if (!channels) throw new Error(`Expected opaque sRGB color, got ${color}`);
+  return '#' + channels.map(channel => Number(channel).toString(16).padStart(2, '0')).join('');
+}
+
+async function expectCopiedButtonContrast(page: Page, theme: string): Promise<void> {
+  for (const selector of ['.copy-code-btn', '.lumi-mermaid-copy-btn']) {
+    const button = page.locator(selector).first();
+    await button.click();
+    await expect(button).toHaveAttribute('data-copied', 'true');
+    await expect(button).toHaveText('COPIED');
+
+    const { background, text, icon, primaryContainer, onPrimaryContainer } = await button.evaluate(
+      node => {
+        const styles = getComputedStyle(node);
+        return {
+          background: styles.backgroundColor,
+          text: getComputedStyle(node.querySelector('span')!).color,
+          icon: getComputedStyle(node.querySelector('svg')!).stroke,
+          primaryContainer: styles.getPropertyValue('--m3e-primary-container').trim(),
+          onPrimaryContainer: styles.getPropertyValue('--m3e-on-primary-container').trim(),
+        };
+      },
+    );
+    const backgroundHex = rgbToHex(background);
+    const textHex = rgbToHex(text);
+    expect(backgroundHex).toBe(primaryContainer);
+    expect(textHex).toBe(onPrimaryContainer);
+    expect(icon).toBe(text);
+    expect(contrastRatio(textHex, backgroundHex), `${theme} ${selector}`).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  }
+}
 
 async function collectSeriousAndCritical(
   page: Page,
@@ -45,6 +82,12 @@ test.describe('Five-theme pixel-level A11y gate', () => {
         // Ensure document and sidebar are rendered before scanning across all 5 themes.
         await expect(page.locator('.reader-content')).toBeVisible();
         await expect(page.locator('aside')).toBeVisible();
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText: async () => {} },
+          });
+        });
 
         const allFindings: string[] = [];
 
@@ -96,6 +139,7 @@ test.describe('Five-theme pixel-level A11y gate', () => {
           allFindings.push(
             ...(await collectSeriousAndCritical(page, `theme=${theme.id} (Main Reader + Sidebar)`)),
           );
+          await expectCopiedButtonContrast(page, theme.id);
         }
 
         expect(

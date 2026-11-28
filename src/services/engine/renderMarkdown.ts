@@ -1,8 +1,8 @@
 import { applyTextRules, type TextRules } from '@/utils/textCleanupRules';
 import type { DefaultTreeAdapterTypes } from 'parse5';
-import { Marked, type Tokens } from 'marked';
+import { Marked, Parser, type Tokens } from 'marked';
 import type { TocItem } from '@/types/reader';
-import { decodeHtmlEntities, escapeHtml } from '@/utils/htmlUtils';
+import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '@/utils/htmlUtils';
 import { normalizeHeadingSlug } from '@/utils/wikiLinks';
 import { makeProtectStart, makeProtectEnd } from '@/utils/protectTokens';
 import { chunkDocumentHtml, type RawDocument } from './documentWorkerProtocol';
@@ -13,6 +13,46 @@ import { transformWikiLinksInProtected } from '../markdown/wikilinks';
 import { transformFootnotesInProtected } from '../markdown/footnotes';
 import { protectCodeBlocks } from '../markdown/protectCodeBlocks';
 import { processObsidianCallouts } from '../markdown/callouts';
+
+type TableColumnClass = 'lumi-col--narrow' | 'lumi-col--label' | 'lumi-col--wide';
+
+const WIDE_TABLE_CHARACTER =
+  /[\p{Script=Han}\u3000-\u312f\u31a0-\u31bf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6b\uff01-\uff60\uffe0-\uffe6]/u;
+
+function classifyTableColumns(
+  token: Tokens.Table,
+  mathText: ReadonlyMap<string, string>,
+): (TableColumnClass | undefined)[] {
+  if (token.header.length < 3) return [];
+
+  const parser = new Parser({});
+  const rows = [token.header, ...token.rows];
+  return token.header.map((_, column) => {
+    const lengths = rows.map(row => {
+      const html = parser.parseInline(row[column].tokens);
+      const text = decodeHtmlEntities(html.replace(HTML_TAG_REGEX, ''))
+        .replace(
+          /%%KATEX_(?:BLOCK|INLINE)_[^%]+%%/g,
+          placeholder => mathText.get(placeholder) ?? placeholder,
+        )
+        .replace(/[ \t\r\n\f]+/g, ' ')
+        .trim();
+      let length = 0;
+      for (const character of text) {
+        length += WIDE_TABLE_CHARACTER.test(character) ? 2 : 1;
+      }
+      return length;
+    });
+    lengths.sort((a, b) => a - b);
+    const p80 = lengths[Math.ceil(lengths.length * 0.8) - 1];
+    const maxLen = lengths[lengths.length - 1];
+
+    if (p80 <= 6 && maxLen <= 10) return 'lumi-col--narrow';
+    if (p80 > 20) return 'lumi-col--wide';
+    if (p80 >= 7) return 'lumi-col--label';
+    return undefined;
+  });
+}
 
 // Convert flat headings list to hierarchical tree
 function buildHeadingTree(flatHeadings: { id: string; title: string; level: number }[]): TocItem[] {
@@ -195,11 +235,11 @@ export async function renderMarkdown(
                   <span class="text-m3e-on-surface">MERMAID DIAGRAM</span>
                 </div>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" class="lumi-mermaid-copy-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low hover:bg-m3e-state-hover hover:border-m3e-outline transition-colors text-[10px] cursor-pointer uppercase font-bold text-m3e-on-surface" title="复制 Mermaid 源码">
+                  <button type="button" class="lumi-mermaid-copy-btn" title="复制 Mermaid 源码">
                     <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                     <span>COPY</span>
                   </button>
-                  <button type="button" class="lumi-mermaid-zoom-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-low hover:bg-m3e-state-hover hover:border-m3e-outline transition-colors text-[10px] cursor-pointer uppercase font-bold text-m3e-on-surface" title="全屏放大与漫游 (Zoom/Pan)">
+                  <button type="button" class="lumi-mermaid-zoom-btn" title="全屏放大与漫游 (Zoom/Pan)">
                     <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
                     <span>ZOOM</span>
                   </button>
@@ -219,41 +259,40 @@ export async function renderMarkdown(
         const { language: validLang, html: highlighted } = highlightCode(text, baseLang);
 
         return `
-          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-5 border border-m3e-outline-variant/65 bg-neutral-950 text-neutral-200 font-mono text-xs shadow-m3e-1 rounded-m3e-md overflow-hidden">
-            <div class="code-header flex items-center justify-between px-4 py-2 bg-neutral-900 border-b border-neutral-800 text-[11px] text-neutral-300 select-none font-mono">
-              <span class="font-bold uppercase tracking-wider text-neutral-200">${validLang || 'CODE'}</span>
-              <button
-                type="button"
-                class="copy-code-btn flex items-center gap-1 px-2.5 py-1 rounded-full border border-white/20 hover:border-white/50 hover:bg-white/10 text-neutral-200 hover:text-white transition-colors text-[10px] cursor-pointer uppercase font-bold"
-              >
+          <!--LUMI_CODE_START-->${makeProtectStart('code')}<div class="code-block-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden">
+            <div class="code-header flex items-center justify-between gap-2 px-3.5 py-2 bg-m3e-container-default border-b border-m3e-outline-variant/55 text-m3e-on-surface-variant select-none font-mono">
+              <span class="text-[11px] font-semibold uppercase tracking-wider">${validLang || 'CODE'}</span>
+              <button type="button" class="copy-code-btn">
                 <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                 <span>COPY</span>
               </button>
             </div>
-            <pre class="p-3.5 overflow-x-auto leading-relaxed"><code class="hljs ${validLang ? `language-${validLang}` : ''}">${highlighted}</code></pre>
+            <div class="code-body relative">
+              <pre class="code-pre overflow-x-auto"><code class="hljs${validLang ? ` language-${validLang}` : ''}">${highlighted}</code></pre>
+            </div>
           </div>${makeProtectEnd('code')}<!--LUMI_CODE_END-->
         `;
       },
       table(token) {
-        const headerRows = token.header
-          .map(
-            (cell: Tokens.TableCell) =>
-              `<th class="px-3 py-2 text-left">${this.parser.parseInline(cell.tokens)}</th>`,
-          )
-          .join('');
-        const bodyRows = token.rows
-          .map(
-            (row: Tokens.TableCell[]) =>
-              `<tr>${row.map((cell: Tokens.TableCell) => `<td class="px-3 py-2 border-t border-m3e-outline-variant/45">${this.parser.parseInline(cell.tokens)}</td>`).join('')}</tr>`,
-          )
-          .join('');
+        const colCount = token.header.length;
+        const columnClasses = classifyTableColumns(token, mathTextMap);
+        const renderCell = (cell: Tokens.TableCell, column: number): string => {
+          const tag = cell.header ? 'th' : 'td';
+          const scope = cell.header ? ' scope="col"' : '';
+          const columnClass = columnClasses[column];
+          const classAttr = columnClass ? ` class="${columnClass}"` : '';
+          return `<${tag}${scope} data-align="${cell.align ?? 'left'}"${classAttr}>${this.parser.parseInline(cell.tokens)}</${tag}>`;
+        };
+        const headerCells = token.header.map(renderCell).join('');
+        const bodyRows = token.rows.map(row => `<tr>${row.map(renderCell).join('')}</tr>`).join('');
 
+        // Adjoin the scroll wrapper to the table so it adds no text to the reading corpus.
         return `
-          <div class="table-wrapper my-6 overflow-x-auto border border-m3e-outline-variant/65 bg-m3e-container-low/40 rounded-m3e-md">
-            <table class="min-w-full text-xs">
-              <thead class="bg-m3e-container-default/80 font-bold uppercase tracking-wider"><tr>${headerRows}</tr></thead>
+          <div class="table-wrapper my-6 rounded-m3e-md border border-m3e-outline-variant/65 bg-m3e-container-low text-m3e-on-surface shadow-m3e-1 overflow-hidden">
+            <div class="table-scroll"><table class="lumi-table" data-cols="${colCount}">
+              <thead><tr>${headerCells}</tr></thead>
               <tbody>${bodyRows}</tbody>
-            </table>
+            </table></div>
           </div>
         `;
       },

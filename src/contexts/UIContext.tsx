@@ -6,7 +6,6 @@ import { DEFAULT_SETTINGS } from '@/services/storage';
 import { createStore, useStoreSelector } from '@/state/createStore';
 import type { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '@/types/reader';
 import type { ReaderViewportHandle } from '@/types/viewport';
-import { applyCodeTheme } from '@/utils/codeTheme';
 import { replayM3eTokens } from '@/utils/m3eThemeOverrides';
 
 export { nextThemeInCycle } from '@/controllers/settingsController';
@@ -267,7 +266,6 @@ function applyTheme(theme: ThemeMode): void {
   const allThemes = ['theme-paper', 'theme-sepia', 'theme-dark', 'theme-forest', 'theme-amber'];
   allThemes.forEach(t => document.body.classList.remove(t));
   document.body.classList.add(themeClasses[theme], 'antialiased');
-  applyCodeTheme(theme);
 }
 
 function syncDesktopBackground(theme: ThemeMode): void {
