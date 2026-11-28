@@ -39,8 +39,26 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
       navigatePage,
       getViewport,
     } = uiActions;
-    const { isSettingsOpen, isHelpOpen, isAnyModalOpen, isZenMode } = uiState;
+    const { isSettingsOpen, isHelpOpen, isAnyModalOpen, isZenMode, isBossVeilOpen } = uiState;
     if (e.defaultPrevented || e.isComposing) return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === 'h') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        const nextOpen = !isBossVeilOpen;
+        if (nextOpen) {
+          if (ttsState?.isPlaying && !ttsState.isPaused) {
+            ttsActions?.pause();
+          } else if (tts?.store.getState().isPreparingText || legacyTts?.isPreparingText) {
+            ttsActions?.stop();
+          }
+        }
+        uiActions.setIsBossVeilOpen(nextOpen);
+      }
+      return;
+    }
+    if (isBossVeilOpen) return;
     if (e.key === 'Escape' && isZenMode) {
       e.preventDefault();
       if (!e.repeat) setIsZenMode?.(false);
@@ -48,7 +66,6 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
     }
     const viewport = getViewport?.() ?? null;
     const commandModifier = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
-    const key = e.key.toLowerCase();
     if (commandModifier && key === 'k' && toggleCommandPalette) {
       e.preventDefault();
       if (!e.repeat && (!isAnyModalOpen || uiActions.isTopModal('command-palette'))) {
@@ -99,16 +116,22 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
 
     // Ignore navigation keys if modifier keys (Ctrl/Alt/Meta) are pressed (e.g. system shortcuts or text selection)
     const hasModifiers = e.ctrlKey || e.metaKey || e.altKey;
-    const navigationDirection = ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
-      ? 'next'
-      : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
-        ? 'prev'
-        : null;
+    const verticalArrow =
+      viewport?.writingMode === 'vertical-rl' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+    const navigationDirection = verticalArrow
+      ? e.key === 'ArrowLeft'
+        ? 'next'
+        : 'prev'
+      : ['j', 'J', 'ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)
+        ? 'next'
+        : ['k', 'K', 'ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)
+          ? 'prev'
+          : null;
     if (viewport && navigationDirection && !hasModifiers) {
       e.preventDefault();
       if (viewport.readingMode === 'paginated') {
         navigatePage(navigationDirection);
-      } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+      } else if (verticalArrow || e.key === 'PageUp' || e.key === 'PageDown') {
         viewport.scrollByViewport(navigationDirection, true);
       } else {
         viewport.scrollBy(navigationDirection === 'next' ? 120 : -120, true);
@@ -190,7 +213,7 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
     if (!navigateHistory || (event.button !== 3 && event.button !== 4)) return;
     event.preventDefault();
     const uiState = ui?.store.getState() ?? legacyUI;
-    if (event.type === 'mouseup' && !uiState?.isAnyModalOpen) {
+    if (event.type === 'mouseup' && !uiState?.isAnyModalOpen && !uiState?.isBossVeilOpen) {
       void navigateHistory(event.button === 3 ? 'back' : 'forward');
     }
   });

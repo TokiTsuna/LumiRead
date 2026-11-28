@@ -1,7 +1,7 @@
 import { waitForFontsReady } from '@/utils/fonts';
 import { unrefTimer } from '@/utils/timers';
 
-type ScrollAxis = 'vertical' | 'horizontal';
+type ScrollAxis = 'vertical' | 'horizontal' | 'vertical-rl';
 interface ScrollState {
   version: number;
   active?: { finish(notify: boolean): void };
@@ -35,7 +35,8 @@ function scrollState(container: HTMLElement): ScrollState {
 export function isHorizontalScrollContainer(container: HTMLElement | null): boolean {
   return (
     !!container &&
-    (container.dataset?.readingMode === 'paginated' ||
+    (container.dataset?.writingMode === 'vertical-rl' ||
+      container.dataset?.readingMode === 'paginated' ||
       !!container.closest?.('[data-reading-mode="paginated"]') ||
       (container.scrollWidth > container.clientWidth &&
         container.scrollHeight <= container.clientHeight))
@@ -141,16 +142,23 @@ function programmaticScroll(
 }
 
 export function getReaderScrollMetrics(container: HTMLElement, axis?: ScrollAxis) {
-  const horizontal = axis ? axis === 'horizontal' : isHorizontalScrollContainer(container);
+  const reversed = axis === 'vertical-rl' || container.dataset?.writingMode === 'vertical-rl';
+  const horizontal =
+    reversed || (axis ? axis === 'horizontal' : isHorizontalScrollContainer(container));
   const size = horizontal ? container.clientWidth : container.clientHeight;
   const extent = Math.max(0, (horizontal ? container.scrollWidth : container.scrollHeight) - size);
-  const offset = horizontal ? container.scrollLeft : container.scrollTop;
-  return { horizontal, size, extent, offset };
+  const offset = reversed
+    ? Math.abs(container.scrollLeft)
+    : horizontal
+      ? container.scrollLeft
+      : container.scrollTop;
+  return { horizontal, reversed, size, extent, offset };
 }
 
 /** Consecutive pages are separated by the same gap as the columns within a page. */
 export function getReaderPageStep(container: HTMLElement, content: HTMLElement | null): number {
   const width = Math.max(1, container.clientWidth);
+  if (container.dataset?.writingMode === 'vertical-rl') return width;
   if (!content || typeof getComputedStyle !== 'function') return width;
   try {
     const style = getComputedStyle(content);
@@ -170,8 +178,8 @@ export function scrollReaderToRatio(
   ratio: number,
   axis?: ScrollAxis,
 ): void {
-  const { horizontal, extent } = getReaderScrollMetrics(container, axis);
-  const target = extent * normalizeScrollRatio(ratio);
+  const { horizontal, extent, reversed } = getReaderScrollMetrics(container, axis);
+  const target = (reversed ? -extent : extent) * normalizeScrollRatio(ratio);
   programmaticScroll(
     container,
     horizontal ? 'horizontal' : 'vertical',
@@ -188,13 +196,17 @@ export function getReaderElementScrollOffset(
   container: HTMLElement,
   block?: ScrollLogicalPosition,
 ): number {
-  const { horizontal, offset, extent } = getReaderScrollMetrics(container);
+  const { horizontal, reversed, offset, extent } = getReaderScrollMetrics(container);
   const rect = element.getBoundingClientRect();
   const viewport = container.getBoundingClientRect();
   let target = offset + (horizontal ? rect.left - viewport.left : rect.top - viewport.top);
   if (horizontal) {
     if (rect.left >= viewport.left && rect.right <= viewport.right) target = offset;
-    else if (rect.right > viewport.right) target = offset + rect.right - viewport.right;
+    else {
+      const distance =
+        rect.right > viewport.right ? rect.right - viewport.right : rect.left - viewport.left;
+      target = offset + (reversed ? -distance : distance);
+    }
   } else if (block === 'center') target -= (container.clientHeight - rect.height) / 2;
   return Math.max(0, Math.min(extent, target));
 }
@@ -218,7 +230,7 @@ export function scrollReaderElement(
   programmaticScroll(
     container,
     horizontal ? 'horizontal' : 'vertical',
-    target,
+    container.dataset?.writingMode === 'vertical-rl' ? -target : target,
     () => element.scrollIntoView(options),
     options.behavior === 'smooth',
   );

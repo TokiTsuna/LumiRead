@@ -21,7 +21,7 @@ export async function renderDocument(
   signal?.throwIfAborted();
   if (request.format === 'markdown') {
     const { renderMarkdown } = await import('./renderMarkdown');
-    return renderMarkdown(source, signal);
+    return renderMarkdown(source, signal, request.options?.textReplaceRules);
   }
   const { renderPlainText } = await import('./renderPlainText');
   signal?.throwIfAborted();

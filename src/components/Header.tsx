@@ -20,6 +20,7 @@ import {
   FileDown,
   Printer,
   Gauge,
+  ListTree,
 } from 'lucide-react';
 import { THEME_CONFIGS } from '../types/reader';
 import { showToast } from '../utils/toastBus';
@@ -145,6 +146,28 @@ function SidebarToggle() {
         aria-hidden="true"
         strokeWidth={isSidebarOpen ? 2.4 : 2}
         className={cn('size-3.5', isSidebarOpen ? 'fill-current/15' : undefined)}
+      />
+    </button>
+  );
+}
+
+function SkimModeToggle() {
+  const isSkimMode = useUISelector(state => state.isSkimMode, undefined, false);
+  const { toggleSkimMode } = useUIActions();
+  const active = Boolean(isSkimMode);
+  return (
+    <button
+      type="button"
+      aria-label="骨架速览"
+      aria-pressed={active}
+      title={active ? '退出骨架速览模式' : '骨架速览：突出标题、代码、图表、公式与表格'}
+      onClick={() => toggleSkimMode?.()}
+      className={m3eConnectedSegment({ active, className: ICON_SEGMENT_WIDTH })}
+    >
+      <ListTree
+        aria-hidden="true"
+        strokeWidth={active ? 2.4 : 2}
+        className={cn('size-3.5', active ? 'fill-current/15' : undefined)}
       />
     </button>
   );
@@ -402,6 +425,7 @@ const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
 
         {/* App / reading mode connected group */}
         <div className={GROUP_CLASS}>
+          {currentBook ? <SkimModeToggle /> : null}
           {currentBook && onStartRsvp ? (
             <button
               type="button"

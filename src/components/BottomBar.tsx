@@ -7,9 +7,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, CalendarCheck2 } from 'lucide-react';
 import { BottomBarScrubber } from '@/components/BottomBarScrubber';
 import { GoToPopover, type GoToMode } from '@/components/GoToPopover';
+import { ReadingQuotaPopover } from '@/components/ReadingQuotaPopover';
+import { cn } from '@/components/ui/m3e';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
@@ -19,6 +21,11 @@ import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
 import { getEpubChapterWeight } from '@/utils/htmlUtils';
 import { getTextChapterRange } from '@/utils/documentStream';
+import {
+  calculateReadingQuota,
+  formatReadingQuotaLabel,
+  readOrInitDailyQuotaBaseline,
+} from '@/utils/readingQuota';
 import {
   countWords,
   DEFAULT_READING_SPEED_CPM,
@@ -50,15 +57,16 @@ function getTextChapterTitle(
   const container = viewport?.getScrollContainer();
   const content = viewport?.getContentElement();
   if (!container || !content) return toc[0]?.title;
-  const { horizontal, extent, offset } = getReaderScrollMetrics(container);
+  const { horizontal, reversed, extent, offset } = getReaderScrollMetrics(container);
   const viewportRect = container.getBoundingClientRect();
-  const edge = horizontal ? 'left' : 'top';
+  const edge = reversed ? 'right' : horizontal ? 'left' : 'top';
   const target = (percent / 100) * extent;
   // A heading near the end can be visible even when it cannot align to the viewport start.
   const item = toc.findLast(entry => {
     const heading = entry.targetId && content.ownerDocument.getElementById(entry.targetId);
     if (!heading || !content.contains(heading) || !heading.getClientRects().length) return false;
-    const headingOffset = offset + heading.getBoundingClientRect()[edge] - viewportRect[edge];
+    const headingOffset =
+      offset + (reversed ? -1 : 1) * (heading.getBoundingClientRect()[edge] - viewportRect[edge]);
     return Math.min(extent, headingOffset) <= target;
   });
   return item?.title ?? toc[0]?.title;
@@ -73,11 +81,13 @@ function headingPercent(
   const heading = id ? content?.ownerDocument.getElementById(id) : undefined;
   if (!container || !heading || !content?.contains(heading) || !heading.getClientRects().length)
     return undefined;
-  const { horizontal, extent, offset } = getReaderScrollMetrics(container);
+  const { horizontal, reversed, extent, offset } = getReaderScrollMetrics(container);
   if (extent <= 0) return undefined;
-  const edge = horizontal ? 'left' : 'top';
+  const edge = reversed ? 'right' : horizontal ? 'left' : 'top';
   const position =
-    offset + heading.getBoundingClientRect()[edge] - container.getBoundingClientRect()[edge];
+    offset +
+    (reversed ? -1 : 1) *
+      (heading.getBoundingClientRect()[edge] - container.getBoundingClientRect()[edge]);
   return Math.min(100, Math.max(0, (100 * position) / extent));
 }
 
@@ -114,16 +124,22 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
   const navigation = readerScope?.navigation ?? legacyReader?.navigation;
-  const { setCurrentChapterIndex, setPendingAnchor } = useReaderActions();
+  const { setCurrentChapterIndex, setPendingAnchor, handleUpdateBookMetadata } = useReaderActions();
   const goToTrigger = useRef<HTMLButtonElement>(null);
+  const quotaTrigger = useRef<HTMLButtonElement>(null);
   const [goTo, setGoTo] = useState<{
     bookId: string;
     chapterIndex: number;
     anchor: HTMLButtonElement;
     pageCount?: number;
   } | null>(null);
+  const [quotaAnchor, setQuotaAnchor] = useState<{
+    bookId: string;
+    anchor: HTMLButtonElement;
+  } | null>(null);
   if (goTo && (goTo.bookId !== currentBook?.id || goTo.chapterIndex !== currentChapterIndex))
     setGoTo(null);
+  if (quotaAnchor && quotaAnchor.bookId !== currentBook?.id) setQuotaAnchor(null);
 
   // 解析内容的长度统计只在换书/重新解析时执行，不进入滚动更新的热路径。
   const { chapterTicks, chapterStarts } = useMemo(() => {
@@ -238,6 +254,21 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
     wordsForEstimate === undefined
       ? undefined
       : estimateReadingMinutes(wordsForEstimate * remainingFraction, readingSpeed);
+  const totalBookWords =
+    currentBook.format === 'epub' && !wordCount ? (estimatedBookWords ?? wordCount) : wordCount;
+  const dailyBaseline = currentBook.targetFinishDate
+    ? readOrInitDailyQuotaBaseline(currentBook.id, readingProgress)
+    : undefined;
+  const readingQuota = currentBook.targetFinishDate
+    ? calculateReadingQuota({
+        currentProgress: readingProgress,
+        targetFinishDate: currentBook.targetFinishDate,
+        totalWords: totalBookWords,
+        readingSpeedCpm: readingSpeed,
+        startOfDayProgress: dailyBaseline,
+      })
+    : null;
+  const quotaLabel = readingQuota ? formatReadingQuotaLabel(readingQuota) : null;
   const chapterCount = currentBook.format === 'epub' ? (chapters?.length ?? 0) : toc.length;
   const chapterNumber = Math.min(
     chapterCount,
@@ -337,6 +368,32 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
             {chapterTime ? '本章' : '全书'}剩余约 {remainingMinutes} 分钟
           </button>
         ) : null}
+        <button
+          ref={quotaTrigger}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={quotaAnchor !== null}
+          aria-label={quotaLabel ? `阅读配额：${quotaLabel}` : '设定目标完成日期'}
+          data-quota-badge={readingQuota ? (readingQuota.isTodayMet ? 'met' : 'pending') : 'unset'}
+          title={quotaLabel ?? '设定目标完成日期，按剩余字数估算每日阅读配额'}
+          onClick={() => {
+            if (isAnyModalOpen || !quotaTrigger.current) return;
+            setQuotaAnchor(current =>
+              current ? null : { bookId: currentBook.id, anchor: quotaTrigger.current! },
+            );
+          }}
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 transition-colors cursor-pointer',
+            readingQuota?.isTodayMet
+              ? 'border-transparent bg-m3e-secondary-container text-m3e-on-secondary-container font-semibold'
+              : 'border-m3e-outline-variant/70 bg-m3e-container-low text-m3e-on-surface-variant hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container',
+          )}
+        >
+          <CalendarCheck2 aria-hidden="true" className="size-3 shrink-0" />
+          <span className={quotaLabel ? 'max-w-[260px] truncate' : undefined}>
+            {quotaLabel ?? '目标'}
+          </span>
+        </button>
       </div>
       {goTo ? (
         <GoToPopover
@@ -346,6 +403,17 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
           chapterCount={chapterCount}
           onJump={jumpTo}
           onClose={() => setGoTo(null)}
+        />
+      ) : null}
+      {quotaAnchor ? (
+        <ReadingQuotaPopover
+          anchor={quotaAnchor.anchor}
+          targetFinishDate={currentBook.targetFinishDate}
+          quota={readingQuota}
+          onSave={async nextDate => {
+            await handleUpdateBookMetadata?.(currentBook.id, { targetFinishDate: nextDate });
+          }}
+          onClose={() => setQuotaAnchor(null)}
         />
       ) : null}
 

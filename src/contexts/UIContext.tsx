@@ -31,6 +31,12 @@ export interface UIContextType {
   isZenMode: boolean;
   setIsZenMode: (enabled: boolean) => void;
   toggleZenMode: () => void;
+  isBossVeilOpen: boolean;
+  setIsBossVeilOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  toggleBossVeil: () => void;
+  isSkimMode: boolean;
+  setIsSkimMode: (enabled: boolean | ((prev: boolean) => boolean)) => void;
+  toggleSkimMode: () => void;
   textSelection: TextSelectionData | null;
   setTextSelection: (selection: TextSelectionData | null) => void;
   /** Ctrl/Cmd+F 触发的搜索框聚焦请求计数；Sidebar 监听其变化后聚焦搜索输入。 */
@@ -58,6 +64,8 @@ export type UIState = Pick<
   | 'isHelpOpen'
   | 'isFullscreen'
   | 'isZenMode'
+  | 'isBossVeilOpen'
+  | 'isSkimMode'
   | 'searchFocusRequest'
   | 'isAnyModalOpen'
 > & { selection: TextSelectionData | null; topModalId?: string };
@@ -77,6 +85,8 @@ function createUIScope() {
     isHelpOpen: false,
     isFullscreen: false,
     isZenMode: false,
+    isBossVeilOpen: false,
+    isSkimMode: false,
     selection: null,
     searchFocusRequest: 0,
     isAnyModalOpen: false,
@@ -142,6 +152,18 @@ function createUIScope() {
     },
     setIsZenMode,
     toggleZenMode: () => setIsZenMode(!store.getState().isZenMode),
+    setIsBossVeilOpen: open =>
+      set(
+        'isBossVeilOpen',
+        typeof open === 'function' ? open(store.getState().isBossVeilOpen) : open,
+      ),
+    toggleBossVeil: () => set('isBossVeilOpen', !store.getState().isBossVeilOpen),
+    setIsSkimMode: enabled =>
+      set(
+        'isSkimMode',
+        typeof enabled === 'function' ? enabled(store.getState().isSkimMode) : enabled,
+      ),
+    toggleSkimMode: () => set('isSkimMode', !store.getState().isSkimMode),
     setTextSelection: selection => set('selection', selection),
     requestSearchFocus: () => set('searchFocusRequest', store.getState().searchFocusRequest + 1),
     registerModal(id, onEscape) {
@@ -171,8 +193,9 @@ function createUIScope() {
   };
 
   const handleEscape = (event: KeyboardEvent) => {
-    const { topModalId, isZenMode } = store.getState();
+    const { topModalId, isZenMode, isBossVeilOpen } = store.getState();
     if (
+      isBossVeilOpen ||
       (!isZenMode && topModalId === undefined) ||
       event.key !== 'Escape' ||
       event.defaultPrevented

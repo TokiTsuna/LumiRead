@@ -114,6 +114,7 @@ export interface EpubChapter {
 }
 
 export interface TextSelectionData {
+  sourceText?: string;
   text: string;
   rect: DOMRect;
   targetId?: string;

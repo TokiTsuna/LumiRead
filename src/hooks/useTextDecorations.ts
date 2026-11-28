@@ -1,6 +1,8 @@
 import { useContext, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { UIStoreContext } from '@/contexts/UIContext';
+import { originalText, type ScriptConverter } from '@/hooks/useScriptConverter';
+import { buildTextNodeIndex } from '@/utils/documentStream';
 import type { Highlight } from '@/types/reader';
 import { installBionicHighlight } from '@/utils/bionicHighlight';
 import { createTextDecorationLayer } from '@/utils/domHighlights';
@@ -17,6 +19,7 @@ export interface ReaderSearchDecoration {
 interface UseTextDecorationsOptions extends ReaderSearchDecoration {
   contentRef: RefObject<HTMLElement | null>;
   baseHtml: string;
+  convert?: ScriptConverter;
   highlights: Highlight[];
   activeSearchQuery?: string;
   format: 'markdown' | 'epub';
@@ -28,6 +31,7 @@ interface UseTextDecorationsOptions extends ReaderSearchDecoration {
 export function useTextDecorations({
   contentRef,
   baseHtml,
+  convert = originalText,
   highlights,
   activeSearchQuery,
   format,
@@ -43,18 +47,26 @@ export function useTextDecorations({
   useLayoutEffect(() => {
     const root = contentRef.current;
     if (!root) return;
-    const current = createTextDecorationLayer(root, format);
+    const source = convert === originalText ? undefined : buildTextNodeIndex(root, format);
+    if (source) {
+      const display = convert(source.corpus);
+      for (const { node, start, end } of source.segments) node.data = display.slice(start, end);
+    }
+    const current = createTextDecorationLayer(root, format, source?.corpus, convert);
     layer.current = current;
     return () => {
       current.clear();
+      if (source)
+        for (const { node, start, end } of source.segments)
+          node.data = source.corpus.slice(start, end);
       layer.current = null;
     };
-  }, [contentRef, baseHtml, format, resetKey]);
+  }, [contentRef, baseHtml, format, resetKey, convert]);
 
   useLayoutEffect(() => {
     layer.current?.update(
       highlights,
-      activeSearchQuery,
+      activeSearchQuery && convert(activeSearchQuery),
       expectedMatchCount,
       searchOptions,
       searchRanges,
@@ -66,6 +78,7 @@ export function useTextDecorations({
     baseHtml,
     format,
     resetKey,
+    convert,
     highlights,
     activeSearchQuery,
     expectedMatchCount,
@@ -93,7 +106,7 @@ export function useTextDecorations({
       unsubscribe();
       dispose?.();
     };
-  }, [uiStore, contentRef, baseHtml, format, resetKey]);
+  }, [uiStore, contentRef, baseHtml, format, resetKey, convert]);
 
   return layer;
 }

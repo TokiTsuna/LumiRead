@@ -53,7 +53,10 @@ function computeMetrics(
   const totalWidth = Math.max(container.scrollWidth, pageWidth);
   // 最后一页从 (pageCount-1)*step 开始，其可视宽度仍是一个 pageWidth。
   const pageCount = Math.max(1, Math.ceil((totalWidth - pageWidth) / pageStep) + 1);
-  const rawPage = Math.round(container.scrollLeft / pageStep);
+  const rawPage =
+    Math.abs(container.scrollLeft) >= totalWidth - pageWidth && totalWidth > pageWidth
+      ? pageCount - 1
+      : Math.round(Math.abs(container.scrollLeft) / pageStep);
   const currentPage = Math.min(pageCount - 1, Math.max(0, rawPage));
   return { currentPage, pageCount, pageWidth, pageStep };
 }
@@ -167,7 +170,8 @@ export function usePageNavigationController({
         contentRef?.current ?? null,
       );
       const page = Math.min(pageCount - 1, Math.max(0, Math.round(targetPage)));
-      container.scrollLeft = page * pageStep;
+      container.scrollLeft =
+        (container.dataset?.writingMode === 'vertical-rl' ? -1 : 1) * page * pageStep;
       metrics.setState(() => ({ currentPage: page, pageCount, pageWidth }));
     },
     [containerRef, contentRef, metrics],

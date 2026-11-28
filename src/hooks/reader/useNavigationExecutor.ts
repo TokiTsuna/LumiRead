@@ -5,6 +5,7 @@ import {
   type NavigationIntent,
 } from '@/controllers/navigationCoordinator';
 import type { ReaderViewportHandle, ViewportReadingMode } from '@/types/viewport';
+import { queryDocumentAssetElement } from '@/utils/documentAssets';
 import {
   queryHighlightElement,
   querySearchHighlightElement,
@@ -260,6 +261,19 @@ export function useNavigationExecutor({
           console.warn('Reader anchor jump failed:', error);
         } finally {
           latest.onPendingAnchorCleared?.();
+        }
+        return;
+      }
+      case 'asset': {
+        const target = queryDocumentAssetElement(content, intent.assetId);
+        if (target) {
+          jumpToElement(target, 'center');
+          if (intent.highlightFlash !== false) {
+            target.classList.add(...ANCHOR_FLASH_CLASSES);
+            scheduleFlashRemoval(target, ANCHOR_FLASH_CLASSES, 1600, latest.safeSetTimeout);
+          }
+        } else if (intent.notFoundToast) {
+          showToast(intent.notFoundToast);
         }
       }
     }

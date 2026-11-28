@@ -1,3 +1,4 @@
+import { equalTextRules } from '@/schemas/reader';
 import {
   StorageService,
   StorageUnavailableError,
@@ -182,7 +183,10 @@ export function readReaderState({ session, ...state }: ReaderState) {
 }
 
 type Update<T> = T | ((prev: T) => T);
-type TextSettings = Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+type TextSettings = Pick<
+  ReaderSettings,
+  'txtHeuristicUnwrap' | 'cjkCornerQuotes' | 'textReplaceRules'
+>;
 
 export function createBookSessionController(
   progressStore = createProgressStore(),
@@ -770,6 +774,7 @@ export function createBookSessionController(
   function syncTextSettings(settings: TextSettings | undefined): void {
     if (
       textSettings?.txtHeuristicUnwrap === settings?.txtHeuristicUnwrap &&
+      equalTextRules(textSettings?.textReplaceRules, settings?.textReplaceRules) &&
       textSettings?.cjkCornerQuotes === settings?.cjkCornerQuotes
     )
       return;

@@ -1,12 +1,15 @@
 import type { TocItem } from '@/types/reader';
 
+import type { TextRules } from '@/utils/textCleanupRules';
+
 export interface PlainTextParseOptions {
+  textReplaceRules?: TextRules;
   heuristicUnwrap?: boolean;
   cjkCornerQuotes?: boolean;
 }
 
 export type DocumentWorkerRequest =
-  | { format: 'markdown'; source: string | ArrayBuffer }
+  | { format: 'markdown'; source: string | ArrayBuffer; options?: PlainTextParseOptions }
   | { format: 'html'; source: string | ArrayBuffer }
   | { format: 'txt'; source: string | ArrayBuffer; options?: PlainTextParseOptions };
 

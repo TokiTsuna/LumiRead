@@ -1,3 +1,5 @@
+import { applyTextRules, type TextRules } from '@/utils/textCleanupRules';
+import type { DefaultTreeAdapterTypes } from 'parse5';
 import { Marked, type Tokens } from 'marked';
 import type { TocItem } from '@/types/reader';
 import { decodeHtmlEntities, escapeHtml } from '@/utils/htmlUtils';
@@ -87,6 +89,7 @@ export async function extractFrontmatter(markdown: string): Promise<{
 export async function renderMarkdown(
   markdownText: string,
   signal?: AbortSignal,
+  rules?: TextRules,
 ): Promise<RawDocument> {
   signal?.throwIfAborted();
   const flatHeadings: { id: string; title: string; level: number }[] = [];
@@ -275,6 +278,38 @@ export async function renderMarkdown(
     rawHtml = processObsidianCallouts(rawHtml);
   } catch (err) {
     console.warn('Callout 处理失败，按原文渲染:', err);
+  }
+
+  if (rules?.some(rule => rule.enabled)) {
+    const { parseFragment, serialize } = await import('parse5');
+    const fragment = parseFragment(rawHtml);
+    const protectedTags = new Set([
+      'code',
+      'pre',
+      'math',
+      'svg',
+      'script',
+      'style',
+      'textarea',
+      'button',
+    ]);
+    const pending: DefaultTreeAdapterTypes.ChildNode[] = [...fragment.childNodes];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if ('value' in node) node.value = applyTextRules(node.value, rules);
+      if (!('tagName' in node) || protectedTags.has(node.tagName)) continue;
+      const classes = node.attrs.find(attr => attr.name === 'class')?.value.split(/\s+/) ?? [];
+      if (
+        classes.some(name =>
+          ['katex', 'code-block-wrapper', 'lumi-mermaid-container', 'heading-anchor'].includes(
+            name,
+          ),
+        )
+      )
+        continue;
+      for (const child of node.childNodes) pending.push(child);
+    }
+    rawHtml = serialize(fragment);
   }
 
   const toc = buildHeadingTree(flatHeadings);

@@ -111,7 +111,9 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
 
     const groups = headingGroups(content, horizontal);
     const dirty = new Set(groups.values());
-    const axis = horizontal ? 'left' : 'top';
+    const reversed = container.dataset?.writingMode === 'vertical-rl';
+    const axis = reversed ? 'right' : horizontal ? 'left' : 'top';
+    const sign = reversed ? -1 : 1;
     let frame: number | null = null;
     function refresh(): void {
       frame = null;
@@ -136,10 +138,10 @@ export function useMarkdownScrollProgress(options: UseMarkdownScrollProgressOpti
           dirty.delete(group);
         }
         if (skipped && group.local.length === 0) {
-          positions.push({ id: first.id, top: top - origin });
+          positions.push({ id: first.id, top: sign * (top - origin) });
         } else {
           for (const heading of group.local)
-            positions.push({ id: heading.id, top: top - origin + heading.top });
+            positions.push({ id: heading.id, top: sign * (top - origin + heading.top) });
         }
       }
       positions.sort((a, b) => a.top - b.top);

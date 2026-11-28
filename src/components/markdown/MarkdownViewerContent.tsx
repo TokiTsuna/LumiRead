@@ -6,6 +6,7 @@ import {
   type NavigationCoordinator,
 } from '@/controllers/navigationCoordinator';
 import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import { useSkimMode } from '@/hooks/reader/useSkimMode';
 import type { ReaderSettings } from '../../types/reader';
 import { getFontFamilyClass } from '../../utils/typography';
 
@@ -66,6 +67,11 @@ export function MarkdownViewerContent({
     });
   }, [pendingAnchor, baseHtml, bookId, navigation, contentRef]);
 
+  useSkimMode(
+    contentRef,
+    `${settings.writingMode ?? ''}:${settings.readingMode}:${settings.fontFamily}`,
+  );
+
   const contentStyle: React.CSSProperties & { '--paragraph-spacing': string } = {
     fontSize: `${settings.fontSize}px`,
     lineHeight: settings.lineHeight,
@@ -77,7 +83,7 @@ export function MarkdownViewerContent({
   return (
     <article
       ref={contentRef}
-      className={`reader-content select-text ${settings.readingMode === 'paginated' ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12' : ''} ${getFontFamilyClass(settings.fontFamily)}`}
+      className={`reader-content ${settings.writingMode === 'vertical-rl' ? 'reader-content--vertical' : ''} select-text ${settings.readingMode === 'paginated' ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12' : ''} ${getFontFamilyClass(settings.fontFamily)}`}
       style={contentStyle}
       dangerouslySetInnerHTML={htmlObject}
     />

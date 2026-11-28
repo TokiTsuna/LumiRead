@@ -21,6 +21,12 @@ const settingsFieldSchemas = {
   m3eDynamicEnabled: z.boolean().optional(),
   m3eFollowCover: z.boolean().optional(),
   m3eSeed: hexColorSchema.optional(),
+  scriptConversion: z.enum(['off', 't2s', 's2t']).optional(),
+  writingMode: z.enum(['horizontal-tb', 'vertical-rl']).optional(),
+  textReplaceRules: z
+    .array(z.object({ find: z.string().min(1).max(64), replace: z.string(), enabled: z.boolean() }))
+    .max(100)
+    .optional(),
   txtHeuristicUnwrap: z.boolean().optional(),
   cjkCornerQuotes: z.boolean().optional(),
   spoilerFreeToc: z.boolean().optional(),
@@ -30,6 +36,7 @@ const settingsFieldSchemas = {
   bionicEmphasisEnabled: z.boolean().optional(),
   ambientSoundType: ambientSoundTypeSchema.optional(),
   ambientSoundVolume: z.number().min(0).max(1).optional(),
+  enableGamepad: z.boolean().optional(),
   readingSpeedCpm: z.int().min(100).max(1000),
   ttsRate: z.number().min(0.5).max(2.5),
   ttsPitch: z.number().min(0.5).max(1.5),
@@ -50,6 +57,19 @@ export const coverUrlSchema = z
     /^data:image\/(?:webp|jpeg|png);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/,
   );
 
+export const isoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine(value => {
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }, '日期无效');
+
 export const bookMetadataSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -62,6 +82,9 @@ export const bookMetadataSchema = z.object({
   fileSize: z.number(),
   coverUrl: coverUrlSchema.optional(),
   tags: z.array(z.string().max(40)).max(20).optional(),
+  series: z.string().trim().min(1).max(120).optional(),
+  seriesIndex: z.number().finite().nonnegative().optional(),
+  targetFinishDate: isoDateSchema.optional(),
   readingStatus: z.enum(['unread', 'reading', 'finished']).optional(),
   pinned: z.boolean().optional(),
   addedAt: z.number(),
@@ -130,6 +153,9 @@ export const bookMetadataPatchSchema = bookMetadataSchema
     title: true,
     author: true,
     tags: true,
+    series: true,
+    seriesIndex: true,
+    targetFinishDate: true,
     readingStatus: true,
     pinned: true,
     coverUrl: true,
@@ -175,6 +201,9 @@ const settingsComparisonDefaults: Partial<ReaderSettings> = {
   m3eDynamicEnabled: false,
   m3eFollowCover: false,
   m3eSeed: DEFAULT_M3E_SEED,
+  scriptConversion: 'off',
+  writingMode: 'horizontal-tb',
+  textReplaceRules: [],
   txtHeuristicUnwrap: true,
   cjkCornerQuotes: false,
   spoilerFreeToc: false,
@@ -184,12 +213,30 @@ const settingsComparisonDefaults: Partial<ReaderSettings> = {
   bionicEmphasisEnabled: false,
   ambientSoundType: 'off',
   ambientSoundVolume: 0.25,
+  enableGamepad: true,
 };
 
+export function equalTextRules(
+  a: ReaderSettings['textReplaceRules'],
+  b: ReaderSettings['textReplaceRules'],
+): boolean {
+  return (
+    a === b ||
+    ((a?.length ?? 0) === (b?.length ?? 0) &&
+      (a ?? []).every(
+        (rule, i) =>
+          rule.find === b?.[i].find &&
+          rule.replace === b[i].replace &&
+          rule.enabled === b[i].enabled,
+      ))
+  );
+}
+
 export function isEqualSettings(a: ReaderSettings, b: ReaderSettings): boolean {
-  return settingsKeys.every(
-    key =>
-      (a[key] ?? settingsComparisonDefaults[key]) === (b[key] ?? settingsComparisonDefaults[key]),
+  return settingsKeys.every(key =>
+    key === 'textReplaceRules'
+      ? equalTextRules(a[key], b[key])
+      : (a[key] ?? settingsComparisonDefaults[key]) === (b[key] ?? settingsComparisonDefaults[key]),
   );
 }
 

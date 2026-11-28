@@ -2221,3 +2221,74 @@ test('B-26 100 章 × 20 图规模：分批并发解码且唯一图片只解码�
     stubs.restore();
   }
 });
+
+test('parseEpub 提取 EPUB2 Calibre 与 EPUB3 belongs-to-collection 丛书及卷号（含小数）', async () => {
+  const stubs = await installEpubBrowserStubs();
+  try {
+    // 1. EPUB2 Calibre 惯例
+    const epub2Bytes = await buildEpub({
+      version: '2.0',
+      title: '黑暗森林',
+      metadataExtra: `
+        <meta name="calibre:series" content="三体" />
+        <meta name="calibre:series_index" content="2.5" />
+      `,
+      files: {
+        'OEBPS/ch1.xhtml': '<html><body><p>第二部</p></body></html>',
+      },
+    });
+    const epub2 = await parseEpub(epub2Bytes);
+    try {
+      assert.equal(epub2.metadata.series, '三体');
+      assert.equal(epub2.metadata.seriesIndex, 2.5);
+    } finally {
+      cleanupEpubBlobUrls(epub2.blobUrls);
+    }
+
+    // 2. EPUB3 belongs-to-collection：优先 collection-type="series" 并关联 group-position
+    const epub3Bytes = await buildEpub({
+      version: '3.0',
+      title: '函数式编程思维',
+      metadataExtra: `
+        <meta property="belongs-to-collection" id="set-1">年度精装套装</meta>
+        <meta refines="#set-1" property="collection-type">set</meta>
+        <meta refines="#set-1" property="group-position">9</meta>
+        <meta property="belongs-to-collection" id="series-1">架构进阶丛书</meta>
+        <meta refines="#series-1" property="collection-type">series</meta>
+        <meta refines="#series-1" property="group-position">3.5</meta>
+      `,
+      files: {
+        'OEBPS/ch1.xhtml': '<html><body><p>正文</p></body></html>',
+      },
+    });
+    const epub3 = await parseEpub(epub3Bytes);
+    try {
+      assert.equal(epub3.metadata.series, '架构进阶丛书');
+      assert.equal(epub3.metadata.seriesIndex, 3.5);
+    } finally {
+      cleanupEpubBlobUrls(epub3.blobUrls);
+    }
+
+    // 3. EPUB3 无 collection-type 修饰时仍回退解析 belongs-to-collection 与 group-position
+    const epub3FallbackBytes = await buildEpub({
+      version: '3.0',
+      title: '第一卷',
+      metadataExtra: `
+        <meta property="belongs-to-collection" id="c1">银河帝国</meta>
+        <meta refines="#c1" property="group-position">1</meta>
+      `,
+      files: {
+        'OEBPS/ch1.xhtml': '<html><body><p>序章</p></body></html>',
+      },
+    });
+    const epub3Fallback = await parseEpub(epub3FallbackBytes);
+    try {
+      assert.equal(epub3Fallback.metadata.series, '银河帝国');
+      assert.equal(epub3Fallback.metadata.seriesIndex, 1);
+    } finally {
+      cleanupEpubBlobUrls(epub3Fallback.blobUrls);
+    }
+  } finally {
+    stubs.restore();
+  }
+});

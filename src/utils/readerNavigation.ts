@@ -203,7 +203,11 @@ export function computeProgress(
       ? container.scrollWidth - container.clientWidth
       : container.scrollHeight - container.clientHeight
     : 0;
-  const scrollPosition = container ? (horizontal ? container.scrollLeft : container.scrollTop) : 0;
+  const scrollPosition = container
+    ? horizontal
+      ? Math.abs(container.scrollLeft)
+      : container.scrollTop
+    : 0;
   const containerPercent = maxScroll > 0 ? (scrollPosition / maxScroll) * 100 : 0;
 
   if (format === 'epub' && epubChaptersLength > 0) {

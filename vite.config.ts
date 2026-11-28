@@ -117,6 +117,7 @@ export default defineConfig(({ command, mode }) => ({
             /\/(?:renderHtmlArchive|htmlArchiveMime)\.ts$|\/node_modules\/parse5\//.test(moduleId)
           )
             return 'html-archive';
+          if (moduleId.endsWith('/utils/chineseScript.ts')) return 'cjk-script';
           if (moduleId.includes('commonjsHelpers') || moduleId.includes('vite/preload-helper'))
             return 'vendor';
           if (!moduleId.includes('/node_modules/') || /\.css(?:\?|$)/.test(moduleId)) return;

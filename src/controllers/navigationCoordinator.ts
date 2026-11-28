@@ -1,3 +1,4 @@
+import { queryDocumentAssetElement } from '@/utils/documentAssets';
 import { safeDecodeURIComponent } from '@/utils/linkUtils';
 import { findMarkdownHeading } from '@/utils/wikiLinks';
 
@@ -46,6 +47,14 @@ export type NavigationIntent = { recordHistory?: boolean } & (
       bookId?: string;
       targetId: string;
       flashVariant: 'ref' | 'backref';
+    }
+  | {
+      type: 'asset';
+      bookId?: string;
+      assetId: string;
+      chapterIndex?: number;
+      highlightFlash?: boolean;
+      notFoundToast?: string;
     }
 );
 
@@ -181,7 +190,7 @@ export function resolveAnchorElement(
         );
     if (byPrefix) return byPrefix;
 
-    return findMarkdownHeading(content, anchor);
+    return findMarkdownHeading(content, anchor) ?? queryDocumentAssetElement(content, anchor);
   }
 
   if (!doc) return null;

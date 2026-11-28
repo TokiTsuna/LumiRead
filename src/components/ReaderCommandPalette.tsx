@@ -23,8 +23,14 @@ export function ReaderCommandPalette({
     shallowEqual,
   );
   const { handleOpenFilePicker, handleSelectBook, selectTocItem } = useReaderActions();
-  const { cycleTheme, updateSettings, toggleZenMode, setIsSidebarOpen, getViewport } =
-    useUIActions();
+  const {
+    cycleTheme,
+    updateSettings,
+    toggleZenMode,
+    toggleSkimMode,
+    setIsSidebarOpen,
+    getViewport,
+  } = useUIActions();
   const entries: CommandEntry[] = [];
   function command(
     id: string,
@@ -58,6 +64,7 @@ export function ReaderCommandPalette({
     'reading mode paginated',
   );
   command('zen', '切换禅模式', toggleZenMode, 'zen mode');
+  command('skim', '切换骨架速览模式', toggleSkimMode, 'skim mode', '仅看标题与代码');
   command(
     'sidebar',
     '展开 / 收起侧边栏',

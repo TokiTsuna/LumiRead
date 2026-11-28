@@ -121,7 +121,7 @@ export function createHighlightActions(options: HighlightActionsOptions) {
       selectionOverride !== undefined ? selectionOverride : options.getSelection();
     if (!effectiveSelection) return false;
 
-    const textToHighlight = effectiveSelection.text.trim();
+    const textToHighlight = (effectiveSelection.sourceText ?? effectiveSelection.text).trim();
     if (!textToHighlight) return false;
 
     // B-28: hard cap on persisted highlight text (Aho-Corasick trie is built

@@ -327,3 +327,49 @@ test('local asset lightbox zooms, copies, and closes when switching books or EPU
     await handle.close();
   }
 });
+
+test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保留对应关系', async () => {
+  const handle = await launchLumiRead({ filePath: FIXTURE_MD });
+  try {
+    const { page } = handle;
+    const content = page.locator('.reader-content');
+    await expect(content).toBeVisible();
+    await page.locator('.reader-print-shell > input[accept^=".md"]').setInputFiles({
+      name: 'np3.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# 皇后后来\n\n软**件**记录。\n\n' + '干湿与干燥。'.repeat(3000)),
+    });
+    await expect(content.locator('strong')).toHaveText('件');
+    const dialog = page.getByRole('dialog');
+    const openSettings = async () => {
+      await page.getByRole('button', { name: /Reader Settings/i }).click();
+      await dialog.getByRole('tab', { name: '排版与版式' }).click();
+    };
+    await openSettings();
+    await dialog.getByLabel('繁简转换').selectOption('s2t');
+    await dialog.getByLabel('书写方向').selectOption('vertical-rl');
+    await dialog.getByRole('button', { name: '关闭设置' }).click();
+    await expect(content.locator('strong')).toHaveText('體');
+    await expect(content.locator('h1')).toContainText('皇后後來');
+    const viewport = page.locator('[data-reader-viewport]');
+    await expect(viewport).toHaveCSS('writing-mode', 'vertical-rl');
+    const left = () => viewport.evaluate(el => el.scrollLeft);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(left).toBeLessThan(-100);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(left).toBe(0);
+    await page.keyboard.press('Control+f');
+    const search = page.getByRole('textbox').filter({ visible: true }).last();
+    await search.fill('软件');
+    await search.press('Enter');
+    await expect(content.locator('mark.search-highlight')).toHaveCount(2);
+    await openSettings();
+    await dialog.getByLabel('繁简转换').selectOption('off');
+    await dialog.getByRole('button', { name: '关闭设置' }).click();
+    await expect(content.locator('strong')).toHaveText('件');
+    await expect(content.locator('mark.search-highlight')).toHaveCount(2);
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
+  }
+});

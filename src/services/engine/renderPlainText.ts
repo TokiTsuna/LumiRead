@@ -1,4 +1,5 @@
 import type { TocItem } from '@/types/reader';
+import { applyTextRules } from '@/utils/textCleanupRules';
 import { escapeHtml } from '@/utils/htmlUtils';
 
 import type { PlainTextParseOptions } from './documentWorkerProtocol';
@@ -103,7 +104,9 @@ export function renderPlainText(
   let previousLine = '';
   const flushParagraph = () => {
     if (paragraph.length === 0) return;
-    blocks.push(`<p>${escapeHtml(paragraph.join(''))}</p>`);
+    blocks.push(
+      `<p>${escapeHtml(applyTextRules(paragraph.join(''), options?.textReplaceRules))}</p>`,
+    );
     paragraph = [];
     previousLine = '';
   };
@@ -116,9 +119,10 @@ export function renderPlainText(
     } else if (level !== null) {
       flushParagraph();
       const id = `txt-heading-${headingCount++}`;
-      appendHeading(toc, headingStack, title, level, id);
+      const displayTitle = applyTextRules(title, options?.textReplaceRules);
+      appendHeading(toc, headingStack, displayTitle, level, id);
       blocks.push(
-        `<h${level} id="${id}" class="reader-heading scroll-mt-20" data-heading-level="${level}" data-heading-id="${id}">${escapeHtml(title)}</h${level}>`,
+        `<h${level} id="${id}" class="reader-heading scroll-mt-20" data-heading-level="${level}" data-heading-id="${id}">${escapeHtml(displayTitle)}</h${level}>`,
       );
     } else {
       if (paragraph.length > 0) {

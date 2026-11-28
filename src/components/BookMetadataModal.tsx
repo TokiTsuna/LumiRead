@@ -2,10 +2,11 @@ import { useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNo
 import { BookCover } from '@/components/BookCover';
 import { ModalShell } from '@/components/ModalShell';
 import { m3eButton } from '@/components/ui/m3e';
-import { bookMetadataPatchSchema, bookMetadataSchema } from '@/schemas/reader';
+import { bookMetadataPatchSchema, bookMetadataSchema, isoDateSchema } from '@/schemas/reader';
 import type { BookMetadata, BookMetadataPatch } from '@/types/reader';
 import { createCoverThumbnail } from '@/utils/coverThumbnail';
 import { normalizeLibraryText, READING_STATUS_LABELS } from '@/utils/libraryFilter';
+import { parseSeriesNumber } from '@/utils/seriesGrouping';
 
 interface BookMetadataModalProps {
   book: BookMetadata;
@@ -31,6 +32,7 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
   const titleId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
   const [initial] = useState(book);
+  const [targetDate, setTargetDate] = useState(initial.targetFinishDate ?? '');
   const [cover, setCover] = useState<string>();
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -69,6 +71,27 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
       form.get('readingStatus') || undefined,
     );
     const pinned = form.has('pinned');
+    const series = String(form.get('series') ?? '').trim() || undefined;
+    const rawSeriesIndex = String(form.get('seriesIndex') ?? '').trim();
+    let seriesIndex: number | undefined;
+    if (rawSeriesIndex !== '') {
+      const parsed = parseSeriesNumber(rawSeriesIndex);
+      if (parsed === undefined) {
+        setError('卷号必须为非负数字（支持小数如 2.5）');
+        return;
+      }
+      seriesIndex = parsed;
+    }
+    const rawTargetDate = String(form.get('targetFinishDate') ?? '').trim();
+    let targetFinishDate: string | undefined;
+    if (rawTargetDate !== '') {
+      const parsedDate = isoDateSchema.safeParse(rawTargetDate);
+      if (!parsedDate.success) {
+        setError('目标完成日期格式无效');
+        return;
+      }
+      targetFinishDate = parsedDate.data;
+    }
     if (!title) {
       setError('请输入书名');
       titleRef.current?.focus();
@@ -82,6 +105,9 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
       ...(title !== initial.title ? { title } : {}),
       ...(author !== (initial.author || undefined) ? { author } : {}),
       ...(JSON.stringify(tags) !== JSON.stringify(initial.tags ?? []) ? { tags } : {}),
+      ...(series !== (initial.series?.trim() || undefined) ? { series } : {}),
+      ...(seriesIndex !== initial.seriesIndex ? { seriesIndex } : {}),
+      ...(targetFinishDate !== (initial.targetFinishDate || undefined) ? { targetFinishDate } : {}),
       ...(status.success && status.data !== initial.readingStatus
         ? { readingStatus: status.data }
         : {}),
@@ -174,6 +200,53 @@ export function BookMetadataModal({ book, onClose, onSave }: BookMetadataModalPr
             />
             置顶
           </label>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-xs font-semibold">
+            <span>丛书</span>
+            <input
+              name="series"
+              defaultValue={initial.series ?? ''}
+              placeholder="如：三体"
+              className={FIELD_CLASS}
+            />
+          </label>
+          <label className="block space-y-1 text-xs font-semibold">
+            <span>卷号</span>
+            <input
+              name="seriesIndex"
+              type="number"
+              min="0"
+              step="any"
+              defaultValue={initial.seriesIndex !== undefined ? String(initial.seriesIndex) : ''}
+              placeholder="如：1 或 2.5"
+              className={FIELD_CLASS}
+            />
+          </label>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <label htmlFor={`${titleId}-target-date`} className="text-xs font-semibold">
+              目标完成日期
+            </label>
+            {targetDate ? (
+              <button
+                type="button"
+                onClick={() => setTargetDate('')}
+                className="text-[11px] font-medium text-m3e-primary hover:underline cursor-pointer"
+              >
+                清除日期
+              </button>
+            ) : null}
+          </div>
+          <input
+            id={`${titleId}-target-date`}
+            name="targetFinishDate"
+            type="date"
+            value={targetDate}
+            onChange={event => setTargetDate(event.target.value)}
+            className={FIELD_CLASS}
+          />
         </div>
         <label className="block space-y-1 text-xs font-semibold">
           <span>标签</span>

@@ -144,17 +144,22 @@ export function ReaderProvider({ children }: { children: ReactNode }): ReactNode
   );
   const legacySettings = ui ? undefined : use(UIContext)?.settings;
   const legacyUnwrap = legacySettings?.txtHeuristicUnwrap;
+  const legacyRules = legacySettings?.textReplaceRules;
   const legacyQuotes = legacySettings?.cjkCornerQuotes;
 
   useLayoutEffect(() => {
     if (!ui) {
-      scope.syncTextSettings({ txtHeuristicUnwrap: legacyUnwrap, cjkCornerQuotes: legacyQuotes });
+      scope.syncTextSettings({
+        txtHeuristicUnwrap: legacyUnwrap,
+        cjkCornerQuotes: legacyQuotes,
+        textReplaceRules: legacyRules,
+      });
       return;
     }
     const sync = () => scope.syncTextSettings(ui.store.getState().settings);
     sync();
     return ui.store.subscribe(sync);
-  }, [scope, ui, legacyUnwrap, legacyQuotes]);
+  }, [scope, ui, legacyUnwrap, legacyQuotes, legacyRules]);
 
   useEffect(() => scope.start(), [scope]);
   useEffect(() => {

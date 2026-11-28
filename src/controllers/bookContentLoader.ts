@@ -1,3 +1,4 @@
+import { equalTextRules } from '@/schemas/reader';
 import type {
   BookMetadata,
   EpubBookMetadata,
@@ -13,6 +14,7 @@ import { clearEpubPlainTextCache } from '@/utils/htmlUtils';
 import { showToast } from '@/utils/toastBus';
 import { cleanupEpubBlobUrls, type EpubResourceSession } from '@/services/epubSession';
 import { isTextBook, withoutBookContent } from '@/utils/bookMetadata';
+import { extractFrontmatterSeries } from '@/utils/seriesGrouping';
 import { releaseBookSession } from '@/services/bookSource';
 import { StorageService } from '@/services/storage';
 import type { PlainTextParseOptions } from '@/services/engine/documentWorkerProtocol';
@@ -95,7 +97,7 @@ export interface UseBookContentLoaderOptions {
   };
   stateActions: BookContentStateActions;
   readerState?: {
-    settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes'>;
+    settings?: Pick<ReaderSettings, 'txtHeuristicUnwrap' | 'cjkCornerQuotes' | 'textReplaceRules'>;
     currentBookId?: string | null;
   };
   progress?: { resolveLatestProgress?: ResolveLatestProgress };
@@ -166,14 +168,15 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   } = options;
   const resolveLatestProgress = options.progress?.resolveLatestProgress;
   let textSettings: PlainTextParseOptions = { heuristicUnwrap: true, cjkCornerQuotes: false };
-  let loadedTxt: {
+  let loadedText: {
     book: TextBookMetadata;
     settings: PlainTextParseOptions;
     rawText: string;
+    vaultRelativePath?: string;
     sourceSessionId?: string;
   } | null = null;
   let activeSourceId: string | undefined;
-  let pendingTxtReflow: AbortController | null = null;
+  let pendingTextReflow: AbortController | null = null;
   let activeSession: EpubResourceSession | null = null;
   let pendingTextLoad: AbortController | null = null;
   let mounted = true;
@@ -185,10 +188,10 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   function dispose(): void {
     mounted = false;
     pendingTextLoad?.abort();
-    pendingTxtReflow?.abort();
+    pendingTextReflow?.abort();
     activeSession?.dispose();
     activeSession = null;
-    loadedTxt = null;
+    loadedText = null;
     releaseBookSession(activeSourceId);
     activeSourceId = undefined;
   }
@@ -196,53 +199,66 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
   function syncReaderState(state: UseBookContentLoaderOptions['readerState']): void {
     const currentBookId = state?.currentBookId;
     const heuristicUnwrap = state?.settings?.txtHeuristicUnwrap ?? true;
+    const textReplaceRules = state?.settings?.textReplaceRules;
     const cjkCornerQuotes = state?.settings?.cjkCornerQuotes ?? false;
     if (
+      !equalTextRules(textReplaceRules, textSettings.textReplaceRules) ||
       heuristicUnwrap !== textSettings.heuristicUnwrap ||
       cjkCornerQuotes !== textSettings.cjkCornerQuotes
     ) {
-      textSettings = { heuristicUnwrap, cjkCornerQuotes };
-      pendingTxtReflow?.abort();
-      pendingTxtReflow = null;
+      textSettings = { heuristicUnwrap, cjkCornerQuotes, textReplaceRules };
+      pendingTextReflow?.abort();
+      pendingTextReflow = null;
     }
     if (currentBookId === null) {
       activeSession?.dispose();
       activeSession = null;
-      loadedTxt = null;
+      loadedText = null;
       releaseBookSession(activeSourceId);
       activeSourceId = undefined;
     }
-    const source = loadedTxt;
+    const source = loadedText;
     if (!source || (currentBookId !== undefined && currentBookId !== source.book.id)) {
-      pendingTxtReflow?.abort();
-      pendingTxtReflow = null;
+      pendingTextReflow?.abort();
+      pendingTextReflow = null;
       return;
     }
-    if (source.settings === textSettings || pendingTxtReflow) return;
+    if (source.settings === textSettings || pendingTextReflow) return;
+    if (
+      source.book.format === 'markdown' &&
+      equalTextRules(source.settings.textReplaceRules, textSettings.textReplaceRules)
+    )
+      return;
     const controller = new AbortController();
-    pendingTxtReflow = controller;
+    pendingTextReflow = controller;
     const settings = textSettings;
     const sequence = loadSeqRef.current;
-    void reflowTxt(source, settings, controller.signal)
+    void reflowText(source, settings, controller.signal)
       .then(result => {
         if (!mounted || controller.signal.aborted || sequence !== loadSeqRef.current) return;
-        loadedTxt = { ...source, settings };
+        loadedText = { ...source, settings };
         replaceTextContent(
-          source.sourceSessionId ? { ...result, sourceSessionId: source.sourceSessionId } : result,
+          source.sourceSessionId
+            ? {
+                ...result,
+                sourceSessionId: source.sourceSessionId,
+                vaultRelativePath: source.vaultRelativePath,
+              }
+            : result,
         );
       })
       .catch(error => {
         if (controller.signal.aborted || sequence !== loadSeqRef.current) return;
-        console.warn('无法重新排版 TXT', error);
-        showToast('无法重新读取 TXT，请从书架或本地文件重新打开');
+        console.warn('无法重新排版文本', error);
+        showToast('无法重新读取文本，请从书架或本地文件重新打开');
       })
       .finally(() => {
-        if (pendingTxtReflow === controller) pendingTxtReflow = null;
+        if (pendingTextReflow === controller) pendingTextReflow = null;
       });
   }
 
-  async function reflowTxt(
-    source: NonNullable<typeof loadedTxt>,
+  async function reflowText(
+    source: NonNullable<typeof loadedText>,
     settings: PlainTextParseOptions,
     signal: AbortSignal,
   ): Promise<MarkdownParseResult> {
@@ -250,6 +266,16 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       ? undefined
       : await StorageService.getBook(source.book.id);
     signal.throwIfAborted();
+    if (source.book.format === 'markdown') {
+      const { parseMarkdown } = await import('@/services/markdownParser');
+      return parseMarkdown(
+        stored?.rawContent ?? source.rawText,
+        signal,
+        source.sourceSessionId,
+        source.vaultRelativePath,
+        settings.textReplaceRules,
+      );
+    }
     const { parsePlainTextAsync } = await import('@/services/textParser');
     return parsePlainTextAsync(stored?.rawContent ?? source.rawText, settings, signal);
   }
@@ -276,8 +302,8 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
     const seq = explicitSeq ?? ++loadSeqRef.current;
     if (seq !== loadSeqRef.current) return false;
     pendingTextLoad?.abort();
-    pendingTxtReflow?.abort();
-    pendingTxtReflow = null;
+    pendingTextReflow?.abort();
+    pendingTextReflow = null;
     const controller = new AbortController();
     pendingTextLoad = controller;
     const signal = opts?.signal
@@ -305,12 +331,16 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
         result = await parseDocument({ format: 'html', source: rawText }, signal);
       } else {
         const { parseMarkdown } = await import('@/services/markdownParser');
-        result = await parseMarkdown(
-          rawText,
-          signal,
-          opts?.sourceSessionId,
-          opts?.vaultRelativePath,
-        );
+        do {
+          parseSettings = textSettings;
+          result = await parseMarkdown(
+            rawText,
+            signal,
+            opts?.sourceSessionId,
+            opts?.vaultRelativePath,
+            parseSettings.textReplaceRules,
+          );
+        } while (isCurrent() && parseSettings !== textSettings);
       }
       if (!isCurrent()) return false;
 
@@ -344,12 +374,32 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
         // 让 currentBook 与 setCurrentChapterIndex 始终一致（Viewer 重挂载读的是 currentBook）。
         committedMetadata = { ...committedMetadata, currentChapterIndex: committedChapterIndex };
       }
+      const frontmatterSeries = extractFrontmatterSeries(result.frontmatter);
+      const extractedSeries = !Object.hasOwn(committedMetadata, 'series')
+        ? frontmatterSeries.series
+        : undefined;
+      const extractedSeriesIndex = !Object.hasOwn(committedMetadata, 'seriesIndex')
+        ? frontmatterSeries.seriesIndex
+        : undefined;
+      if (extractedSeries !== undefined || extractedSeriesIndex !== undefined) {
+        committedMetadata = {
+          ...committedMetadata,
+          ...(extractedSeries !== undefined ? { series: extractedSeries } : {}),
+          ...(extractedSeriesIndex !== undefined ? { seriesIndex: extractedSeriesIndex } : {}),
+        };
+      }
 
       const sourceSessionId = opts?.sourceSessionId;
-      loadedTxt =
-        textBook.format === 'txt'
-          ? { book: textBook, settings: parseSettings, rawText, sourceSessionId }
-          : null;
+      loadedText =
+        textBook.format === 'html'
+          ? null
+          : {
+              book: textBook,
+              settings: parseSettings,
+              rawText,
+              sourceSessionId,
+              vaultRelativePath: opts?.vaultRelativePath,
+            };
       commitBookOpen({
         format: 'text',
         result: sourceSessionId
@@ -390,8 +440,8 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
     const seq = explicitSeq ?? ++loadSeqRef.current;
     if (seq !== loadSeqRef.current || opts?.signal?.aborted || !mounted) return null;
     pendingTextLoad?.abort();
-    pendingTxtReflow?.abort();
-    pendingTxtReflow = null;
+    pendingTextReflow?.abort();
+    pendingTextReflow = null;
     const controller = new AbortController();
     pendingTextLoad = controller;
     const signal = opts?.signal
@@ -448,6 +498,16 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
         author: Object.hasOwn(effectiveMetadata, 'author')
           ? effectiveMetadata.author
           : result.metadata.author,
+        ...(Object.hasOwn(effectiveMetadata, 'series')
+          ? {}
+          : result.metadata.series !== undefined
+            ? { series: result.metadata.series }
+            : {}),
+        ...(Object.hasOwn(effectiveMetadata, 'seriesIndex')
+          ? {}
+          : result.metadata.seriesIndex !== undefined
+            ? { seriesIndex: result.metadata.seriesIndex }
+            : {}),
         description: effectiveMetadata.description ?? result.metadata.description,
         currentChapterIndex: initialChapter,
         totalChapters: result.chapters.length,
@@ -458,7 +518,7 @@ export function createBookContentLoader(options: UseBookContentLoaderOptions): {
       clearChapterSearchCache();
       clearMermaidCache();
       clearEpubPlainTextCache();
-      loadedTxt = null;
+      loadedText = null;
       const sourceSessionId = 'sessionId' in blob ? blob.sessionId : undefined;
       commitBookOpen({
         format: 'epub',

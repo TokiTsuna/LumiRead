@@ -127,6 +127,7 @@ interface SearchCorpus {
 }
 
 interface SearchTextBounds {
+  convert?: (text: string) => string;
   range?: CorpusMatch;
   blockBreaks?: readonly number[];
 }
@@ -212,20 +213,21 @@ function* documentCorpora(
   mdSearchText: string | undefined,
   options: SearchOptions,
   currentChapterIndex: number,
-  { range, blockBreaks }: SearchTextBounds = {},
+  { range, blockBreaks, convert }: SearchTextBounds = {},
 ): Generator<SearchCorpus> {
   if (book.format === 'epub' && chapters) {
     for (const chapterIndex of chapterIndices(chapters.length, options, currentChapterIndex)) {
       const chapter = getCachedChapter(chapters[chapterIndex], book.id);
       yield {
-        text: chapter.corpus,
+        text: convert?.(chapter.corpus) ?? chapter.corpus,
         chapterIndex,
-        title: chapter.title,
+        title: convert?.(chapter.title) ?? chapter.title,
         blockBreaks: chapter.blockBreaks,
       };
     }
   } else if (isTextBookFormat(book.format)) {
-    const text = mdSearchText ?? plainText ?? '';
+    const source = mdSearchText ?? plainText ?? '';
+    const text = convert?.(source) ?? source;
     yield range
       ? {
           text: text.slice(range.start, range.end),
@@ -367,6 +369,7 @@ export async function searchEpubSessionOutcome(
   signal?: AbortSignal,
   options: SearchOptions = {},
   currentChapterIndex = 0,
+  convert?: (text: string) => string,
 ): Promise<SearchDocumentOutcome> {
   let sessionId = sessionIds.get(session);
   if (sessionId === undefined) {
@@ -388,7 +391,7 @@ export async function searchEpubSessionOutcome(
             // A literal probe has approximate boundaries. Only rule out a chapter
             // if even the broad, case-insensitive literal search misses.
             let candidate = false;
-            forEachCorpusMatch(probe, query, () => {
+            forEachCorpusMatch(convert?.(probe) ?? probe, query, () => {
               candidate = true;
             });
             if (!candidate) continue;
@@ -402,9 +405,9 @@ export async function searchEpubSessionOutcome(
         chapter = rememberChapter(key, content);
       }
       yield {
-        text: chapter.corpus,
+        text: convert?.(chapter.corpus) ?? chapter.corpus,
         chapterIndex,
-        title: chapter.title,
+        title: convert?.(chapter.title) ?? chapter.title,
         blockBreaks: chapter.blockBreaks,
       };
     }

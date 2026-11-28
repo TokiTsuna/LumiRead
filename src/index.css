@@ -509,6 +509,28 @@
   margin-left: -1.75rem;
 }
 
+.reader-content--vertical,
+[data-reader-viewport][data-writing-mode='vertical-rl'] {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+[data-reader-viewport][data-writing-mode='vertical-rl'] {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
+}
+[data-writing-mode='vertical-rl'] :is(.reader-content--vertical, .reader-print-shell) {
+  height: 100%;
+  width: max-content;
+  max-width: none !important;
+  columns: auto;
+}
+[data-writing-mode='vertical-rl'] .reader-content > .reader-section {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
 .reader-content {
   color: inherit;
   user-select: text !important;
@@ -706,6 +728,78 @@
   .reader-content::highlight(lumi-bionic) {
     color: var(--bionic-fg);
     text-shadow: 0.35px 0 currentColor;
+  }
+
+  /* 非破坏性骨架速览模式：纯 CSS 淡化折叠普通段落与琐碎列表，突出结构性资产，零 DOM 删除。 */
+  .reader-content--skim
+    :is(
+      p:not(:has(img, figure, .katex-display, math[display='block'])),
+      ul,
+      ol,
+      blockquote:not(.callout):not(.obsidian-callout)
+    ) {
+    max-height: 2.1em;
+    overflow: hidden;
+    opacity: 0.28;
+    cursor: pointer;
+    transition:
+      opacity 150ms var(--ease-out),
+      max-height 200ms var(--ease-out);
+  }
+
+  .reader-content--skim
+    :is(
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      pre,
+      .code-block-wrapper,
+      .lumi-mermaid-container,
+      .katex-display,
+      .katex-display-wrapper,
+      math[display='block'],
+      .obsidian-callout,
+      .callout,
+      table,
+      .table-wrapper,
+      figure,
+      figcaption
+    ),
+  .reader-content--skim
+    :is(
+      pre,
+      .code-block-wrapper,
+      .lumi-mermaid-container,
+      .katex-display,
+      .katex-display-wrapper,
+      math[display='block'],
+      .obsidian-callout,
+      .callout,
+      table,
+      .table-wrapper,
+      figure,
+      figcaption
+    )
+    :is(p, ul, ol, blockquote) {
+    max-height: none;
+    overflow: visible;
+    opacity: 1;
+    cursor: auto;
+  }
+
+  .reader-content--skim
+    :is(
+      p:not(:has(img, figure, .katex-display, math[display='block'])),
+      ul,
+      ol,
+      blockquote:not(.callout):not(.obsidian-callout)
+    ):is(:hover, :focus-within, [data-skim-expanded='true']) {
+    max-height: none;
+    overflow: visible;
+    opacity: 1;
   }
 }
 

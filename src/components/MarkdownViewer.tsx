@@ -1,3 +1,4 @@
+import { useScriptConverter } from '@/hooks/useScriptConverter';
 import { usePageNavigationController } from '@/hooks/usePageNavigation';
 import { useTtsSentenceHighlighter } from '@/hooks/useTtsSentenceHighlighter';
 import React, {
@@ -181,7 +182,9 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   );
   const { safeSetTimeout } = useSafeTimeout();
 
+  const convert = useScriptConverter(settings.scriptConversion);
   const layerRef = useTextDecorations({
+    convert,
     contentRef,
     baseHtml,
     highlights: props.highlights ?? EMPTY_HIGHLIGHTS,
@@ -199,7 +202,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     containerRef,
     contentRef,
     enabled: isPaginated,
-    contentVersion: `${baseHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
+    contentVersion: `${settings.writingMode}-${baseHtml}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}`,
   });
   const { goPrevPage, goNextPage, goToPage, metrics } = pageNavigation;
 
@@ -207,6 +210,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
   useEffect(() => {
     if (!registerViewport) return;
     const handle = createReaderViewportHandle({
+      writingMode: settings.writingMode,
       format: 'markdown',
       readingMode: settings.readingMode,
       containerRef,
@@ -217,7 +221,15 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
       getPageMetrics: metrics.getState,
     });
     return registerViewport(handle);
-  }, [registerViewport, settings.readingMode, goPrevPage, goNextPage, goToPage, metrics]);
+  }, [
+    registerViewport,
+    settings.writingMode,
+    settings.readingMode,
+    goPrevPage,
+    goNextPage,
+    goToPage,
+    metrics,
+  ]);
 
   useNavigationExecutor({
     coordinator: navigation,
@@ -251,7 +263,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
     persistProgress,
     onActiveHeadingChange,
     initialScrollPosition: props.initialScrollPosition,
-    scrollAxis: isPaginated ? 'horizontal' : 'vertical',
+    scrollAxis: isPaginated || settings.writingMode === 'vertical-rl' ? 'horizontal' : 'vertical',
     contentVersion: baseHtml,
   });
 
@@ -277,6 +289,7 @@ const MarkdownViewerComponent: React.FC<MarkdownViewerProps> = props => {
           id="reader-scroll-container"
           data-reader-viewport="true"
           ref={containerRef}
+          data-writing-mode={settings.writingMode}
           data-reading-mode={settings.readingMode}
           className={
             isPaginated

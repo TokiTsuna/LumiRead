@@ -31,6 +31,7 @@ import {
 } from '@/services/epubSession';
 
 import { getDir, normalizeEpubHref, resolvePath, safeDecodeURI } from '@/utils/epubPaths';
+import { parseSeriesNumber } from '@/utils/seriesGrouping';
 import { cleanupEpubBlobUrls } from '@/services/epubSession';
 
 export {
@@ -467,6 +468,74 @@ function asBlobPart(bytes: Uint8Array): BlobPart {
   return bytes as unknown as BlobPart;
 }
 
+function extractEpubSeriesMetadata(opfDoc: Document): {
+  series?: string;
+  seriesIndex?: number;
+} {
+  const metadataMetas = opfDoc.querySelectorAll('metadata > meta');
+  const metas = Array.from(
+    metadataMetas.length > 0 ? metadataMetas : opfDoc.getElementsByTagName('meta'),
+  );
+
+  const collections: Array<{ id: string; name: string }> = [];
+  const collectionTypes = new Map<string, string>();
+  const groupPositions = new Map<string, number>();
+  let calibreSeries: string | undefined;
+  let calibreIndex: number | undefined;
+
+  for (const meta of metas) {
+    const property = meta.getAttribute('property')?.trim().toLowerCase();
+    const refines = meta.getAttribute('refines')?.replace(/^#/, '').trim();
+    const text = meta.textContent?.trim() ?? '';
+
+    if (property === 'belongs-to-collection' && text) {
+      collections.push({
+        id: meta.getAttribute('id')?.trim() ?? '',
+        name: text.slice(0, 120),
+      });
+      continue;
+    }
+
+    if (property === 'collection-type' && refines && text) {
+      collectionTypes.set(refines, text.toLowerCase());
+      continue;
+    }
+
+    if (property === 'group-position' && refines && text) {
+      const parsed = parseSeriesNumber(text);
+      if (parsed !== undefined) groupPositions.set(refines, parsed);
+      continue;
+    }
+
+    const name = meta.getAttribute('name')?.trim().toLowerCase();
+    const content = meta.getAttribute('content')?.trim() ?? '';
+    if (name === 'calibre:series' && content) {
+      calibreSeries = content.slice(0, 120);
+    } else if (name === 'calibre:series_index' && content) {
+      calibreIndex = parseSeriesNumber(content);
+    }
+  }
+
+  const chosen =
+    collections.find(item => item.id && collectionTypes.get(item.id) === 'series') ??
+    collections.find(item => !item.id || !collectionTypes.has(item.id)) ??
+    collections[0];
+
+  let series = chosen?.name;
+  let seriesIndex = chosen?.id ? groupPositions.get(chosen.id) : undefined;
+  if (!series && calibreSeries) {
+    series = calibreSeries;
+    seriesIndex = calibreIndex;
+  } else if (series && seriesIndex === undefined && calibreSeries === series) {
+    seriesIndex = calibreIndex;
+  }
+
+  return {
+    ...(series ? { series } : {}),
+    ...(seriesIndex !== undefined ? { seriesIndex } : {}),
+  };
+}
+
 export async function parseEpub(
   fileOrBlob: EpubInput,
   decompressionLimits?: EpubParseOptions,
@@ -537,6 +606,7 @@ export async function parseEpub(
     const title = titleEl?.textContent?.trim() || '未知书名';
     const author = authorEl?.textContent?.trim() || '未知作者';
     const description = descEl?.textContent?.trim();
+    const { series, seriesIndex } = extractEpubSeriesMetadata(opfDoc);
 
     // 3. Extract Manifest (id -> { href, mediaType, properties })
     const manifestItems = new Map<
@@ -1119,6 +1189,8 @@ export async function parseEpub(
       title,
       author,
       description,
+      ...(series ? { series } : {}),
+      ...(seriesIndex !== undefined ? { seriesIndex } : {}),
       format: 'epub',
       fileSize,
       coverUrl: coverBlobUrl,

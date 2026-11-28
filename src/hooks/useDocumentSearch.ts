@@ -9,7 +9,8 @@ import {
   useMemo,
 } from 'react';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
-import { useOptionalUIActions } from '@/hooks/useUI';
+import { useScriptConverter, originalText } from '@/hooks/useScriptConverter';
+import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
 import {
   createNavigationCoordinator,
   type NavigationCoordinator,
@@ -84,6 +85,12 @@ export function useDocumentSearch({
   const scopeTargetRef = useRef<string | number | null>(null);
   const readerScope = useContext(ReaderStoreContext);
   const legacyReader = readerScope ? undefined : use(ReaderContext);
+  const script = useUISelector(
+    state => state.settings?.scriptConversion ?? 'off',
+    undefined,
+    'off' as const,
+  );
+  const convert = useScriptConverter(script);
   const uiActions = useOptionalUIActions();
   const [fallbackNavigation] = useState(createNavigationCoordinator);
   const navigation =
@@ -154,9 +161,9 @@ export function useDocumentSearch({
       searchReadRef.current?.abort();
       setIsSearching(false);
       setSearchResults([]);
-      const normalized = normalizeSearchQuery(query, options);
+      const normalized = normalizeSearchQuery(convert(query), options);
       const error = validateSearchQuery(normalized, options);
-      updateSearchQuery(normalized);
+      updateSearchQuery(normalizeSearchQuery(query, options));
       setSearchDetails({ options, error: error ?? undefined });
       scopeTargetRef.current =
         searchBook?.format === 'epub' ? currentChapterIndex : (activeTextHeading ?? null);
@@ -166,7 +173,11 @@ export function useDocumentSearch({
         options.scope === 'chapter' && searchBook.format !== 'epub' && mdSearchText
           ? getTextChapterRange(mdSearchText, mdSearchHeadings, activeTextHeading)
           : undefined;
-      const textBounds = { range: textRange, blockBreaks: mdSearchBlockBreaks };
+      const textBounds = {
+        convert: convert === originalText ? undefined : convert,
+        range: textRange,
+        blockBreaks: mdSearchBlockBreaks,
+      };
       const applyOutcome = (outcome: SearchDocumentOutcome) => {
         setSearchResults(outcome.matches);
         setSearchDetails({ options, outcome });
@@ -185,6 +196,7 @@ export function useDocumentSearch({
                 controller.signal,
                 options,
                 currentChapterIndex,
+                textBounds.convert,
               )
             : searchDocumentRegexOutcome(
                 searchBook,
@@ -231,6 +243,7 @@ export function useDocumentSearch({
       return outcome.matches;
     },
     [
+      convert,
       searchBook,
       mdPlainText,
       mdSearchText,
@@ -244,14 +257,22 @@ export function useDocumentSearch({
     ],
   );
 
-  const refreshScopedSearch = useEffectEvent(() => {
-    if (!searchQuery || searchDetails?.options.scope !== 'chapter') return;
+  const lastConverter = useRef(convert);
+  const refreshSearch = useEffectEvent(() => {
+    const scriptChanged = lastConverter.current !== convert;
+    lastConverter.current = convert;
+    if (!searchQuery) return;
     const target = currentBookFormat === 'epub' ? currentChapterIndex : (activeTextHeading ?? null);
-    if (target !== scopeTargetRef.current) handleSearch(searchQuery, searchDetails.options);
+    if (
+      scriptChanged ||
+      (searchDetails?.options.scope === 'chapter' && target !== scopeTargetRef.current)
+    ) {
+      handleSearch(searchQuery, searchDetails?.options);
+    }
   });
   useEffect(() => {
-    refreshScopedSearch();
-  }, [currentChapterIndex, activeTextHeading]);
+    refreshSearch();
+  }, [currentChapterIndex, activeTextHeading, convert]);
 
   const handleSelectSearchResult = useCallback(
     (match: SearchMatch) => {

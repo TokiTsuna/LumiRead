@@ -179,6 +179,7 @@ export function useReaderTextSelection({
       const targetId =
         format === 'markdown' ? resolveMarkdownHeadingTargetId(range, content) : undefined;
 
+      let sourceText: string | undefined;
       let occurrenceIndex = 0;
       let startOffset = 0;
       let endOffset = 0;
@@ -201,10 +202,19 @@ export function useReaderTextSelection({
         // C-06: occurrenceIndex must match the injection side's global non-overlapping scan.
         let occurrence = -1;
         let matchCount = 0;
-        forEachCorpusMatch(position.corpus, selectedText, start => {
-          if (start === position.startOffset) occurrence = matchCount;
-          matchCount++;
-        });
+        const source = latestRef.current.layerRef?.current?.sourceCorpus;
+        sourceText = source?.slice(
+          position.startOffset,
+          position.startOffset + selectedText.length,
+        );
+        forEachCorpusMatch(
+          source?.slice(0, position.corpus.length) ?? position.corpus,
+          sourceText ?? selectedText,
+          start => {
+            if (start === position.startOffset) occurrence = matchCount;
+            matchCount++;
+          },
+        );
         if (occurrence < 0) {
           showToast('所选位置无法精确定位，请重新选择后再试');
           return;
@@ -221,6 +231,7 @@ export function useReaderTextSelection({
       const latest = latestRef.current;
       latest.onTextSelected({
         text: selectedText,
+        ...(sourceText ? { sourceText } : {}),
         rect,
         ...(format === 'markdown' ? { targetId } : { chapterHref: latest.chapterHref }),
         occurrenceIndex,

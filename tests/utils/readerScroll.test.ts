@@ -133,3 +133,27 @@ test('恢复等待真实字体就绪，用户输入或新导航令牌使旧恢�
     env.restore();
   }
 });
+
+test('vertical-rl 按负 scrollLeft 读写真实视口比例', async () => {
+  const env = await installDomGlobals();
+  try {
+    const el = env.document.createElement('div');
+    el.dataset.writingMode = 'vertical-rl';
+    Object.defineProperties(el, { clientWidth: { value: 300 }, scrollWidth: { value: 1500 } });
+    const { createReaderViewportHandle } = await import('@/types/viewport');
+    const viewport = createReaderViewportHandle({
+      format: 'markdown',
+      readingMode: 'scroll',
+      writingMode: 'vertical-rl',
+      containerRef: { current: el },
+      contentRef: { current: null },
+    });
+    viewport.scrollToRatio(0.75);
+    assert.equal(el.scrollLeft, -900);
+    assert.equal(viewport.getScrollRatio(), 0.75);
+    viewport.scrollByViewport('prev', false);
+    assert.equal(el.scrollLeft, -600);
+  } finally {
+    env.restore();
+  }
+});

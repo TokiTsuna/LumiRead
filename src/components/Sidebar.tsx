@@ -1,7 +1,11 @@
+import { originalText, useScriptConverter } from '@/hooks/useScriptConverter';
+import type { TocItem } from '@/types/reader';
 import React, {
   useState,
   useMemo,
   useLayoutEffect,
+  useEffect,
+  useContext,
   useRef,
   useCallback,
   useDeferredValue,
@@ -10,13 +14,22 @@ import React, {
 import { X } from 'lucide-react';
 import { cn, m3eIconButton } from '@/components/ui/m3e';
 import { BookMetadata, Highlight, SidebarTab } from '../types/reader';
-import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { useOptionalUIActions, useUIActions, useUISelector } from '@/hooks/useUI';
 import { usePresence } from '../hooks/usePresence';
+import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { shallowEqual } from '@/state/createStore';
 import { useAnnotationsActions, useAnnotationsSelector } from '@/hooks/useAnnotations';
 import { showToast } from '../utils/toastBus';
+import {
+  extractDocumentAssets,
+  queryDocumentAssetElement,
+  type DocumentAsset,
+} from '@/utils/documentAssets';
+import { revealFoldScope } from '@/utils/readerNavigation';
+import { scrollReaderElement } from '@/utils/readerScroll';
 import { TocTab } from './sidebar/TocTab';
+import { AssetsTab } from './sidebar/AssetsTab';
 import { LibraryTab } from './sidebar/LibraryTab';
 import { SearchTab } from './sidebar/SearchTab';
 import {
@@ -49,20 +62,97 @@ type PendingDelete =
   | { kind: 'highlight'; id: string }
   | { kind: 'bookmark'; id: string };
 
-const SidebarComponent: React.FC = () => {
-  const { isSidebarOpen, sidebarTab, searchFocusRequest, spoilerFreeToc } = useUISelector(
+function LiveAssetsPanel(): React.ReactElement {
+  const uiActions = useOptionalUIActions();
+  const getViewport = uiActions?.getViewport;
+  const readerScope = useContext(ReaderStoreContext);
+  const legacyReader = useContext(ReaderContext);
+  const navigation = readerScope?.navigation ?? legacyReader?.navigation;
+  const { bookId, format, openSequence, chapterIndex, contentRevision } = useReaderSelector(
     state => ({
-      isSidebarOpen: state.isSidebarOpen,
-      sidebarTab: state.sidebarTab,
-      searchFocusRequest: state.searchFocusRequest,
-      spoilerFreeToc: state.settings.spoilerFreeToc,
+      bookId: state.currentBook?.id,
+      format: state.currentBook?.format,
+      openSequence: state.openSequence,
+      chapterIndex: state.currentChapterIndex,
+      contentRevision:
+        state.mdParseResult?.html ?? state.epubParseResult?.activeChapter?.htmlContent ?? '',
     }),
     shallowEqual,
   );
+  const [assets, setAssets] = useState<DocumentAsset[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const content =
+        getViewport?.()?.getContentElement() ??
+        (typeof document !== 'undefined'
+          ? document.querySelector<HTMLElement>('.reader-content')
+          : null);
+      setAssets(extractDocumentAssets(content));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [getViewport, bookId, openSequence, chapterIndex, contentRevision]);
+
+  const handleSelectAsset = useCallback(
+    (asset: DocumentAsset) => {
+      if (navigation) {
+        navigation.dispatch({
+          type: 'asset',
+          bookId,
+          chapterIndex: format === 'epub' ? chapterIndex : 0,
+          assetId: asset.assetId,
+          highlightFlash: true,
+          notFoundToast: '未找到目标内容块',
+        });
+        return;
+      }
+      const viewport = getViewport?.() ?? null;
+      const content =
+        viewport?.getContentElement() ??
+        (typeof document !== 'undefined'
+          ? document.querySelector<HTMLElement>('.reader-content')
+          : null);
+      const target = queryDocumentAssetElement(content, asset.assetId);
+      if (target) {
+        revealFoldScope(target);
+        scrollReaderElement(
+          target,
+          { behavior: 'smooth', block: 'center' },
+          viewport?.getScrollContainer() ?? null,
+        );
+      }
+    },
+    [navigation, bookId, format, chapterIndex, getViewport],
+  );
+
+  return <AssetsTab assets={assets} onSelectAsset={handleSelectAsset} />;
+}
+
+const SidebarComponent: React.FC = () => {
+  const { isSidebarOpen, sidebarTab, searchFocusRequest, spoilerFreeToc, scriptConversion } =
+    useUISelector(
+      state => ({
+        isSidebarOpen: state.isSidebarOpen,
+        sidebarTab: state.sidebarTab,
+        searchFocusRequest: state.searchFocusRequest,
+        scriptConversion: state.settings.scriptConversion,
+        spoilerFreeToc: state.settings.spoilerFreeToc,
+      }),
+      shallowEqual,
+    );
   const { setIsSidebarOpen, setSidebarTab, updateSettings } = useUIActions();
   const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
-  const { toc, activeTocId, books, currentBook } = useReaderSelector(
+  const {
+    toc: sourceToc,
+    activeTocId,
+    books,
+    currentBook,
+  } = useReaderSelector(
     state => ({
       toc: state.toc,
       activeTocId: state.activeTocId,
@@ -98,6 +188,7 @@ const SidebarComponent: React.FC = () => {
   const [searchOptions, setSearchOptions] = useState<SearchOptions>({});
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>(loadSearchHistory);
   const [tocFilter, setTocFilter] = useState('');
+  const [tocSubView, setTocSubView] = useState<'toc' | 'assets'>('toc');
   const [highlightColorFilter, setHighlightColorFilter] = useState<string>('all');
   const [highlightQuery, setHighlightQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
@@ -160,6 +251,17 @@ const SidebarComponent: React.FC = () => {
     searchInputRef.current?.focus({ preventScroll: true });
   };
 
+  const convert = useScriptConverter(scriptConversion);
+  const toc = useMemo(() => {
+    function convertItems(items: TocItem[]): TocItem[] {
+      return items.map(item => ({
+        ...item,
+        title: convert(item.title),
+        children: item.children && convertItems(item.children),
+      }));
+    }
+    return convert === originalText ? sourceToc : convertItems(sourceToc);
+  }, [sourceToc, convert]);
   const filteredToc = useMemo(() => filterTocTree(toc, deferredFilter), [toc, deferredFilter]);
   const tocIndex = useMemo(() => buildTocIndex(toc), [toc]);
   const visibleIndex = useMemo(
@@ -320,6 +422,9 @@ const SidebarComponent: React.FC = () => {
             onFilterChange={setTocFilter}
             onToggleCollapse={toggleCollapse}
             onSelect={selectTocItem}
+            subView={tocSubView}
+            onSubViewChange={setTocSubView}
+            assetsContent={<LiveAssetsPanel />}
           />
         )}
 

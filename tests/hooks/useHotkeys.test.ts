@@ -737,3 +737,28 @@ test('卸载后移除 keydown 监听：主题不再变化', async () => {
     await harness.cleanup();
   }
 });
+
+test('竖排左键下一页、右键上一页，弹窗暂停翻页', async () => {
+  const harness = await mountHotkeysHarness();
+  try {
+    const pages: string[] = [];
+    harness.ui().registerViewport(
+      createReaderViewportHandle({
+        format: 'markdown',
+        readingMode: 'paginated',
+        writingMode: 'vertical-rl',
+        containerRef: { current: harness.dom.window.document.body },
+        contentRef: { current: null },
+        goNextPage: () => pages.push('next'),
+        goPrevPage: () => pages.push('prev'),
+      }),
+    );
+    await harness.press('ArrowLeft');
+    await harness.press('ArrowRight');
+    await harness.setDeleteDialogOpen(true);
+    await harness.press('ArrowLeft');
+    assert.deepEqual(pages, ['next', 'prev']);
+  } finally {
+    await harness.cleanup();
+  }
+});

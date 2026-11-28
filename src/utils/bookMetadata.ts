@@ -33,6 +33,11 @@ export function mergeBookEdits<T extends BookMetadata>(book: T, stored: BookMeta
     ...book,
     title: stored.title,
     ...(Object.hasOwn(stored, 'author') ? { author: stored.author } : {}),
+    ...(Object.hasOwn(stored, 'series') ? { series: stored.series } : {}),
+    ...(Object.hasOwn(stored, 'seriesIndex') ? { seriesIndex: stored.seriesIndex } : {}),
+    ...(Object.hasOwn(stored, 'targetFinishDate')
+      ? { targetFinishDate: stored.targetFinishDate }
+      : {}),
     tags: stored.tags,
     readingStatus: stored.readingStatus,
     pinned: stored.pinned,
@@ -73,6 +78,11 @@ export function buildBookMetadata(input: BuildBookMetadataInput): BookMetadata {
       totalReadingSeconds: existing.totalReadingSeconds,
       finishedAt: existing.finishedAt,
       ...(Object.hasOwn(existing, 'author') ? { author: existing.author } : {}),
+      ...(Object.hasOwn(existing, 'series') ? { series: existing.series } : {}),
+      ...(Object.hasOwn(existing, 'seriesIndex') ? { seriesIndex: existing.seriesIndex } : {}),
+      ...(Object.hasOwn(existing, 'targetFinishDate')
+        ? { targetFinishDate: existing.targetFinishDate }
+        : {}),
       tags: existing.tags,
       readingStatus: existing.readingStatus,
       pinned: existing.pinned,

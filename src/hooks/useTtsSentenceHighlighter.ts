@@ -153,16 +153,23 @@ function followSentence(
   if (isPaginated) {
     if (!goToPage || container.clientWidth <= 0) return;
     if (rect.left >= viewport.left && rect.right <= viewport.right) return;
-    const gap =
-      Number.parseFloat(
-        content.ownerDocument.defaultView?.getComputedStyle(content).columnGap ?? '0',
-      ) || 0;
+    const reversed = container.dataset?.writingMode === 'vertical-rl';
+    const gap = reversed
+      ? 0
+      : Number.parseFloat(
+          content.ownerDocument.defaultView?.getComputedStyle(content).columnGap ?? '0',
+        ) || 0;
     const step = container.clientWidth + gap;
-    goToPage(Math.max(0, Math.floor((rect.left - viewport.left + container.scrollLeft) / step)));
+    const offset = reversed
+      ? viewport.right - rect.right - container.scrollLeft
+      : rect.left - viewport.left + container.scrollLeft;
+    goToPage(Math.max(0, Math.floor(offset / step)));
   } else if (
-    viewport.height > 0 &&
-    (rect.top < viewport.top + viewport.height * 0.15 ||
-      rect.bottom > viewport.bottom - viewport.height * 0.15)
+    container.dataset?.writingMode === 'vertical-rl'
+      ? rect.right > viewport.right || rect.left < viewport.left
+      : viewport.height > 0 &&
+        (rect.top < viewport.top + viewport.height * 0.15 ||
+          rect.bottom > viewport.bottom - viewport.height * 0.15)
   ) {
     scrollReaderElement(target.blockEl, { behavior: 'smooth', block: 'center' }, container);
   }

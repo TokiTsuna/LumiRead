@@ -1,3 +1,4 @@
+import { useScriptConverter } from '@/hooks/useScriptConverter';
 import React, {
   use,
   useCallback,
@@ -13,6 +14,7 @@ import { createReaderViewportHandle } from '@/types/viewport';
 import { createNavigationCoordinator } from '@/controllers/navigationCoordinator';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
+import { useSkimMode } from '@/hooks/reader/useSkimMode';
 import { useReaderTextSelection } from '@/hooks/reader/useReaderTextSelection';
 import { useOptionalUIActions } from '@/hooks/useUI';
 import { getFontFamilyClass } from '../utils/typography';
@@ -134,7 +136,9 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       ),
     [currentChapter, highlights],
   );
+  const convert = useScriptConverter(settings.scriptConversion);
   const layerRef = useTextDecorations({
+    convert,
     contentRef,
     baseHtml,
     highlights: chapterHighlights,
@@ -162,7 +166,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     contentVersion: baseHtml,
     contentReady,
     // Paginated progress follows horizontal columns in the viewport.
-    scrollAxis: isPaginated ? 'horizontal' : 'vertical',
+    scrollAxis: isPaginated || settings.writingMode === 'vertical-rl' ? 'horizontal' : 'vertical',
     bookId,
   });
 
@@ -180,7 +184,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     containerRef,
     contentRef,
     enabled: isPaginated && contentReady && Boolean(currentChapter),
-    contentVersion: `${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
+    contentVersion: `${settings.writingMode}-${baseHtml}-${currentChapter?.scopedCss ?? ''}-${settings.fontSize}-${settings.lineHeight}-${settings.letterSpacing}-${settings.paragraphSpacing}-${settings.fontFamily}-${settings.textAlign}-${settings.maxWidth}`,
     chapterIndex: currentChapterIndex,
   });
   const { goPrevPage, goNextPage, goToPage, metrics } = pageNavigation;
@@ -189,6 +193,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   useEffect(() => {
     if (!registerViewport) return;
     const handle = createReaderViewportHandle({
+      writingMode: settings.writingMode,
       format: 'epub',
       readingMode,
       containerRef,
@@ -199,7 +204,15 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
       getPageMetrics: metrics.getState,
     });
     return registerViewport(handle);
-  }, [registerViewport, readingMode, goPrevPage, goNextPage, goToPage, metrics]);
+  }, [
+    registerViewport,
+    settings.writingMode,
+    readingMode,
+    goPrevPage,
+    goNextPage,
+    goToPage,
+    metrics,
+  ]);
 
   useNavigationExecutor({
     coordinator: navigation,
@@ -264,6 +277,8 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
     goToPage,
   });
 
+  useSkimMode(contentRef, `${settings.writingMode ?? ''}:${readingMode}:${settings.fontFamily}`);
+
   // Notify active TOC item when chapter changes
   useEffect(() => {
     if (currentChapter) {
@@ -284,7 +299,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
 
   const header = currentChapter ? (
     <EpubChapterHeader
-      title={currentChapter.title}
+      title={convert(currentChapter.title)}
       current={currentChapterIndex + 1}
       total={chapters.length}
       maxWidth={settings.maxWidth}
@@ -314,6 +329,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           id="reader-scroll-container"
           data-reader-viewport="true"
           ref={containerRef}
+          data-writing-mode={settings.writingMode}
           data-reading-mode={readingMode}
           className={
             isPaginated
@@ -344,7 +360,7 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
           ) : null}
           <article
             ref={contentRef}
-            className={`reader-content epub-content select-text ${getFontFamilyClass(settings.fontFamily)} ${
+            className={`reader-content ${settings.writingMode === 'vertical-rl' ? 'reader-content--vertical' : ''} epub-content select-text ${getFontFamilyClass(settings.fontFamily)} ${
               isPaginated
                 ? 'epub-content--paginated w-full columns-1 md:columns-2 gap-8 md:gap-12'
                 : 'mx-auto w-full shrink-0'

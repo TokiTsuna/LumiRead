@@ -567,7 +567,19 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
       });
       if (loaded) request.keepSession();
       if (!loaded || !request.isCurrent()) return;
-      bookData = cacheCopy && !metaOnly ? { ...bookToOpen, rawContent: content.text } : bookToOpen;
+      const liveMeta =
+        currentBookRef.current?.id === bookToOpen.id ? currentBookRef.current : undefined;
+      const persistedMeta: BookMetadata = {
+        ...bookToOpen,
+        ...(liveMeta?.series !== undefined && !Object.hasOwn(bookToOpen, 'series')
+          ? { series: liveMeta.series }
+          : {}),
+        ...(liveMeta?.seriesIndex !== undefined && !Object.hasOwn(bookToOpen, 'seriesIndex')
+          ? { seriesIndex: liveMeta.seriesIndex }
+          : {}),
+      };
+      bookData =
+        cacheCopy && !metaOnly ? { ...persistedMeta, rawContent: content.text } : persistedMeta;
     }
     if (!cacheCopy && input.persistence === 'session' && !preserveSource) {
       showToast('此文件仅在本次阅读中打开；从书架重开时请使用“打开文件”重新定位');

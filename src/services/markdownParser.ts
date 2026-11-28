@@ -40,8 +40,12 @@ export async function parseMarkdown(
   signal?: AbortSignal,
   sourceSessionId?: string,
   vaultRelativePath?: string,
+  textReplaceRules?: import('@/utils/textCleanupRules').TextRules,
 ): Promise<MarkdownParseResult> {
-  const result = await parseDocument({ format: 'markdown', source }, signal);
+  const result = await parseDocument(
+    { format: 'markdown', source, options: { textReplaceRules } },
+    signal,
+  );
   if (!sourceSessionId || !result.html.includes('<img')) return result;
   const template = document.createElement('template');
   template.innerHTML = result.html;

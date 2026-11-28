@@ -114,6 +114,24 @@ export function SettingsFocusTab({
           onChange={ambientSoundVolume => onUpdateSettings({ ambientSoundVolume })}
         />
       </div>
+      <div className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span id={`${id}-gamepad`} className="font-semibold">
+              蓝牙手柄翻页
+            </span>
+            <p id={`${id}-gamepad-help`} className="text-m3e-on-surface-variant">
+              支持 8BitDo、Joy-Con、Xbox / PS 等标准蓝牙手柄（未连接时零占用）。
+            </p>
+          </div>
+          <M3ESwitch
+            aria-labelledby={`${id}-gamepad`}
+            aria-describedby={`${id}-gamepad-help`}
+            checked={settings.enableGamepad ?? true}
+            onCheckedChange={enableGamepad => onUpdateSettings({ enableGamepad })}
+          />
+        </div>
+      </div>
     </div>
   );
 }

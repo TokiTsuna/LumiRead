@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import {
+  getReaderScrollMetrics,
   isReaderScrollPending,
   observeReaderScroll,
   restoreReaderScroll,
@@ -33,12 +34,8 @@ export interface UseReaderScrollSyncResult {
 }
 
 export function readScrollAxisRatio(container: HTMLElement, axis: ScrollAxis): number | undefined {
-  const horizontal = axis === 'horizontal';
-  const extent = horizontal
-    ? container.scrollWidth - container.clientWidth
-    : container.scrollHeight - container.clientHeight;
+  const { offset, extent } = getReaderScrollMetrics(container, axis);
   if (extent <= 0) return undefined;
-  const offset = horizontal ? container.scrollLeft : container.scrollTop;
   return Math.max(0, Math.min(1, offset / extent));
 }
 
@@ -113,8 +110,7 @@ export function useReaderScrollSync({
   const handleScroll = useCallback(() => {
     const current = containerRef.current;
     if (!current || isReaderScrollPending(current)) return;
-    const horizontal = axis === 'horizontal';
-    if (cancelRestoreRef.current && current[horizontal ? 'scrollLeft' : 'scrollTop'] > 0) {
+    if (cancelRestoreRef.current && getReaderScrollMetrics(current, axis).offset > 0) {
       cancelRestore();
       callbacksRef.current.onUserInterrupt?.();
     }
@@ -123,14 +119,7 @@ export function useReaderScrollSync({
       rafRef.current = null;
       const container = containerRef.current;
       if (!container || isReaderScrollPending(container)) return;
-      const isHoriz = axis === 'horizontal';
-      const offset = isHoriz ? container.scrollLeft : container.scrollTop;
-      const extent = Math.max(
-        0,
-        isHoriz
-          ? container.scrollWidth - container.clientWidth
-          : container.scrollHeight - container.clientHeight,
-      );
+      const { offset, extent } = getReaderScrollMetrics(container, axis);
       const ratio = extent > 0 ? Math.max(0, Math.min(1, offset / extent)) : 0;
       callbacksRef.current.onScrollFrame({ container, axis, offset, extent, ratio });
     });

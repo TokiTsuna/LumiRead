@@ -13,6 +13,7 @@ export const READER_SHORTCUTS = [
   { keys: ['Ctrl + P', '⌘ + P'], label: '打印文档 / 当前 EPUB 章节' },
   { keys: ['F3', 'Shift + F3'], label: '下一处 / 上一处匹配' },
   { keys: ['Ctrl + G', '⌘ + G'], label: '快速跳转' },
+  { keys: ['Ctrl + Shift + H', '⌘ + Shift + H'], label: '老板键瞬隐伪装遮罩' },
   { keys: ['F11'], label: '切换全屏阅读' },
   { keys: ['Esc'], label: '退出禅模式 / 关闭弹窗 / 退出全屏 / 取消选区' },
 ] as const;

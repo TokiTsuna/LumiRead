@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { UploadCloud, LayoutGrid, List } from 'lucide-react';
+import { UploadCloud, LayoutGrid, List, Layers, ChevronDown, ChevronRight } from 'lucide-react';
 import { cn, m3eButton } from '@/components/ui/m3e';
 import { BookMetadata } from '../types/reader';
 
@@ -9,6 +9,12 @@ import { BookCover } from '@/components/BookCover';
 import { BookMetadataModal } from '@/components/BookMetadataModal';
 import { LibraryBookActions } from '@/components/LibraryBookActions';
 import { LibraryFilters } from '@/components/LibraryFilters';
+import {
+  formatSeriesProgressLabel,
+  formatSeriesVolumeBadge,
+  groupBooksBySeries,
+  type ShelfEntry,
+} from '@/utils/seriesGrouping';
 import { showToast } from '../utils/toastBus';
 
 interface DropZoneProps {
@@ -34,7 +40,177 @@ export const DropZone: React.FC<DropZoneProps> = props => {
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [groupBySeries, setGroupBySeries] = useState(false);
+  const [collapsedSeries, setCollapsedSeries] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const listLayoutClass =
+    view === 'grid'
+      ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,10.5rem),1fr))] items-stretch gap-3.5'
+      : 'space-y-2';
+
+  const toggleSeriesCollapsed = (key: string) => {
+    setCollapsedSeries(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderBookCard = (book: BookMetadata) => {
+    const progressPercent = Math.min(100, Math.max(0, book.readingProgress));
+    const seriesBadge = formatSeriesVolumeBadge(book);
+    return (
+      <li
+        key={book.id}
+        className={
+          view === 'grid'
+            ? 'group flex min-w-0 flex-col rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low p-3 text-m3e-on-surface transition-[background-color,border-color,box-shadow] duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant hover:shadow-m3e-1'
+            : 'flex min-w-0 items-center gap-2 rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low px-3 py-2 text-m3e-on-surface transition-colors duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant'
+        }
+      >
+        <button
+          type="button"
+          aria-label={`打开《${book.title}》`}
+          onClick={() => {
+            Promise.resolve(onSelectBook(book.id)).catch(err => {
+              console.error('Failed to open book from shelf:', err);
+              showToast('打开书籍失败，请重试');
+            });
+          }}
+          className={
+            view === 'grid'
+              ? 'block w-full min-w-0 flex-1 cursor-pointer text-left'
+              : 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-1 text-left'
+          }
+        >
+          <span
+            className={
+              view === 'grid'
+                ? 'block overflow-hidden rounded-m3e-md'
+                : 'block w-10 shrink-0 overflow-hidden rounded-m3e-sm'
+            }
+          >
+            <BookCover book={book} />
+          </span>
+          <span className={view === 'grid' ? 'mt-2.5 block min-w-0' : 'block min-w-0 flex-1'}>
+            <span
+              title={book.title}
+              className="block truncate text-sm font-bold tracking-tight text-m3e-on-surface"
+            >
+              {book.title}
+            </span>
+            {book.author ? (
+              <span className="mt-0.5 block truncate text-xs text-m3e-on-surface-variant">
+                {book.author}
+              </span>
+            ) : null}
+            <span className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-m3e-on-surface-variant">
+              <span className="rounded-full bg-m3e-container-highest px-2 py-0.5 font-bold uppercase text-m3e-on-surface-variant">
+                {book.format}
+              </span>
+              <span className="tabular-nums">{progressPercent}%</span>
+              {seriesBadge ? (
+                <span className="min-w-0 truncate rounded-full bg-m3e-secondary-container/75 px-2 py-0.5 text-m3e-on-secondary-container">
+                  {seriesBadge}
+                </span>
+              ) : null}
+            </span>
+            <span
+              aria-hidden="true"
+              className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-m3e-container-highest"
+            >
+              <span
+                className="block h-full rounded-full bg-m3e-primary transition-[width] duration-m3e-effects"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </span>
+          </span>
+        </button>
+        <div
+          className={
+            view === 'grid'
+              ? 'mt-2 flex items-center justify-between gap-1 border-t border-m3e-outline-variant/40 pt-1.5'
+              : 'flex shrink-0 items-center gap-1'
+          }
+        >
+          <span
+            className="hidden min-w-0 truncate text-[10px] text-m3e-on-surface-variant sm:block"
+            title={book.tags?.join(' · ')}
+          >
+            {book.tags?.join(' · ')}
+          </span>
+          <span className="ml-auto flex shrink-0">
+            <LibraryBookActions
+              book={book}
+              onEdit={library.setEditingId}
+              onUpdate={reader.handleUpdateBookMetadata}
+            />
+          </span>
+        </div>
+      </li>
+    );
+  };
+
+  const renderGroupedShelf = (entries: readonly ShelfEntry[]) => {
+    const blocks: React.ReactNode[] = [];
+    let standaloneBatch: BookMetadata[] = [];
+
+    const flushStandalone = (keyPrefix: number) => {
+      if (standaloneBatch.length === 0) return;
+      blocks.push(
+        <ul
+          key={`standalone-${keyPrefix}`}
+          role="list"
+          aria-label="独立书籍"
+          className={listLayoutClass}
+        >
+          {standaloneBatch.map(renderBookCard)}
+        </ul>,
+      );
+      standaloneBatch = [];
+    };
+
+    entries.forEach((entry, index) => {
+      if (entry.kind === 'book') {
+        standaloneBatch.push(entry.book);
+        return;
+      }
+      flushStandalone(index);
+      const { group } = entry;
+      const collapsed = Boolean(collapsedSeries[group.key]);
+      blocks.push(
+        <section
+          key={`series:${group.key}`}
+          data-series-group={group.key}
+          className="space-y-3 rounded-m3e-xl border border-m3e-outline-variant/55 bg-m3e-container-low/45 p-3.5"
+        >
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() => toggleSeriesCollapsed(group.key)}
+            className="flex w-full flex-wrap items-center justify-between gap-2 text-left cursor-pointer rounded-m3e-md px-1 py-0.5 hover:bg-m3e-state-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {collapsed ? (
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-m3e-primary" />
+              ) : (
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-m3e-primary" />
+              )}
+              <span className="truncate text-sm font-bold text-m3e-on-surface">{group.name}</span>
+            </span>
+            <span className="rounded-full bg-m3e-secondary-container px-2.5 py-0.5 font-mono text-[11px] font-semibold text-m3e-on-secondary-container">
+              {formatSeriesProgressLabel(group)}
+            </span>
+          </button>
+          {!collapsed ? (
+            <ul role="list" aria-label={`${group.name} 丛书`} className={listLayoutClass}>
+              {group.books.map(renderBookCard)}
+            </ul>
+          ) : null}
+        </section>,
+      );
+    });
+
+    flushStandalone(entries.length);
+    return <div className="space-y-4">{blocks}</div>;
+  };
 
   const loadFile = (file: File, source: 'drop' | 'input') =>
     props.onFileLoaded ? props.onFileLoaded(file) : reader.handleFileLoaded(file, { source });
@@ -223,41 +399,59 @@ export const DropZone: React.FC<DropZoneProps> = props => {
                 {library.visibleBooks.length} 本书
               </span>
             </div>
-            <div
-              role="group"
-              aria-label="书架视图"
-              className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low p-0.5"
-            >
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                aria-label="封面网格视图"
-                title="封面网格视图"
-                aria-pressed={view === 'grid'}
-                onClick={() => setView('grid')}
+                aria-label="按丛书分组"
+                title="按丛书折叠 / 分组"
+                aria-pressed={groupBySeries}
+                onClick={() => setGroupBySeries(prev => !prev)}
                 className={cn(
-                  'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
-                  view === 'grid'
-                    ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
-                    : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                  groupBySeries
+                    ? 'border-transparent bg-m3e-primary-container text-m3e-on-primary-container font-semibold shadow-m3e-1'
+                    : 'border-m3e-outline-variant/70 bg-m3e-container-low text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
                 )}
               >
-                <LayoutGrid aria-hidden="true" className="size-4" />
+                <Layers aria-hidden="true" className="size-3.5" />
+                <span className="hidden sm:inline">按丛书分组</span>
               </button>
-              <button
-                type="button"
-                aria-label="列表视图"
-                title="列表视图"
-                aria-pressed={view === 'list'}
-                onClick={() => setView('list')}
-                className={cn(
-                  'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
-                  view === 'list'
-                    ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
-                    : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
-                )}
+              <div
+                role="group"
+                aria-label="书架视图"
+                className="inline-flex items-center gap-0.5 rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low p-0.5"
               >
-                <List aria-hidden="true" className="size-4" />
-              </button>
+                <button
+                  type="button"
+                  aria-label="封面网格视图"
+                  title="封面网格视图"
+                  aria-pressed={view === 'grid'}
+                  onClick={() => setView('grid')}
+                  className={cn(
+                    'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
+                    view === 'grid'
+                      ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
+                      : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                  )}
+                >
+                  <LayoutGrid aria-hidden="true" className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="列表视图"
+                  title="列表视图"
+                  aria-pressed={view === 'list'}
+                  onClick={() => setView('list')}
+                  className={cn(
+                    'inline-flex items-center justify-center rounded-full p-1.5 transition-[background-color,color,box-shadow] duration-m3e-effects cursor-pointer',
+                    view === 'list'
+                      ? 'bg-m3e-secondary-container text-m3e-on-secondary-container shadow-m3e-1'
+                      : 'text-m3e-on-surface-variant hover:text-m3e-on-surface hover:bg-m3e-state-hover',
+                  )}
+                >
+                  <List aria-hidden="true" className="size-4" />
+                </button>
+              </div>
             </div>
           </div>
           {shelf.length ? (
@@ -268,108 +462,13 @@ export const DropZone: React.FC<DropZoneProps> = props => {
             />
           ) : null}
           {library.visibleBooks.length ? (
-            <ul
-              role="list"
-              aria-label="书架书籍"
-              className={
-                view === 'grid'
-                  ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,10.5rem),1fr))] items-stretch gap-3.5'
-                  : 'space-y-2'
-              }
-            >
-              {library.visibleBooks.map(book => {
-                const progressPercent = Math.min(100, Math.max(0, book.readingProgress));
-                return (
-                  <li
-                    key={book.id}
-                    className={
-                      view === 'grid'
-                        ? 'group flex min-w-0 flex-col rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low p-3 text-m3e-on-surface transition-[background-color,border-color,box-shadow] duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant hover:shadow-m3e-1'
-                        : 'flex min-w-0 items-center gap-2 rounded-m3e-lg border border-m3e-outline-variant/55 bg-m3e-container-low px-3 py-2 text-m3e-on-surface transition-colors duration-m3e-effects hover:bg-m3e-container-default hover:border-m3e-outline-variant'
-                    }
-                  >
-                    <button
-                      type="button"
-                      aria-label={`打开《${book.title}》`}
-                      onClick={() => {
-                        Promise.resolve(onSelectBook(book.id)).catch(err => {
-                          console.error('Failed to open book from shelf:', err);
-                          showToast('打开书籍失败，请重试');
-                        });
-                      }}
-                      className={
-                        view === 'grid'
-                          ? 'block w-full min-w-0 flex-1 cursor-pointer text-left'
-                          : 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-1 text-left'
-                      }
-                    >
-                      <span
-                        className={
-                          view === 'grid'
-                            ? 'block overflow-hidden rounded-m3e-md'
-                            : 'block w-10 shrink-0 overflow-hidden rounded-m3e-sm'
-                        }
-                      >
-                        <BookCover book={book} />
-                      </span>
-                      <span
-                        className={
-                          view === 'grid' ? 'mt-2.5 block min-w-0' : 'block min-w-0 flex-1'
-                        }
-                      >
-                        <span
-                          title={book.title}
-                          className="block truncate text-sm font-bold tracking-tight text-m3e-on-surface"
-                        >
-                          {book.title}
-                        </span>
-                        {book.author ? (
-                          <span className="mt-0.5 block truncate text-xs text-m3e-on-surface-variant">
-                            {book.author}
-                          </span>
-                        ) : null}
-                        <span className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-m3e-on-surface-variant">
-                          <span className="rounded-full bg-m3e-container-highest px-2 py-0.5 font-bold uppercase text-m3e-on-surface-variant">
-                            {book.format}
-                          </span>
-                          <span className="tabular-nums">{progressPercent}%</span>
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-m3e-container-highest"
-                        >
-                          <span
-                            className="block h-full rounded-full bg-m3e-primary transition-[width] duration-m3e-effects"
-                            style={{ width: `${progressPercent}%` }}
-                          />
-                        </span>
-                      </span>
-                    </button>
-                    <div
-                      className={
-                        view === 'grid'
-                          ? 'mt-2 flex items-center justify-between gap-1 border-t border-m3e-outline-variant/40 pt-1.5'
-                          : 'flex shrink-0 items-center gap-1'
-                      }
-                    >
-                      <span
-                        className="hidden min-w-0 truncate text-[10px] text-m3e-on-surface-variant sm:block"
-                        title={book.tags?.join(' · ')}
-                      >
-                        {book.tags?.join(' · ')}
-                      </span>
-                      <span className="ml-auto flex shrink-0">
-                        <LibraryBookActions
-                          book={book}
-                          onEdit={library.setEditingId}
-                          onUpdate={reader.handleUpdateBookMetadata}
-                        />
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            groupBySeries ? (
+              renderGroupedShelf(groupBooksBySeries(library.visibleBooks))
+            ) : (
+              <ul role="list" aria-label="书架书籍" className={listLayoutClass}>
+                {library.visibleBooks.map(renderBookCard)}
+              </ul>
+            )
           ) : (
             <p className="rounded-m3e-xl border border-dashed border-m3e-outline-variant bg-m3e-container-low/60 p-10 text-center text-sm text-m3e-on-surface-variant">
               {shelf.length ? '没有符合条件的书籍' : '书架空空如也，拖入文件即可阅读'}

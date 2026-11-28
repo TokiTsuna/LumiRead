@@ -1,3 +1,4 @@
+import { getReaderScrollMetrics } from '@/utils/readerScroll';
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { ReaderViewportHandle, ViewportReadingMode } from '@/types/viewport';
 import { showToast } from '@/utils/toastBus';
@@ -26,7 +27,8 @@ interface AutoScrollControls {
 }
 
 function isAtBottom(container: HTMLElement): boolean {
-  return container.scrollTop + container.clientHeight >= container.scrollHeight - 2;
+  const { offset, extent } = getReaderScrollMetrics(container);
+  return offset >= extent - 2;
 }
 
 export function useAutoScroll({
@@ -52,7 +54,7 @@ export function useAutoScroll({
     const manualInputs = ['wheel', 'pointerdown', 'touchstart'] as const;
     let frame: number | undefined;
     let previousTime = performance.now();
-    let expectedTop = container.scrollTop;
+    let expectedTop = getReaderScrollMetrics(container).offset;
     let remainder = 0;
 
     function dispose(): void {
@@ -69,7 +71,8 @@ export function useAutoScroll({
       setRun(current => (current === run ? null : current));
     }
 
-    const positionChanged = () => Math.abs(container.scrollTop - expectedTop) > 0.5;
+    const positionChanged = () =>
+      Math.abs(getReaderScrollMetrics(container).offset - expectedTop) > 0.5;
     function onScroll(): void {
       // Native scrollbar drags can move the viewport without delivering a pointer event.
       if (positionChanged() || isAtBottom(container)) pause();
@@ -99,7 +102,7 @@ export function useAutoScroll({
       if (delta > 0) {
         remainder -= delta;
         viewport.scrollBy(delta, false);
-        expectedTop = container.scrollTop;
+        expectedTop = getReaderScrollMetrics(container).offset;
       }
 
       if (isAtBottom(container)) pause();

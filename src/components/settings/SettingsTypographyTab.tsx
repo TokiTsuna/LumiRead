@@ -3,6 +3,7 @@ import { AlignLeft, AlignJustify, Columns, BookOpen, Check } from 'lucide-react'
 import { cn } from '@/components/ui/m3e';
 import { M3ESwitch } from '@/components/ui/M3ESwitch';
 import { ReaderSettings, FontFamily } from '../../types/reader';
+import { TextRuleEditor } from './TextRuleEditor';
 import { SettingSlider } from './SettingSlider';
 
 interface PresetConfig {
@@ -162,6 +163,41 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
     );
   return (
     <div className="space-y-6 animate-fade-in">
+      <section className="space-y-3">
+        <label className="flex items-center justify-between">
+          繁简转换
+          <select
+            value={settings.scriptConversion ?? 'off'}
+            onChange={event => {
+              const value = event.target.value;
+              if (value === 'off' || value === 't2s' || value === 's2t')
+                onUpdateSettings({ scriptConversion: value });
+            }}
+          >
+            <option value="off">保留原文</option>
+            <option value="t2s">转为简体</option>
+            <option value="s2t">转为繁体</option>
+          </select>
+        </label>
+        <label className="flex items-center justify-between">
+          书写方向
+          <select
+            value={settings.writingMode ?? 'horizontal-tb'}
+            onChange={event =>
+              onUpdateSettings({
+                writingMode: event.target.value === 'vertical-rl' ? 'vertical-rl' : 'horizontal-tb',
+              })
+            }
+          >
+            <option value="horizontal-tb">横排</option>
+            <option value="vertical-rl">竖排（从右向左）</option>
+          </select>
+        </label>
+        <TextRuleEditor
+          rules={settings.textReplaceRules}
+          onChange={textReplaceRules => onUpdateSettings({ textReplaceRules })}
+        />
+      </section>
       {/* 1. Quick Presets */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">

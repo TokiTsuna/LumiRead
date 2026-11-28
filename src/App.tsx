@@ -3,6 +3,7 @@ import { AppProviders } from './contexts/AppProviders';
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
 import { useHotkeys } from './hooks/useHotkeys';
+import { useGamepadNavigation } from '@/hooks/useGamepadNavigation';
 import { useElectronBridge } from './hooks/useElectronBridge';
 import { useAutoScroll } from '@/hooks/useAutoScroll';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
@@ -24,6 +25,7 @@ import { SearchStepperBar } from '@/components/SearchStepperBar';
 import { DropZone } from './components/DropZone';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
+import { BossKeyVeil } from '@/components/BossKeyVeil';
 import {
   MediaLightboxModal,
   getReaderLightboxImage,
@@ -216,11 +218,12 @@ function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps)
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [exportNotesOpen, setExportNotesOpen] = React.useState(false);
   const { getViewport } = useUIActions();
-  const { theme, readingMode, isAnyModalOpen } = useUISelector(
+  const { theme, readingMode, isAnyModalOpen, isBossVeilOpen } = useUISelector(
     state => ({
       theme: state.settings.theme,
       readingMode: state.settings.readingMode,
       isAnyModalOpen: state.isAnyModalOpen,
+      isBossVeilOpen: state.isBossVeilOpen,
     }),
     shallowEqual,
   );
@@ -233,9 +236,10 @@ function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps)
     getViewport,
     sessionKey,
     readingMode,
-    suspended: isAnyModalOpen || paletteOpen || rsvp !== null,
+    suspended: isAnyModalOpen || isBossVeilOpen || paletteOpen || rsvp !== null,
   });
   useHotkeys(() => setPaletteOpen(open => !open), autoScroll.toggle);
+  useGamepadNavigation();
   return (
     <>
       <BottomBarBoundary
@@ -390,8 +394,8 @@ function ReadingTimer() {
   const book = useReaderSelector(state =>
     state.mdParseResult || state.epubParseResult ? state.currentBook : null,
   );
-  const isModalOpen = useUISelector(state => state.isAnyModalOpen);
-  useReadingTimer(isModalOpen ? undefined : book?.id, book?.totalReadingSeconds);
+  const isPaused = useUISelector(state => state.isAnyModalOpen || state.isBossVeilOpen);
+  useReadingTimer(isPaused ? undefined : book?.id, book?.totalReadingSeconds);
   return null;
 }
 
@@ -667,6 +671,7 @@ function ReaderLayout(): React.ReactNode {
 
       <ReaderControls rsvp={rsvp} onStartRsvp={startRsvp} onCloseRsvp={() => setRsvp(null)} />
       <ReadingTimer />
+      <BossKeyVeil />
 
       {/* Hidden File Input for Web File Picker Fallback */}
       <input

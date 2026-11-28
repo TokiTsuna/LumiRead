@@ -179,10 +179,12 @@ export function getTtsScreenPosition(
   format: 'markdown' | 'epub' = 'markdown',
 ): TtsScreenPosition | null {
   if (!container) return null;
-  const horizontal = container.dataset.readingMode === 'paginated';
+  const horizontal =
+    container.dataset.readingMode === 'paginated' ||
+    container.dataset.writingMode === 'vertical-rl';
   const size = horizontal ? container.clientWidth : container.clientHeight;
   const extent = (horizontal ? container.scrollWidth : container.scrollHeight) - size;
-  const scroll = horizontal ? container.scrollLeft : container.scrollTop;
+  const scroll = horizontal ? Math.abs(container.scrollLeft) : container.scrollTop;
   const scrollRatio = size > 0 ? Math.max(0, Math.min(1, extent > 0 ? scroll / extent : 0)) : null;
   const root = container.querySelector<HTMLElement>('.reader-content') ?? container;
   const viewport = container.getBoundingClientRect();

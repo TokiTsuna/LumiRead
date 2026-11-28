@@ -31,6 +31,7 @@ export interface ResolvedDomRange {
 }
 
 export interface TextDecorationLayer {
+  readonly sourceCorpus?: string;
   readonly index: TextNodeIndex;
   readonly stats?: {
     readonly highlightMatchRuns: number;
@@ -249,6 +250,8 @@ function makeMark(document: Document, range: DecorationRange): HTMLElement {
 export function createTextDecorationLayer(
   root: HTMLElement,
   format: 'markdown' | 'epub' = 'markdown',
+  sourceCorpus?: string,
+  convert?: (text: string) => string,
 ): TextDecorationLayer {
   const index = buildTextNodeIndex(root, format);
   const patches = new Map<TextNodeSegment, Text[]>();
@@ -551,6 +554,7 @@ export function createTextDecorationLayer(
 
   return {
     index,
+    sourceCorpus,
     stats,
     resolveDomPoint,
     resolveDomRange,
@@ -579,7 +583,15 @@ export function createTextDecorationLayer(
       initialized = true;
       if (hlChanged) {
         cachedHighlights = highlights.slice();
-        cachedHighlightRanges = matchHighlights(index.corpus, highlights);
+        cachedHighlightRanges = matchHighlights(sourceCorpus ?? index.corpus, highlights);
+        if (sourceCorpus !== undefined && convert) {
+          // Original occurrences stay anchored even when several spellings collapse together.
+          const anchored = new Set(cachedHighlightRanges.map(range => range.highlight?.id));
+          const remaining = highlights
+            .filter(h => !anchored.has(h.id))
+            .map(h => ({ ...h, text: convert(h.text) }));
+          cachedHighlightRanges.push(...matchHighlights(index.corpus, remaining));
+        }
         stats.highlightMatchRuns++;
       }
       if (searchChanged) {

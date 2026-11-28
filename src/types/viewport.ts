@@ -6,6 +6,8 @@ import {
   scrollReaderToRatio,
 } from '@/utils/readerScroll';
 
+import type { ReaderSettings } from '@/types/reader';
+
 export type ViewportReadingMode = 'scroll' | 'paginated';
 
 /**
@@ -14,6 +16,7 @@ export type ViewportReadingMode = 'scroll' | 'paginated';
  */
 export interface ReaderViewportHandle {
   readonly format: 'markdown' | 'epub';
+  readonly writingMode?: ReaderSettings['writingMode'];
   readonly readingMode: ViewportReadingMode;
   getScrollContainer(): HTMLElement | null;
   getContentElement(): HTMLElement | null;
@@ -32,6 +35,7 @@ export interface ReaderViewportHandle {
 
 export interface CreateReaderViewportHandleOptions {
   format: 'markdown' | 'epub';
+  writingMode?: ReaderSettings['writingMode'];
   readingMode: ViewportReadingMode;
   containerRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
@@ -44,6 +48,7 @@ export interface CreateReaderViewportHandleOptions {
 export function createReaderViewportHandle({
   format,
   readingMode,
+  writingMode,
   containerRef,
   contentRef,
   goPrevPage,
@@ -51,7 +56,14 @@ export function createReaderViewportHandle({
   goToPage,
   getPageMetrics,
 }: CreateReaderViewportHandleOptions): ReaderViewportHandle {
+  const axis =
+    writingMode === 'vertical-rl'
+      ? writingMode
+      : readingMode === 'paginated'
+        ? 'horizontal'
+        : 'vertical';
   return {
+    writingMode,
     format,
     readingMode,
     getScrollContainer: () => containerRef.current,
@@ -59,10 +71,7 @@ export function createReaderViewportHandle({
     getScrollRatio() {
       const container = containerRef.current;
       if (!container) return 0;
-      const { extent, offset } = getReaderScrollMetrics(
-        container,
-        readingMode === 'paginated' ? 'horizontal' : 'vertical',
-      );
+      const { extent, offset } = getReaderScrollMetrics(container, axis);
       return extent > 0 ? normalizeScrollRatio(offset / extent) : 0;
     },
     scrollToTop(smooth = true) {
@@ -82,37 +91,27 @@ export function createReaderViewportHandle({
     scrollToRatio(ratio: number) {
       const container = containerRef.current;
       if (!container) return;
-      scrollReaderToRatio(
-        container,
-        ratio,
-        readingMode === 'paginated' ? 'horizontal' : 'vertical',
-      );
+      scrollReaderToRatio(container, ratio, axis);
     },
     scrollBy(delta: number, smooth = true) {
       const container = containerRef.current;
       if (!container) return;
+      const { horizontal, reversed } = getReaderScrollMetrics(container, axis);
+      const distance = reversed ? -delta : delta;
       if (typeof container.scrollBy === 'function') {
         container.scrollBy({
-          top: delta,
+          [horizontal ? 'left' : 'top']: distance,
           behavior: smooth ? 'smooth' : 'auto',
         });
       } else {
-        container.scrollTop += delta;
+        container[horizontal ? 'scrollLeft' : 'scrollTop'] += distance;
       }
     },
-    scrollByViewport(direction: 'prev' | 'next', smooth = true) {
+    scrollByViewport(direction, smooth = true) {
       const container = containerRef.current;
       if (!container) return;
-      const distance = container.clientHeight;
-      const delta = direction === 'next' ? distance : -distance;
-      if (typeof container.scrollBy === 'function') {
-        container.scrollBy({
-          top: delta,
-          behavior: smooth ? 'smooth' : 'auto',
-        });
-      } else {
-        container.scrollTop += delta;
-      }
+      const { size } = getReaderScrollMetrics(container, axis);
+      this.scrollBy(direction === 'next' ? size : -size, smooth);
     },
     scrollElementIntoView(element: Element, options?: ScrollIntoViewOptions) {
       scrollReaderElement(element, options, containerRef.current);
