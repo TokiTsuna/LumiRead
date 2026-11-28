@@ -453,6 +453,8 @@ function ReaderContent(): React.ReactNode {
       maxWidth: settings.maxWidth,
       textAlign: settings.textAlign,
       readingMode: settings.readingMode,
+      scriptConversion: settings.scriptConversion,
+      writingMode: settings.writingMode,
       enableMermaid:
         viewer === 'markdown-viewer' ? settings.enableMermaid : DEFAULT_SETTINGS.enableMermaid,
     }),
