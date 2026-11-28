@@ -112,7 +112,7 @@ export default {
           'Georgia',
           'serif',
         ],
-        mono: ['"JetBrains Mono"', 'Consolas', 'Monaco', 'monospace'],
+        mono: ['"Maple Mono NF CN"', 'Consolas', 'Monaco', 'monospace'],
         kaiti: ['"KaiTi"', '"STKaiti"', '"Source Han Serif SC"', 'serif'],
       },
       letterSpacing: {

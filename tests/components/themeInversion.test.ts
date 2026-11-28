@@ -159,9 +159,10 @@ for (const theme of ['paper', 'dark'] as const) {
       assert.equal(serif.classList.contains('border-m3e-primary'), true);
       assert.ok(serif.querySelector('.font-serif'), '字体示例必须使用实际字体类');
       const mono = Array.from(harness.container.querySelectorAll('button')).find(button =>
-        button.textContent?.includes('JetBrains Mono'),
+        button.textContent?.includes('Maple Mono NF CN'),
       );
       assert.ok(mono);
+      assert.ok(mono.querySelector('.font-mono'), '等宽字体示例必须使用实际字体类');
       assert.equal(mono.getAttribute('aria-pressed'), 'false');
       await harness.run(() => mono.click());
       assert.deepEqual(changes, [{ fontFamily: 'mono' }]);

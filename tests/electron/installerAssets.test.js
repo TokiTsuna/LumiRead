@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
 import {
   HEADER_SIZE,
   PAPER_PALETTE,
@@ -31,6 +32,34 @@ function readBmpPixel(buffer, width, height, x, y) {
   const idx = 54 + rowFromBottom * rowSize + x * 3;
   return [buffer[idx + 2], buffer[idx + 1], buffer[idx]];
 }
+
+test('网页 favicon、桌面 PNG 与 Windows ICO 均使用 Saga 双斜线图标', () => {
+  const html = readFileSync('index.html', 'utf8');
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/png"\s+href="\/build\/favicon\.png"/);
+
+  const ico = readFileSync('build/icon.ico');
+  assert.equal(ico.readUInt16LE(4), 1);
+  const images = [
+    [readFileSync('build/favicon.png'), 64],
+    [readFileSync('build/icon.png'), 1024],
+    [ico.subarray(ico.readUInt32LE(18)), 256],
+  ];
+  for (const [png, size] of images) {
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    assert.equal(png.toString('ascii', 37, 41), 'IDAT');
+    const pixels = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    const color = (x, y) => {
+      const offset =
+        Math.floor((y * size) / 1024) * (size * 4 + 1) + Math.floor((x * size) / 1024) * 4 + 1;
+      return Array.from(pixels.subarray(offset, offset + 4));
+    };
+    assert.deepEqual(color(0, 0), [0, 0, 0, 0]);
+    assert.deepEqual(color(512, 140), [50, 33, 43, 255]);
+    assert.deepEqual(color(425, 460), [255, 240, 220, 255]);
+    assert.deepEqual(color(631, 529), [244, 161, 179, 255]);
+  }
+});
 
 test('安装器位图与当前版本生成结果一致，保留 2x HiDPI BMP 与 MUI 纸白边缘', () => {
   const sidebar = generateInstallerSidebar();
@@ -70,6 +99,20 @@ test('安装器位图与当前版本生成结果一致，保留 2x HiDPI BMP 与
     PAPER_PALETTE.bg,
   );
   assert.ok(!sidebar.equals(uninstaller));
+  for (const bitmap of [sidebar, uninstaller]) {
+    assert.deepEqual(
+      readBmpPixel(bitmap, SIDEBAR_SIZE.width, SIDEBAR_SIZE.height, 153, 244),
+      [255, 240, 220],
+    );
+    assert.deepEqual(
+      readBmpPixel(bitmap, SIDEBAR_SIZE.width, SIDEBAR_SIZE.height, 178, 252),
+      [244, 161, 179],
+    );
+  }
+  assert.deepEqual(
+    readBmpPixel(header, HEADER_SIZE.width, HEADER_SIZE.height, 51, 53),
+    [255, 240, 220],
+  );
 });
 
 test('矢量字体度量确保所有侧栏与顶栏文案严格不越界', () => {

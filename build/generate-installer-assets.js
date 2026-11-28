@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderSagaIcon } from './saga-icon.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -510,48 +511,6 @@ class AntiAliasedCanvas {
     }
   }
 
-  strokeRoundedRect(x, y, w, h, radius, strokeWidth, rgb, alpha = 1) {
-    const cx = x + w / 2;
-    const cy = y + h / 2;
-    const hw = w / 2;
-    const hh = h / 2;
-    const r = Math.min(radius, hw, hh);
-    const halfStroke = strokeWidth / 2;
-    const margin = Math.ceil(halfStroke + 2);
-    const x0 = Math.max(0, Math.floor(x - margin));
-    const y0 = Math.max(0, Math.floor(y - margin));
-    const x1 = Math.min(this.width, Math.ceil(x + w + margin));
-    const y1 = Math.min(this.height, Math.ceil(y + h + margin));
-    for (let py = y0; py < y1; py++) {
-      for (let px = x0; px < x1; px++) {
-        const d = Math.abs(sdRoundedBox(px + 0.5, py + 0.5, cx, cy, hw, hh, r)) - halfStroke;
-        const cov = 1 - smoothstep(-0.65, 0.65, d);
-        this.blendPixel(px, py, rgb, cov * alpha);
-      }
-    }
-  }
-
-  fillShadowRoundedRect(x, y, w, h, radius, blur, offsetY, rgb, maxAlpha) {
-    const cx = x + w / 2;
-    const cy = y + offsetY + h / 2;
-    const hw = w / 2;
-    const hh = h / 2;
-    const r = Math.min(radius, hw, hh);
-    const pad = Math.ceil(blur + 2);
-    const x0 = Math.max(0, Math.floor(x - pad));
-    const y0 = Math.max(0, Math.floor(y + offsetY - pad));
-    const x1 = Math.min(this.width, Math.ceil(x + w + pad));
-    const y1 = Math.min(this.height, Math.ceil(y + offsetY + h + pad));
-    for (let py = y0; py < y1; py++) {
-      for (let px = x0; px < x1; px++) {
-        const d = sdRoundedBox(px + 0.5, py + 0.5, cx, cy, hw, hh, r);
-        if (d > blur) continue;
-        const falloff = d <= 0 ? 1 : Math.pow(1 - d / blur, 2);
-        this.blendPixel(px, py, rgb, falloff * maxAlpha);
-      }
-    }
-  }
-
   fillCircle(cx, cy, radius, rgb, alpha = 1) {
     const x0 = Math.max(0, Math.floor(cx - radius - 1));
     const y0 = Math.max(0, Math.floor(cy - radius - 1));
@@ -710,69 +669,13 @@ export function drawVectorText(
   }
 }
 
-function drawBookEmblem(canvas, x, y, size, muted = false) {
-  const bg = muted ? PAPER_PALETTE.containerHigh : PAPER_PALETTE.primaryContainer;
-  const border = muted ? PAPER_PALETTE.outlineVariant : [244, 184, 196];
-  const bookmark = muted ? PAPER_PALETTE.outline : PAPER_PALETTE.primary;
-  const pageBg = PAPER_PALETTE.cardLowest;
-  const lineInk = PAPER_PALETTE.outlineVariant;
-
-  canvas.fillShadowRoundedRect(x, y, size, size, size * 0.28, 8, 2, PAPER_PALETTE.ink, 0.06);
-  canvas.fillRoundedRect(x, y, size, size, size * 0.28, bg, 1);
-  canvas.strokeRoundedRect(x, y, size, size, size * 0.28, 1.2, border, 0.9);
-
-  // Open two-page book spread
-  const padX = size * 0.19;
-  const padTop = size * 0.23;
-  const bookH = size * 0.54;
-  const spineGap = Math.max(2, size * 0.045);
-  const pageW = (size - padX * 2 - spineGap) / 2;
-  const leftX = x + padX;
-  const rightX = leftX + pageW + spineGap;
-
-  canvas.fillRoundedRect(leftX, y + padTop, pageW, bookH, size * 0.06, pageBg, 1);
-  canvas.fillRoundedRect(rightX, y + padTop, pageW, bookH, size * 0.06, pageBg, 1);
-  canvas.strokeRoundedRect(leftX, y + padTop, pageW, bookH, size * 0.06, 1, PAPER_PALETTE.outlineVariant, 0.65);
-  canvas.strokeRoundedRect(rightX, y + padTop, pageW, bookH, size * 0.06, 1, PAPER_PALETTE.outlineVariant, 0.65);
-
-  // Editorial text rules inside pages
-  const stroke = Math.max(1.4, size * 0.036);
-  for (let row = 0; row < 3; row++) {
-    const ly = y + padTop + bookH * (0.28 + row * 0.22);
-    const len = row === 2 ? pageW * 0.5 : pageW * 0.64;
-    canvas.fillSegmentCapsule(leftX + pageW * 0.18, ly, leftX + pageW * 0.18 + len, ly, stroke, lineInk, 0.95);
-    if (row > 0) {
-      canvas.fillSegmentCapsule(
-        rightX + pageW * 0.18,
-        ly,
-        rightX + pageW * 0.18 + (row === 2 ? pageW * 0.45 : pageW * 0.64),
-        ly,
-        stroke,
-        lineInk,
-        0.95,
-      );
-    }
-  }
-
-  // Swallowtail bookmark ribbon on right page
-  const bmX = rightX + pageW * 0.32;
-  const bmW = Math.max(6, pageW * 0.42);
-  const bmTop = y + size * 0.16;
-  const bmMid = y + padTop + bookH * 0.42;
-  const bmTip = bmMid + size * 0.1;
-  const x0 = Math.floor(bmX);
-  const x1 = Math.ceil(bmX + bmW);
-  const cx = bmX + bmW / 2;
-  for (let py = Math.floor(bmTop); py <= Math.ceil(bmTip); py++) {
-    for (let px = x0; px <= x1; px++) {
-      const sx = px + 0.5;
-      const sy = py + 0.5;
-      if (sx < bmX || sx > bmX + bmW || sy < bmTop || sy > bmTip) continue;
-      if (sy > bmMid) {
-        const notchY = bmTip - Math.abs(sx - cx) * ((bmTip - bmMid) / (bmW / 2));
-        if (sy > notchY) continue;
-      }
-      canvas.blendPixel(px, py, bookmark, 1);
+function drawSagaEmblem(canvas, x, y, size) {
+  const pixels = renderSagaIcon(size);
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const offset = (row * size + col) * 4;
+      const alpha = pixels[offset + 3] / 255;
+      if (alpha) canvas.blendPixel(x + col, y + row, pixels.subarray(offset, offset + 3), alpha);
     }
   }
 }
@@ -802,7 +705,7 @@ function drawSagaCover(canvas, uninstalling) {
   canvas.fillSegmentCapsule(238, 150, 238, 172, 2.7, detail);
   canvas.fillSegmentCapsule(227, 161, 249, 161, 2.7, detail);
 
-  drawBookEmblem(canvas, 102, 188, 124, uninstalling);
+  drawSagaEmblem(canvas, 102, 188, 124);
 }
 
 function generateSagaSidebar(version, uninstalling) {
@@ -867,7 +770,7 @@ export function generateInstallerHeader(version = packageJson.version) {
   canvas.fillRoundedRect(14, 14, 272, 86, 28, PAPER_PALETTE.cardLow);
   canvas.fillM3EClover(264, 69, 16, 4, 5, Math.PI / 10, PAPER_PALETTE.primaryContainer);
   canvas.fillCircle(273, 78, 5, PAPER_PALETTE.tertiaryContainer);
-  drawBookEmblem(canvas, 25, 25, 64);
+  drawSagaEmblem(canvas, 25, 25, 64);
   drawVectorText(canvas, 'LUMIREAD', 96, 31, 23, 3.3, PAPER_PALETTE.ink, { tracking: 0.13 });
   drawVectorText(
     canvas,

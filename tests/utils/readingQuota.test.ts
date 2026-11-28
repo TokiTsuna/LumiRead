@@ -8,6 +8,7 @@ import { StorageService } from '@/services/storage';
 import type { BookMetadata } from '@/types/reader';
 import {
   calculateReadingQuota,
+  formatCompactReadingQuotaLabel,
   formatReadingQuotaLabel,
   getLocalIsoDate,
   readOrInitDailyQuotaBaseline,
@@ -121,6 +122,46 @@ test('calculateReadingQuota 计算每日需读分钟/进度并在达标或落后
   assert.equal(overdue.todayMinutes, 20);
 });
 
+test('formatCompactReadingQuotaLabel 生成用于底栏的紧凑微标', () => {
+  const inProgress = calculateReadingQuota({
+    currentProgress: 20,
+    targetFinishDate: '2026-12-01',
+    today: '2026-11-28',
+    totalWords: 60_000,
+    readingSpeedCpm: 300,
+    startOfDayProgress: 20,
+  })!;
+  assert.equal(formatCompactReadingQuotaLabel(inProgress), '目标 40m');
+
+  const noWords = calculateReadingQuota({
+    currentProgress: 20,
+    targetFinishDate: '2026-12-01',
+    today: '2026-11-28',
+    startOfDayProgress: 20,
+  })!;
+  assert.equal(formatCompactReadingQuotaLabel(noWords), '目标 +20%');
+
+  const met = calculateReadingQuota({
+    currentProgress: 42,
+    targetFinishDate: '2026-12-01',
+    today: '2026-11-28',
+    totalWords: 60_000,
+    readingSpeedCpm: 300,
+    startOfDayProgress: 20,
+  })!;
+  assert.equal(formatCompactReadingQuotaLabel(met), '今日达标 ✓');
+
+  const finished = calculateReadingQuota({
+    currentProgress: 100,
+    targetFinishDate: '2026-12-01',
+    today: '2026-11-28',
+    totalWords: 60_000,
+    readingSpeedCpm: 300,
+    startOfDayProgress: 20,
+  })!;
+  assert.equal(formatCompactReadingQuotaLabel(finished), '已读完');
+});
+
 test('BottomBar 与 ReadingQuotaPopover 支持设定、达标徽标展示、持久化与清除目标完成日期', async () => {
   const app = await createAppHarness();
   const today = new Date();
@@ -156,6 +197,8 @@ test('BottomBar 与 ReadingQuotaPopover 支持设定、达标徽标展示、持�
       'button[aria-label="设定目标完成日期"]',
     )!;
     assert.ok(trigger);
+    assert.equal(trigger.dataset.quotaBadge, 'unset');
+    assert.equal(trigger.textContent?.trim(), '');
     assert.equal(app.container.querySelector('[style]'), null, 'BottomBar 不得包含内联样式');
 
     // 打开弹框并设定 4 天后目标（含今日共 4 天）
@@ -181,7 +224,22 @@ test('BottomBar 与 ReadingQuotaPopover 支持设定、达标徽标展示、持�
     const storedAfterSave = await StorageService.getBookMeta(book.id);
     assert.equal(storedAfterSave?.targetFinishDate, targetIso, '目标日期必须经 saveBookMeta 落库');
     assert.equal(app.container.querySelector('[data-quota-badge="pending"]') !== null, true);
-    assert.match(trigger.textContent ?? '', /今日需读 40 分钟（约 \+20% \/ 进度到 40%）/);
+    assert.equal(trigger.textContent?.trim(), '目标 40m');
+    assert.match(
+      trigger.getAttribute('aria-label') ?? '',
+      /今日需读 40 分钟（约 \+20% \/ 进度到 40%）/,
+    );
+    assert.match(trigger.getAttribute('title') ?? '', /今日需读 40 分钟（约 \+20% \/ 进度到 40%）/);
+    assert.equal(app.container.querySelector('[style]'), null);
+
+    // 重新打开 ReadingQuotaPopover 验证完整详细文案与零内联样式（关闭后）
+    await app.run(() => trigger.click());
+    const detailDialog = app.document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.ok(detailDialog);
+    assert.match(detailDialog.textContent ?? '', /今日需读 40 分钟（约 \+20% \/ 进度到 40%）/);
+    await app.run(() => {
+      detailDialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click();
+    });
     assert.equal(app.container.querySelector('[style]'), null);
 
     // 推进阅读进度至 45%（高于今日基线 20% 下的目标 40%）-> 显示今日达标 ✓
@@ -208,6 +266,7 @@ test('BottomBar 与 ReadingQuotaPopover 支持设定、达标徽标展示、持�
     const storedAfterClear = await StorageService.getBookMeta(book.id);
     assert.equal(storedAfterClear?.targetFinishDate, undefined);
     assert.equal(app.container.querySelector('[data-quota-badge="unset"]') !== null, true);
+    assert.equal(trigger.textContent?.trim(), '');
   } finally {
     await app.close();
   }

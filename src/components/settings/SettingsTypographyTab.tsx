@@ -63,8 +63,8 @@ export const fontFamilies: {
   {
     id: 'mono',
     name: '极客等宽字族',
-    enName: 'JetBrains Mono',
-    sample: '0123 // CODE & TECH',
+    enName: 'Maple Mono NF CN',
+    sample: '中文 0123 // CODE',
     cssClass: 'font-mono',
     desc: '连字清晰、严谨对齐，适合代码与技术书籍',
   },

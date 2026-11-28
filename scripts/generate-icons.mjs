@@ -1,115 +1,27 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import { renderSagaIcon } from '../build/saga-icon.mjs';
 
 const buildDir = path.resolve('build');
 if (!fs.existsSync(buildDir)) {
   fs.mkdirSync(buildDir, { recursive: true });
 }
 
-// All drawing geometry below is expressed in a 256-unit design space.
-// Rendering at any output size scales every coordinate and line width by `scale`,
-// so the 1024x1024 macOS icon keeps the exact proportions of the 256x256 design.
-const DESIGN_SIZE = 256;
 const PNG_SIZE = 1024;
 const ICO_SIZE = 256;
+const FAVICON_SIZE = 64;
 
-function iconPixelColor(designX, designY) {
-  // Swiss Rounded Card Background (corner radius 36 design units)
-  const cornerRadius = 36;
-  const cornerCenter = cornerRadius + 0.5; // 36.5: pixel centers at 36 map onto the circle center
-  const dx = Math.max(0, cornerCenter - designX, designX - (DESIGN_SIZE - cornerCenter));
-  const dy = Math.max(0, cornerCenter - designY, designY - (DESIGN_SIZE - cornerCenter));
-  const isOutsideCorner = dx * dx + dy * dy > cornerRadius * cornerRadius;
-
-  if (isOutsideCorner) {
-    return [0, 0, 0, 0]; // Transparent outside rounded corner
-  }
-
-  // Border (Matte Dark), 4 design units wide
-  const isBorder =
-    designX < 4 || designX >= DESIGN_SIZE - 4 || designY < 4 || designY >= DESIGN_SIZE - 4;
-
-  if (isBorder) {
-    return [39, 39, 42, 255]; // #27272a
-  }
-
-  // Background: Dark Slate (#09090B)
-  let color = [9, 9, 11, 255];
-
-  // Draw Book Icon + Swiss Red Bookmark
-  // Book left page: design x [52..123), y [56..201)
-  // Book right page: design x [134..205), y [56..201)
-  const inLeftPage = designX >= 52 && designX < 123 && designY >= 56 && designY < 201;
-  const inRightPage = designX >= 134 && designX < 205 && designY >= 56 && designY < 201;
-  const inSpine = designX >= 123 && designX < 134 && designY >= 56 && designY < 201;
-
-  // Swiss Red Flag / Accent Bookmark: design x [152..187), y [36..113)
-  const inBookmark =
-    designX >= 152 &&
-    designX < 187 &&
-    designY >= 36 &&
-    (designY < 93 || (designY < 113 && Math.abs(designX - 169.5) > designY - 92.5));
-
-  if (inBookmark) {
-    color = [225, 29, 72, 255]; // Swiss Red (#E11D48)
-  } else if (inLeftPage || inRightPage) {
-    // Off-white paper (#F4F4F5)
-    color = [244, 244, 245, 255];
-
-    // Text lines (5 design units tall) on the left page
-    if (inLeftPage) {
-      if (
-        (designY >= 80 && designY < 85 && designX >= 64 && designX < 111) ||
-        (designY >= 100 && designY < 105 && designX >= 64 && designX < 111) ||
-        (designY >= 120 && designY < 125 && designX >= 64 && designX < 111) ||
-        (designY >= 140 && designY < 145 && designX >= 64 && designX < 111) ||
-        (designY >= 160 && designY < 165 && designX >= 64 && designX < 96)
-      ) {
-        color = [161, 161, 170, 255]; // #A1A1AA text lines
-      }
-    }
-
-    // Text lines on the right page
-    if (inRightPage) {
-      if (
-        (designY >= 120 && designY < 125 && designX >= 146 && designX < 193) ||
-        (designY >= 140 && designY < 145 && designX >= 146 && designX < 193) ||
-        (designY >= 160 && designY < 165 && designX >= 146 && designX < 176)
-      ) {
-        color = [161, 161, 170, 255];
-      }
-    }
-  } else if (inSpine) {
-    color = [63, 63, 70, 255]; // Book spine shadow (#3F3F46)
-  }
-
-  return color;
-}
-
-// Render the icon at an arbitrary output size as raw RGBA scanlines (PNG filter 0).
-// Sampling each output pixel center in design space is nearest-neighbour scaling:
-// identical proportions at 256, crisp 4x edges at 1024, no image library required.
+// PNG filter 0 uses one leading zero byte per RGBA scanline.
 function renderRawRgba(size) {
-  const scale = size / DESIGN_SIZE;
-  const rowLength = size * 4 + 1;
-  const rawBuffer = Buffer.alloc(rowLength * size);
-
+  const pixels = renderSagaIcon(size);
+  const rowBytes = size * 4;
+  const scanlines = Buffer.alloc((rowBytes + 1) * size);
   for (let y = 0; y < size; y++) {
-    const rowOffset = y * rowLength;
-    rawBuffer[rowOffset] = 0; // PNG filter type None
-
-    for (let x = 0; x < size; x++) {
-      const pixelOffset = rowOffset + 1 + x * 4;
-      const [r, g, b, a] = iconPixelColor((x + 0.5) / scale, (y + 0.5) / scale);
-      rawBuffer[pixelOffset] = r;
-      rawBuffer[pixelOffset + 1] = g;
-      rawBuffer[pixelOffset + 2] = b;
-      rawBuffer[pixelOffset + 3] = a;
-    }
+    const start = y * rowBytes;
+    pixels.copy(scanlines, y * (rowBytes + 1) + 1, start, start + rowBytes);
   }
-
-  return rawBuffer;
+  return scanlines;
 }
 
 // CRC32 implementation for PNG chunks
@@ -201,3 +113,8 @@ const icoBuffer = Buffer.concat([icoHeader, icoDirEntry, icoPngBuffer]);
 const icoPath = path.join(buildDir, 'icon.ico');
 fs.writeFileSync(icoPath, icoBuffer);
 console.log(`Created ${icoPath} (${ICO_SIZE}x${ICO_SIZE}, ${icoBuffer.length} bytes)`);
+
+const faviconPath = path.join(buildDir, 'favicon.png');
+const favicon = createPng(FAVICON_SIZE);
+fs.writeFileSync(faviconPath, favicon);
+console.log(`Created ${faviconPath} (${FAVICON_SIZE}x${FAVICON_SIZE}, ${favicon.length} bytes)`);

@@ -2,17 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ===== 字体策略（B-31 / F-D10-03）=====
- * 先前内置三份未子集化的寒蝉锦书宋 OTF（Regular/Italic/Soft，合计 83.17MB，
- * 占 dist 91.73MB 的 90.7%），且只有 400 face。现在删除这些内置字体，衬线族
- * 改由 tailwind.config.js 的 fontFamily.serif 指向系统 CJK 衬线栈：
- *   Source Serif 4（拉丁字形，@fontsource 随包提供）→ Songti SC / STSong /
- *   SimSun / Noto Serif CJK SC / Source Han Serif SC（系统 CJK 宋体）→ serif。
- * font-display 策略：CJK 字形来自系统字体，没有网络/包体下载，也就没有
- * font-display 造成的首屏重排；仍随包提供的拉丁字体（Inter / JetBrains Mono /
- * Source Serif 4）由 @fontsource 的 @font-face 以 font-display: swap 加载。
- * 两个 Viewer 在恢复初始滚动位置前会 await document.fonts.ready（见
- * src/utils/fonts.ts），即使拉丁字体 swap 完成也不会把视图恢复到错误位置。 */
+/* Maple Mono NF CN v7.9 的完整字形随包提供，许可证见 public/licenses/maple-mono.txt。
+ * 正文的 Inter 和 Source Serif 4 仍由 @fontsource 提供拉丁字形，CJK 使用系统回退。
+ * 两个 Viewer 在恢复初始滚动位置前会等待 document.fonts.ready。 */
+@font-face {
+  font-family: 'Maple Mono NF CN';
+  src: url('./assets/fonts/MapleMono-NF-CN-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Maple Mono NF CN';
+  src: url('./assets/fonts/MapleMono-NF-CN-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
 
 :root {
   /* Swiss Warm Editorial (纸白) */
@@ -681,7 +688,7 @@
   align-items: center;
   justify-content: center;
   padding: 0.75rem;
-  font-family: 'JetBrains Mono', monospace;
+  @apply font-mono;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -819,7 +826,7 @@
 }
 
 .reader-content code:not(pre code) {
-  font-family: 'JetBrains Mono', monospace;
+  @apply font-mono;
   font-size: 0.85em;
   background-color: rgba(0, 0, 0, 0.06);
   padding: 0.15em 0.4em;

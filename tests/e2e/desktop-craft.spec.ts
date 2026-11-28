@@ -109,10 +109,39 @@ test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可�
           clientWidth: element.clientWidth,
         }));
         expect(scrollWidth, `Zoom ${zoom}×`).toBeLessThanOrEqual(clientWidth);
+        const footer = page.locator('footer');
+        const footerMetrics = await footer.evaluate(element => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        }));
+        expect(footerMetrics.scrollWidth, `Footer Zoom ${zoom}×`).toBeLessThanOrEqual(
+          footerMetrics.clientWidth,
+        );
         if (zoom === 1) {
           expect(minimumWidth).toBe(840);
           // Windows DPI rounding can make the content bounds one DIP narrower.
           expect(Math.abs(contentWidth - minimumWidth)).toBeLessThanOrEqual(1);
+          const footerBox = (await footer.boundingBox())!;
+          expect(footerBox).not.toBeNull();
+          const scrubber = footer.getByRole('slider', { name: '阅读进度' });
+          await expect(scrubber).toBeInViewport({ ratio: 1 });
+          const scrubberBox = (await scrubber.boundingBox())!;
+          expect(scrubberBox.width).toBeGreaterThanOrEqual(footerBox.width - 2);
+          await scrubber.click({ trial: true });
+          for (const footerControl of [
+            footer.getByRole('button', { name: '0%' }),
+            footer.getByRole('button', { name: '设定目标完成日期' }),
+            footer.getByRole('button', { name: '自动滚屏' }),
+            footer.getByRole('button', { name: '回到顶部' }),
+          ]) {
+            await expect(footerControl).toBeInViewport({ ratio: 1 });
+            const controlBox = (await footerControl.boundingBox())!;
+            expect(controlBox.x).toBeGreaterThanOrEqual(footerBox.x - 1);
+            expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(
+              footerBox.x + footerBox.width + 1,
+            );
+            await footerControl.click({ trial: true });
+          }
           const boxes = [];
           for (const zone of ['navigation', 'title', 'actions', 'window-controls']) {
             const box = await header.locator(`[data-header-zone="${zone}"]`).boundingBox();

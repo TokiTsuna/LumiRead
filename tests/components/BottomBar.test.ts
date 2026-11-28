@@ -214,3 +214,67 @@ test('BottomBar EPUB 忽略 50KB 内联 SVG 对权重与阅读时长的膨胀并
     await harness.close();
   }
 });
+
+test('BottomBar 在单章或无章节目录时隐藏章节计数，并允许通过进度百分比按钮打开快速跳转', async () => {
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const singleChapterToc: TocItem[] = [{ id: 'only', title: '唯一章', level: 1 }];
+    for (const [tocList, progress] of [
+      [[], 0],
+      [singleChapterToc, 49],
+    ] as const) {
+      const reader = {
+        currentBook: { ...book, id: `single-${progress}` },
+        toc: tocList,
+        activeTocId: null,
+        currentChapterIndex: 0,
+        mdParseResult: { wordCount: 1200, readingTimeMinutes: 4 },
+        epubParseResult: null,
+      } as unknown as ReaderContextType;
+      await harness.render(
+        React.createElement(
+          UIContext.Provider,
+          {
+            value: {
+              settings: DEFAULT_SETTINGS,
+              getViewport: () => ({ readingMode: 'scroll' }),
+            } as unknown as UIContextType,
+          },
+          React.createElement(
+            ReaderContext.Provider,
+            { value: reader },
+            React.createElement(
+              ProgressStateContext.Provider,
+              { value: progress },
+              React.createElement(BottomBar),
+            ),
+          ),
+        ),
+      );
+
+      const scrubber = harness.container.querySelector<HTMLElement>('[role="slider"]')!;
+      assert.ok(scrubber.classList.contains('w-full'));
+      assert.ok(scrubber.classList.contains('h-3'));
+      assert.equal(harness.container.textContent?.includes('章节 1 / 1'), false);
+      assert.equal(harness.container.textContent?.includes('快速跳转'), false);
+      assert.equal(harness.container.querySelector('[style]'), null);
+
+      const goToButton = harness.container.querySelector<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"][aria-keyshortcuts="Control+G Meta+G"]',
+      )!;
+      assert.ok(goToButton);
+      assert.equal(goToButton.textContent, `${progress}%`);
+
+      await harness.run(() => goToButton.click());
+      const dialog = harness.container.querySelector<HTMLElement>(
+        '[role="dialog"][aria-label="快速跳转"]',
+      );
+      assert.ok(dialog);
+      assert.ok(dialog.classList.contains('z-50'));
+      assert.equal(harness.container.querySelector('footer')?.contains(dialog), false);
+    }
+  } finally {
+    await harness.close();
+  }
+});

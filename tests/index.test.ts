@@ -139,6 +139,7 @@ const registeredTestFiles = [
   'components/HighlightPopover.test.ts',
   'components/FootnotePopover.test.ts',
   'components/BottomBarScrubber.test.ts',
+  'components/AutoScrollBar.test.ts',
   'components/themeInversion.test.ts',
   'components/TtsPlayerPresence.test.ts',
   'utils/fonts.test.ts',

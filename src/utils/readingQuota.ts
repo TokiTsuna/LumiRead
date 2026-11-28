@@ -127,6 +127,13 @@ export function formatReadingQuotaLabel(quota: ReadingQuotaResult): string {
   return `今日目标 +${quota.todayDeltaPercent}%（进度到 ${quota.todayTargetPercent}%）`;
 }
 
+export function formatCompactReadingQuotaLabel(quota: ReadingQuotaResult): string {
+  if (quota.isFinished) return '已读完';
+  if (quota.isTodayMet) return '今日达标 ✓';
+  if (quota.todayMinutes !== undefined) return `目标 ${quota.todayMinutes}m`;
+  return `目标 +${quota.todayDeltaPercent}%`;
+}
+
 export function readOrInitDailyQuotaBaseline(
   bookId: string,
   currentProgress: number,

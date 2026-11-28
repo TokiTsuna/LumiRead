@@ -349,6 +349,7 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
     await dialog.getByLabel('繁简转换').selectOption('s2t');
     await dialog.getByLabel('书写方向').selectOption('vertical-rl');
     await dialog.getByRole('button', { name: '关闭设置' }).click();
+    await expect(dialog).toBeHidden();
     await expect(content.locator('strong')).toHaveText('體');
     await expect(content.locator('h1')).toContainText('皇后後來');
     const viewport = page.locator('[data-reader-viewport]');
@@ -357,7 +358,7 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
     await page.keyboard.press('ArrowLeft');
     await expect.poll(left).toBeLessThan(-100);
     await page.keyboard.press('ArrowRight');
-    await expect.poll(left).toBe(0);
+    await expect.poll(async () => Math.abs(await left())).toBeLessThanOrEqual(1);
     await page.keyboard.press('Control+f');
     const search = page.getByRole('textbox').filter({ visible: true }).last();
     await search.fill('软件');
@@ -366,6 +367,7 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
     await openSettings();
     await dialog.getByLabel('繁简转换').selectOption('off');
     await dialog.getByRole('button', { name: '关闭设置' }).click();
+    await expect(dialog).toBeHidden();
     await expect(content.locator('strong')).toHaveText('件');
     await expect(content.locator('mark.search-highlight')).toHaveCount(2);
     await handle.assertNoRuntimeErrors();

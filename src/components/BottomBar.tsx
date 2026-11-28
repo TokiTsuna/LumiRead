@@ -11,7 +11,7 @@ import { ArrowUp, CalendarCheck2 } from 'lucide-react';
 import { BottomBarScrubber } from '@/components/BottomBarScrubber';
 import { GoToPopover, type GoToMode } from '@/components/GoToPopover';
 import { ReadingQuotaPopover } from '@/components/ReadingQuotaPopover';
-import { cn } from '@/components/ui/m3e';
+import { cn, m3eIconButton } from '@/components/ui/m3e';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
@@ -24,6 +24,7 @@ import { getEpubChapterWeight } from '@/utils/htmlUtils';
 import { getTextChapterRange } from '@/utils/documentStream';
 import {
   calculateReadingQuota,
+  formatCompactReadingQuotaLabel,
   formatReadingQuotaLabel,
   readOrInitDailyQuotaBaseline,
 } from '@/utils/readingQuota';
@@ -276,6 +277,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
       })
     : null;
   const quotaLabel = readingQuota ? formatReadingQuotaLabel(readingQuota) : null;
+  const compactQuotaLabel = readingQuota ? formatCompactReadingQuotaLabel(readingQuota) : null;
   const chapterCount = currentBook.format === 'epub' ? (chapters?.length ?? 0) : toc.length;
   const chapterNumber = Math.min(
     chapterCount,
@@ -336,75 +338,131 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
   };
 
   return (
-    <footer className="h-9 border-t border-m3e-outline-variant/60 bg-m3e-surface/95 px-2 sm:px-4 flex items-center justify-between text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
-      {/* Left: Progress bar & percentage */}
-      <div className="flex items-center gap-2.5">
+    <>
+      <footer className="flex flex-col bg-m3e-surface/95 text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
         <BottomBarScrubber
           key={currentBook.id}
+          variant="edge"
           value={roundedProgress}
           ticks={chapterTicks}
           getChapterTitle={getChapterTitle}
           onCommit={jumpToPercent}
         />
-        <span className="font-semibold tabular-nums text-m3e-on-surface">{roundedProgress}%</span>
-      </div>
 
-      {/* Center: Chapter, word count & remaining reading time */}
-      <div className="flex items-center gap-2.5 lg:gap-3.5 whitespace-nowrap">
-        <button
-          ref={goToTrigger}
-          type="button"
-          aria-haspopup="dialog"
-          aria-expanded={goTo !== null}
-          aria-keyshortcuts="Control+G Meta+G"
-          title="快速跳转（Ctrl/⌘+G）"
-          onClick={openGoTo}
-          className="rounded-full px-2.5 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-state-hover hover:text-m3e-on-surface cursor-pointer"
-        >
-          {chapterCount > 0 ? `章节 ${chapterNumber} / ${chapterCount}` : '快速跳转'}
-        </button>
-        {wordCount !== undefined && wordCount > 0 ? (
-          <span className="hidden text-m3e-on-surface-variant sm:inline">
-            {wordCount.toLocaleString()} 字
-          </span>
-        ) : null}
-        {remainingMinutes !== undefined ? (
-          <button
-            type="button"
-            title={chapterTime ? '查看全书剩余时长' : '查看本章剩余时长'}
-            onClick={() => setChapterTime(previous => !previous)}
-            className="hidden rounded-full border border-m3e-outline-variant/70 bg-m3e-container-low px-2.5 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container cursor-pointer sm:inline-flex"
-          >
-            {chapterTime ? '本章' : '全书'}剩余约 {remainingMinutes} 分钟
-          </button>
-        ) : null}
-        <button
-          ref={quotaTrigger}
-          type="button"
-          aria-haspopup="dialog"
-          aria-expanded={quotaAnchor !== null}
-          aria-label={quotaLabel ? `阅读配额：${quotaLabel}` : '设定目标完成日期'}
-          data-quota-badge={readingQuota ? (readingQuota.isTodayMet ? 'met' : 'pending') : 'unset'}
-          title={quotaLabel ?? '设定目标完成日期，按剩余字数估算每日阅读配额'}
-          onClick={() => {
-            if (isAnyModalOpen || !quotaTrigger.current) return;
-            setQuotaAnchor(current =>
-              current ? null : { bookId: currentBook.id, anchor: quotaTrigger.current! },
-            );
-          }}
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 transition-colors cursor-pointer',
-            readingQuota?.isTodayMet
-              ? 'border-transparent bg-m3e-secondary-container text-m3e-on-secondary-container font-semibold'
-              : 'border-m3e-outline-variant/70 bg-m3e-container-low text-m3e-on-surface-variant hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container',
-          )}
-        >
-          <CalendarCheck2 aria-hidden="true" className="size-3 shrink-0" />
-          <span className={quotaLabel ? 'max-w-[260px] truncate' : undefined}>
-            {quotaLabel ?? '目标'}
-          </span>
-        </button>
-      </div>
+        <div className="h-8 px-3 sm:px-4 flex items-center justify-between gap-3">
+          {/* Left: Progress percentage & chapter quick jump */}
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            {chapterCount > 1 ? (
+              <>
+                <span className="font-semibold tabular-nums text-m3e-on-surface">
+                  {roundedProgress}%
+                </span>
+                <span aria-hidden="true" className="text-m3e-outline">
+                  ·
+                </span>
+                <button
+                  ref={goToTrigger}
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={goTo !== null}
+                  aria-keyshortcuts="Control+G Meta+G"
+                  title="快速跳转（Ctrl/⌘+G）"
+                  onClick={openGoTo}
+                  className="rounded-full px-2 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-state-hover hover:text-m3e-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary"
+                >
+                  章节 {chapterNumber} / {chapterCount}
+                </button>
+              </>
+            ) : (
+              <button
+                ref={goToTrigger}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={goTo !== null}
+                aria-keyshortcuts="Control+G Meta+G"
+                title="快速跳转（Ctrl/⌘+G）"
+                onClick={openGoTo}
+                className="rounded-full px-1.5 py-0.5 font-semibold tabular-nums text-m3e-on-surface transition-colors hover:bg-m3e-state-hover cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary"
+              >
+                {roundedProgress}%
+              </button>
+            )}
+          </div>
+
+          {/* Center: Remaining reading time, word count & reading quota */}
+          <div className="flex items-center gap-2 min-w-0 whitespace-nowrap">
+            {remainingMinutes !== undefined ? (
+              <button
+                type="button"
+                title={chapterTime ? '查看全书剩余时长' : '查看本章剩余时长'}
+                onClick={() => setChapterTime(previous => !previous)}
+                className="hidden rounded-full px-2 py-0.5 text-m3e-on-surface-variant transition-colors hover:bg-m3e-state-hover hover:text-m3e-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary sm:inline-flex"
+              >
+                {chapterTime ? '本章' : '全书'}剩余约 {remainingMinutes} 分钟
+              </button>
+            ) : null}
+            {wordCount !== undefined && wordCount > 0 ? (
+              <span className="hidden text-m3e-on-surface-variant sm:inline">
+                {remainingMinutes !== undefined ? '· ' : ''}
+                {wordCount.toLocaleString()} 字
+              </span>
+            ) : null}
+            <button
+              ref={quotaTrigger}
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={quotaAnchor !== null}
+              aria-label={quotaLabel ? `阅读配额：${quotaLabel}` : '设定目标完成日期'}
+              data-quota-badge={
+                readingQuota ? (readingQuota.isTodayMet ? 'met' : 'pending') : 'unset'
+              }
+              title={quotaLabel ?? '设定目标完成日期，按剩余字数估算每日阅读配额'}
+              onClick={() => {
+                if (isAnyModalOpen || !quotaTrigger.current) return;
+                setQuotaAnchor(current =>
+                  current ? null : { bookId: currentBook.id, anchor: quotaTrigger.current! },
+                );
+              }}
+              className={
+                readingQuota
+                  ? cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                      readingQuota.isTodayMet
+                        ? 'bg-m3e-secondary-container text-m3e-on-secondary-container font-semibold'
+                        : 'bg-m3e-primary-container text-m3e-on-primary-container',
+                    )
+                  : 'inline-flex size-6 items-center justify-center rounded-full text-m3e-on-surface-variant transition-colors hover:bg-m3e-state-hover hover:text-m3e-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary'
+              }
+            >
+              <CalendarCheck2
+                aria-hidden="true"
+                className={readingQuota ? 'size-3 shrink-0' : 'size-3.5 shrink-0'}
+              />
+              {compactQuotaLabel ? (
+                <span className="max-w-[96px] truncate">{compactQuotaLabel}</span>
+              ) : null}
+            </button>
+          </div>
+
+          {/* Right: Auto scroll & scroll to top */}
+          <div className="flex items-center gap-1 shrink-0">
+            {autoScroll}
+            <button
+              type="button"
+              onClick={handleScrollToTop}
+              title="回到顶部"
+              aria-label="回到顶部"
+              className={m3eIconButton({
+                variant: 'standard',
+                size: 'sm',
+                className: cn('size-7 p-1', roundedProgress === 0 ? 'opacity-35' : undefined),
+              })}
+            >
+              <ArrowUp aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      </footer>
       {goTo ? (
         <GoToPopover
           anchor={goTo.anchor}
@@ -426,21 +484,6 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
           onClose={() => setQuotaAnchor(null)}
         />
       ) : null}
-
-      {/* Right: Scroll to top */}
-      <div className="flex items-center gap-2">
-        {autoScroll}
-        <button
-          type="button"
-          onClick={handleScrollToTop}
-          title="回到顶部"
-          aria-label="回到顶部"
-          className="inline-flex items-center gap-1 rounded-full active:rounded-m3e-sm border border-m3e-outline-variant/70 bg-m3e-container-low px-2.5 py-0.5 text-[10px] font-medium text-m3e-on-surface transition-[border-radius,background-color,color] duration-m3e-spatial-fast ease-m3e-spatial-fast hover:bg-m3e-secondary-container hover:text-m3e-on-secondary-container cursor-pointer"
-        >
-          <ArrowUp aria-hidden="true" className="size-2.5" />
-          <span>顶部</span>
-        </button>
-      </div>
-    </footer>
+    </>
   );
 };
