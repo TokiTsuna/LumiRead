@@ -17,6 +17,7 @@ import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
 import { shallowEqual } from '@/state/createStore';
 import { useProgress } from '@/hooks/useProgress';
+import { useScriptConverter } from '@/hooks/useScriptConverter';
 import { computeChapterTicks } from '@/utils/chapterTicks';
 import { buildTocActiveMap } from '@/components/sidebar/tocUtils';
 import { getEpubChapterWeight } from '@/utils/htmlUtils';
@@ -119,6 +120,12 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
     undefined,
     DEFAULT_READING_SPEED_CPM,
   );
+  const scriptConversion = useUISelector(
+    state => state.settings.scriptConversion ?? 'off',
+    undefined,
+    'off' as const,
+  );
+  const convert = useScriptConverter(scriptConversion);
   const [chapterTime, setChapterTime] = useState(false);
   const isAnyModalOpen = useUISelector(state => state.isAnyModalOpen, undefined, false);
   const readerScope = useContext(ReaderStoreContext);
@@ -297,10 +304,13 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
     }
   };
 
-  const getChapterTitle = (percent: number): string | undefined =>
-    currentBook.format === 'epub'
-      ? chapters?.[chapterAtPercent(chapterStarts, percent)]?.title
-      : getTextChapterTitle(uiActions?.getViewport?.() ?? null, toc, percent);
+  const getChapterTitle = (percent: number): string | undefined => {
+    const title =
+      currentBook.format === 'epub'
+        ? chapters?.[chapterAtPercent(chapterStarts, percent)]?.title
+        : getTextChapterTitle(uiActions?.getViewport?.() ?? null, toc, percent);
+    return title ? convert(title) : undefined;
+  };
 
   const jumpTo = (mode: GoToMode, value: number) => {
     if (mode === 'percent') jumpToPercent(value);

@@ -280,13 +280,22 @@ const SidebarComponent: React.FC = () => {
 
   const filteredHighlights = useMemo(() => {
     if (highlightColorFilter === 'all' && !deferredHighlightQuery) return highlights;
-    return highlights.filter(
-      highlight =>
-        (highlightColorFilter === 'all' || highlight.color === highlightColorFilter) &&
-        (highlight.text.toLowerCase().includes(deferredHighlightQuery) ||
-          highlight.note?.toLowerCase().includes(deferredHighlightQuery)),
-    );
-  }, [highlights, highlightColorFilter, deferredHighlightQuery]);
+    const normalizedQuery = convert(deferredHighlightQuery).toLowerCase();
+    return highlights.filter(highlight => {
+      if (highlightColorFilter !== 'all' && highlight.color !== highlightColorFilter) return false;
+      if (!deferredHighlightQuery) return true;
+      const rawText = highlight.text.toLowerCase();
+      const displayText = convert(highlight.text).toLowerCase();
+      const rawNote = highlight.note?.toLowerCase() ?? '';
+      const displayNote = highlight.note ? convert(highlight.note).toLowerCase() : '';
+      return (
+        rawText.includes(deferredHighlightQuery) ||
+        displayText.includes(normalizedQuery) ||
+        rawNote.includes(deferredHighlightQuery) ||
+        displayNote.includes(normalizedQuery)
+      );
+    });
+  }, [highlights, highlightColorFilter, deferredHighlightQuery, convert]);
 
   const handleOpenBook = useCallback(
     (bookId: string) => {
@@ -469,6 +478,7 @@ const SidebarComponent: React.FC = () => {
             onColorFilterChange={setHighlightColorFilter}
             query={highlightQuery}
             onQueryChange={setHighlightQuery}
+            formatText={convert === originalText ? undefined : convert}
             onExport={() => setExportOpen(true)}
             onSelectHighlight={handleSelectHighlight}
             onUpdateHighlight={handleUpdateHighlight}

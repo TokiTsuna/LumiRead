@@ -14,6 +14,7 @@ export interface HighlightsTabProps {
   onColorFilterChange: (value: string) => void;
   query: string;
   onQueryChange: (value: string) => void;
+  formatText?: (text: string) => string;
   onExport: () => void;
   onSelectHighlight: (highlight: Highlight) => void;
   onUpdateHighlight: (id: string, patch: HighlightPatch) => Promise<boolean>;
@@ -28,6 +29,7 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
   onColorFilterChange,
   query,
   onQueryChange,
+  formatText,
   onExport,
   onSelectHighlight,
   onUpdateHighlight,
@@ -95,7 +97,7 @@ export const HighlightsTab: React.FC<HighlightsTabProps> = ({
                     </span>
                   </span>
                   <span className="block line-clamp-3 leading-relaxed pl-2 border-l-2 border-m3e-primary/60 text-m3e-on-surface">
-                    {highlight.text}
+                    {formatText ? formatText(highlight.text) : highlight.text}
                   </span>
                   {highlight.note && (
                     <span className="block mt-2 pt-1.5 border-t border-m3e-outline-variant/45 font-mono text-[11px] text-m3e-on-surface-variant">

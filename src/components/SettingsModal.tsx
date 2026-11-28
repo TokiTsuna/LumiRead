@@ -17,6 +17,7 @@ import { getFontFamilyClass } from '../utils/typography';
 import { DEFAULT_SETTINGS } from '../services/storage';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
 import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
+import { useScriptConverter } from '@/hooks/useScriptConverter';
 import { handleTabListKeyDown } from '@/utils/tabNavigation';
 import { ModalShell } from '@/components/ModalShell';
 import { useSettingsReset } from '../hooks/useSettingsReset';
@@ -79,6 +80,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
   }
 
   const activeThemeConfig = THEME_CONFIGS.find(t => t.id === settings.theme);
+  const convert = useScriptConverter(settings.scriptConversion);
+  const isVertical = settings.writingMode === 'vertical-rl';
   const previewTextStyle: React.CSSProperties = {
     fontSize: `${settings.fontSize}px`,
     lineHeight: settings.lineHeight,
@@ -203,19 +206,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
                   <Sparkles aria-hidden="true" className="w-3 h-3 text-m3e-primary" />
                   <span>实时排版效果预览 (LIVE PREVIEW)</span>
                 </span>
-                <span className="truncate max-w-[280px]">
+                <span className="truncate max-w-[340px]">
                   {fontFamilies.find(f => f.id === settings.fontFamily)?.name} · {settings.fontSize}
                   px · {settings.lineHeight}x ·{' '}
-                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'} · 版宽{' '}
-                  {settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`} · 段距{' '}
+                  {settings.textAlign === 'justify' ? '两端对齐' : '左对齐'} ·{' '}
+                  {isVertical ? '竖排' : '横排'}
+                  {settings.scriptConversion === 't2s'
+                    ? ' · 转简体'
+                    : settings.scriptConversion === 's2t'
+                      ? ' · 转繁体'
+                      : ''}{' '}
+                  · 版宽 {settings.maxWidth >= 1400 ? '100%' : `${settings.maxWidth}px`} · 段距{' '}
                   {previewParagraphSpacing}rem
                 </span>
               </div>
 
               {/* C-19：内层预览容器应用真实 maxWidth；段距用 paragraphSpacing（rem）。 */}
               <div
-                className="mx-auto transition-all duration-150"
-                style={{ maxWidth: previewMaxWidth }}
+                className={cn(
+                  'mx-auto transition-all duration-150',
+                  isVertical &&
+                    'reader-content--vertical h-40 w-full overflow-x-auto overflow-y-hidden',
+                )}
+                style={{ maxWidth: isVertical ? '100%' : previewMaxWidth }}
+                data-writing-mode={isVertical ? 'vertical-rl' : undefined}
                 data-settings-preview="body"
               >
                 <p
@@ -223,15 +237,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = props => {
                   className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
                   style={previewTextStyle}
                 >
-                  Material 3 Expressive 注重柔和色调分层与灵动有序的排版节奏。LumiRead 融合现代
-                  Markdown 与 EPUB 双引擎，为您呈现专注克制的沉浸阅读美学。
+                  {convert(
+                    'Material 3 Expressive 注重柔和色调分层与灵动有序的排版节奏。LumiRead 融合现代 Markdown 与 EPUB 双引擎，为您呈现专注克制的沉浸阅读美学。',
+                  )}
                 </p>
                 <p
                   data-settings-preview="paragraph"
                   className={`${getFontFamilyClass(settings.fontFamily)} leading-relaxed transition-all duration-150`}
-                  style={{ ...previewTextStyle, marginTop: `${previewParagraphSpacing}rem` }}
+                  style={
+                    isVertical
+                      ? { ...previewTextStyle, marginRight: `${previewParagraphSpacing}rem` }
+                      : { ...previewTextStyle, marginTop: `${previewParagraphSpacing}rem` }
+                  }
                 >
-                  网格、留白与字号层级共同构成克制而清晰的阅读节奏；调整上方滑块即可实时对比版宽与段距。
+                  {convert(
+                    '网格、留白与字号层级共同构成克制而清晰的阅读节奏；调整上方滑块即可实时对比版宽与段距。',
+                  )}
                 </p>
               </div>
             </div>

@@ -137,7 +137,15 @@ export async function renderMarkdown(
         // by %%KATEX_*%% placeholders, so decode entities and backfill the raw
         // equation text (never the KaTeX HTML) before pushing the heading node.
         // Rendered body HTML (`text`) keeps the KaTeX placeholders untouched.
-        const titleWithMath = decodeHtmlEntities(plainTitle).replace(
+        const decodedTitle = decodeHtmlEntities(plainTitle);
+        const hasRules = Boolean(rules?.some(rule => rule.enabled));
+        const cleanedTitle = hasRules
+          ? decodedTitle
+              .split(/(%%KATEX_(?:BLOCK|INLINE)_[^%]+%%)/g)
+              .map((part, idx) => (idx % 2 === 1 ? part : applyTextRules(part, rules)))
+              .join('')
+          : decodedTitle;
+        const titleWithMath = cleanedTitle.replace(
           /%%KATEX_(?:BLOCK|INLINE)_[^%]+%%/g,
           token => mathTextMap.get(token) ?? token,
         );

@@ -296,3 +296,35 @@ test('SettingSlider 原生挂载关联 label、按步长增减、上下限夹取
     await dom.close();
   }
 });
+
+test('SettingsModal 实时排版预览随竖排书写方向与繁简转换开关实时联动', async () => {
+  const dom = await createDomHarness();
+  try {
+    await import('@/utils/chineseScript');
+    await dom.render(
+      React.createElement(SettingsModal, {
+        isOpen: true,
+        settings: {
+          ...DEFAULT_SETTINGS,
+          writingMode: 'vertical-rl',
+          scriptConversion: 's2t',
+        },
+        onUpdateSettings: () => {},
+      }),
+    );
+    await dom.run(async () => {
+      await Promise.resolve();
+    });
+    const body = dom.document.querySelector<HTMLElement>('[data-settings-preview="body"]')!;
+    assert.ok(body);
+    assert.equal(body.getAttribute('data-writing-mode'), 'vertical-rl');
+    assert.equal(body.classList.contains('reader-content--vertical'), true);
+    const firstParagraph = dom.document.querySelector<HTMLElement>(
+      '[data-settings-preview="paragraph"]',
+    )!;
+    assert.match(firstParagraph.textContent ?? '', /靈動有序的排版節奏/);
+    assert.match(dom.document.body.textContent ?? '', /竖排 · 转繁体/);
+  } finally {
+    await dom.close();
+  }
+});

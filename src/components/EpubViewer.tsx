@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import { EpubChapter, ReaderSettings, Highlight, TextSelectionData } from '../types/reader';
 import { createReaderViewportHandle } from '@/types/viewport';
+import { attachVerticalWheelScroll } from '@/utils/readerScroll';
 import { createNavigationCoordinator } from '@/controllers/navigationCoordinator';
 import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useNavigationExecutor } from '@/hooks/reader/useNavigationExecutor';
@@ -190,6 +191,10 @@ const EpubViewerComponent: React.FC<EpubViewerProps> = props => {
   const { goPrevPage, goNextPage, goToPage, metrics } = pageNavigation;
 
   const registerViewport = uiActions?.registerViewport;
+  useEffect(() => {
+    if (settings.writingMode !== 'vertical-rl' || !containerRef.current) return;
+    return attachVerticalWheelScroll(containerRef.current);
+  }, [settings.writingMode]);
   useEffect(() => {
     if (!registerViewport) return;
     const handle = createReaderViewportHandle({

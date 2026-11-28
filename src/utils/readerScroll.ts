@@ -236,6 +236,32 @@ export function scrollReaderElement(
   );
 }
 
+/** Convert vertical wheel motion on a `vertical-rl` viewport into leftward column scrolling. */
+export function attachVerticalWheelScroll(container: HTMLElement): () => void {
+  const handleWheel = (event: WheelEvent): void => {
+    if (
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      container.dataset?.writingMode !== 'vertical-rl' ||
+      event.deltaY === 0 ||
+      Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+    ) {
+      return;
+    }
+    const delta =
+      event.deltaMode === 1
+        ? event.deltaY * 40
+        : event.deltaMode === 2
+          ? event.deltaY * (container.clientWidth || 400)
+          : event.deltaY;
+    event.preventDefault();
+    container.scrollLeft -= delta;
+  };
+  container.addEventListener('wheel', handleWheel, { passive: false });
+  return () => container.removeEventListener('wheel', handleWheel);
+}
+
 /** Font readiness is a real layout barrier; an epoch prevents late restoration from undoing newer intent. */
 export function restoreReaderScroll(
   container: HTMLElement,
