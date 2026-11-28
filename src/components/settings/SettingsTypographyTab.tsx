@@ -28,6 +28,9 @@ const TXT_TYPOGRAPHY_OPTIONS = [
   },
 ] as const;
 
+const SELECT_FIELD_CLASS =
+  'w-full cursor-pointer rounded-m3e-md border border-m3e-outline-variant/75 bg-m3e-container-lowest px-3 py-2 text-xs font-medium text-m3e-on-surface outline-none transition-colors hover:border-m3e-outline focus-visible:border-m3e-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-m3e-primary [color-scheme:light_dark]';
+
 export interface SettingsTypographyTabProps {
   settings: ReaderSettings;
   onUpdateSettings: (settings: Partial<ReaderSettings>) => void;
@@ -80,6 +83,7 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
   onUpdateSettings,
 }) => {
   const txtToggleId = useId();
+  const fieldId = useId();
   const presets: PresetConfig[] = [
     {
       name: '瑞士极简',
@@ -163,41 +167,64 @@ export const SettingsTypographyTab: React.FC<SettingsTypographyTabProps> = ({
     );
   return (
     <div className="space-y-6 animate-fade-in">
-      <section className="space-y-3">
-        <label className="flex items-center justify-between">
-          繁简转换
-          <select
-            value={settings.scriptConversion ?? 'off'}
-            onChange={event => {
-              const value = event.target.value;
-              if (value === 'off' || value === 't2s' || value === 's2t')
-                onUpdateSettings({ scriptConversion: value });
-            }}
-          >
-            <option value="off">保留原文</option>
-            <option value="t2s">转为简体</option>
-            <option value="s2t">转为繁体</option>
-          </select>
-        </label>
-        <label className="flex items-center justify-between">
-          书写方向
-          <select
-            value={settings.writingMode ?? 'horizontal-tb'}
-            onChange={event =>
-              onUpdateSettings({
-                writingMode: event.target.value === 'vertical-rl' ? 'vertical-rl' : 'horizontal-tb',
-              })
-            }
-          >
-            <option value="horizontal-tb">横排</option>
-            <option value="vertical-rl">竖排（从右向左）</option>
-          </select>
-        </label>
-        <TextRuleEditor
-          rules={settings.textReplaceRules}
-          onChange={textReplaceRules => onUpdateSettings({ textReplaceRules })}
-        />
+      <section className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
+            // 简繁转换与书写方向 (SCRIPT &amp; FLOW)
+          </h3>
+          <span className="text-[10px] text-m3e-on-surface-variant">实时生效</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${fieldId}-script`}
+              className="block text-xs font-semibold text-m3e-on-surface"
+            >
+              繁简转换
+            </label>
+            <select
+              id={`${fieldId}-script`}
+              value={settings.scriptConversion ?? 'off'}
+              className={SELECT_FIELD_CLASS}
+              onChange={event => {
+                const value = event.target.value;
+                if (value === 'off' || value === 't2s' || value === 's2t')
+                  onUpdateSettings({ scriptConversion: value });
+              }}
+            >
+              <option value="off">保留原文</option>
+              <option value="t2s">转为简体</option>
+              <option value="s2t">转为繁体</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${fieldId}-writing-mode`}
+              className="block text-xs font-semibold text-m3e-on-surface"
+            >
+              书写方向
+            </label>
+            <select
+              id={`${fieldId}-writing-mode`}
+              value={settings.writingMode ?? 'horizontal-tb'}
+              className={SELECT_FIELD_CLASS}
+              onChange={event =>
+                onUpdateSettings({
+                  writingMode:
+                    event.target.value === 'vertical-rl' ? 'vertical-rl' : 'horizontal-tb',
+                })
+              }
+            >
+              <option value="horizontal-tb">横排</option>
+              <option value="vertical-rl">竖排（从右向左）</option>
+            </select>
+          </div>
+        </div>
       </section>
+      <TextRuleEditor
+        rules={settings.textReplaceRules}
+        onChange={textReplaceRules => onUpdateSettings({ textReplaceRules })}
+      />
       {/* 1. Quick Presets */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">

@@ -371,6 +371,119 @@ test('SettingsTypographyTab 的 TXT 开关有可访问名称并更新 ReaderSett
   }
 });
 
+test('SettingsTypographyTab 与 TextRuleEditor 具备完整 M3E 表单样式与增删改交互', async () => {
+  const { createDomHarness } = await import('../helpers/jsdomHarness.ts');
+  const harness = await createDomHarness();
+  try {
+    const React = (await import('react')).default;
+    const { SettingsTypographyTab } =
+      await import('../../src/components/settings/SettingsTypographyTab.tsx');
+    const { DEFAULT_SETTINGS } = await import('../../src/services/storage.ts');
+    const updates: Partial<ReaderSettings>[] = [];
+    function Harness() {
+      const [settings, setSettings] = React.useState<ReaderSettings>(DEFAULT_SETTINGS);
+      return React.createElement(SettingsTypographyTab, {
+        settings,
+        onUpdateSettings: partial => {
+          updates.push(partial);
+          setSettings(previous => ({ ...previous, ...partial }));
+        },
+      });
+    }
+    await harness.render(React.createElement(Harness));
+    assert.equal(harness.container.querySelector('[style]'), null, '排版设置控件不得包含内联样式');
+
+    const labels = Array.from(harness.container.querySelectorAll('label'));
+    const scriptLabel = labels.find(label => label.textContent?.trim() === '繁简转换')!;
+    const flowLabel = labels.find(label => label.textContent?.trim() === '书写方向')!;
+    assert.ok(scriptLabel && flowLabel);
+
+    const scriptSelect = harness.document.getElementById(
+      scriptLabel.getAttribute('for') ?? '',
+    ) as HTMLSelectElement;
+    const flowSelect = harness.document.getElementById(
+      flowLabel.getAttribute('for') ?? '',
+    ) as HTMLSelectElement;
+    assert.ok(scriptSelect && flowSelect);
+    assert.ok(scriptSelect.className.includes('rounded-m3e-md'));
+    assert.ok(flowSelect.className.includes('rounded-m3e-md'));
+
+    await harness.run(() => {
+      scriptSelect.value = 't2s';
+      scriptSelect.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
+      flowSelect.value = 'vertical-rl';
+      flowSelect.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
+    });
+    assert.equal(updates[0]?.scriptConversion, 't2s');
+    assert.equal(updates[1]?.writingMode, 'vertical-rl');
+
+    const fieldset = harness.container.querySelector('fieldset')!;
+    assert.ok(fieldset.className.includes('rounded-m3e-lg'));
+    assert.ok(fieldset.className.includes('bg-m3e-container-low'));
+
+    const findInput = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="查找文字"]',
+    )!;
+    const replaceInput = harness.container.querySelector<HTMLInputElement>(
+      'input[aria-label="替换文字"]',
+    )!;
+    const setValue = Object.getOwnPropertyDescriptor(
+      harness.window.HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    const addButton = () =>
+      Array.from(fieldset.querySelectorAll('button')).find(
+        btn => btn.textContent?.includes('添加规则') || btn.textContent?.includes('保存修改'),
+      )!;
+    assert.equal(addButton().disabled, true);
+
+    await harness.run(() => {
+      setValue?.call(findInput, '旧词');
+      findInput.dispatchEvent(new harness.window.Event('input', { bubbles: true }));
+      setValue?.call(replaceInput, '新词');
+      replaceInput.dispatchEvent(new harness.window.Event('input', { bubbles: true }));
+    });
+    assert.equal(addButton().disabled, false);
+    await harness.run(() => addButton().click());
+
+    assert.deepEqual(updates.at(-1), {
+      textReplaceRules: [{ find: '旧词', replace: '新词', enabled: true }],
+    });
+    assert.equal(fieldset.querySelectorAll('ol li').length, 1);
+
+    const checkbox = fieldset.querySelector<HTMLInputElement>('ol li input[type="checkbox"]')!;
+    await harness.run(() => checkbox.click());
+    assert.deepEqual(updates.at(-1), {
+      textReplaceRules: [{ find: '旧词', replace: '新词', enabled: false }],
+    });
+
+    const editBtn = Array.from(fieldset.querySelectorAll<HTMLButtonElement>('ol li button')).find(
+      btn => btn.textContent?.includes('编辑'),
+    )!;
+    await harness.run(() => editBtn.click());
+    assert.equal(findInput.value, '旧词');
+    assert.equal(replaceInput.value, '新词');
+
+    await harness.run(() => {
+      setValue?.call(replaceInput, '');
+      replaceInput.dispatchEvent(new harness.window.Event('input', { bubbles: true }));
+    });
+    await harness.run(() => addButton().click());
+    assert.deepEqual(updates.at(-1), {
+      textReplaceRules: [{ find: '旧词', replace: '', enabled: false }],
+    });
+
+    const deleteBtn = Array.from(fieldset.querySelectorAll<HTMLButtonElement>('ol li button')).find(
+      btn => btn.textContent?.includes('删除'),
+    )!;
+    await harness.run(() => deleteBtn.click());
+    assert.deepEqual(updates.at(-1), { textReplaceRules: [] });
+    assert.equal(fieldset.querySelector('ol'), null);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('[S5] resolveViewerSelection 按 format 显式分派，EPUB 解析结果缺失时不得回退渲染 Markdown 残留结果', async () => {
   const { resolveViewerSelection } = await import('../../src/App.tsx');
 
