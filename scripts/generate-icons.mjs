@@ -1,23 +1,19 @@
-import fs from 'fs';
-import path from 'path';
-import zlib from 'zlib';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
+import { FILE_ICON_SPECS, renderFileIcon } from '../build/file-icons.mjs';
 import { renderSagaIcon } from '../build/saga-icon.mjs';
 
-const buildDir = path.resolve('build');
-if (!fs.existsSync(buildDir)) {
-  fs.mkdirSync(buildDir, { recursive: true });
-}
-
 const PNG_SIZE = 1024;
-const ICO_SIZE = 256;
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const FAVICON_SIZE = 64;
 
 // PNG filter 0 uses one leading zero byte per RGBA scanline.
-function renderRawRgba(size) {
-  const pixels = renderSagaIcon(size);
-  const rowBytes = size * 4;
-  const scanlines = Buffer.alloc((rowBytes + 1) * size);
-  for (let y = 0; y < size; y++) {
+function packScanlines(pixels, width, height) {
+  const rowBytes = width * 4;
+  const scanlines = Buffer.alloc((rowBytes + 1) * height);
+  for (let y = 0; y < height; y++) {
     const start = y * rowBytes;
     pixels.copy(scanlines, y * (rowBytes + 1) + 1, start, start + rowBytes);
   }
@@ -60,13 +56,13 @@ function makeChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-function createPng(size) {
+function createPng(rgba, width, height) {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
   // IHDR chunk
   const ihdrData = Buffer.alloc(13);
-  ihdrData.writeUInt32BE(size, 0);
-  ihdrData.writeUInt32BE(size, 4);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
   ihdrData[8] = 8; // 8 bit depth
   ihdrData[9] = 6; // RGBA color type
   ihdrData[10] = 0; // deflate
@@ -75,7 +71,7 @@ function createPng(size) {
   const ihdrChunk = makeChunk('IHDR', ihdrData);
 
   // IDAT chunk
-  const compressedData = zlib.deflateSync(renderRawRgba(size));
+  const compressedData = zlib.deflateSync(packScanlines(rgba, width, height));
   const idatChunk = makeChunk('IDAT', compressedData);
 
   // IEND chunk
@@ -84,37 +80,104 @@ function createPng(size) {
   return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
 }
 
-// 1. Build the 1024x1024 PNG used by electron-builder (macOS .icns requires >=512)
-const pngBuffer = createPng(PNG_SIZE);
-const pngPath = path.join(buildDir, 'icon.png');
-fs.writeFileSync(pngPath, pngBuffer);
-console.log(`Created ${pngPath} (${PNG_SIZE}x${PNG_SIZE}, ${pngBuffer.length} bytes)`);
+export function createPngFromRgba(rgba, size) {
+  return createPng(rgba, size, size);
+}
 
-// 2. Build Windows .ico from a true 256x256 render (directory entry must match the image)
-const icoPngBuffer = createPng(ICO_SIZE);
+export function createMultiSizeIco(renderFn, sizes) {
+  const directory = Buffer.alloc(6 + 16 * sizes.length);
+  directory.writeUInt16LE(1, 2); // Type 1 = ICO
+  directory.writeUInt16LE(sizes.length, 4);
+  let imageOffset = directory.length;
+  const images = sizes.map((size, index) => {
+    const png = createPngFromRgba(renderFn(size), size);
+    const entry = 6 + index * 16;
+    const dimension = size === 256 ? 0 : size;
+    directory[entry] = dimension;
+    directory[entry + 1] = dimension;
+    directory.writeUInt16LE(1, entry + 4); // Color planes
+    directory.writeUInt16LE(32, entry + 6); // Bits per pixel
+    directory.writeUInt32LE(png.length, entry + 8);
+    directory.writeUInt32LE(imageOffset, entry + 12);
+    imageOffset += png.length;
+    return png;
+  });
+  return Buffer.concat([directory, ...images], imageOffset);
+}
 
-const icoHeader = Buffer.alloc(6);
-icoHeader.writeUInt16LE(0, 0); // Reserved
-icoHeader.writeUInt16LE(1, 2); // Type 1 = ICO
-icoHeader.writeUInt16LE(1, 4); // 1 Image
+function writeAsset(file, data) {
+  fs.writeFileSync(file, data);
+  console.log(`Created ${file} (${data.length} bytes)`);
+}
 
-const icoDirEntry = Buffer.alloc(16);
-const icoDimensionByte = ICO_SIZE >= 256 ? 0 : ICO_SIZE; // ICO encodes 256 as 0
-icoDirEntry.writeUInt8(icoDimensionByte, 0); // Width
-icoDirEntry.writeUInt8(icoDimensionByte, 1); // Height
-icoDirEntry.writeUInt8(0, 2); // Color count
-icoDirEntry.writeUInt8(0, 3); // Reserved
-icoDirEntry.writeUInt16LE(1, 4); // Color planes
-icoDirEntry.writeUInt16LE(32, 6); // Bits per pixel
-icoDirEntry.writeUInt32LE(icoPngBuffer.length, 8); // Size of image data
-icoDirEntry.writeUInt32LE(22, 12); // Offset of image data (6 + 16 = 22)
+function generatePreview(types) {
+  const sizes = [16, 24, 32, 48, 128];
+  const backgrounds = [
+    [241, 239, 235],
+    [29, 26, 30],
+  ];
+  const gap = 16;
+  const cellWidth = Math.max(...sizes) + gap;
+  const panelWidth = types.length * cellWidth;
+  const width = backgrounds.length * panelWidth;
+  const height = sizes.reduce((total, size) => total + size + gap, gap);
+  const pixels = Buffer.alloc(width * height * 4);
+  for (const [panel, bg] of backgrounds.entries()) {
+    for (let y = 0; y < height; y++) {
+      const start = (y * width + panel * panelWidth) * 4;
+      pixels.fill(Buffer.from([...bg, 255]), start, start + panelWidth * 4);
+    }
+    let top = gap;
+    for (const size of sizes) {
+      for (const [column, type] of types.entries()) {
+        const icon = renderFileIcon(type, size);
+        const left = panel * panelWidth + column * cellWidth + (cellWidth - size) / 2;
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const source = (y * size + x) * 4;
+            const dest = ((top + y) * width + left + x) * 4;
+            const alpha = icon[source + 3] / 255;
+            for (let channel = 0; channel < 3; channel++) {
+              pixels[dest + channel] = Math.round(
+                icon[source + channel] * alpha + bg[channel] * (1 - alpha),
+              );
+            }
+          }
+        }
+      }
+      top += size + gap;
+    }
+  }
+  const file = fileURLToPath(new URL('../release/file-icons-preview.png', import.meta.url));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeAsset(file, createPng(pixels, width, height));
+}
 
-const icoBuffer = Buffer.concat([icoHeader, icoDirEntry, icoPngBuffer]);
-const icoPath = path.join(buildDir, 'icon.ico');
-fs.writeFileSync(icoPath, icoBuffer);
-console.log(`Created ${icoPath} (${ICO_SIZE}x${ICO_SIZE}, ${icoBuffer.length} bytes)`);
+function generateIcons() {
+  const buildDir = fileURLToPath(new URL('../build/', import.meta.url));
+  const fileIconDir = path.join(buildDir, 'file-icons');
+  fs.mkdirSync(fileIconDir, { recursive: true });
+  writeAsset(
+    path.join(buildDir, 'icon.png'),
+    createPngFromRgba(renderSagaIcon(PNG_SIZE), PNG_SIZE),
+  );
+  writeAsset(path.join(buildDir, 'icon.ico'), createMultiSizeIco(renderSagaIcon, ICO_SIZES));
+  writeAsset(
+    path.join(buildDir, 'favicon.png'),
+    createPngFromRgba(renderSagaIcon(FAVICON_SIZE), FAVICON_SIZE),
+  );
+  const types = Object.keys(FILE_ICON_SPECS);
+  for (const type of types) {
+    const render = size => renderFileIcon(type, size);
+    writeAsset(path.join(fileIconDir, `${type}.ico`), createMultiSizeIco(render, ICO_SIZES));
+    writeAsset(
+      path.join(fileIconDir, `${type}.png`),
+      createPngFromRgba(render(PNG_SIZE), PNG_SIZE),
+    );
+  }
+  if (process.argv.includes('--preview')) generatePreview(types);
+}
 
-const faviconPath = path.join(buildDir, 'favicon.png');
-const favicon = createPng(FAVICON_SIZE);
-fs.writeFileSync(faviconPath, favicon);
-console.log(`Created ${faviconPath} (${FAVICON_SIZE}x${FAVICON_SIZE}, ${favicon.length} bytes)`);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  generateIcons();
+}

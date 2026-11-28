@@ -6,7 +6,7 @@ const TILE = [50, 33, 43];
 const PAPER = [255, 240, 220];
 const ROSE = [244, 161, 179];
 
-function tracePath(start, segments) {
+export function tracePath(start, segments) {
   const points = [start];
   for (const segment of segments) {
     if (segment.length === 2) {
@@ -29,7 +29,7 @@ function tracePath(start, segments) {
 }
 
 // The two page shapes in the approved LUMI//READ mark have identical outlines.
-const paperPage = tracePath([219, 626], [
+export const paperPage = tracePath([219, 626], [
   [374, 326],
   [406, 264, 461, 233, 531, 233],
   [559, 233],
@@ -39,7 +39,7 @@ const paperPage = tracePath([219, 626], [
   [265, 704],
   [226, 704, 201, 661, 219, 626],
 ]);
-const rosePage = paperPage.map(([x, y]) => [x + 209, y + 69]);
+export const rosePage = paperPage.map(([x, y]) => [x + 209, y + 69]);
 
 function tileSpan(y, inset) {
   if (y < inset || y >= DESIGN_SIZE - inset) return null;
@@ -50,7 +50,7 @@ function tileSpan(y, inset) {
 }
 
 // Each page crosses a horizontal scanline in a single interval.
-function pageSpan(path, y) {
+export function pageSpan(path, y) {
   let left = Infinity;
   let right = -Infinity;
   for (let i = 1; i < path.length; i++) {

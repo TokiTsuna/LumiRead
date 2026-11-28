@@ -98,6 +98,7 @@
   },
   "build": {
     "afterAllArtifactBuild": "./scripts/windows-artifacts.mjs",
+    "beforePack": "./scripts/prepare-mac-file-icons.mjs",
     "afterPack": "./scripts/apply-electron-fuses.mjs",
     "asar": true,
     "appId": "com.lumiread.app",
@@ -136,43 +137,50 @@
           "ext": "md",
           "name": "Markdown Document",
           "description": "Markdown Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/md.ico"
         },
         {
           "ext": "markdown",
           "name": "Markdown Document",
           "description": "Markdown Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/md.ico"
         },
         {
           "ext": "epub",
           "name": "EPUB E-Book",
           "description": "EPUB Electronic Publication",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/epub.ico"
         },
         {
           "ext": "txt",
           "name": "Plain Text Document",
           "description": "Plain Text Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/txt.ico"
         },
         {
           "ext": "html",
           "name": "HTML Document",
           "description": "HTML Web Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/html.ico"
         },
         {
           "ext": "htm",
           "name": "HTML Document",
           "description": "HTML Web Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/html.ico"
         },
         {
           "ext": "mhtml",
           "name": "MHTML Web Archive",
           "description": "MHTML Web Archive",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/mhtml.ico"
         }
       ]
     },
@@ -212,43 +220,50 @@
           "ext": "md",
           "name": "Markdown Document",
           "description": "Markdown Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/md.png"
         },
         {
           "ext": "markdown",
           "name": "Markdown Document",
           "description": "Markdown Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/md.png"
         },
         {
           "ext": "epub",
           "name": "EPUB E-Book",
           "description": "EPUB Electronic Publication",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/epub.png"
         },
         {
           "ext": "txt",
           "name": "Plain Text Document",
           "description": "Plain Text Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/txt.png"
         },
         {
           "ext": "html",
           "name": "HTML Document",
           "description": "HTML Web Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/html.png"
         },
         {
           "ext": "htm",
           "name": "HTML Document",
           "description": "HTML Web Document",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/html.png"
         },
         {
           "ext": "mhtml",
           "name": "MHTML Web Archive",
           "description": "MHTML Web Archive",
-          "role": "Viewer"
+          "role": "Viewer",
+          "icon": "build/file-icons/mhtml.png"
         }
       ]
     },

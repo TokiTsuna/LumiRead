@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">LumiRead 关联文件</title>
+  <defs>
+    <!-- Saga 标记的原始页形，来自 build/saga-icon.mjs。 -->
+    <path id="saga-page" d="M219 626 374 326C406 264 461 233 531 233H559C599 233 623 275 604 310L432 635C410 677 364 704 317 704H265C226 704 201 661 219 626Z"/>
+  </defs>
+  <path d="M53 13H157L222 78V224C222 234.5 213.5 243 203 243H53C42.5 243 34 234.5 34 224V32C34 21.5 42.5 13 53 13Z" fill="#fff0dc"/>
+  <path d="M157 13 222 78H173C164.2 78 157 70.8 157 62Z" fill="#ffe4e8"/>
+  <path d="M53 13H157L222 78V224C222 234.5 213.5 243 203 243H53C42.5 243 34 234.5 34 224V32C34 21.5 42.5 13 53 13Z" fill="none" stroke="#5d3948" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M157 13V62C157 70.8 164.2 78 173 78H222" fill="none" stroke="#5d3948" stroke-width="10" stroke-linejoin="round"/>
+  <g transform="translate(0 27) scale(.248)">
+    <use href="#saga-page" fill="#32212b"/>
+    <use href="#saga-page" x="209" y="69" fill="#a64d69"/>
+  </g>
+</svg>

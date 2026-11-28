@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
+import { FILE_ICON_SPECS, renderFileIcon } from '../../build/file-icons.mjs';
 import {
   HEADER_SIZE,
   PAPER_PALETTE,
@@ -12,8 +13,61 @@ import {
   generateUninstallerSidebar,
   measureVectorText,
 } from '../../build/generate-installer-assets.js';
+import { renderSagaIcon } from '../../build/saga-icon.mjs';
 
 const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+function readPngRgba(png, size) {
+  assert.deepEqual(png.subarray(0, 8), PNG_SIGNATURE);
+  assert.equal(png.toString('ascii', 12, 16), 'IHDR');
+  assert.equal(png.readUInt32BE(16), size);
+  assert.equal(png.readUInt32BE(20), size);
+  assert.deepEqual([...png.subarray(24, 29)], [8, 6, 0, 0, 0]);
+  assert.equal(png.toString('ascii', 37, 41), 'IDAT');
+  const imageEnd = 41 + png.readUInt32BE(33);
+  assert.equal(png.toString('ascii', imageEnd + 8, imageEnd + 12), 'IEND');
+  const scanlines = inflateSync(png.subarray(41, imageEnd));
+  const rowBytes = size * 4;
+  const pixels = Buffer.alloc(size * rowBytes);
+  assert.equal(scanlines.length, size * (rowBytes + 1));
+  for (let row = 0; row < size; row++) {
+    const start = row * (rowBytes + 1);
+    assert.equal(scanlines[start], 0);
+    scanlines.copy(pixels, row * rowBytes, start + 1, start + 1 + rowBytes);
+  }
+  return pixels;
+}
+
+function readIcoFrames(ico) {
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), ICO_SIZES.length);
+  let nextOffset = 6 + ICO_SIZES.length * 16;
+  const frames = new Map();
+  for (const [index, size] of ICO_SIZES.entries()) {
+    const entry = 6 + index * 16;
+    const dimension = size === 256 ? 0 : size;
+    assert.deepEqual(
+      [...ico.subarray(entry, entry + 8)],
+      [dimension, dimension, 0, 0, 1, 0, 32, 0],
+    );
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.equal(offset, nextOffset);
+    nextOffset += length;
+    assert.ok(nextOffset <= ico.length);
+    frames.set(size, readPngRgba(ico.subarray(offset, nextOffset), size));
+  }
+  assert.equal(nextOffset, ico.length);
+  return frames;
+}
+
+function sampleColor(pixels, size, x, y) {
+  const offset = (Math.floor((y * size) / 1024) * size + Math.floor((x * size) / 1024)) * 4;
+  return [...pixels.subarray(offset, offset + 4)];
+}
 
 function readBmpHeader(buffer) {
   assert.equal(buffer.subarray(0, 2).toString('ascii'), 'BM');
@@ -37,27 +91,103 @@ test('网页 favicon、桌面 PNG 与 Windows ICO 均使用 Saga 双斜线图标
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /<link\s+rel="icon"\s+type="image\/png"\s+href="\/build\/favicon\.png"/);
 
-  const ico = readFileSync('build/icon.ico');
-  assert.equal(ico.readUInt16LE(4), 1);
-  const images = [
-    [readFileSync('build/favicon.png'), 64],
-    [readFileSync('build/icon.png'), 1024],
-    [ico.subarray(ico.readUInt32LE(18)), 256],
-  ];
-  for (const [png, size] of images) {
-    assert.equal(png.readUInt32BE(16), size);
-    assert.equal(png.readUInt32BE(20), size);
-    assert.equal(png.toString('ascii', 37, 41), 'IDAT');
-    const pixels = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
-    const color = (x, y) => {
-      const offset =
-        Math.floor((y * size) / 1024) * (size * 4 + 1) + Math.floor((x * size) / 1024) * 4 + 1;
-      return Array.from(pixels.subarray(offset, offset + 4));
-    };
+  const frames = readIcoFrames(readFileSync('build/icon.ico'));
+  for (const [size, pixels] of frames) {
+    assert.ok(pixels.equals(renderSagaIcon(size)), `Saga ICO ${size}px`);
+  }
+  for (const [size, pixels] of [
+    [64, readPngRgba(readFileSync('build/favicon.png'), 64)],
+    [1024, readPngRgba(readFileSync('build/icon.png'), 1024)],
+    [256, frames.get(256)],
+  ]) {
+    const color = (x, y) => sampleColor(pixels, size, x, y);
     assert.deepEqual(color(0, 0), [0, 0, 0, 0]);
     assert.deepEqual(color(512, 140), [50, 33, 43, 255]);
     assert.deepEqual(color(425, 460), [255, 240, 220, 255]);
     assert.deepEqual(color(631, 529), [244, 161, 179, 255]);
+  }
+});
+
+function countLabelPixels(pixels, size) {
+  let count = 0;
+  for (let y = Math.ceil(size * 0.755); y < size * 0.835; y++) {
+    for (let x = Math.ceil(size / 3); x < (size * 2) / 3; x++) {
+      const offset = (y * size + x) * 4;
+      if (pixels[offset + 1] >= 190 && pixels[offset + 2] >= 178) count++;
+    }
+  }
+  return count;
+}
+
+function luminance([red, green, blue]) {
+  const linear = channel => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+}
+
+test('五种文档图标的 PNG 和 ICO 各帧与渲染结果一致，保留 Saga 印记和格式配色', () => {
+  const colors = {
+    md: [
+      [232, 130, 156, 255],
+      [157, 51, 84, 255],
+    ],
+    epub: [
+      [78, 168, 133, 255],
+      [31, 107, 82, 255],
+    ],
+    txt: [
+      [166, 155, 144, 255],
+      [87, 80, 74, 255],
+    ],
+    html: [
+      [229, 133, 85, 255],
+      [184, 74, 30, 255],
+    ],
+    mhtml: [
+      [111, 143, 209, 255],
+      [55, 82, 138, 255],
+    ],
+  };
+  assert.deepEqual(Object.keys(FILE_ICON_SPECS).sort(), Object.keys(colors).sort());
+  for (const [type, [accent, capsule]] of Object.entries(colors)) {
+    const frames = readIcoFrames(readFileSync(`build/file-icons/${type}.ico`));
+    frames.set(1024, readPngRgba(readFileSync(`build/file-icons/${type}.png`), 1024));
+    for (const [size, pixels] of frames) {
+      assert.ok(pixels.equals(renderFileIcon(type, size)), `${type} ${size}px`);
+      assert.deepEqual(sampleColor(pixels, size, 0, 0), [0, 0, 0, 0]);
+      const labelPixels = countLabelPixels(pixels, size);
+      if (size <= 24) {
+        assert.deepEqual(sampleColor(pixels, size, 512, 800), capsule);
+        assert.equal(labelPixels, 0, `${type} ${size}px`);
+      } else {
+        assert.ok(labelPixels > 0, `${type} ${size}px`);
+      }
+    }
+    const pixels = frames.get(1024);
+    const color = (x, y) => sampleColor(pixels, 1024, x, y);
+    assert.deepEqual(color(440, 125), [252, 250, 246, 255]);
+    assert.deepEqual(color(440, 915), [245, 239, 228, 255]);
+    assert.deepEqual(color(438, 427), [50, 33, 43, 255]);
+    assert.deepEqual(color(605, 478), accent);
+    assert.deepEqual(color(512, 738), capsule);
+    const labelBackground = type === 'html' ? color(340, 752) : capsule;
+    if (type === 'html') {
+      assert.deepEqual(color(340, 760), [255, 253, 249, 255]);
+      assert.deepEqual(labelBackground, [174, 69, 28, 255]);
+    }
+    const contrast = (luminance([255, 253, 249]) + 0.05) / (luminance(labelBackground) + 0.05);
+    assert.ok(contrast >= 5.4, `${type} label contrast: ${contrast}`);
+    if (type === 'epub') {
+      assert.deepEqual(color(205, 480), capsule);
+      assert.deepEqual(color(713, 112), capsule);
+      assert.equal(color(814, 112)[3], 255);
+    } else {
+      assert.deepEqual(color(205, 480), color(790, 480));
+      assert.deepEqual(color(697, 112), [239, 229, 216, 255]);
+      assert.equal(color(814, 112)[3], 0);
+    }
   }
 });
 
@@ -153,11 +283,29 @@ test('installer.nsh 与 package.json 配置 M3E MUI2 向导、自定义选项页
     );
   }
 
-  const winExts = pkg.build.win.fileAssociations.map(item => item.ext);
-  const macExts = pkg.build.mac.fileAssociations.map(item => item.ext);
-  for (const ext of ['md', 'markdown', 'epub', 'txt', 'html', 'htm', 'mhtml']) {
-    assert.equal(winExts.includes(ext), true, `win.fileAssociations 缺少 ${ext}`);
-    assert.equal(macExts.includes(ext), true, `mac.fileAssociations 缺少 ${ext}`);
-  }
+  assert.ok(nsh.includes(String.raw`"Icon" "$INSTDIR\LumiRead.exe,0"`));
   assert.equal(pkg.build.nsis.createDesktopShortcut, true);
+});
+
+test('Windows 与 macOS 的七个关联扩展名均指向对应格式的图标资产', () => {
+  const families = {
+    md: 'md',
+    markdown: 'md',
+    epub: 'epub',
+    txt: 'txt',
+    html: 'html',
+    htm: 'html',
+    mhtml: 'mhtml',
+  };
+  for (const [platform, format] of [
+    ['win', 'ico'],
+    ['mac', 'png'],
+  ]) {
+    const associations = pkg.build[platform].fileAssociations;
+    assert.deepEqual(associations.map(item => item.ext).sort(), Object.keys(families).sort());
+    for (const { ext, icon } of associations) {
+      assert.equal(icon, `build/file-icons/${families[ext]}.${format}`, `${platform} ${ext}`);
+      assert.ok(readFileSync(icon).length > 0, icon);
+    }
+  }
 });

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { listPackage } from '@electron/asar';
@@ -28,6 +29,29 @@ if (platform === 'linux') {
 
 assert.ok(fs.existsSync(binaryPath), `Packaged binary missing: ${binaryPath}`);
 assert.ok(fs.existsSync(asarPath), `app.asar missing: ${asarPath}`);
+
+if (platform === 'mac') {
+  const contents = path.join(binaryPath, 'Contents');
+  const plist = path.join(contents, 'Info.plist');
+  const documentTypes = JSON.parse(
+    execFileSync('plutil', ['-extract', 'CFBundleDocumentTypes', 'json', '-o', '-', plist], {
+      encoding: 'utf8',
+    }),
+  );
+  const icons = new Map(
+    documentTypes.flatMap(({ CFBundleTypeExtensions, CFBundleTypeIconFile }) =>
+      CFBundleTypeExtensions.map(ext => [ext, CFBundleTypeIconFile]),
+    ),
+  );
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const { ext, icon } of pkg.build.mac.fileAssociations) {
+    const expected = `${path.basename(icon, '.png')}.icns`;
+    assert.equal(icons.get(ext), expected, `Document icon for .${ext}`);
+    const resource = fs.readFileSync(path.join(contents, 'Resources', expected));
+    assert.equal(resource.toString('ascii', 0, 4), 'icns', expected);
+    assert.equal(resource.readUInt32BE(4), resource.length, expected);
+  }
+}
 
 const entries = listPackage(asarPath);
 const leakedNodeModules = entries.filter(entry => /^[\\/]?node_modules([\\/]|$)/.test(entry));
