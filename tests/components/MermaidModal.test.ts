@@ -5,6 +5,8 @@ import { MermaidModal } from '@/components/MermaidModal';
 import { createDomHarness, type DomHarness } from '../helpers/jsdomHarness';
 import { installTestClock } from '../helpers/async';
 import { createPurifier } from '@/utils/sanitizeFactory';
+import { collectMermaidGallery } from '@/utils/mermaidGallery';
+import { clearMermaidCache, getCachedMermaidSvg } from '@/services/mermaidService';
 
 const svgHtml = '<svg xmlns="http://www.w3.org/2000/svg"><text>Diagram A</text></svg>';
 const code = 'graph TD; A-->B';
@@ -147,6 +149,163 @@ describe('MermaidModal 交互', () => {
       assert.equal(diagramIn(dom).style.transform, 'translate(0px, 0px) scale(1)');
       assert.equal(diagramIn(dom).textContent, 'Diagram B');
     } finally {
+      await dom.close();
+    }
+  });
+
+  test('MermaidModal 滚轮保持偏离画布中心的焦点，双击清除平移并切到 1:1', async () => {
+    const dom = await createDomHarness();
+    try {
+      await dom.render(
+        React.createElement(MermaidModal, { isOpen: true, onClose: noop, svgHtml, code }),
+      );
+      const diagram = diagramIn(dom);
+      const canvas = diagram.parentElement!;
+      canvas.getBoundingClientRect = () => new dom.window.DOMRect(10, 20, 400, 300);
+      await dom.run(() =>
+        canvas.dispatchEvent(
+          new dom.window.WheelEvent('wheel', {
+            clientX: 310,
+            clientY: 120,
+            deltaY: -100,
+            cancelable: true,
+          }),
+        ),
+      );
+      const transform = diagram.style.transform.match(
+        /translate\(([^p]+)px, ([^p]+)px\) scale\(([^)]+)\)/,
+      );
+      assert.ok(transform);
+      const [, x, y, scale] = transform.map(Number);
+      assert.ok(Math.abs(x + scale * 100 - 100) < 0.001);
+      assert.ok(Math.abs(y - scale * 50 + 50) < 0.001);
+      const doubleClick = () =>
+        dom.run(() =>
+          canvas.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true })),
+        );
+      await doubleClick();
+      assert.equal(diagram.style.transform, 'translate(0px, 0px) scale(1)');
+    } finally {
+      await dom.close();
+    }
+  });
+
+  test('MermaidModal 的节点搜索接管 Ctrl+F，循环定位，Escape 先关搜索并移除光环', async () => {
+    const dom = await createDomHarness();
+    let closed = 0;
+    try {
+      await dom.render(
+        React.createElement(MermaidModal, {
+          isOpen: true,
+          onClose: () => closed++,
+          svgHtml:
+            '<svg><text id="one">Gateway</text><text><tspan id="two">Gateway two</tspan></text></svg>',
+          code,
+        }),
+      );
+      dom.document.getElementById('one')!.getBoundingClientRect = () =>
+        new dom.window.DOMRect(40, 10, 44, 20);
+      dom.document.getElementById('two')!.getBoundingClientRect = () =>
+        new dom.window.DOMRect(230, 90, 55, 20);
+      const shortcut = new dom.window.KeyboardEvent('keydown', {
+        key: 'f',
+        ctrlKey: true,
+        cancelable: true,
+      });
+      await dom.run(() => dom.window.dispatchEvent(shortcut));
+      assert.equal(shortcut.defaultPrevented, true);
+      const input = dom.document.querySelector<HTMLInputElement>('[aria-label="搜索图表节点"]')!;
+      assert.equal(dom.document.activeElement, input);
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        'value',
+      )!.set!;
+      await dom.run(() => {
+        setter.call(input, 'gateway');
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      const count = () => dom.document.querySelector('output[aria-label="匹配项"]')?.textContent;
+      const active = () =>
+        dom.document.querySelector('[data-mermaid-search-ring="active"]')?.getAttribute('x');
+      assert.equal(count(), '1 / 2');
+      assert.equal(active(), '36');
+      const press = (key: string, shiftKey = false) =>
+        dom.run(() =>
+          input.dispatchEvent(
+            new dom.window.KeyboardEvent('keydown', {
+              key,
+              shiftKey,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+      await press('Enter', true);
+      assert.equal(count(), '2 / 2');
+      assert.equal(active(), '226');
+      await press('Enter');
+      assert.equal(count(), '1 / 2');
+      await press('Escape');
+      assert.equal(closed, 0);
+      assert.equal(dom.document.querySelectorAll('[data-mermaid-search-ring]').length, 0);
+      assert.equal(input.isConnected, false);
+      assert.equal(dom.document.activeElement?.getAttribute('aria-label'), '查找节点');
+      await dom.run(() =>
+        dom.window.dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }),
+        ),
+      );
+      assert.equal(closed, 1);
+    } finally {
+      await dom.close();
+    }
+  });
+
+  test('MermaidModal 画廊按文档顺序显示，方向键加载未水合图并复用 SVG 缓存', async t => {
+    const dom = await createDomHarness();
+    const lazyCode = 'flowchart LR\nLazy start-->Lazy end';
+    try {
+      const documentBody = dom.document.createElement('article');
+      documentBody.innerHTML = [code, lazyCode]
+        .map(
+          source =>
+            `<div class="lumi-mermaid-container" data-mermaid-code="${encodeURIComponent(source)}"></div>`,
+        )
+        .join('');
+      const gallery = collectMermaidGallery(
+        documentBody,
+        documentBody.firstElementChild as HTMLElement,
+      );
+      assert.ok(gallery);
+      const mermaid = (await import('mermaid')).default;
+      const render = t.mock.method(mermaid, 'render', async () => ({
+        svg: '<svg><text>Lazy diagram</text></svg>',
+      }));
+      clearMermaidCache();
+      await dom.render(
+        React.createElement(MermaidModal, { isOpen: true, onClose: noop, svgHtml, code, gallery }),
+      );
+      const counter = () =>
+        dom.document.querySelector('output[aria-label="当前图表"]')?.textContent;
+      const press = (key: string) =>
+        dom.run(() =>
+          dom.window.dispatchEvent(
+            new dom.window.KeyboardEvent('keydown', { key, cancelable: true }),
+          ),
+        );
+      assert.equal(counter(), '1 / 2');
+      assert.equal(render.mock.callCount(), 0);
+      await press('ArrowRight');
+      assert.equal(counter(), '2 / 2');
+      assert.equal(diagramIn(dom).textContent, 'Lazy diagram');
+      assert.match(getCachedMermaidSvg(lazyCode, 'paper') ?? '', /Lazy diagram/);
+      await press('ArrowLeft');
+      assert.equal(counter(), '1 / 2');
+      assert.equal(diagramIn(dom).textContent, 'Diagram A');
+      await press('ArrowRight');
+      assert.equal(render.mock.callCount(), 1);
+    } finally {
+      clearMermaidCache();
       await dom.close();
     }
   });

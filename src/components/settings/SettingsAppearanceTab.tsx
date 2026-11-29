@@ -168,6 +168,21 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
             aria-labelledby={mermaidToggleLabelId}
           />
         </div>
+        <label className="flex items-center justify-between gap-4 py-1 text-xs text-m3e-on-surface">
+          <span className="font-bold">视觉风格</span>
+          <select
+            value={settings.mermaidLook ?? 'classic'}
+            onChange={({ currentTarget }) =>
+              onUpdateSettings({
+                mermaidLook: currentTarget.value === 'handDrawn' ? 'handDrawn' : 'classic',
+              })
+            }
+            className="rounded-m3e-sm border border-m3e-outline-variant bg-m3e-container-high px-2 py-1.5 focus-visible:outline-m3e-primary"
+          >
+            <option value="classic">经典矢量</option>
+            <option value="handDrawn">手绘草图</option>
+          </select>
+        </label>
         <div className="flex items-center justify-between gap-4 py-1">
           <span id={codeLineNumbersToggleLabelId} className="font-bold text-xs text-m3e-on-surface">
             显示代码行号

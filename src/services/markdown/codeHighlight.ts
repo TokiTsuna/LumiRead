@@ -19,6 +19,9 @@ const loaders = {
   xml: () => import('highlight.js/lib/languages/xml'),
   css: () => import('highlight.js/lib/languages/css'),
   markdown: () => import('highlight.js/lib/languages/markdown'),
+  mermaid: async () => ({
+    default: (await import('@/services/markdown/mermaidHighlight')).mermaidHighlight,
+  }),
   diff: () => import('highlight.js/lib/languages/diff'),
   ini: () => import('highlight.js/lib/languages/ini'),
   dockerfile: () => import('highlight.js/lib/languages/dockerfile'),
@@ -97,6 +100,7 @@ const languageLabels: Record<Language, string> = {
   xml: 'XML',
   css: 'CSS',
   markdown: 'Markdown',
+  mermaid: 'Mermaid',
   diff: 'Diff',
   ini: 'INI',
   dockerfile: 'Dockerfile',

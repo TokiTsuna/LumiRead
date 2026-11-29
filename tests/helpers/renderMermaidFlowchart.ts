@@ -19,11 +19,25 @@ Object.defineProperties(env.window.SVGElement.prototype, {
 
 try {
   const { renderMermaidSvgSafe } = await import('../../src/services/mermaidService.ts');
+  const code = [
+    '---',
+    'title: 阅读流程',
+    'config:',
+    '  theme: neutral',
+    '  look: classic',
+    '  securityLevel: loose',
+    '  htmlLabels: true',
+    '---',
+    '%%{init: {"flowchart":{"htmlLabels":true},"themeVariables":{"primaryColor":"#000000"}}}%%',
+    'flowchart TD',
+    '  A[开始阅读] -->|下一步| B[完成阅读]',
+  ].join('\n');
   const results = [];
-  for (const theme of ['light', 'dark']) {
-    results.push(
-      await renderMermaidSvgSafe('flowchart TD\n  A[开始阅读] -->|下一步| B[完成阅读]', theme),
-    );
+  for (const [theme, look] of [
+    ['paper', 'classic'],
+    ['forest', 'handDrawn'],
+  ] as const) {
+    results.push(await renderMermaidSvgSafe(code, theme, { look }));
   }
   console.log(JSON.stringify(results));
 } finally {

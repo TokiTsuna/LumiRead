@@ -3,7 +3,6 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type MouseEvent,
@@ -13,8 +12,6 @@ import { Check, Copy, Maximize, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-reac
 import { ModalShell } from '@/components/ModalShell';
 import { m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { useOptionalUIActions } from '@/hooks/useUI';
-import { sanitizeSvg } from '@/services/mermaidService';
-import { copyTextToClipboard } from '@/utils/clipboard';
 import { showToast } from '@/utils/toastBus';
 import { CLIPBOARD_PNG_MAX_BYTES, CLIPBOARD_PNG_MAX_PIXELS } from '../../shared/ipcContract';
 
@@ -24,16 +21,10 @@ export interface LightboxImage {
   alt?: string;
 }
 
-export type LightboxMedia = LightboxImage | { kind: 'mermaid'; svgHtml: string; code: string };
-
 interface MediaLightboxModalProps {
   isOpen: boolean;
   onClose: () => void;
-  media: LightboxMedia | null;
-}
-
-interface MediaLightboxDialogProps extends MediaLightboxModalProps {
-  modalId: 'media-lightbox' | 'mermaid';
+  media: LightboxImage | null;
 }
 
 const IMAGE_SOURCE = /^(?:blob:|data:image\/|lumiread-asset:\/\/)/;
@@ -75,17 +66,8 @@ function imageAsPng(image: HTMLImageElement): Promise<Blob> {
   });
 }
 
-export function MediaLightboxModal(props: MediaLightboxModalProps): ReactNode {
-  return <MediaLightboxDialog {...props} modalId="media-lightbox" />;
-}
-
-export function MediaLightboxDialog({
-  isOpen,
-  onClose,
-  media,
-  modalId,
-}: MediaLightboxDialogProps): ReactNode {
-  const validMedia = media?.kind === 'image' && !IMAGE_SOURCE.test(media.src) ? null : media;
+export function MediaLightboxModal({ isOpen, onClose, media }: MediaLightboxModalProps): ReactNode {
+  const validMedia = media && IMAGE_SOURCE.test(media.src) ? media : null;
   const open = isOpen && validMedia !== null;
   const isTopModal = useOptionalUIActions()?.isTopModal;
   const titleId = useId();
@@ -113,12 +95,8 @@ export function MediaLightboxDialog({
   }
 
   const displayed = display.media;
-  const currentMedia = useRef<LightboxMedia | null>(null);
-  const svg = displayed?.kind === 'mermaid' ? displayed.svgHtml : '';
-  const svgMarkup = useMemo(() => ({ __html: svg ? sanitizeSvg(svg) : '' }), [svg]);
+  const currentMedia = useRef<LightboxImage | null>(null);
   const scale = zoom ?? fit;
-  const isMermaid = displayed?.kind === 'mermaid';
-  const title = isMermaid ? 'Mermaid 矢量图表查看器' : '图片灯箱';
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -166,7 +144,7 @@ export function MediaLightboxDialog({
       event.ctrlKey ||
       event.altKey ||
       event.metaKey ||
-      (isTopModal && !isTopModal(modalId))
+      (isTopModal && !isTopModal('media-lightbox'))
     )
       return;
     if (event.key === '+' || event.key === '=') stepZoom(0.25);
@@ -176,7 +154,7 @@ export function MediaLightboxDialog({
     event.preventDefault();
   });
   const onWheel = useEffectEvent((event: WheelEvent) => {
-    if (isTopModal && !isTopModal(modalId)) return;
+    if (isTopModal && !isTopModal('media-lightbox')) return;
     event.preventDefault();
     if (event.deltaY === 0) return;
     const factor = event.deltaY < 0 ? 1.15 : 0.85;
@@ -228,22 +206,18 @@ export function MediaLightboxDialog({
   async function copyMedia(): Promise<void> {
     if (!open || !displayed) return;
     try {
-      if (displayed.kind === 'mermaid') {
-        if (!(await copyTextToClipboard(displayed.code))) throw new Error('Clipboard copy failed');
+      const image = imageRef.current;
+      const writeClipboardPng = window.electronAPI?.writeClipboardPng;
+      if (!image) throw new Error('Image is unavailable');
+      if (writeClipboardPng) {
+        const png = await imageAsPng(image);
+        if (currentMedia.current !== displayed) return;
+        if (!(await writeClipboardPng(await png.arrayBuffer())))
+          throw new Error('Clipboard write failed');
+      } else if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageAsPng(image) })]);
       } else {
-        const image = imageRef.current;
-        const writeClipboardPng = window.electronAPI?.writeClipboardPng;
-        if (!image) throw new Error('Image is unavailable');
-        if (writeClipboardPng) {
-          const png = await imageAsPng(image);
-          if (currentMedia.current !== displayed) return;
-          if (!(await writeClipboardPng(await png.arrayBuffer())))
-            throw new Error('Clipboard write failed');
-        } else if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageAsPng(image) })]);
-        } else {
-          throw new Error('Image clipboard is unavailable');
-        }
+        throw new Error('Image clipboard is unavailable');
       }
       if (currentMedia.current !== displayed) return;
       setIsCopied(true);
@@ -257,10 +231,10 @@ export function MediaLightboxDialog({
 
   return (
     <ModalShell
-      modalId={modalId}
+      modalId="media-lightbox"
       isOpen={open}
       onClose={onClose}
-      exitMs={modalId === 'media-lightbox' ? 0 : undefined}
+      exitMs={0}
       onExited={() => setDisplay({ open: false, media: null })}
       titleId={titleId}
       overlayClassName="p-4 backdrop-blur-md"
@@ -269,9 +243,9 @@ export function MediaLightboxDialog({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-m3e-outline-variant/60 bg-m3e-container-low/90 px-5 py-3.5">
         <div className="min-w-0">
           <h2 id={titleId} className="text-sm font-semibold tracking-tight text-m3e-on-surface">
-            {title}
+            图片灯箱
           </h2>
-          {displayed?.kind === 'image' && displayed.alt ? (
+          {displayed?.alt ? (
             <p className="truncate text-xs text-m3e-on-surface-variant">{displayed.alt}</p>
           ) : null}
         </div>
@@ -337,15 +311,15 @@ export function MediaLightboxDialog({
             type="button"
             onClick={() => void copyMedia()}
             className={m3eButton({ variant: 'tonal', size: 'sm' })}
-            aria-label={isMermaid ? '复制 Mermaid 原始代码' : '复制图片'}
-            title={isMermaid ? '复制 Mermaid 原始代码' : '复制图片'}
+            aria-label="复制图片"
+            title="复制图片"
           >
             {isCopied ? (
               <Check aria-hidden="true" className="size-3.5" />
             ) : (
               <Copy aria-hidden="true" className="size-3.5" />
             )}
-            <span>{isCopied ? '已复制' : isMermaid ? '复制源码' : '复制图片'}</span>
+            <span>{isCopied ? '已复制' : '复制图片'}</span>
           </button>
           <button
             type="button"
@@ -366,14 +340,12 @@ export function MediaLightboxDialog({
       >
         <div
           ref={transformRef}
-          data-lumi-diagram={isMermaid ? '' : undefined}
           className="w-max shrink-0 transition-transform duration-75"
           style={{
             transform: `translate(${position.x}px, ${position.y}px) scale(${scale})${rotation ? ` rotate(${rotation}deg)` : ''}`,
           }}
-          dangerouslySetInnerHTML={isMermaid ? svgMarkup : undefined}
         >
-          {displayed?.kind === 'image' ? (
+          {displayed ? (
             <img
               ref={imageRef}
               src={displayed.src}

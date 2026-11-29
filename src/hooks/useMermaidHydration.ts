@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import type { MermaidLook, ReadingMode } from '@/schemas/reader';
+import { resolveMermaidTheme } from '@/services/mermaidTheme';
 import {
   getCachedMermaidSvg,
-  mermaidThemeVariant,
   renderMermaidSvgSafe,
-  type MermaidThemeVariant,
+  type MermaidRenderResult,
 } from '@/services/mermaidService';
 import {
   renderMermaidDisabledHtml,
@@ -13,12 +14,18 @@ import {
   renderMermaidSvgWrapperHtml,
 } from '@/utils/mermaidTemplates';
 import { dispatchReaderLayoutChange } from '@/utils/readerScroll';
+import { safeDecodeURIComponent } from '@/utils/linkUtils';
 
 export interface UseMermaidHydrationOptions {
   contentRef: RefObject<HTMLElement | null>;
   /** 可选滚动视口容器，供 IntersectionObserver 懒水合使用。 */
   containerRef?: RefObject<HTMLElement | null>;
-  settings: { enableMermaid: boolean; theme: string };
+  settings: {
+    enableMermaid: boolean;
+    theme: string;
+    mermaidLook?: MermaidLook;
+    readingMode?: ReadingMode;
+  };
   /** Changes only when the sanitized base body is replaced. */
   contentVersion?: string;
 }
@@ -28,157 +35,136 @@ export interface UseMermaidHydrationResult {
   hydrateMermaidForPrint(targetContainer: HTMLElement): Promise<void>;
 }
 
-function decodeMermaidCode(rawEncoded: string): string {
-  try {
-    return decodeURIComponent(rawEncoded);
-  } catch {
-    return rawEncoded;
-  }
+function matchesAppearance(container: HTMLElement, theme: string, look: MermaidLook): boolean {
+  return container.dataset.mermaidTheme === theme && container.dataset.mermaidLook === look;
 }
 
-/**
- * A render result may only be painted while its
- * container is still mounted and waiting on this exact render and theme variant.
- * A caller timeout leaves the same render in error state; its late success
- * may recover that fallback, but never supersede a retry or disabled state.
- */
-function isStillCurrentRender(
-  container: HTMLElement,
-  themeVariantAtRender: MermaidThemeVariant,
-  renderId: string,
-): boolean {
-  const state = container.getAttribute('data-mermaid-rendered');
-  return (
-    container.isConnected &&
-    (state === 'loading' || state === 'error') &&
-    container.getAttribute('data-mermaid-render-id') === renderId &&
-    container.getAttribute('data-mermaid-theme') === themeVariantAtRender
-  );
+function measureMermaidCard(svg: Element): Element | null {
+  const container = svg.closest('.lumi-mermaid-container');
+  const height = svg.getBoundingClientRect().height;
+  const large = height > 560;
+  if (!container || height <= 0 || container.hasAttribute('data-mermaid-large') === large)
+    return null;
+  container.toggleAttribute('data-mermaid-large', large);
+  return container;
 }
 
-/**
- * useMermaidHydration
- *
- * Owns the native DOM hydration pipeline for Mermaid diagrams rendered by the
- * Markdown viewer:
- * - Normalizes the 5 reading themes to `'light' | 'dark'` so `paper <-> sepia`
- *   or `dark <-> forest <-> amber` triggers 0 SVG innerHTML rewrites.
- * - Uses `IntersectionObserver({ rootMargin: '400px 0px' })` to lazily hydrate
- *   off-screen diagrams only when approaching the viewport.
- * - Dispatches `lumi-layout-change` when a diagram body changes so pagination
- *   recalculates without a broad MutationObserver.
- */
+/** Hydrate diagrams near the viewport, or on demand for retry and printing. */
 export function useMermaidHydration(
   options: UseMermaidHydrationOptions,
 ): UseMermaidHydrationResult {
   const { contentRef, containerRef, settings, contentVersion } = options;
-  const themeVariant: MermaidThemeVariant = mermaidThemeVariant(settings.theme);
-  const enableMermaid = settings.enableMermaid;
+  const theme = resolveMermaidTheme(settings.theme);
+  const { mermaidLook: look = 'classic', enableMermaid } = settings;
   const runIdRef = useRef(0);
   const renderIdRef = useRef(0);
+  const sizeObserverRef = useRef<ResizeObserver | null>(null);
   const [pendingRenders] = useState(() => new WeakMap<HTMLElement, Promise<void>>());
 
   const hydrateSingleContainer = useCallback(
     (container: HTMLElement, currentRunId: number): Promise<void> | undefined => {
-      const rawEncoded = container.getAttribute('data-mermaid-code');
-      if (!rawEncoded) return;
+      const rawEncoded = container.dataset.mermaidCode;
+      const body = container.querySelector<HTMLElement>('.lumi-mermaid-body');
+      if (rawEncoded === undefined || !body) return;
 
-      const bodyEl = container.querySelector<HTMLElement>('.lumi-mermaid-body');
-      if (!bodyEl) return;
-
-      const rawCode = decodeMermaidCode(rawEncoded);
-
-      if (!enableMermaid) {
-        if (container.getAttribute('data-mermaid-rendered') === 'disabled') return;
-        bodyEl.innerHTML = renderMermaidDisabledHtml(rawCode);
-        container.setAttribute('data-mermaid-rendered', 'disabled');
-        container.setAttribute('data-mermaid-theme', themeVariant);
+      const code = safeDecodeURIComponent(rawEncoded);
+      const { dataset } = container;
+      const paint = (state: string, html: string): void => {
+        if (state === 'disabled' || dataset.mermaidRendered === 'disabled') {
+          for (const button of container.querySelectorAll<HTMLButtonElement>(
+            'button[data-mermaid-action]',
+          )) {
+            button.disabled = state === 'disabled';
+          }
+        }
+        const previousSvg = body.querySelector('.mermaid-svg-container > svg');
+        if (previousSvg) sizeObserverRef.current?.unobserve(previousSvg);
+        container.removeAttribute('data-mermaid-large');
+        body.innerHTML = html;
+        dataset.mermaidRendered = state;
+        dataset.mermaidTheme = theme;
+        dataset.mermaidLook = look;
+        const svg = body.querySelector('.mermaid-svg-container > svg');
+        if (svg) {
+          measureMermaidCard(svg);
+          sizeObserverRef.current?.observe(svg);
+        }
         dispatchReaderLayoutChange(container);
+      };
+      const showSvg = (svg: string) =>
+        paint(
+          'rendered',
+          renderMermaidSvgWrapperHtml(svg, container.hasAttribute('data-mermaid-expanded')),
+        );
+
+      const state = dataset.mermaidRendered;
+      if (!enableMermaid) {
+        if (state !== 'disabled') paint('disabled', renderMermaidDisabledHtml(code));
         return;
       }
 
-      const currentState = container.getAttribute('data-mermaid-rendered');
-      const renderedTheme = container.getAttribute('data-mermaid-theme');
-      const hasSvg = !!bodyEl.querySelector('svg');
-
-      // Keep a hydrated diagram intact when theme variant (light|dark) did not change.
-      if (currentState === 'rendered' && renderedTheme === themeVariant && hasSvg) {
+      const currentAppearance = matchesAppearance(container, theme, look);
+      if (
+        currentAppearance &&
+        state === 'rendered' &&
+        body.querySelector('.mermaid-svg-container > svg')
+      ) {
         return;
       }
 
-      const cachedSvg = getCachedMermaidSvg(rawCode, themeVariant);
-      if (cachedSvg) {
-        if (renderedTheme !== themeVariant || !hasSvg) {
-          bodyEl.innerHTML = renderMermaidSvgWrapperHtml(cachedSvg);
-          dispatchReaderLayoutChange(container);
-        }
-        container.setAttribute('data-mermaid-rendered', 'rendered');
-        container.setAttribute('data-mermaid-theme', themeVariant);
+      const cached = getCachedMermaidSvg(code, theme, look);
+      if (cached) {
+        showSvg(cached);
         return;
       }
-
-      if (currentState === 'loading') {
-        if (
-          renderedTheme === themeVariant &&
-          container.getAttribute('data-mermaid-render-id')?.startsWith(`${currentRunId}:`)
-        ) {
-          return pendingRenders.get(container);
-        }
-        container.setAttribute('data-mermaid-theme', themeVariant);
-      }
-
-      if (currentState === 'error' && renderedTheme === themeVariant) {
-        return;
+      if (currentAppearance && state === 'error') return;
+      if (
+        currentAppearance &&
+        state === 'loading' &&
+        dataset.mermaidRenderId?.startsWith(`${currentRunId}:`)
+      ) {
+        return pendingRenders.get(container);
       }
 
       const renderId = `${currentRunId}:${++renderIdRef.current}`;
-      container.setAttribute('data-mermaid-render-id', renderId);
-      container.setAttribute('data-mermaid-rendered', 'loading');
-      container.setAttribute('data-mermaid-theme', themeVariant);
-      bodyEl.innerHTML = renderMermaidLoadingHtml();
+      dataset.mermaidRenderId = renderId;
+      paint('loading', renderMermaidLoadingHtml());
 
-      const variantAtRender = themeVariant;
-      const isCurrentRender = (): boolean =>
+      const isCurrent = () =>
         runIdRef.current === currentRunId &&
-        isStillCurrentRender(container, variantAtRender, renderId) &&
-        contentRef.current?.contains(bodyEl) === true;
+        dataset.mermaidRenderId === renderId &&
+        (dataset.mermaidRendered === 'loading' || dataset.mermaidRendered === 'error') &&
+        matchesAppearance(container, theme, look) &&
+        container.isConnected &&
+        contentRef.current?.contains(body) === true;
 
-      const pending = renderMermaidSvgSafe(rawCode, variantAtRender, {
-        onLateSettled: lateResult => {
-          if (!isCurrentRender()) return;
-          if (lateResult.success && lateResult.svg) {
-            bodyEl.innerHTML = renderMermaidSvgWrapperHtml(lateResult.svg);
-            container.setAttribute('data-mermaid-rendered', 'rendered');
-            dispatchReaderLayoutChange(container);
-          }
+      const paintResult = (result: MermaidRenderResult) => {
+        if (!isCurrent()) return;
+        if (result.success && result.svg) {
+          showSvg(result.svg);
+        } else {
+          paint('error', renderMermaidErrorHtml(result.error ?? '图表语法解析异常', code));
+        }
+      };
+
+      const pending = renderMermaidSvgSafe(code, theme, {
+        look,
+        onLateSettled: result => {
+          if (result.success) paintResult(result);
         },
       })
-        .then(result => {
-          if (!isCurrentRender()) return;
-          if (result.success && result.svg) {
-            bodyEl.innerHTML = renderMermaidSvgWrapperHtml(result.svg);
-            container.setAttribute('data-mermaid-rendered', 'rendered');
-            container.setAttribute('data-mermaid-theme', variantAtRender);
-          } else {
-            const errorMsg = result.error || '图表语法解析异常';
-            bodyEl.innerHTML = renderMermaidErrorHtml(errorMsg, result.code);
-            container.setAttribute('data-mermaid-rendered', 'error');
-            container.setAttribute('data-mermaid-theme', variantAtRender);
-          }
-          dispatchReaderLayoutChange(container);
-        })
-        .catch(err => {
-          if (!isCurrentRender()) return;
-          const errorMsg = err instanceof Error ? err.message : '图表渲染异常';
-          bodyEl.innerHTML = renderMermaidErrorHtml(errorMsg);
-          container.setAttribute('data-mermaid-rendered', 'error');
-          container.setAttribute('data-mermaid-theme', variantAtRender);
-          dispatchReaderLayoutChange(container);
-        });
+        .then(paintResult)
+        .catch((error: unknown) =>
+          paintResult({
+            success: false,
+            error: error instanceof Error ? error.message : '图表渲染异常',
+            code,
+          }),
+        );
       pendingRenders.set(container, pending);
       return pending;
     },
-    [contentRef, enableMermaid, pendingRenders, themeVariant],
+    [contentRef, enableMermaid, look, pendingRenders, theme],
   );
 
   const hydrateMermaidContainers = useCallback(
@@ -213,12 +199,34 @@ export function useMermaidHydration(
     [contentRef, hydrateSingleContainer],
   );
 
-  // Invalidate stale render callbacks only when enableMermaid or light|dark variant changes.
+  // Invalidate stale render callbacks when the rendering settings change.
   useLayoutEffect(() => {
     return () => {
       runIdRef.current += 1;
     };
   }, [hydrateSingleContainer]);
+
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver !== 'function' || !contentRef.current) return;
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) dispatchReaderLayoutChange(measureMermaidCard(entry.target));
+    });
+    sizeObserverRef.current = observer;
+    contentRef.current
+      .querySelectorAll('.mermaid-svg-container > svg')
+      .forEach(svg => observer.observe(svg));
+    return () => {
+      observer.disconnect();
+      sizeObserverRef.current = null;
+    };
+  }, [contentRef, contentVersion]);
+
+  const readingMode = settings.readingMode;
+  useLayoutEffect(() => {
+    contentRef.current
+      ?.querySelectorAll('.lumi-mermaid-container[data-mermaid-large]')
+      .forEach(dispatchReaderLayoutChange);
+  }, [contentRef, readingMode]);
 
   // Lazy hydration via IntersectionObserver (rootMargin: '400px 0px');
   // falls back to eager hydration when Mermaid is disabled or IntersectionObserver is unavailable.
@@ -254,9 +262,8 @@ export function useMermaidHydration(
 
     for (const container of containers) {
       const state = container.getAttribute('data-mermaid-rendered');
-      const renderedTheme = container.getAttribute('data-mermaid-theme');
-      const hasSvg = !!container.querySelector('.lumi-mermaid-body svg');
-      if (state === 'rendered' && renderedTheme === themeVariant && hasSvg) {
+      const hasSvg = container.querySelector('.mermaid-svg-container > svg');
+      if (state === 'rendered' && matchesAppearance(container, theme, look) && hasSvg) {
         continue;
       }
       observer.observe(container);
@@ -270,7 +277,8 @@ export function useMermaidHydration(
     containerRef,
     contentVersion,
     enableMermaid,
-    themeVariant,
+    theme,
+    look,
     hydrateSingleContainer,
   ]);
 

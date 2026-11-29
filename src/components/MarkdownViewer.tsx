@@ -97,7 +97,10 @@ function MarkdownEnhancements({
     restoreTaskState();
   }, [baseHtml, restoreFoldState, restoreTaskState]);
 
-  const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal();
+  const { modalDiagram, openMermaidModal, closeMermaidModal } = useMermaidModal(
+    currentBook?.id,
+    baseHtml,
+  );
   const [footnote, setFootnote] = useState<{ html: string; preview: FootnotePreview } | null>(null);
   const [wideTable, setWideTable] = useState<{ source: string; tableHtml: string } | null>(null);
   if (footnote && footnote.html !== baseHtml) setFootnote(null);
@@ -107,10 +110,7 @@ function MarkdownEnhancements({
     contentRef,
     containerRef,
     contentVersion: baseHtml,
-    settings: {
-      enableMermaid: settings.enableMermaid,
-      theme: settings.theme,
-    },
+    settings,
   });
   useLayoutEffect(() => {
     const content = contentRef.current;
@@ -123,10 +123,7 @@ function MarkdownEnhancements({
     currentBook,
     onSelectBook: handleSelectBook,
     setPendingAnchor,
-    settings: {
-      theme: settings.theme,
-      enableMermaid: settings.enableMermaid,
-    },
+    settings,
     hydrateMermaidContainers,
     openMermaidModal,
     openWideTable: table => setWideTable({ source: baseHtml, tableHtml: table.outerHTML }),
@@ -144,6 +141,9 @@ function MarkdownEnhancements({
         onClose={closeMermaidModal}
         svgHtml={modalDiagram?.svgHtml ?? ''}
         code={modalDiagram?.code ?? ''}
+        gallery={modalDiagram?.gallery}
+        theme={settings.theme}
+        look={settings.mermaidLook}
       />
       {wideTable ? (
         <WideTableModal tableHtml={wideTable.tableHtml} onClose={() => setWideTable(null)} />

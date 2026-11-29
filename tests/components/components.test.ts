@@ -1138,7 +1138,7 @@ test('[C-42] useMermaidHydration 禁用模式 JSDOM smoke：禁用占位与源�
     const bodyEl = mermaidContainer.querySelector<HTMLElement>('.lumi-mermaid-body')!;
 
     assert.equal(mermaidContainer.getAttribute('data-mermaid-rendered'), 'disabled');
-    assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'light');
+    assert.equal(mermaidContainer.getAttribute('data-mermaid-theme'), 'paper');
     assert.ok(bodyEl.innerHTML.includes('Mermaid 图表已禁用'));
     assert.ok(bodyEl.innerHTML.includes('graph TD; A--&gt;B'));
 

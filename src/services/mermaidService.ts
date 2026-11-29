@@ -1,4 +1,7 @@
-import { sanitizeSafe } from '../utils/sanitizeFactory';
+import type { MermaidConfig } from 'mermaid';
+import type { MermaidLook } from '@/schemas/reader';
+import { getMermaidThemeVariables, resolveMermaidTheme } from '@/services/mermaidTheme';
+import { sanitizeSafe } from '@/utils/sanitizeFactory';
 
 /**
  * B-20：Mermaid（约 700kB）不再静态进入首屏模块图。API 本来就是异步的，
@@ -28,14 +31,7 @@ async function loadMermaid(): Promise<MermaidApi> {
   return mermaidLoadPromise;
 }
 
-export type MermaidThemeVariant = 'light' | 'dark';
-
-/** 5 套阅读主题归一化为 Mermaid 渲染实际区分的 light | dark 两档变体。 */
-export function mermaidThemeVariant(theme: string): MermaidThemeVariant {
-  return theme === 'dark' || theme === 'forest' || theme === 'amber' ? 'dark' : 'light';
-}
-
-// In-Memory SVG Cache keyed by `${variant}:${hash64(cleanCode)}:${cleanCode.length}`.
+// In-Memory SVG Cache keyed by `${theme}:${look}:${hash64(cleanCode)}:${cleanCode.length}`.
 // Entries store `{ svg, bytes }` so LRU eviction adjusts the budget in O(1) without
 // re-encoding evicted SVGs through TextEncoder.
 const CACHE_TOTAL_BYTES = 24 * 1024 * 1024;
@@ -109,8 +105,8 @@ function hash64(code: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-function buildCacheKey(cleanCode: string, variant: MermaidThemeVariant): string {
-  return `${variant}:${hash64(cleanCode)}:${cleanCode.length}`;
+function buildCacheKey(cleanCode: string, theme: string, look: MermaidLook): string {
+  return `${resolveMermaidTheme(theme)}:${look}:${hash64(cleanCode)}:${cleanCode.length}`;
 }
 
 // Concurrency-Safe Sequential Mutex Promise Queue
@@ -145,25 +141,66 @@ function scheduleRender<T>(task: () => ScheduledTask<T>): Promise<T> {
   return returnedPromise;
 }
 
-// Global initialization of Mermaid instance
+const BASE_CONFIG: MermaidConfig = {
+  startOnLoad: false,
+  securityLevel: 'strict',
+  suppressErrorRendering: true,
+  logLevel: 'error',
+  fontFamily: 'Inter, system-ui, sans-serif',
+  // Secure keys are removed recursively from Mermaid frontmatter/directives.
+  secure: [
+    'secure',
+    'securityLevel',
+    'startOnLoad',
+    'maxTextSize',
+    'suppressErrorRendering',
+    'maxEdges',
+    'htmlLabels',
+    'theme',
+    'themeVariables',
+    'themeCSS',
+    'look',
+    'handDrawnSeed',
+    'arrowMarkerAbsolute',
+  ],
+  htmlLabels: false,
+  flowchart: { useMaxWidth: true, htmlLabels: false, curve: 'basis' },
+  sequence: { useMaxWidth: true },
+  gantt: { useMaxWidth: true },
+};
+
+let nativeRenderQueue: Promise<unknown> = Promise.resolve();
+let nativeAppearance = '';
+
+function renderWithAppearance(id: string, code: string, theme: string, look: MermaidLook) {
+  // Mermaid already serializes native rendering. Serialize site configuration with it,
+  // including when a caller times out before the native render has completed.
+  const task = nativeRenderQueue.then(async () => {
+    await initMermaidOnce();
+    const mermaid = await loadMermaid();
+    const appearance = `${resolveMermaidTheme(theme)}:${look}`;
+    if (appearance !== nativeAppearance) {
+      mermaid.initialize({
+        ...BASE_CONFIG,
+        theme: 'base',
+        themeVariables: getMermaidThemeVariables(theme),
+        look,
+        handDrawnSeed: 1,
+      });
+      nativeAppearance = appearance;
+    }
+    return mermaid.render(id, code);
+  });
+  nativeRenderQueue = task.catch(() => undefined);
+  return task;
+}
+
 export function initMermaidOnce(): Promise<void> {
   if (isInitialized) return Promise.resolve();
   initPromise ??= (async () => {
     try {
       const mermaid = await loadMermaid();
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        suppressErrorRendering: true,
-        logLevel: 'error',
-        fontFamily: 'Inter, system-ui, sans-serif',
-        // Keep labels in native SVG text/tspan so the SVG-only sanitizer
-        // preserves them without admitting HTML inside foreignObject.
-        htmlLabels: false,
-        flowchart: { useMaxWidth: true, htmlLabels: false, curve: 'basis' },
-        sequence: { useMaxWidth: true },
-        gantt: { useMaxWidth: true },
-      });
+      mermaid.initialize(BASE_CONFIG);
       isInitialized = true;
     } catch (err) {
       console.warn('Mermaid global init warning:', err);
@@ -186,10 +223,14 @@ function decodeEntities(str: string): string {
 /**
  * Get pre-rendered SVG from in-memory cache for 0ms instant restoration
  */
-export function getCachedMermaidSvg(rawCode: string, theme: string): string | null {
+export function getCachedMermaidSvg(
+  rawCode: string,
+  theme: string,
+  look: MermaidLook = 'classic',
+): string | null {
   const cleanCode = decodeEntities(rawCode.trim());
   if (!cleanCode) return null;
-  return readCachedSvg(buildCacheKey(cleanCode, mermaidThemeVariant(theme))) || null;
+  return readCachedSvg(buildCacheKey(cleanCode, theme, look));
 }
 
 export interface MermaidRenderResult {
@@ -200,6 +241,7 @@ export interface MermaidRenderResult {
 }
 
 export const MERMAID_DOMPURIFY_CONFIG = {
+  BLOCK_REMOTE_RESOURCES: true,
   // Native text/tspan and SVG presentation/style attributes stay allowed;
   // HTML labels are disabled at initialization instead of widening this profile.
   USE_PROFILES: { svg: true, svgFilters: true },
@@ -245,37 +287,43 @@ const LUMI_DIAGRAM_SCOPE_ATTR = 'data-lumi-diagram';
 const LUMI_DIAGRAM_SCOPE_SELECTOR = `[${LUMI_DIAGRAM_SCOPE_ATTR}]`;
 const STYLE_BLOCK_PATTERN = /<style[^>]*>([\s\S]*?)<\/style>/gi;
 
-/** Remove CSS comments, @import statements and declarations carrying remote url() references. */
-function stripDangerousCss(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+const LOCAL_CSS_URL = /^(?:#[\w.:-]+|data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+)$/i;
+
+/** Preserve native SVG paint servers and embedded raster images. */
+export function stripMermaidCssExternalReferences(css: string): string {
+  const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  if (/\\(?!3c )|(?:image-set|src)\s*\(/i.test(uncommented)) return '';
+  return uncommented
     .replace(/@import[^;{]*(?:;|$)/gi, '')
-    .replace(
-      /[a-zA-Z-]+\s*:\s*[^;{}]*url\(\s*['"]?\s*(?:(?:https?:)?\/\/|javascript:)[^;{}]*;?/gi,
-      '',
+    .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi, (match, double, single, bare) =>
+      LOCAL_CSS_URL.test((double ?? single ?? bare).trim()) ? match : 'none',
     );
 }
 
 /** Prefix one selector with the diagram scope; ':root' becomes the scope itself. Idempotent. */
 function scopeSelector(selector: string): string {
+  if (!selector) return '';
   if (selector === ':root') return LUMI_DIAGRAM_SCOPE_SELECTOR;
-  if (selector.startsWith(LUMI_DIAGRAM_SCOPE_SELECTOR)) return selector;
-  return `${LUMI_DIAGRAM_SCOPE_SELECTOR} ${selector}`;
+  if (selector === LUMI_DIAGRAM_SCOPE_SELECTOR) return selector;
+  const descendant = selector.startsWith(`${LUMI_DIAGRAM_SCOPE_SELECTOR} `)
+    ? selector.slice(LUMI_DIAGRAM_SCOPE_SELECTOR.length).trimStart()
+    : selector;
+  return /^[+~>]/.test(descendant) ? '' : `${LUMI_DIAGRAM_SCOPE_SELECTOR} ${descendant}`;
 }
 
 function scopeSelectorList(selectorList: string): string {
   return selectorList
     .split(',')
     .map(part => part.trim())
-    .filter(part => part.length > 0)
     .map(scopeSelector)
+    .filter(Boolean)
     .join(', ');
 }
 
 /**
  * Prefix every rule selector with the diagram container attribute. @media/@supports
- * blocks are scoped recursively; @keyframes/@font-face keep their inner content
- * (their bodies are not selector-based). Defensive string transform, not a full
+ * blocks are scoped recursively; @keyframes keep their inner content.
+ * Defensive string transform, not a full
  * CSS parser: mermaid emits plain rule blocks.
  */
 function scopeCss(css: string): string {
@@ -300,10 +348,10 @@ function scopeCss(css: string): string {
     if (prelude.startsWith('@')) {
       if (/^@(?:media|supports)\b/i.test(prelude)) {
         out += `${prelude} {${scopeCss(body)}}`;
-      } else {
+      } else if (/^@(?:-webkit-)?keyframes\b/i.test(prelude)) {
         out += `${prelude} {${body}}`;
       }
-    } else {
+    } else if (!body.includes('{')) {
       const scoped = scopeSelectorList(prelude);
       if (scoped) {
         out += `${scoped} {${body}}`;
@@ -332,7 +380,7 @@ export function sanitizeSvg(rawSvg: string): string {
   if (cssTexts.length === 0) return sanitizedSvg;
 
   const scopedCss = cssTexts
-    .map(css => scopeCss(stripDangerousCss(css)))
+    .map(css => scopeCss(stripMermaidCssExternalReferences(css)))
     .filter(css => css.trim().length > 0)
     .join('\n');
   if (!scopedCss) return sanitizedSvg;
@@ -354,6 +402,7 @@ export const MERMAID_DEFAULT_HARD_LIMIT_MS = 15000;
 export const MERMAID_DEFAULT_CALLER_TIMEOUT_MS = 15000;
 
 export interface MermaidRenderOptions {
+  look?: MermaidLook;
   hardLimitTimeoutMs?: number;
   callerTimeoutMs?: number;
   renderFn?: (id: string, code: string) => Promise<{ svg: string }>;
@@ -370,9 +419,8 @@ export async function renderMermaidSvgSafe(
   theme: string,
   options: MermaidRenderOptions = {},
 ): Promise<MermaidRenderResult> {
-  await initMermaidOnce();
-
   const {
+    look = 'classic',
     hardLimitTimeoutMs = MERMAID_DEFAULT_HARD_LIMIT_MS,
     callerTimeoutMs = MERMAID_DEFAULT_CALLER_TIMEOUT_MS,
     renderFn: customRenderFn,
@@ -388,11 +436,7 @@ export async function renderMermaidSvgSafe(
     return { success: false, error: 'Empty Mermaid code', code: rawCode };
   }
 
-  const variant = mermaidThemeVariant(theme);
-  const isDark = variant === 'dark';
-  // C-30：缓存键与 getCachedMermaidSvg 必须同源（variant:hash64:length），
-  // 否则写入与读取使用不同键，晚到/常驻结果永远不会命中缓存。
-  const cacheKey = buildCacheKey(cleanCode, variant);
+  const cacheKey = buildCacheKey(cleanCode, theme, look);
 
   // 1. Check in-memory cache (0ms instant return)
   const cachedSvg = readCachedSvg(cacheKey);
@@ -417,8 +461,6 @@ export async function renderMermaidSvgSafe(
     }
 
     const chartId = `lumi_diag_${Date.now()}_${diagramCounter++}_${Math.random().toString(36).slice(2, 6)}`;
-    const themePragma = `%%{init: {"theme": "${isDark ? 'dark' : 'neutral'}", "themeVariables": { "darkMode": ${isDark} }}}%%\n`;
-    const finalCode = themePragma + cleanCode;
 
     const cleanupDom = () => {
       if (typeof document !== 'undefined') {
@@ -435,31 +477,11 @@ export async function renderMermaidSvgSafe(
       }
     };
 
-    const renderFn =
-      customRenderFn ||
-      (async (id: string, code: string) => {
-        const mermaid = await loadMermaid();
-        return mermaid.render(id, code);
-      });
-
-    // The actual background render execution
-    const underlyingRenderPromise = (async (): Promise<string> => {
-      try {
-        const { svg } = await renderFn(chartId, finalCode);
-        return svg;
-      } catch (e: unknown) {
-        // Fallback: try rendering without theme pragma in case pragma is rejected by specific chart syntax
-        try {
-          const fallbackId = `${chartId}_fb`;
-          const { svg } = await renderFn(fallbackId, cleanCode);
-          return svg;
-        } catch (fbErr: unknown) {
-          const eMsg = e instanceof Error ? e.message : String(e);
-          const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
-          throw new Error(fbMsg || eMsg || 'Mermaid Syntax Parse Error');
-        }
-      }
-    })();
+    const underlyingRenderPromise = (
+      customRenderFn
+        ? customRenderFn(chartId, cleanCode)
+        : renderWithAppearance(chartId, cleanCode, theme, look)
+    ).then(({ svg }) => svg);
 
     let callerTimedOut = false;
     let callerTimeoutId: ReturnType<typeof setTimeout> | null = null;

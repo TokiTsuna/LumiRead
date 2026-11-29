@@ -110,9 +110,9 @@ test('MarkdownViewer 高亮与搜索更新保持 Mermaid SVG、折叠、任务�
   };
   try {
     for (const [code, theme, marker] of [
-      [firstCode, 'light', 'FIRST_LIGHT'],
+      [firstCode, 'paper', 'FIRST_LIGHT'],
       [firstCode, 'dark', 'FIRST_DARK'],
-      [secondCode, 'light', 'SECOND_LIGHT'],
+      [secondCode, 'paper', 'SECOND_LIGHT'],
     ]) {
       const result = await renderMermaidSvgSafe(code, theme, {
         renderFn: async () => ({
@@ -162,7 +162,7 @@ test('MarkdownViewer 高亮与搜索更新保持 Mermaid SVG、折叠、任务�
       await dom.render(React.createElement(Harness, props));
       assert.deepEqual(snapshots.at(-1), {
         state: 'rendered',
-        theme: 'light',
+        theme: 'paper',
         text: 'FIRST_LIGHT',
       });
       assert.equal(dom.container.querySelector('.lumi-mermaid-loading'), null);
@@ -187,12 +187,12 @@ test('MarkdownViewer 高亮与搜索更新保持 Mermaid SVG、折叠、任务�
     await dom.render(React.createElement(Harness, { theme: 'dark' }));
     assert.deepEqual(snapshots.at(-1), { state: 'rendered', theme: 'dark', text: 'FIRST_DARK' });
     await dom.render(React.createElement(Harness, { code: secondCode }));
-    assert.deepEqual(snapshots.at(-1), { state: 'rendered', theme: 'light', text: 'SECOND_LIGHT' });
+    assert.deepEqual(snapshots.at(-1), { state: 'rendered', theme: 'paper', text: 'SECOND_LIGHT' });
     await dom.render(React.createElement(Harness, { enableMermaid: false }));
     assert.equal(snapshots.at(-1)?.state, 'disabled');
     assert.equal(snapshots.at(-1)?.text, null);
     await dom.render(React.createElement(Harness, {}));
-    assert.deepEqual(snapshots.at(-1), { state: 'rendered', theme: 'light', text: 'FIRST_LIGHT' });
+    assert.deepEqual(snapshots.at(-1), { state: 'rendered', theme: 'paper', text: 'FIRST_LIGHT' });
   } finally {
     clearMermaidCache();
     await dom.close();

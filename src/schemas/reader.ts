@@ -18,6 +18,7 @@ const settingsFieldSchemas = {
   textAlign: z.enum(['left', 'justify']),
   readingMode: z.enum(['scroll', 'paginated']),
   enableMermaid: z.boolean(),
+  mermaidLook: z.enum(['classic', 'handDrawn']).optional(),
   showCodeLineNumbers: z.boolean().optional(),
   m3eDynamicEnabled: z.boolean().optional(),
   m3eFollowCover: z.boolean().optional(),
@@ -48,6 +49,7 @@ export const readerSettingsSchema = z.object(settingsFieldSchemas);
 export const settingsSchema = readerSettingsSchema.partial();
 export type ReaderSettings = z.infer<typeof readerSettingsSchema>;
 export type ThemeMode = ReaderSettings['theme'];
+export type MermaidLook = NonNullable<ReaderSettings['mermaidLook']>;
 export type FontFamily = ReaderSettings['fontFamily'];
 export type ReadingMode = ReaderSettings['readingMode'];
 

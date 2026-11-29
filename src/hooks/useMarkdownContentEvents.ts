@@ -4,7 +4,21 @@ import { ReaderContext, ReaderStoreContext } from '@/contexts/ReaderContext';
 import type { NavigationCoordinator } from '@/controllers/navigationCoordinator';
 import { dispatchReaderLayoutChange, scrollReaderElement } from '@/utils/readerScroll';
 import type { BookMetadata } from '../types/reader';
-import { renderMermaidSvgSafe } from '../services/mermaidService';
+import type { MermaidLook } from '@/schemas/reader';
+import { getCachedMermaidSvg, renderMermaidSvgSafe } from '@/services/mermaidService';
+import { getMermaidThemeVariables, resolveMermaidTheme } from '@/services/mermaidTheme';
+import {
+  collectMermaidGallery,
+  readMountedMermaidSvg,
+  type MermaidGallery,
+} from '@/utils/mermaidGallery';
+import { formatMermaidDiagnostic } from '@/utils/mermaidTemplates';
+import {
+  copyMermaidPngToClipboard,
+  exportMermaidSvg,
+  renderMermaidSvgToPngBlob,
+} from '@/utils/mermaidExport';
+import { downloadBlob } from '@/utils/exporter';
 import { handleReaderLinkClick } from '@/utils/linkNavigation';
 import { safeDecodeURIComponent } from '../utils/linkUtils';
 import { documentRelativeReference } from '@/utils/vaultPaths';
@@ -28,9 +42,9 @@ export interface UseMarkdownContentEventsOptions {
   currentBook: BookMetadata | null;
   onSelectBook: (bookId: string, opts?: { keepPendingAnchor?: boolean }) => Promise<void>;
   setPendingAnchor: (anchor: string | null) => void;
-  settings: { theme: string; enableMermaid: boolean };
+  settings: { theme: string; enableMermaid: boolean; mermaidLook?: MermaidLook };
   hydrateMermaidContainers(targetContainer?: HTMLElement): Promise<void>;
-  openMermaidModal(svgHtml: string, code: string): void;
+  openMermaidModal(svgHtml: string, code: string, gallery?: MermaidGallery): void;
   openWideTable?(table: HTMLTableElement): void;
   showToast(msg: string): void;
   toggleFold(headingEl: HTMLElement): void;
@@ -41,6 +55,18 @@ export interface UseMarkdownContentEventsOptions {
 
 const COPIED_BUTTON_HTML =
   '<svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg><span>COPIED</span>';
+
+function setMermaidView(container: HTMLElement, view: string): void {
+  if (view !== 'diagram' && view !== 'source') return;
+  if (view === (container.dataset.mermaidView ?? 'diagram')) return;
+  container.dataset.mermaidView = view;
+  for (const button of container.querySelectorAll<HTMLButtonElement>(
+    'button[data-mermaid-view-action]',
+  )) {
+    button.setAttribute('aria-pressed', String(button.dataset.mermaidViewAction === view));
+  }
+  dispatchReaderLayoutChange(container);
+}
 
 const ANCHOR_FLASH_CLASSES = [
   'ring-2',
@@ -236,6 +262,59 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
     const contentEl = contentRef.current;
     if (!contentEl) return;
 
+    async function runMermaidAction(container: HTMLElement, action: string): Promise<void> {
+      const { settings, showToast, openMermaidModal } = delegatedRef.current;
+      const content = contentRef.current;
+      if (!settings.enableMermaid || !content?.contains(container)) return;
+      const code = safeDecodeURIComponent(container.dataset.mermaidCode ?? '');
+      const theme = resolveMermaidTheme(settings.theme);
+      const look = settings.mermaidLook ?? 'classic';
+      const available =
+        readMountedMermaidSvg(container, theme, look) ?? getCachedMermaidSvg(code, theme, look);
+      if (action === 'zoom') {
+        const gallery = collectMermaidGallery(content, container);
+        if (gallery) openMermaidModal(available ?? '', code, gallery);
+        return;
+      }
+      const isCurrent = () => {
+        const current = delegatedRef.current.settings;
+        return (
+          container.isConnected &&
+          contentRef.current?.contains(container) === true &&
+          current.enableMermaid &&
+          resolveMermaidTheme(current.theme) === theme &&
+          (current.mermaidLook ?? 'classic') === look
+        );
+      };
+      try {
+        let markup = available;
+        if (!markup) {
+          const result = await renderMermaidSvgSafe(code, theme, { look });
+          if (!isCurrent()) return;
+          if (!result.success || !result.svg) {
+            showToast('图表渲染失败，请检查源码');
+            return;
+          }
+          markup = result.svg;
+        }
+        const { background } = getMermaidThemeVariables(theme);
+        if (action === 'copy-png') {
+          await copyMermaidPngToClipboard(markup, background);
+          showToast('已复制 PNG');
+        }
+        if (action === 'svg') exportMermaidSvg(markup, 'mermaid.svg', background);
+        if (action === 'png') {
+          downloadBlob(
+            await renderMermaidSvgToPngBlob(markup, { backgroundColor: background }),
+            'mermaid.png',
+          );
+        }
+      } catch (error) {
+        console.warn('Mermaid 图表操作失败', error);
+        showToast(action === 'copy-png' ? '复制失败，请重试' : '图表操作失败，请重试');
+      }
+    }
+
     const handleClick = async (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       const latest = delegatedRef.current;
@@ -297,41 +376,52 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
         return;
       }
 
-      // 3. Zoom / Fullscreen button in Mermaid header
-      const mermaidZoomBtn = target.closest('.lumi-mermaid-zoom-btn') as HTMLButtonElement | null;
-      if (mermaidZoomBtn) {
-        const container = mermaidZoomBtn.closest('.lumi-mermaid-container');
-        if (container) {
-          const bodyEl = container.querySelector('.lumi-mermaid-body');
-          const rawEncoded = container.getAttribute('data-mermaid-code') || '';
-          const code = safeDecodeURIComponent(rawEncoded);
-
-          const svgEl = bodyEl?.querySelector('svg');
-          if (svgEl) {
-            latest.openMermaidModal(svgEl.outerHTML, code);
-          } else {
-            renderMermaidSvgSafe(code, latest.settings.theme)
-              .then(res => {
-                if (res.success && res.svg) {
-                  latest.openMermaidModal(res.svg, code);
-                }
-              })
-              .catch(err => {
-                console.error('Failed to render Mermaid for zoom:', err);
-                latest.showToast('图表渲染失败，请重试');
-              });
-          }
+      const mermaidTool = target.closest<HTMLButtonElement>(
+        'button[data-mermaid-view-action], button[data-mermaid-action]',
+      );
+      const mermaidCard = mermaidTool?.closest<HTMLElement>('.lumi-mermaid-container');
+      if (mermaidTool && mermaidCard) {
+        const { mermaidViewAction, mermaidAction } = mermaidTool.dataset;
+        if (mermaidViewAction) {
+          setMermaidView(mermaidCard, mermaidViewAction);
+          if (mermaidViewAction === 'diagram') void latest.hydrateMermaidContainers(mermaidCard);
+        } else if (mermaidAction) {
+          await runMermaidAction(mermaidCard, mermaidAction);
         }
         return;
       }
 
       // 4. Retry button for failed Mermaid diagrams
+      const expandButton = target.closest<HTMLButtonElement>('.lumi-mermaid-expand-btn');
+      const expandCard = expandButton?.closest<HTMLElement>('.lumi-mermaid-container');
+      if (expandButton && expandCard) {
+        const expanded = expandCard.toggleAttribute('data-mermaid-expanded');
+        expandButton.setAttribute('aria-expanded', String(expanded));
+        expandButton.textContent = expanded ? '收起图表' : '展开完整图表';
+        dispatchReaderLayoutChange(expandCard);
+        if (!expanded && expandButton.getBoundingClientRect().top < 0) {
+          expandButton.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+
+      const copyError = target.closest('.lumi-mermaid-copy-error-btn');
+      const errorCard = copyError?.closest<HTMLElement>('.lumi-mermaid-container');
+      if (errorCard) {
+        const code = safeDecodeURIComponent(errorCard.dataset.mermaidCode ?? '');
+        const error = errorCard.querySelector('[data-mermaid-error-message]')?.textContent ?? '';
+        const copied = await copyTextToClipboard(formatMermaidDiagnostic(code, error));
+        latest.showToast(copied ? '已复制源码与报错' : '复制失败，请重试');
+        return;
+      }
+
       const mermaidRetryBtn = target.closest('.lumi-mermaid-retry-btn') as HTMLButtonElement | null;
       if (mermaidRetryBtn) {
         const container = mermaidRetryBtn.closest<HTMLElement>('.lumi-mermaid-container');
         if (container) {
           container.removeAttribute('data-mermaid-rendered');
           container.removeAttribute('data-mermaid-theme');
+          container.removeAttribute('data-mermaid-look');
           void latest.hydrateMermaidContainers(container);
         }
         return;
@@ -541,11 +631,27 @@ export function useMarkdownContentEvents(options: UseMarkdownContentEventsOption
 
     // B-30：change 也走 ref 转发，handleTaskChange 身份变化同样不应重绑监听。
     const handleChange = (e: Event) => delegatedRef.current.handleTaskChange(e);
+    const handleToggle = (event: Event) => {
+      if (event.target instanceof Element && event.target.matches('.lumi-mermaid-error-details')) {
+        dispatchReaderLayoutChange(event.target);
+      }
+    };
+    const handleDoubleClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const container = event.target
+        .closest('.mermaid-svg-container')
+        ?.closest<HTMLElement>('.lumi-mermaid-container');
+      if (container) void runMermaidAction(container, 'zoom');
+    };
     contentEl.addEventListener('click', handleClick);
     contentEl.addEventListener('change', handleChange);
+    contentEl.addEventListener('dblclick', handleDoubleClick);
+    contentEl.addEventListener('toggle', handleToggle, true);
     return () => {
       contentEl.removeEventListener('click', handleClick);
       contentEl.removeEventListener('change', handleChange);
+      contentEl.removeEventListener('dblclick', handleDoubleClick);
+      contentEl.removeEventListener('toggle', handleToggle, true);
     };
   }, [contentRef, safeSetTimeout]);
 }

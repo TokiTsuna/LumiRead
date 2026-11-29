@@ -49,7 +49,10 @@ export function exportHighlightsToMarkdown(
 }
 
 export function downloadText(text: string, filename: string, mimeType: string): void {
-  const blob = new Blob([text], { type: mimeType });
+  downloadBlob(new Blob([text], { type: mimeType }), filename);
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.style.display = 'none';

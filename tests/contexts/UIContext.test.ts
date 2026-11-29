@@ -200,6 +200,7 @@ test('isEqualSettings 逐字段判等：等值、键顺序无关、单字段变�
     readingSpeedCpm: DEFAULT_SETTINGS.readingSpeedCpm,
     ttsPitch: DEFAULT_SETTINGS.ttsPitch,
     ttsRate: DEFAULT_SETTINGS.ttsRate,
+    mermaidLook: DEFAULT_SETTINGS.mermaidLook,
     enableMermaid: DEFAULT_SETTINGS.enableMermaid,
     readingMode: DEFAULT_SETTINGS.readingMode,
     textAlign: DEFAULT_SETTINGS.textAlign,

@@ -12,6 +12,7 @@ import { countCodeLines } from '@/utils/codeLines';
 import { decodeHtmlEntities, escapeHtml, HTML_TAG_REGEX } from '@/utils/htmlUtils';
 import { normalizeHeadingSlug } from '@/utils/wikiLinks';
 import { makeProtectStart, makeProtectEnd } from '@/utils/protectTokens';
+import { detectMermaidDiagramType, renderMermaidLoadingHtml } from '@/utils/mermaidTemplates';
 import { chunkDocumentHtml, type RawDocument } from './documentWorkerProtocol';
 import { KatexNotReadyError, preloadKatex, transformMathInProtected } from '../markdown/math';
 import { transformObsidianHighlightsInProtected } from '../markdown/highlights';
@@ -239,31 +240,27 @@ export async function renderMarkdown(
         if (baseLang === 'mermaid') {
           const cleanCode = text.trim();
           const encoded = encodeURIComponent(cleanCode);
+          const source = highlightCode(cleanCode, 'mermaid').html;
           return `
             <!--LUMI_MERMAID_START-->${makeProtectStart('mermaid')}<div class="lumi-mermaid-container my-6 border border-m3e-outline-variant/65 bg-m3e-container-low rounded-m3e-md overflow-hidden font-sans select-none shadow-m3e-1" data-mermaid-code="${encoded}" data-mermaid-rendered="false">
-              <div class="lumi-mermaid-header flex items-center justify-between px-3.5 py-2 bg-m3e-container-default border-b border-m3e-outline-variant/50 text-xs font-mono select-none text-m3e-on-surface">
-                <div class="flex items-center gap-2 font-bold tracking-wider text-[11px]">
-                  <span aria-hidden="true" class="size-2 rounded-full bg-m3e-primary inline-block"></span>
-                  <span class="text-m3e-on-surface">MERMAID DIAGRAM</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" class="lumi-mermaid-copy-btn" title="复制 Mermaid 源码">
-                    <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                    <span>COPY</span>
-                  </button>
-                  <button type="button" class="lumi-mermaid-zoom-btn" title="全屏放大与漫游 (Zoom/Pan)">
-                    <svg aria-hidden="true" class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
-                    <span>ZOOM</span>
-                  </button>
+              <div data-lumi-decoration="true" class="lumi-mermaid-header flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-m3e-container-default border-b border-m3e-outline-variant/50 text-xs font-mono select-none text-m3e-on-surface">
+                <span class="font-bold tracking-wider text-[11px]">${detectMermaidDiagramType(cleanCode)}</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <div role="group" aria-label="显示内容" class="flex gap-0.5">
+                    <button type="button" class="lumi-mermaid-tool-btn" data-mermaid-view-action="diagram" aria-pressed="true">图表</button>
+                    <button type="button" class="lumi-mermaid-tool-btn" data-mermaid-view-action="source" aria-pressed="false">源码</button>
+                  </div>
+                  <button type="button" class="lumi-mermaid-tool-btn lumi-mermaid-copy-btn" title="复制 Mermaid 源码">复制源码</button>
+                  <button type="button" class="lumi-mermaid-tool-btn" data-mermaid-action="copy-png">复制 PNG</button>
+                  <button type="button" class="lumi-mermaid-tool-btn" data-mermaid-action="svg">导出 SVG</button>
+                  <button type="button" class="lumi-mermaid-tool-btn" data-mermaid-action="png">导出 PNG</button>
+                  <button type="button" class="lumi-mermaid-tool-btn lumi-mermaid-zoom-btn" data-mermaid-action="zoom" title="全屏放大与漫游 (Zoom/Pan)">ZOOM</button>
                 </div>
               </div>
               <div class="lumi-mermaid-body p-4 sm:p-6 flex justify-center overflow-x-auto min-h-[100px] items-center">
-                <div class="lumi-mermaid-loading flex items-center gap-2 text-m3e-on-surface-variant font-mono text-xs">
-                  <span aria-hidden="true" class="inline-block size-2 bg-m3e-primary rounded-full animate-ping"></span>
-                  <span>RENDERING DIAGRAM...</span>
-                </div>
+                ${renderMermaidLoadingHtml()}
               </div>
-              <pre class="hidden mermaid-print-source">${escapeHtml(cleanCode)}</pre>
+              <pre data-lumi-decoration="true" class="lumi-mermaid-source mermaid-print-source"><code class="hljs language-mermaid">${source}</code></pre>
             </div>${makeProtectEnd('mermaid')}<!--LUMI_MERMAID_END-->
           `;
         }

@@ -9,6 +9,7 @@ interface ModalShellProps {
   modalId: string;
   isOpen: boolean;
   onClose: () => void;
+  onEscape?: () => void;
   onExited?: () => void;
   exitMs?: number;
   titleId: string;
@@ -24,6 +25,7 @@ export function ModalShell({
   modalId,
   isOpen,
   onClose,
+  onEscape = onClose,
   onExited,
   exitMs,
   titleId,
@@ -46,7 +48,7 @@ export function ModalShell({
     modalId,
     panelRef,
     initialFocusRef,
-    onEscape: isOpen ? onClose : undefined,
+    onEscape: isOpen ? onEscape : undefined,
   });
 
   useEffect(() => {
@@ -64,11 +66,11 @@ export function ModalShell({
       if (overlays[overlays.length - 1] !== overlayRef.current) return;
       event.preventDefault();
       event.stopPropagation();
-      if (isOpen && !event.repeat) onClose();
+      if (isOpen && !event.repeat) onEscape();
     };
     window.addEventListener('keydown', handleEscape, true);
     return () => window.removeEventListener('keydown', handleEscape, true);
-  }, [hasProvider, isPresent, isOpen, onClose]);
+  }, [hasProvider, isPresent, isOpen, onEscape]);
 
   if (!isPresent || typeof document === 'undefined') return null;
 

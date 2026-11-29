@@ -12,6 +12,7 @@ import {
   renderMermaidSvgSafe,
 } from '@/services/mermaidService';
 import { createPurifier } from '@/utils/sanitizeFactory';
+import { READER_LAYOUT_CHANGE_EVENT } from '@/utils/readerScroll';
 import type { BookMetadata, EpubChapter, Highlight, TextSelectionData } from '@/types/reader';
 import { createAppHarness } from '../helpers/appHarness';
 import { installTestClock } from '../helpers/async';
@@ -193,6 +194,30 @@ describe('双 Viewer 完整挂载', () => {
       assert.equal(selections[0].targetId, 'heading-0');
       assert.equal(selections[0].rect.width, 120);
       assert.equal(app.ui.textSelection?.text, 'Select');
+
+      const card = content.querySelector<HTMLElement>('.lumi-mermaid-container');
+      const sourceButton = card?.querySelector<HTMLButtonElement>(
+        '[data-mermaid-view-action="source"]',
+      );
+      const diagramButton = card?.querySelector<HTMLButtonElement>(
+        '[data-mermaid-view-action="diagram"]',
+      );
+      const svg = card?.querySelector('.mermaid-svg-container > svg');
+      assert.ok(card && sourceButton && diagramButton && svg);
+      let layoutChanges = 0;
+      card.addEventListener(READER_LAYOUT_CHANGE_EVENT, () => layoutChanges++);
+      await app.run(() => sourceButton.click());
+      assert.equal(card.dataset.mermaidView, 'source');
+      assert.equal(sourceButton.getAttribute('aria-pressed'), 'true');
+      assert.equal(card.querySelector('.mermaid-print-source .hljs-keyword')?.textContent, 'graph');
+      assert.equal(
+        card.querySelector('.lumi-mermaid-header')?.getAttribute('data-lumi-decoration'),
+        'true',
+      );
+      await app.run(() => diagramButton.click());
+      assert.equal(card.querySelector('.mermaid-svg-container > svg'), svg);
+      assert.equal(layoutChanges, 2);
+
       const zoom = content.querySelector<HTMLButtonElement>('.lumi-mermaid-zoom-btn');
       assert.ok(zoom);
       await app.run(() => zoom.click());

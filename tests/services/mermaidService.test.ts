@@ -19,8 +19,9 @@ import {
 } from '../../src/services/mermaidService.ts';
 import { installDomGlobals } from '../helpers/jsdom.ts';
 import { createDomHarness } from '../helpers/jsdomHarness.ts';
+import { contrastRatio } from '../helpers/colorContrast';
 
-test('[Fix 15/22] Mermaid 流程图节点和边文本保留在原生 SVG text 中', async () => {
+test('Mermaid 经典与手绘使用原生 SVG 文本，文档内配置无法覆盖安全设置和阅读配色', async () => {
   const { stdout } = await promisify(execFile)(process.execPath, [
     fileURLToPath(new URL('../../node_modules/vite-node/vite-node.mjs', import.meta.url)),
     fileURLToPath(new URL('../helpers/renderMermaidFlowchart.ts', import.meta.url)),
@@ -28,17 +29,19 @@ test('[Fix 15/22] Mermaid 流程图节点和边文本保留在原生 SVG text �
   const results: MermaidRenderResult[] = JSON.parse(stdout);
   const env = await installDomGlobals();
   try {
-    assert.equal(results.length, 2, '浅色和深色主题均需真实渲染');
-    for (const result of results) {
+    assert.equal(results.length, 2);
+    for (const [index, result] of results.entries()) {
       assert.equal(result.success, true, result.error);
       const host = env.document.createElement('div');
       host.innerHTML = result.svg ?? '';
       assert.equal(host.querySelector('foreignObject'), null, '流程图应使用原生 SVG 标签');
       const labels = Array.from(host.querySelectorAll('svg text'), el => el.textContent).join(' ');
-      for (const label of ['开始阅读', '下一步', '完成阅读']) {
+      for (const label of ['开始阅读', '下一步', '完成阅读', '阅读流程']) {
         assert.ok(labels.includes(label), `SVG text 必须保留 ${label}`);
       }
       assert.ok(host.querySelector('text tspan'), '节点文本应包含原生 tspan');
+      assert.match(result.svg ?? '', index === 0 ? /#ffe4e8/i : /#0c4230/i);
+      assert.equal(Boolean(host.querySelector('.rough-node')), index === 1);
     }
   } finally {
     env.restore();
@@ -165,6 +168,54 @@ async function renderLargeSvg(code: string, theme = 'light', filler = C30_FILLER
 test('Mermaid 净化无 SVG 根节点时不重新注入孤立 style', async () => {
   const { sanitizeSvg } = await import('../../src/services/mermaidService.ts');
   assert.equal(sanitizeSvg('<style>.node { fill: red; }</style><script>bad()</script>'), '');
+});
+
+test('Mermaid 五个主题使用独立且符合 AA 的原生配色', async () => {
+  const { getMermaidThemeVariables } = await import('@/services/mermaidTheme');
+  const palettes = new Set<string>();
+  for (const theme of ['paper', 'sepia', 'dark', 'forest', 'amber']) {
+    const colors = getMermaidThemeVariables(theme);
+    palettes.add(colors.primaryColor);
+    for (const [fg, bg, minimum] of [
+      [colors.primaryTextColor, colors.primaryColor, 4.5],
+      [colors.textColor, colors.background, 4.5],
+      [colors.textColor, colors.clusterBkg, 4.5],
+      [colors.textColor, colors.edgeLabelBackground, 4.5],
+      [colors.primaryBorderColor, colors.primaryColor, 3],
+      [colors.clusterBorder, colors.background, 3],
+      [colors.lineColor, colors.clusterBkg, 3],
+    ] as const) {
+      assert.ok(contrastRatio(fg, bg) >= minimum, `${theme}: ${fg} / ${bg}`);
+    }
+  }
+  assert.equal(palettes.size, 5);
+});
+
+test('Mermaid SVG 缓存按阅读主题和 look 隔离，同组合可同步读取', async () => {
+  clearMermaidCache();
+  const code = 'flowchart LR\n CacheA-->CacheB';
+  try {
+    for (const [theme, look, id] of [
+      ['paper', 'classic', 'paper-classic'],
+      ['paper', 'handDrawn', 'paper-sketch'],
+      ['sepia', 'classic', 'sepia-classic'],
+      ['dark', 'classic', 'dark-classic'],
+      ['forest', 'classic', 'forest-classic'],
+      ['amber', 'classic', 'amber-classic'],
+    ] as const) {
+      assert.equal(getCachedMermaidSvg(code, theme, look), null);
+      const result = await renderMermaidSvgSafe(code, theme, {
+        look,
+        renderFn: async () => ({ svg: `<svg id="${id}"><g /></svg>` }),
+      });
+      assert.ok(result.svg?.includes(id));
+      assert.equal(getCachedMermaidSvg(code, theme, look), result.svg);
+    }
+    assert.match(getCachedMermaidSvg(code, 'paper') ?? '', /paper-classic/);
+    assert.match(getCachedMermaidSvg(code, 'paper', 'handDrawn') ?? '', /paper-sketch/);
+  } finally {
+    clearMermaidCache();
+  }
 });
 
 test('14. Mermaid 服务安全渲染与缓存接口 (renderMermaidSvgSafe & Cache)', async () => {
@@ -437,7 +488,7 @@ test('[C-30] 同一源码在浅色/深色主题下分别缓存（cacheKey 含 th
     await renderLargeSvg(code, 'dark', 'x'.repeat(16));
     assert.ok(getCachedMermaidSvg(code, 'light'));
     assert.ok(getCachedMermaidSvg(code, 'dark'));
-    assert.ok(getCachedMermaidSvg(code, 'forest'), 'forest 归一化为深色主题缓存键');
+    assert.equal(getCachedMermaidSvg(code, 'forest'), null, 'forest 保留独立缓存键');
   } finally {
     clearMermaidCache();
   }

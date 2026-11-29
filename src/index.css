@@ -1351,33 +1351,33 @@
   }
 }
 
-.reader-content
-  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn) {
+:is(.reader-content, .mermaid-error-panel)
+  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn) {
   @apply flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase;
   border: 1px solid color-mix(in srgb, var(--m3e-outline-variant) 75%, transparent);
   background: var(--m3e-surface-container-low);
   color: var(--m3e-on-surface);
 }
 
-.reader-content
-  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn):hover {
+:is(.reader-content, .mermaid-error-panel)
+  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn):enabled:hover {
   background: var(--m3e-state-hover);
 }
 
-.reader-content
-  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-copy-btn, .lumi-mermaid-zoom-btn):active {
+:is(.reader-content, .mermaid-error-panel)
+  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn):active {
   background: var(--m3e-state-pressed);
 }
 
-.reader-content
-  :is(
-    .code-wrap-btn,
-    .copy-code-btn,
-    .lumi-mermaid-copy-btn,
-    .lumi-mermaid-zoom-btn
-  ):focus-visible {
+:is(.reader-content, .mermaid-error-panel)
+  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn):focus-visible {
   outline: 2px solid var(--m3e-primary);
   outline-offset: 2px;
+}
+
+.reader-content .lumi-mermaid-tool-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .reader-content :is(.copy-code-btn, .lumi-mermaid-copy-btn)[data-copied='true'] {
@@ -1386,10 +1386,100 @@
   border-color: transparent;
 }
 
-.reader-content .code-wrap-btn[aria-pressed='true'] {
+.reader-content :is(.code-wrap-btn, .lumi-mermaid-tool-btn)[aria-pressed='true'] {
   background: var(--m3e-secondary-container);
   color: var(--m3e-on-secondary-container);
   border-color: transparent;
+}
+
+.reader-content .lumi-mermaid-container > .mermaid-print-source {
+  display: none;
+}
+
+.reader-content .lumi-mermaid-expand-btn {
+  display: none;
+}
+
+@media screen {
+  .reader-content:not(.epub-content--paginated)
+    .lumi-mermaid-container[data-mermaid-large]
+    .lumi-mermaid-expand-btn {
+    display: flex;
+    margin: 0.5rem auto 0;
+  }
+
+  .reader-content:not(.epub-content--paginated)
+    .lumi-mermaid-container[data-mermaid-large]:not([data-mermaid-expanded])
+    .lumi-mermaid-preview {
+    position: relative;
+    max-height: 480px;
+    overflow: clip;
+  }
+
+  .reader-content:not(.epub-content--paginated)
+    .lumi-mermaid-container[data-mermaid-large]:not([data-mermaid-expanded])
+    .lumi-mermaid-preview::after {
+    position: absolute;
+    inset: auto 0 0;
+    height: 4rem;
+    background: linear-gradient(transparent, var(--m3e-surface-container-low));
+    content: '';
+    pointer-events: none;
+  }
+
+  .reader-content .lumi-mermaid-container[data-mermaid-view='source'] > .lumi-mermaid-body {
+    display: none;
+  }
+
+  .reader-content .lumi-mermaid-container[data-mermaid-view='source'] > .mermaid-print-source {
+    display: block;
+    padding: 1rem;
+    user-select: text;
+  }
+
+  .epub-content--paginated .lumi-mermaid-container > .mermaid-print-source {
+    max-height: calc(100vh - 17rem);
+    overflow-y: auto;
+  }
+
+  .reader-content.epub-content--paginated .lumi-mermaid-error-source {
+    max-height: min(18rem, 45vh);
+    overflow-y: auto;
+  }
+}
+
+:is(.reader-content, .mermaid-error-panel) .lumi-mermaid-error-source {
+  max-height: 18rem;
+  overflow: auto;
+  user-select: text;
+  font-family: 'Maple Mono NF CN', Consolas, Monaco, monospace;
+  font-size: 0.75rem;
+}
+
+.lumi-mermaid-error-row {
+  display: grid;
+  grid-template-columns: 4ch 1fr;
+  gap: 1ch;
+  padding-inline: 0.5rem;
+}
+
+.lumi-mermaid-error-row [data-mermaid-line-number] {
+  text-align: right;
+  user-select: none;
+}
+
+.lumi-mermaid-error-row[data-mermaid-error-line] {
+  border-inline-start: 3px solid var(--m3e-primary);
+  background: var(--m3e-primary-container);
+  color: var(--m3e-on-primary-container);
+}
+
+.mermaid-canvas-grid {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--m3e-on-surface) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
 }
 
 .reader-content:not(.epub-content)
@@ -1445,28 +1535,28 @@
   overflow-wrap: anywhere;
 }
 
-.reader-content .hljs {
+:is(.reader-content, .mermaid-source-drawer) .hljs {
   --code-add-fg: var(--code-string);
   --code-del-fg: var(--code-keyword);
 }
 
-.reader-content .hljs,
-.reader-content .hljs .hljs-subst {
+:is(.reader-content, .mermaid-source-drawer) .hljs,
+:is(.reader-content, .mermaid-source-drawer) .hljs .hljs-subst {
   color: var(--code-fg);
 }
 
-.reader-content .hljs .hljs-variable.language_,
-.reader-content
+:is(.reader-content, .mermaid-source-drawer) .hljs .hljs-variable.language_,
+:is(.reader-content, .mermaid-source-drawer)
   .hljs
   :is(.hljs-doctag, .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-type) {
   color: var(--code-keyword);
 }
 
-.reader-content .hljs :is(.hljs-title, .hljs-section) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-title, .hljs-section) {
   color: var(--code-title);
 }
 
-.reader-content
+:is(.reader-content, .mermaid-source-drawer)
   .hljs
   :is(
     .hljs-attr,
@@ -1483,38 +1573,38 @@
   color: var(--code-const);
 }
 
-.reader-content .hljs :is(.hljs-regexp, .hljs-string) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-regexp, .hljs-string) {
   color: var(--code-string);
 }
 
-.reader-content .hljs :is(.hljs-built_in, .hljs-bullet, .hljs-symbol) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-built_in, .hljs-bullet, .hljs-symbol) {
   color: var(--code-builtin);
 }
 
-.reader-content .hljs :is(.hljs-comment, .hljs-code, .hljs-formula) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-comment, .hljs-code, .hljs-formula) {
   color: var(--code-comment);
 }
 
-.reader-content
+:is(.reader-content, .mermaid-source-drawer)
   .hljs
   :is(.hljs-tag, .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo) {
   color: var(--code-tag);
 }
 
-.reader-content .hljs :is(.hljs-comment, .hljs-emphasis) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-comment, .hljs-emphasis) {
   font-style: italic;
 }
 
-.reader-content .hljs :is(.hljs-section, .hljs-strong) {
+:is(.reader-content, .mermaid-source-drawer) .hljs :is(.hljs-section, .hljs-strong) {
   font-weight: 600;
 }
 
-.reader-content .hljs .hljs-addition {
+:is(.reader-content, .mermaid-source-drawer) .hljs .hljs-addition {
   color: var(--code-add-fg);
   background-color: color-mix(in srgb, var(--code-add-fg) 12%, transparent);
 }
 
-.reader-content .hljs .hljs-deletion {
+:is(.reader-content, .mermaid-source-drawer) .hljs .hljs-deletion {
   color: var(--code-del-fg);
   background-color: color-mix(in srgb, var(--code-del-fg) 12%, transparent);
 }
@@ -2115,8 +2205,12 @@
   }
 
   .reader-content
-    .lumi-mermaid-container[data-mermaid-rendered='rendered'][data-mermaid-theme='dark'] {
-    background: #202124 !important;
+    .lumi-mermaid-container[data-mermaid-rendered='rendered']:is(
+      [data-mermaid-theme='dark'],
+      [data-mermaid-theme='forest'],
+      [data-mermaid-theme='amber']
+    ) {
+    background: var(--m3e-surface-container-low) !important;
     print-color-adjust: exact;
   }
 
