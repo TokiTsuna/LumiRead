@@ -1360,7 +1360,7 @@
 }
 
 :is(.reader-content, .mermaid-error-panel)
-  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn):enabled:hover {
+  :is(.code-wrap-btn, .copy-code-btn, .lumi-mermaid-tool-btn):where(:enabled):hover {
   background: var(--m3e-state-hover);
 }
 

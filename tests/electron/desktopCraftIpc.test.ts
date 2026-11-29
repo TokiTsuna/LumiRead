@@ -8,7 +8,7 @@ import { createIpcHandlers, isMainWindowSender, type IpcSenderEvent } from '../.
 import { createSourceFileToken } from '../../electron/sourceFiles';
 
 function setup(t: TestContext) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lumiread-desktop-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lumiread-desktop-')));
   const sessions = createBookSessions();
   t.after(async () => {
     await sessions.clear();
