@@ -47,9 +47,7 @@ export function TextRuleEditor({ rules = [], onChange }: Props) {
     <fieldset className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-3">
       <legend className="sr-only">文本清洗（TXT、Markdown）</legend>
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
-          // 文本清洗（TXT、Markdown）
-        </h3>
+        <h4 className="text-sm font-semibold">文本清洗（TXT、Markdown）</h4>
         <span className="rounded-full bg-m3e-container-high px-2 py-0.5 font-mono text-[10px] font-medium text-m3e-on-surface-variant">
           {rules.length} / 100
         </span>
@@ -133,7 +131,7 @@ export function TextRuleEditor({ rules = [], onChange }: Props) {
           ))}
         </ol>
       ) : null}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center">
+      <div className="grid grid-cols-2 items-center gap-2">
         <input
           aria-label="查找文字"
           placeholder="查找文字"
@@ -151,7 +149,7 @@ export function TextRuleEditor({ rules = [], onChange }: Props) {
           onKeyDown={handleInputKeyDown}
           className={INPUT_CLASS}
         />
-        <div className="flex items-center gap-1.5">
+        <div className="col-span-2 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={!canSubmit}

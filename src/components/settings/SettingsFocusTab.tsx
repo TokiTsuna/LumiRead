@@ -32,8 +32,8 @@ export function SettingsFocusTab({
   const id = useId();
   const rulerOn = settings.focusRulerEnabled ?? false;
   return (
-    <div className="space-y-4">
-      <div className="space-y-4 rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
+    <div className="space-y-5">
+      <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-1">
             <span id={`${id}-ruler`} className="font-semibold">
@@ -83,7 +83,7 @@ export function SettingsFocusTab({
           />
         </div>
       </div>
-      <div className="space-y-4 rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
+      <div className="space-y-4 border-t border-m3e-outline-variant/60 pt-4">
         <div className="space-y-2">
           <label htmlFor={`${id}-sound`} className="block font-semibold">
             环境音景
@@ -114,7 +114,7 @@ export function SettingsFocusTab({
           onChange={ambientSoundVolume => onUpdateSettings({ ambientSoundVolume })}
         />
       </div>
-      <div className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
+      <div className="border-t border-m3e-outline-variant/60 pt-4">
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-1">
             <span id={`${id}-gamepad`} className="font-semibold">

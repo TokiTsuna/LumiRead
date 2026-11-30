@@ -184,6 +184,90 @@ test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可�
   }
 });
 
+test('设置页按弹窗宽度重排，键盘导航和实时预览在三种布局中生效', async () => {
+  const handle = await launchLumiRead({ windowSize: { width: 840, height: 580 } });
+  try {
+    const { app, page } = handle;
+    const trigger = page.getByRole('button', { name: 'Reader Settings' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '阅读器设置' });
+    const tabs = dialog.getByRole('tablist', { name: '设置分类' });
+    const typography = tabs.getByRole('tab', { name: '排版与版式' });
+    const appearance = tabs.getByRole('tab', { name: '外观与主题' });
+    const size = dialog.getByRole('slider', { name: '字号' });
+    const lineHeight = dialog.getByRole('slider', { name: '行距' });
+    const preview = dialog.getByRole('region', { name: '实时预览' });
+    const sample = preview.getByRole('region', { name: '样文' });
+
+    await expect(tabs).toHaveAttribute('aria-orientation', 'horizontal');
+    for (const slider of [size, lineHeight]) {
+      await expect(slider).toBeInViewport({ ratio: 1 });
+      await slider.click({ trial: true });
+    }
+    expect((await preview.boundingBox())!.x).toBeGreaterThan(
+      (await lineHeight.boundingBox())!.x + (await lineHeight.boundingBox())!.width,
+    );
+    await dialog.getByRole('button', { name: '增大字号' }).click();
+    await expect(sample.getByText(/窗边的书/)).toHaveCSS('font-size', '19px');
+    await dialog.getByLabel('字体').selectOption('serif');
+    await expect(sample.getByText(/窗边的书/)).toHaveCSS('font-family', /Source Serif 4/);
+
+    const widthOfSampleText = () => sample.getByText(/窗边的书/).evaluate(el => el.clientWidth);
+    const originalSampleWidth = await widthOfSampleText();
+    await dialog.getByRole('slider', { name: '版宽' }).press('End');
+    await expect(preview.getByText('100% 全宽')).toBeVisible();
+    expect(await widthOfSampleText()).toBeGreaterThan(originalSampleWidth);
+    await expect(preview).toBeInViewport();
+
+    await typography.press('ArrowRight');
+    await expect(appearance).toBeFocused();
+    await expect(preview).toBeVisible();
+    await appearance.press('ArrowLeft');
+    await expect(typography).toBeFocused();
+
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setSize(1200, 800);
+    });
+    await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
+    await typography.press('ArrowDown');
+    await expect(appearance).toBeFocused();
+    await appearance.press('End');
+    await expect(tabs.getByRole('tab', { name: '数据与备份' })).toBeFocused();
+    await expect(preview).toBeHidden();
+    await tabs.getByRole('tab', { name: '数据与备份' }).press('Home');
+
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setSize(840, 740);
+      win.webContents.setZoomFactor(1.5);
+    });
+    await expect(tabs).toHaveAttribute('aria-orientation', 'horizontal');
+    await expect(preview).toBeHidden();
+    const showPreview = dialog.getByRole('button', { name: '预览', exact: true });
+    await expect(showPreview).toHaveAttribute('aria-expanded', 'false');
+    await showPreview.press('Enter');
+    await expect(preview).toBeVisible();
+    await dialog.getByRole('button', { name: '收起预览' }).press('Enter');
+    await expect(preview).toBeHidden();
+
+    const reset = dialog.getByRole('button', { name: '恢复默认设置' });
+    await reset.press('Enter');
+    const confirmation = page.getByRole('dialog', { name: '恢复默认设置？' });
+    await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(confirmation).toBeHidden();
+    await expect(reset).toBeFocused();
+    await expect(size).toHaveValue('19');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await handle.assertNoRuntimeErrors();
+  } finally {
+    await handle.close();
+  }
+});
+
 test('侧栏导航高度固定，拖拽和键盘可调宽，重载后保留宽度并可双击复位', async () => {
   const handle = await launchLumiRead({ filePath: FIXTURE_EPUB });
   try {

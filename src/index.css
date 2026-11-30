@@ -2,6 +2,88 @@
 @tailwind components;
 @tailwind utilities;
 
+.settings-preview-page {
+  max-height: 18rem;
+}
+
+@container reader-settings (max-width: 379px) {
+  .settings-footer-status {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
+}
+
+@container reader-settings (min-width: 620px) {
+  .settings-tabs {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .settings-tab-icon {
+    display: block;
+  }
+}
+
+@container reader-settings (min-width: 760px) {
+  .settings-panel-with-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .settings-panel-with-preview .settings-panel-heading {
+    grid-area: 1 / 1;
+  }
+
+  .settings-panel-with-preview .settings-fields {
+    grid-area: 2 / 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .settings-preview-toggle {
+    display: none;
+  }
+
+  .settings-preview {
+    @apply border-l border-m3e-outline-variant/60 bg-m3e-container-low/60;
+    display: flex;
+    grid-area: 1 / 2 / span 2;
+    padding: 1rem;
+  }
+
+  .settings-preview-page {
+    flex: 1 1 auto;
+    max-height: 28rem;
+  }
+}
+
+@container reader-settings (min-width: 1000px) {
+  .settings-layout {
+    --settings-tab-orientation: vertical;
+    flex-direction: row;
+  }
+
+  .settings-tabs {
+    @apply border-b-0 border-r border-m3e-outline-variant/60;
+    width: 10rem;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    overflow-y: auto;
+    padding-top: 1rem;
+  }
+
+  .settings-tab {
+    justify-content: flex-start;
+    padding-inline: 0.75rem;
+  }
+
+  .settings-preview {
+    padding: 1.25rem;
+  }
+}
+
 /* Maple Mono NF CN v7.9 的完整字形随包提供，许可证见 public/licenses/maple-mono.txt。
  * 正文的 Inter 和 Source Serif 4 仍由 @fontsource 提供拉丁字形，CJK 使用系统回退。
  * 两个 Viewer 在恢复初始滚动位置前会等待 document.fonts.ready。 */

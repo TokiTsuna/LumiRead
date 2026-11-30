@@ -3,7 +3,7 @@ import { Check } from 'lucide-react';
 import { cn } from '@/components/ui/m3e';
 import { M3ESwitch } from '@/components/ui/M3ESwitch';
 import { DEFAULT_M3E_SEED } from '@/schemas/reader';
-import { ReaderSettings, THEME_CONFIGS } from '../../types/reader';
+import { THEME_CONFIGS, type ReaderSettings } from '@/types/reader';
 
 const SEED_PRESETS = [
   { label: '鸢尾紫', color: DEFAULT_M3E_SEED, swatch: 'bg-[#6750a4]' },
@@ -31,13 +31,10 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
   const seed = settings.m3eSeed?.toLowerCase() ?? DEFAULT_M3E_SEED;
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Theme Color Cards */}
-      <div className="space-y-3">
-        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
-          // 主题配色方案 (COLOR THEMES)
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className="space-y-5">
+      <section className="space-y-2.5">
+        <h4 className="text-sm font-semibold">主题配色</h4>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
           {THEME_CONFIGS.map(t => {
             const isSelected = settings.theme === t.id;
             return (
@@ -47,51 +44,32 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
                 aria-pressed={isSelected}
                 onClick={() => onUpdateSettings({ theme: t.id })}
                 className={cn(
-                  'p-4 rounded-m3e-lg border text-left flex items-center justify-between gap-3 cursor-pointer group transition-[background-color,border-color,box-shadow,transform] duration-m3e-spatial-fast ease-m3e-spatial-fast active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                  'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-m3e-md border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
                   isSelected
-                    ? 'bg-m3e-primary-container text-m3e-on-primary-container border-m3e-primary ring-1 ring-m3e-primary shadow-m3e-1'
-                    : 'bg-m3e-container-low text-m3e-on-surface border-m3e-outline-variant/70 hover:bg-m3e-container-default hover:border-m3e-outline',
+                    ? 'border-m3e-primary bg-m3e-primary-container text-m3e-on-primary-container'
+                    : 'border-m3e-outline-variant/70 text-m3e-on-surface hover:bg-m3e-state-hover',
                 )}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm">{t.name}</span>
-                    {isSelected && (
-                      <span className="rounded-full bg-m3e-primary text-m3e-on-primary px-2 py-0.5 font-mono text-[9px] font-bold">
-                        ACTIVE
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={cn(
-                      'text-[11px] font-sans',
-                      isSelected ? 'text-m3e-on-primary-container' : 'text-m3e-on-surface-variant',
-                    )}
-                  >
-                    {t.desc}
-                  </p>
-                </div>
-
-                {/* Theme Swatch Preview */}
-                <div
+                <span
                   aria-hidden="true"
                   className={cn(
-                    'flex size-10 shrink-0 items-center justify-center rounded-m3e-md border-2 font-serif text-xs font-bold shadow-m3e-1',
+                    'flex size-8 shrink-0 items-center justify-center rounded-m3e-sm border font-serif text-xs',
                     t.bg,
                     t.text,
                     t.border,
                   )}
                 >
-                  {isSelected ? <Check className="size-4 stroke-[3]" /> : 'Aa'}
-                </div>
+                  {isSelected ? <Check className="size-4" /> : 'Aa'}
+                </span>
+                <span className="text-xs font-semibold">{t.name}</span>
               </button>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      <section className="space-y-3 rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4">
-        <h3 className="text-xs font-bold text-m3e-on-surface">M3E 动态配色</h3>
+      <section className="space-y-3 border-t border-m3e-outline-variant/60 pt-4">
+        <h4 className="text-sm font-semibold">动态配色</h4>
         <div className="flex items-center justify-between gap-4">
           <span id={dynamicToggleLabelId} className="text-xs text-m3e-on-surface">
             启用动态强调色
@@ -148,17 +126,14 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
         ) : null}
       </section>
 
-      {/* Functional Toggles */}
-      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-3">
-        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
-          // 功能与扩展开关 (EXTENSIONS)
-        </h3>
+      <section className="space-y-3 border-t border-m3e-outline-variant/60 pt-4">
+        <h4 className="text-sm font-semibold">扩展功能</h4>
         <div className="flex items-center justify-between gap-4 py-1">
           <div>
             <div id={mermaidToggleLabelId} className="font-bold text-xs text-m3e-on-surface">
               Mermaid 矢量图表引擎
             </div>
-            <div className="text-[10px] text-m3e-on-surface-variant">
+            <div className="text-xs text-m3e-on-surface-variant">
               自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表
             </div>
           </div>
@@ -193,7 +168,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
             aria-labelledby={codeLineNumbersToggleLabelId}
           />
         </div>
-      </div>
+      </section>
     </div>
   );
 };

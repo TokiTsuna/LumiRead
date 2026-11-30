@@ -135,9 +135,9 @@ export function SettingsDataTab({
 
   const disabled = busy || restoring;
   return (
-    <div className="space-y-4">
-      <section className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4 space-y-2.5">
-        <h3 className="text-sm font-bold text-m3e-on-surface">本地存储</h3>
+    <div className="space-y-5">
+      <section className="space-y-2.5">
+        <h4 className="text-sm font-semibold text-m3e-on-surface">本地存储</h4>
         <p className="text-xs text-m3e-on-surface-variant">
           {usage === undefined
             ? '正在读取空间占用…'
@@ -157,8 +157,8 @@ export function SettingsDataTab({
           </div>
         ) : null}
       </section>
-      <section className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low p-4 space-y-3">
-        <h3 className="text-sm font-bold text-m3e-on-surface">全库便携备份</h3>
+      <section className="space-y-3 border-t border-m3e-outline-variant/60 pt-4">
+        <h4 className="text-sm font-semibold text-m3e-on-surface">全库便携备份</h4>
         <p className="text-xs text-m3e-on-surface-variant">
           备份包含书架、阅读进度、高亮、批注、书签和设置。换设备后可重新打开原文件关联正文。
         </p>

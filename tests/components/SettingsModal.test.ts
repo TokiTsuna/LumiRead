@@ -35,21 +35,24 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
   const clock = installTestClock(t);
   const app = await createAppHarness();
   try {
-    await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 24, lineHeight: 1.7 });
+    await StorageService.saveSettings({
+      ...DEFAULT_SETTINGS,
+      fontSize: 24,
+      lineHeight: 1.7,
+      textReplaceRules: [{ find: '旧词', replace: '新词', enabled: true }],
+    });
     await app.render(React.createElement(SettingsModal));
     await app.run(() => app.ui.setIsSettingsOpen(true));
     assert.ok(app.document.body.querySelector('[role="dialog"]'));
     const tab = (text: string) => buttonWithText(app.document.body, text);
     assert.equal(tab('排版与版式').getAttribute('aria-selected'), 'true');
-    assert.equal(sliderWithLabel(app.document.body, '正文字号大小').value, '24');
+    assert.equal(sliderWithLabel(app.document.body, '字号').value, '24');
     await app.run(() =>
-      app.document.body
-        .querySelector<HTMLButtonElement>('[aria-label="增大正文字号大小"]')!
-        .click(),
+      app.document.body.querySelector<HTMLButtonElement>('[aria-label="增大字号"]')!.click(),
     );
     assert.equal(app.ui.settings.fontSize, 25);
     assert.equal(
-      sliderWithLabel(app.document.body, '正文字号大小').getAttribute('aria-valuetext'),
+      sliderWithLabel(app.document.body, '字号').getAttribute('aria-valuetext'),
       '25 px',
     );
     assert.equal(
@@ -58,13 +61,11 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
       '25px',
     );
     await app.run(() =>
-      app.document.body
-        .querySelector<HTMLButtonElement>('[aria-label="增大行间距 (Line Height)"]')!
-        .click(),
+      app.document.body.querySelector<HTMLButtonElement>('[aria-label="增大行距"]')!.click(),
     );
     assert.equal(app.ui.settings.lineHeight, 1.75, '小数步长应精确更新');
 
-    const input = sliderWithLabel(app.document.body, '正文字号大小');
+    const input = sliderWithLabel(app.document.body, '字号');
     const nativeValue = Object.getOwnPropertyDescriptor(
       app.window.HTMLInputElement.prototype,
       'value',
@@ -137,13 +138,11 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.equal(tab('语音与朗读').getAttribute('aria-selected'), 'true');
     assert.equal(app.document.body.querySelector('[data-settings-preview="body"]'), null);
     assert.equal(
-      sliderWithLabel(app.document.body, '朗读语速 (Playback Rate)').value,
+      sliderWithLabel(app.document.body, '朗读语速').value,
       String(DEFAULT_SETTINGS.ttsRate),
     );
     await app.run(() =>
-      app.document.body
-        .querySelector<HTMLButtonElement>('[aria-label="增大朗读语速 (Playback Rate)"]')!
-        .click(),
+      app.document.body.querySelector<HTMLButtonElement>('[aria-label="增大朗读语速"]')!.click(),
     );
     assert.equal(app.ui.settings.ttsRate, 1.1);
     await app.run(() => tab('专注阅读').click());
@@ -182,7 +181,21 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.ok(keys.includes('Page Down'));
     assert.equal(app.document.body.querySelector('input[type="range"]'), null);
 
-    await app.run(() => buttonWithText(app.document.body, '恢复默认设置').click());
+    const reset = buttonWithText(app.document.body, '恢复默认设置');
+    await app.run(() => reset.click());
+    const confirmation = app.document.querySelector<HTMLElement>('[data-modal="settings-reset"]')!;
+    assert.match(confirmation.textContent ?? '', /清空/);
+    assert.equal(app.ui.settings.textReplaceRules?.length, 1);
+    assert.equal(app.document.activeElement, buttonWithText(confirmation, '取消'));
+    await app.run(() => buttonWithText(confirmation, '取消').click());
+    assert.equal(app.ui.settings.fontSize, 30);
+    await app.run(() => reset.click());
+    await app.run(() =>
+      buttonWithText(
+        app.document.querySelector<HTMLElement>('[data-modal="settings-reset"]')!,
+        '恢复默认',
+      ).click(),
+    );
     assert.deepEqual(app.ui.settings, DEFAULT_SETTINGS);
     assert.match(app.document.body.textContent ?? '', /已恢复默认/);
     await app.run(() => clock.advance(1999));
@@ -191,7 +204,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.doesNotMatch(app.document.body.textContent ?? '', /已恢复默认/);
     await app.run(() => tab('排版与版式').click());
     assert.equal(
-      sliderWithLabel(app.document.body, '正文字号大小').value,
+      sliderWithLabel(app.document.body, '字号').value,
       String(DEFAULT_SETTINGS.fontSize),
     );
     await serializedWriteQueue.flush();
@@ -339,7 +352,7 @@ test('SettingsModal 实时排版预览随竖排书写方向与繁简转换开关
     const firstParagraph = dom.document.querySelector<HTMLElement>(
       '[data-settings-preview="paragraph"]',
     )!;
-    assert.match(firstParagraph.textContent ?? '', /靈動有序的排版節奏/);
+    assert.match(firstParagraph.textContent ?? '', /窗邊的書翻到/);
     assert.match(dom.document.body.textContent ?? '', /竖排 · 转繁体/);
   } finally {
     await dom.close();

@@ -6,9 +6,7 @@ export const SettingsShortcutsTab: React.FC = () => {
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="space-y-2.5">
-        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
-          全局键盘快捷键
-        </h3>
+        <h4 className="text-sm font-semibold text-m3e-on-surface">全局键盘快捷键</h4>
         <dl className="rounded-m3e-lg border border-m3e-outline-variant/60 bg-m3e-container-low divide-y divide-m3e-outline-variant/40 text-xs font-mono">
           {READER_SHORTCUTS.map(({ keys, label }) => (
             <div
@@ -16,7 +14,7 @@ export const SettingsShortcutsTab: React.FC = () => {
               className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
             >
               <dt className="font-sans font-medium text-m3e-on-surface">{label}</dt>
-              <dd className="flex gap-1.5">
+              <dd className="flex flex-wrap gap-1.5">
                 {keys.map(key => (
                   <kbd
                     key={key}
@@ -39,9 +37,6 @@ export const SettingsShortcutsTab: React.FC = () => {
           </div>
           <span className="font-bold text-m3e-on-surface text-xs">
             LumiRead {version} “{codename}”
-          </span>
-          <span className="rounded-full bg-m3e-container-high px-2 py-0.5 text-[10px] text-m3e-on-surface-variant font-mono">
-            Universal Edition
           </span>
         </div>
         <p className="text-[11px] text-m3e-on-surface-variant leading-relaxed font-sans">

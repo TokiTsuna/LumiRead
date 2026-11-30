@@ -41,17 +41,14 @@ function SpeechControls({
   );
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-5">
       {/* Voice Selector */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <label
-            htmlFor={voiceSelectId}
-            className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider"
-          >
-            // 系统语音引擎选择 (VOICE ENGINE)
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor={voiceSelectId} className="text-sm font-semibold text-m3e-on-surface">
+            系统发音人
           </label>
-          <span className="text-[10px] text-m3e-on-surface-variant">
+          <span className="text-xs text-m3e-on-surface-variant">
             检测到 {systemVoices.length} 个系统发音人
           </span>
         </div>
@@ -61,12 +58,12 @@ function SpeechControls({
             id={voiceSelectId}
             value={settings.ttsVoice || ''}
             onChange={e => onUpdateSettings({ ttsVoice: e.target.value })}
-            className="w-full rounded-m3e-md border border-m3e-outline-variant/75 bg-m3e-container-low px-3.5 py-2.5 text-xs text-m3e-on-surface outline-none focus:border-m3e-primary cursor-pointer font-sans [color-scheme:light_dark]"
+            className="w-full cursor-pointer rounded-m3e-md border border-m3e-outline-variant/75 bg-m3e-container-lowest px-3.5 py-2.5 text-xs text-m3e-on-surface focus-visible:outline-2 focus-visible:outline-m3e-primary [color-scheme:light_dark]"
           >
-            <option value="">默认智能语音 (优先中文/英文自然语音)</option>
+            <option value="">默认智能语音（优先中文和英文自然语音）</option>
 
             {zhVoices.length > 0 && (
-              <optgroup label="—— 中文语音 (Chinese) ——">
+              <optgroup label="中文语音">
                 {zhVoices.map(v => (
                   <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
@@ -76,7 +73,7 @@ function SpeechControls({
             )}
 
             {enVoices.length > 0 && (
-              <optgroup label="—— 英文语音 (English) ——">
+              <optgroup label="英文语音">
                 {enVoices.map(v => (
                   <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
@@ -86,7 +83,7 @@ function SpeechControls({
             )}
 
             {otherVoices.length > 0 && (
-              <optgroup label="—— 其他语言语音 ——">
+              <optgroup label="其他语言语音">
                 {otherVoices.map(v => (
                   <option key={v.name} value={v.name}>
                     {v.name} ({v.lang})
@@ -99,15 +96,13 @@ function SpeechControls({
       </div>
 
       {/* TTS Speed & Pitch */}
-      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 space-y-5">
-        <h3 className="text-[11px] font-mono font-bold text-m3e-on-surface-variant uppercase tracking-wider">
-          // 朗读速度与声调 (PLAYBACK SPEED & PITCH)
-        </h3>
+      <div className="space-y-4 border-t border-m3e-outline-variant/60 pt-4">
+        <h4 className="text-sm font-semibold text-m3e-on-surface">速度与音调</h4>
 
         {/* Rate Slider */}
         <div className="space-y-3">
           <SettingSlider
-            label="朗读语速 (Playback Rate)"
+            label="朗读语速"
             value={settings.ttsRate}
             min={0.5}
             max={2.5}
@@ -140,7 +135,7 @@ function SpeechControls({
         {/* Pitch Slider */}
         <div className="pt-4 border-t border-m3e-outline-variant/45">
           <SettingSlider
-            label="声音音调 (Voice Pitch)"
+            label="声音音调"
             value={settings.ttsPitch}
             min={0.5}
             max={1.5}
@@ -152,10 +147,10 @@ function SpeechControls({
       </div>
 
       {/* Interactive Audio Test Button */}
-      <div className="p-4 rounded-m3e-lg bg-m3e-container-low border border-m3e-outline-variant/60 flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-m3e-outline-variant/60 pt-4">
         <div>
           <div className="font-bold text-xs text-m3e-on-surface">试听发音效果</div>
-          <div className="text-[10px] text-m3e-on-surface-variant">
+          <div className="text-xs text-m3e-on-surface-variant">
             使用当前选择的发音人与语速播放一段测试文本
           </div>
         </div>

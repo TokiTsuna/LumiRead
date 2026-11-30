@@ -140,7 +140,7 @@ for (const theme of ['paper', 'dark'] as const) {
       await harness.render(React.createElement(SettingsModal, { isOpen: true, settings }));
       assertSurface('[data-modal="settings"]', 'theme-overlay');
       assertSurface('[data-modal="settings"] [role="dialog"]', 'theme-surface');
-      const preview = harness.document.querySelector('[data-settings-preview="paragraph"]');
+      const preview = harness.document.querySelector('[data-settings-preview="body"]');
       assert.ok(preview?.classList.contains('font-serif'));
 
       const changes: Partial<ReaderSettings>[] = [];
@@ -150,21 +150,17 @@ for (const theme of ['paper', 'dark'] as const) {
           onUpdateSettings: change => changes.push(change),
         }),
       );
-      const serif = Array.from(harness.container.querySelectorAll('button')).find(button =>
-        button.textContent?.includes('Source Serif 4'),
+      const fontLabel = Array.from(harness.container.querySelectorAll('label')).find(
+        label => label.textContent === '字体',
       );
-      assert.ok(serif, '排版设置必须显示真实衬线字体名称');
-      assert.equal(serif.getAttribute('aria-pressed'), 'true');
-      assert.equal(serif.classList.contains('bg-m3e-primary-container'), true);
-      assert.equal(serif.classList.contains('border-m3e-primary'), true);
-      assert.ok(serif.querySelector('.font-serif'), '字体示例必须使用实际字体类');
-      const mono = Array.from(harness.container.querySelectorAll('button')).find(button =>
-        button.textContent?.includes('Maple Mono NF CN'),
-      );
-      assert.ok(mono);
-      assert.ok(mono.querySelector('.font-mono'), '等宽字体示例必须使用实际字体类');
-      assert.equal(mono.getAttribute('aria-pressed'), 'false');
-      await harness.run(() => mono.click());
+      const font = fontLabel?.control;
+      assert.ok(font instanceof harness.window.HTMLSelectElement);
+      assert.equal(font.value, 'serif');
+      assert.match(font.selectedOptions[0].text, /Source Serif 4/);
+      await harness.run(() => {
+        font.value = 'mono';
+        font.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
+      });
       assert.deepEqual(changes, [{ fontFamily: 'mono' }]);
       await harness.render(
         React.createElement(SettingsTypographyTab, {
@@ -172,12 +168,8 @@ for (const theme of ['paper', 'dark'] as const) {
           onUpdateSettings: change => changes.push(change),
         }),
       );
-      assert.equal(mono.getAttribute('aria-pressed'), 'true');
-      assert.equal(mono.classList.contains('bg-m3e-primary-container'), true);
-      assert.equal(mono.classList.contains('border-m3e-primary'), true);
-      assert.equal(serif.getAttribute('aria-pressed'), 'false');
-      assert.equal(serif.classList.contains('bg-m3e-primary-container'), false);
-      assert.equal(serif.classList.contains('border-m3e-primary'), false);
+      assert.equal(font.value, 'mono');
+      assert.match(font.selectedOptions[0].text, /Maple Mono NF CN/);
       assert.equal(harness.container.querySelector('.text-theme-paper-bg'), null);
     } finally {
       await harness.close();

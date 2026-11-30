@@ -32,7 +32,7 @@ async function addHighlight(page: Page, text: string, note: string): Promise<voi
 
 async function openBackupTab(page: Page) {
   await page.getByRole('button', { name: 'Reader Settings' }).click();
-  const dialog = page.getByRole('dialog', { name: /阅读器参数设置/ });
+  const dialog = page.getByRole('dialog', { name: /阅读器设置/ });
   await dialog.getByRole('tab', { name: '数据与备份' }).click();
   return dialog;
 }
@@ -114,7 +114,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
     await expect(page.locator('.reader-content h1')).toContainText('Portable second book');
     await addHighlight(page, 'An excerpt from another book.', secondNote);
     await page.getByRole('button', { name: 'Reader Settings' }).click();
-    const dialog = page.getByRole('dialog', { name: /阅读器参数设置/ });
+    const dialog = page.getByRole('dialog', { name: /阅读器设置/ });
     await dialog.getByRole('tab', { name: '外观与主题' }).click();
     await dialog.getByRole('button', { name: /暗夜深空/ }).click();
     await dialog.getByRole('tab', { name: '数据与备份' }).click();

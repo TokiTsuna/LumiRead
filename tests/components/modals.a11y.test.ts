@@ -232,7 +232,7 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     const title = dom.window.document.getElementById(labelledby);
     assert.ok(title, 'aria-labelledby 必须指向真实存在的标题元素');
     assert.equal(title.tagName, 'H2');
-    assert.match(title.textContent ?? '', /阅读器参数设置/);
+    assert.match(title.textContent ?? '', /阅读器设置/);
 
     // 初始焦点移入对话框（面板本身），而不是留在打开按钮上
     assertSameElement(dom.window.document.activeElement, panel, '打开后初始焦点必须移入对话框面板');

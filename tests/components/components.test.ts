@@ -347,7 +347,11 @@ test('SettingsTypographyTab 的 TXT 开关有可访问名称并更新 ReaderSett
       });
     }
     await harness.render(React.createElement(Harness));
-    const switches = harness.container.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    const disclosure = harness.container.querySelector('details')!;
+    assert.equal(disclosure.open, false);
+    await harness.run(() => disclosure.querySelector('summary')!.click());
+    assert.equal(disclosure.open, true);
+    const switches = disclosure.querySelectorAll<HTMLButtonElement>('[role="switch"]');
     assert.equal(switches.length, 2);
     const [unwrap, quotes] = switches;
     assert.equal(unwrap.getAttribute('aria-checked'), 'true');
@@ -417,7 +421,9 @@ test('SettingsTypographyTab 与 TextRuleEditor 具备完整 M3E 表单样式与�
     assert.equal(updates[0]?.scriptConversion, 't2s');
     assert.equal(updates[1]?.writingMode, 'vertical-rl');
 
-    const fieldset = harness.container.querySelector('fieldset')!;
+    const disclosure = harness.container.querySelector('details')!;
+    await harness.run(() => disclosure.querySelector('summary')!.click());
+    const fieldset = disclosure.querySelector('fieldset')!;
     assert.ok(fieldset.className.includes('rounded-m3e-lg'));
     assert.ok(fieldset.className.includes('bg-m3e-container-low'));
 
