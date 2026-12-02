@@ -316,6 +316,10 @@ test('侧栏导航高度固定，拖拽和键盘可调宽，重载后保留宽�
     await expect(sidebar).toHaveCSS('width', '400px');
 
     await page.reload();
+    await expect(reader.getByRole('heading', { name: '书架', exact: true })).toBeVisible();
+    const toggleSidebar = page.getByRole('button', { name: 'Toggle sidebar', exact: true });
+    await expect(toggleSidebar).toHaveAttribute('aria-pressed', 'false');
+    await toggleSidebar.click();
     await expect(resize).toHaveAttribute('aria-valuenow', '400');
     await expect(sidebar).toHaveCSS('width', '400px');
     await resize.dblclick();
