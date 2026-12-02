@@ -276,6 +276,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set the tagged build's update branch
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $branch = (git for-each-ref '--format=%(contents:trailers:key=Build-Branch,valueonly)' $env:GITHUB_REF | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($branch) {
+            git check-ref-format "refs/heads/$branch"
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid Build-Branch in release tag' }
+            "LUMIREAD_BUILD_BRANCH=$branch" >> $env:GITHUB_ENV
+          }
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
