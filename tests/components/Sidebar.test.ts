@@ -331,6 +331,18 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
   );
 }
 
+test('Sidebar 保留窄屏抽屉 z-40，桌面分栏使用 md:z-20', async () => {
+  const harness = await mountSidebar();
+  try {
+    const sidebar = harness.container.querySelector('aside[aria-label="阅读器侧边栏"]');
+    assert.ok(sidebar);
+    assert.ok(sidebar.classList.contains('z-40'));
+    assert.ok(sidebar.classList.contains('md:z-20'));
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('Sidebar 同书进度更新保留筛选和折叠，切书重建局部状态', async () => {
   const harness = await mountSidebar();
   try {

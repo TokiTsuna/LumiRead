@@ -338,7 +338,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
 
   return (
     <>
-      <footer className="flex flex-col bg-m3e-surface/95 text-[11px] text-m3e-on-surface-variant select-none z-20 relative shrink-0 font-mono">
+      <footer className="flex flex-col bg-m3e-surface/95 text-[11px] text-m3e-on-surface-variant select-none relative shrink-0 font-mono">
         <BottomBarScrubber
           key={currentBook.id}
           variant="edge"

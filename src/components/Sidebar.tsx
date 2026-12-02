@@ -409,7 +409,7 @@ const SidebarComponent: React.FC = () => {
         data-open={isSidebarOpen || undefined}
         inert={!isSidebarOpen}
         className={cn(
-          'sidebar inset-y-0 left-0 z-40 flex shrink-0 flex-col select-none font-sans bg-m3e-container-low text-m3e-on-surface rounded-r-m3e-xl shadow-m3e-3 border-r border-m3e-outline-variant/45 md:relative md:rounded-none md:shadow-none',
+          'sidebar inset-y-0 left-0 z-40 flex shrink-0 flex-col select-none font-sans bg-m3e-container-low text-m3e-on-surface rounded-r-m3e-xl shadow-m3e-3 border-r border-m3e-outline-variant/45 md:relative md:z-20 md:rounded-none md:shadow-none',
           drawerPosition,
         )}
       >

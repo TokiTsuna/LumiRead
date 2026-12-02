@@ -74,6 +74,56 @@ test('BottomBar 按顶层 TOC 显示章节序号，阅读剩余时间随进度�
   }
 });
 
+test('BottomBar 左侧进度预览使用 z-50，底栏移除 z-20 且渲染无内联样式', async () => {
+  const harness = await createDomHarness();
+  try {
+    const React = await import('react');
+    const reader = {
+      currentBook: book,
+      toc,
+      activeTocId: 'a',
+      currentChapterIndex: 0,
+      mdParseResult: { wordCount: 6000, readingTimeMinutes: 20 },
+      epubParseResult: null,
+    } as unknown as ReaderContextType;
+    await harness.render(
+      React.createElement(
+        UIContext.Provider,
+        { value: { settings: DEFAULT_SETTINGS } as UIContextType },
+        React.createElement(
+          ReaderContext.Provider,
+          { value: reader },
+          React.createElement(
+            ProgressStateContext.Provider,
+            { value: 0 },
+            React.createElement(BottomBar),
+          ),
+        ),
+      ),
+    );
+
+    const footer = harness.container.querySelector('footer');
+    assert.ok(footer);
+    const scrubber = footer.querySelector('[role="slider"]');
+    assert.ok(scrubber);
+    scrubber.getBoundingClientRect = () => new harness.window.DOMRect(0, 0, 400, 12);
+    await harness.run(() => {
+      scrubber.dispatchEvent(
+        new harness.window.PointerEvent('pointermove', { bubbles: true, clientX: 40 }),
+      );
+    });
+
+    const preview = scrubber.querySelector('[data-scrubber-preview="true"]');
+    assert.ok(preview);
+    assert.ok(preview.parentElement?.classList.contains('z-50'));
+    assert.ok(footer.classList.contains('relative'));
+    assert.equal(footer.classList.contains('z-20'), false);
+    assert.equal(harness.container.querySelector('[style]'), null);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('BottomBar EPUB 按正文权重标记刻度，使用当前章节索引并估算剩余阅读时间', async () => {
   const harness = await createDomHarness();
   try {

@@ -458,7 +458,7 @@ function BottomBarBoundary({ autoScroll }: { autoScroll: React.ReactNode }): Rea
       <div
         className={
           isZenMode
-            ? 'pointer-events-none absolute inset-x-0 bottom-0 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 bg-[var(--theme-bg)]'
+            ? 'pointer-events-none absolute inset-x-0 bottom-0 z-10 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 bg-[var(--theme-bg)]'
             : ''
         }
       >
