@@ -37,6 +37,7 @@ export function applyBookMetaProgress(
     ...fullBook,
     readingProgress: meta.readingProgress,
     lastReadAt: meta.lastReadAt,
+    ...(meta.wordCount !== undefined ? { wordCount: meta.wordCount } : {}),
     ...(meta.currentLocation !== undefined ? { currentLocation: meta.currentLocation } : {}),
     ...(meta.currentChapterIndex !== undefined
       ? { currentChapterIndex: meta.currentChapterIndex }
@@ -241,6 +242,7 @@ export interface UseBookFileActionsOptions {
     hiddenFileInputRef: { current: HTMLInputElement | null };
   };
   getShelfBooks?(): readonly BookMetadata[] | undefined;
+  getLoadedWordCount?(bookId: string): number | undefined;
   stateActions: {
     updateBookList: (update: BookMetadata[] | ((books: BookMetadata[]) => BookMetadata[])) => void;
     clearPendingAnchor(): void;
@@ -386,6 +388,8 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
     } = {},
   ): Promise<void> => {
     if (!request.isCurrent()) return;
+    const wordCount = options.getLoadedWordCount?.(book.id) ?? book.wordCount;
+    const loadedBook = wordCount === book.wordCount ? book : { ...book, wordCount };
     let committed = false;
     try {
       await enqueueBookSave(
@@ -394,7 +398,7 @@ export function createBookFileActions(options: UseBookFileActionsOptions) {
           const latest = await StorageService.getBookMeta(book.id);
           if (!request.isCurrent()) return;
           const toSave = buildBookToSave(
-            latest ? mergeBookEdits(book, latest) : book,
+            latest ? mergeBookEdits(loadedBook, latest) : loadedBook,
             currentBookRef.current,
             pendingProgressRef.current,
             Date.now(),

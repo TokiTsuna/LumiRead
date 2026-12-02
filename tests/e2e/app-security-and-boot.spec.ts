@@ -8,8 +8,8 @@ test.describe('Electron boot & security contract', () => {
       const { app, page } = handle;
 
       // Wait for primary shell and DropZone to finish booting.
-      await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: '打开文件', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'LUMI READ', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: '选取本地文件', exact: true })).toBeVisible();
 
       // Verify main process loaded dist/index.html with hardened webPreferences.
       const mainSecurity = await app.evaluate(({ BrowserWindow }) => {

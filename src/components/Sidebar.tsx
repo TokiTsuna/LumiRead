@@ -45,6 +45,7 @@ import { SidebarResizeHandle } from './sidebar/SidebarResizeHandle';
 import { DEFAULT_SIDEBAR_WIDTH } from '@/contexts/UIContext';
 import { VaultTab } from './sidebar/VaultTab';
 import { DeleteConfirmDialog } from './sidebar/DeleteConfirmDialog';
+import { useSidebarVisibility } from '@/hooks/useSidebarVisibility';
 import { ExportHighlightsModal } from '@/components/ExportHighlightsModal';
 import {
   buildTocActiveMap,
@@ -139,25 +140,19 @@ function LiveAssetsPanel({
 }
 
 const SidebarComponent: React.FC = () => {
-  const {
-    isSidebarOpen,
-    sidebarTab,
-    sidebarWidth,
-    searchFocusRequest,
-    spoilerFreeToc,
-    scriptConversion,
-  } = useUISelector(
-    state => ({
-      isSidebarOpen: state.isSidebarOpen,
-      sidebarTab: state.sidebarTab,
-      sidebarWidth: state.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH,
-      searchFocusRequest: state.searchFocusRequest,
-      scriptConversion: state.settings.scriptConversion,
-      spoilerFreeToc: state.settings.spoilerFreeToc,
-    }),
-    shallowEqual,
-  );
-  const { setIsSidebarOpen, setSidebarTab, setSidebarWidth, updateSettings } = useUIActions();
+  const { sidebarTab, sidebarWidth, searchFocusRequest, spoilerFreeToc, scriptConversion } =
+    useUISelector(
+      state => ({
+        sidebarTab: state.sidebarTab,
+        sidebarWidth: state.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH,
+        searchFocusRequest: state.searchFocusRequest,
+        scriptConversion: state.settings.scriptConversion,
+        spoilerFreeToc: state.settings.spoilerFreeToc,
+      }),
+      shallowEqual,
+    );
+  const { setSidebarTab, setSidebarWidth, updateSettings } = useUIActions();
+  const { isSidebarOpen, setIsSidebarOpen } = useSidebarVisibility();
   const { shouldRender: shouldRenderSidebar } = usePresence(isSidebarOpen, 200);
 
   const {

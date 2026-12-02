@@ -6,20 +6,24 @@ import { m3eIconButton, cn } from '@/components/ui/m3e';
 
 interface AnchoredPopoverProps {
   anchor: HTMLElement;
+  id?: string;
   label: string;
   onClose(): void;
   children: ReactNode;
   className?: string;
   portal?: boolean;
+  returnFocusOnTabExit?: boolean;
 }
 
 export function AnchoredPopover({
   anchor,
+  id,
   label,
   onClose,
   children,
   className,
   portal,
+  returnFocusOnTabExit,
 }: AnchoredPopoverProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const dismiss = useEffectEvent(onClose);
@@ -90,6 +94,7 @@ export function AnchoredPopover({
     <div
       data-print-hide
       ref={dialogRef}
+      id={id}
       role="dialog"
       aria-label={label}
       tabIndex={-1}
@@ -98,6 +103,13 @@ export function AnchoredPopover({
         className,
       )}
       onKeyDown={event => {
+        if (event.key === 'Tab' && returnFocusOnTabExit) {
+          const items = event.currentTarget.querySelectorAll(
+            'button:not(:disabled), input:not(:disabled)',
+          );
+          const edge = event.shiftKey ? items[0] : items[items.length - 1];
+          if (event.target === edge) closeAndFocus();
+        }
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();

@@ -111,10 +111,10 @@ for (const theme of ['paper', 'dark'] as const) {
       );
       const upload = harness.container.querySelector('[aria-label="打开文件"]');
       assert.ok(upload);
-      const uploadIcon = upload.querySelector('svg')?.parentElement;
+      const uploadIcon = upload.parentElement?.querySelector('svg')?.parentElement;
       assert.ok(uploadIcon, '上传区域必须渲染图标容器');
-      assert.equal(uploadIcon.classList.contains('theme-invert-on-group'), true);
-      assert.ok(uploadIcon.closest('.group'), '上传图标必须由可交互的 group 驱动反色');
+      assert.equal(uploadIcon.classList.contains('bg-m3e-container-high'), true);
+      assert.equal(uploadIcon.querySelector('svg g')?.getAttribute('stroke'), 'var(--m3e-primary)');
       assert.equal(harness.container.querySelector('.text-theme-paper-bg'), null);
 
       function Boom(): never {

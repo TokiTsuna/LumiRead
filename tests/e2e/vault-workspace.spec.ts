@@ -44,6 +44,7 @@ test('Vault 文件树打开笔记，解析上级图片和链接，并热刷新�
     try {
       const { page } = handle;
       await choosePath(handle, root, 'openDirectory');
+      await page.getByRole('button', { name: 'Toggle sidebar' }).click();
       await page.getByRole('tab', { name: '文件', exact: true }).click();
       await page.getByRole('button', { name: '打开文件夹' }).click();
       const tree = page.getByRole('list', { name: 'Vault 文件' });
@@ -73,6 +74,7 @@ test('Vault 文件树打开笔记，解析上级图片和链接，并热刷新�
       await handle.assertNoRuntimeErrors();
 
       await page.reload();
+      await page.getByRole('button', { name: 'Toggle sidebar' }).click();
       await page.getByRole('tab', { name: '文件', exact: true }).click();
       await expect(tree.getByRole('button', { name: 'Relative.md' })).toBeVisible();
       await page.getByRole('button', { name: '关闭文件夹' }).click();
@@ -117,7 +119,7 @@ test('MHTML 通过原生文件对话框和 Worker 打开，复用大纲和搜索
     try {
       const { page } = handle;
       await choosePath(handle, archive, 'openFile');
-      await page.getByRole('button', { name: '打开文件', exact: true }).click();
+      await page.getByRole('button', { name: '选取本地文件', exact: true }).click();
       const content = page.locator('.reader-content');
       await expect(content.getByRole('heading', { name: 'Archived Page' })).toBeVisible();
       await expect(page.getByRole('tabpanel', { name: '大纲' })).toContainText('Archived Page');

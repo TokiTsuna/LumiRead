@@ -5,6 +5,7 @@ import { toggleAlwaysOnTop } from '@/hooks/useAlwaysOnTop';
 import { useReaderActions, useReaderSelector } from '@/hooks/useReader';
 import { useTtsActions, useTtsSelector } from '@/hooks/useTTS';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { useSidebarVisibility } from '@/hooks/useSidebarVisibility';
 import type { CommandEntry } from '@/services/commandRegistry';
 import { shallowEqual } from '@/state/createStore';
 import { THEME_CONFIGS, type TocItem } from '@/types/reader';
@@ -31,15 +32,9 @@ export function ReaderCommandPalette({
   const { handleOpenFilePicker, handleSelectBook, selectTocItem, resetReaderSession } =
     useReaderActions();
   const isZenMode = useUISelector(state => state.isZenMode);
-  const {
-    cycleTheme,
-    updateSettings,
-    toggleZenMode,
-    setIsZenMode,
-    toggleSkimMode,
-    setIsSidebarOpen,
-    getViewport,
-  } = useUIActions();
+  const { cycleTheme, updateSettings, toggleZenMode, setIsZenMode, toggleSkimMode, getViewport } =
+    useUIActions();
+  const { setIsSidebarOpen } = useSidebarVisibility();
   const handleAddBookmark = useOptionalAnnotationsActions()?.handleAddBookmark;
   const toggleTts = useTtsActions()?.toggleTts;
   const isTtsActive = useTtsSelector(state => state.ttsState.isPlaying || state.isPreparingText);

@@ -134,18 +134,13 @@ export function formatCompactReadingQuotaLabel(quota: ReadingQuotaResult): strin
   return `目标 +${quota.todayDeltaPercent}%`;
 }
 
-export function readOrInitDailyQuotaBaseline(
+export function readDailyQuotaBaseline(
   bookId: string,
-  currentProgress: number,
-  today: Date = new Date(),
-): number {
-  const safeProgress = clampProgress(currentProgress);
-  if (!bookId || typeof window === 'undefined') return safeProgress;
-  const todayIso = getLocalIsoDate(today);
-  const storageKey = `${QUOTA_BASELINE_PREFIX}${bookId}`;
+  date = getLocalIsoDate(),
+): number | undefined {
+  if (!bookId || typeof window === 'undefined') return undefined;
   try {
-    const storage = window.localStorage;
-    const raw = storage.getItem(storageKey);
+    const raw = window.localStorage.getItem(`${QUOTA_BASELINE_PREFIX}${bookId}`);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (
@@ -153,16 +148,36 @@ export function readOrInitDailyQuotaBaseline(
         parsed !== null &&
         'date' in parsed &&
         'progress' in parsed &&
-        parsed.date === todayIso &&
+        parsed.date === date &&
         typeof parsed.progress === 'number' &&
         Number.isFinite(parsed.progress)
       ) {
         return clampProgress(parsed.progress);
       }
     }
-    storage.setItem(storageKey, JSON.stringify({ date: todayIso, progress: safeProgress }));
   } catch {
-    return safeProgress;
+    return undefined;
   }
-  return safeProgress;
+  return undefined;
+}
+
+export function readOrInitDailyQuotaBaseline(
+  bookId: string,
+  currentProgress: number,
+  today: Date = new Date(),
+): number {
+  const progress = clampProgress(currentProgress);
+  if (!bookId || typeof window === 'undefined') return progress;
+  const date = getLocalIsoDate(today);
+  const baseline = readDailyQuotaBaseline(bookId, date);
+  if (baseline !== undefined) return baseline;
+  try {
+    window.localStorage.setItem(
+      `${QUOTA_BASELINE_PREFIX}${bookId}`,
+      JSON.stringify({ date, progress }),
+    );
+  } catch {
+    return progress;
+  }
+  return progress;
 }

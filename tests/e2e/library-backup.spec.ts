@@ -167,7 +167,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
   try {
     expect(destination.userDataDir).not.toBe(source.userDataDir);
     const { page } = destination;
-    await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'LUMI READ', exact: true })).toBeVisible();
     const dialog = await openBackupTab(page);
     await expect.poll(async () => (await readStoredLibrary(page)).books).toEqual([]);
     await page.evaluate(() => {
@@ -204,6 +204,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
     await expect(page.locator('body')).toHaveClass(/theme-dark/);
     await dialog.getByRole('button', { name: '关闭设置' }).click();
 
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
     await page.getByRole('tab', { name: '书架' }).click();
     await expect(page.locator('aside')).toContainText('portable-first');
     await page

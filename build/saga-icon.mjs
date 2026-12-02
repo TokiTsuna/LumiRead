@@ -28,18 +28,31 @@ export function tracePath(start, segments) {
   return points;
 }
 
-// The two page shapes in the approved LUMI//READ mark have identical outlines.
-export const paperPage = tracePath([219, 626], [
-  [374, 326],
-  [406, 264, 461, 233, 531, 233],
-  [559, 233],
-  [599, 233, 623, 275, 604, 310],
-  [432, 635],
-  [410, 677, 364, 704, 317, 704],
-  [265, 704],
-  [226, 704, 201, 661, 219, 626],
+// Share the approved SVG geometry with the raster icon generators.
+export const SAGA_PAGE_PATH =
+  'M219 626 374 326C406 264 461 233 531 233H559C599 233 623 275 604 310L432 635C410 677 364 704 317 704H265C226 704 201 661 219 626Z';
+export const SAGA_PAGE_OFFSET = [209, 69];
+
+function traceSagaPage() {
+  const [[, , move], ...commands] = SAGA_PAGE_PATH.matchAll(/([MCLH])([\d ]+)/g);
+  const [startX, startY, lineX, lineY] = move.split(' ').map(Number);
+  let pageY = lineY;
+  return tracePath([startX, startY], [
+    [lineX, lineY],
+    ...commands.map(([, command, coordinates]) => {
+      const points = coordinates.split(' ').map(Number);
+      if (command === 'H') return [points[0], pageY];
+      pageY = points.at(-1);
+      return points;
+    }),
+  ]);
+}
+
+export const paperPage = /* @__PURE__ */ traceSagaPage();
+export const rosePage = /* @__PURE__ */ paperPage.map(([x, y]) => [
+  x + SAGA_PAGE_OFFSET[0],
+  y + SAGA_PAGE_OFFSET[1],
 ]);
-export const rosePage = paperPage.map(([x, y]) => [x + 209, y + 69]);
 
 function tileSpan(y, inset) {
   if (y < inset || y >= DESIGN_SIZE - inset) return null;

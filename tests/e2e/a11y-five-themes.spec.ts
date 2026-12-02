@@ -71,6 +71,65 @@ async function collectSeriousAndCritical(
   });
 }
 
+async function setLibraryTheme(
+  page: Page,
+  theme: (typeof FIVE_THEMES)[number],
+  dynamic: boolean,
+): Promise<void> {
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: 'Reader Settings', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab', { name: '外观与主题' }).click();
+  await dialog.getByRole('button', { name: new RegExp(theme.label) }).click();
+  const toggle = dialog.getByRole('switch', { name: '启用动态强调色' });
+  if ((await toggle.getAttribute('aria-checked')) !== String(dynamic)) await toggle.click();
+  if (dynamic) {
+    await expect
+      .poll(() => page.evaluate(() => document.body.style.getPropertyValue('--m3e-primary')))
+      .toMatch(/^#[0-9a-f]{6}$/);
+  }
+  await expect(page.locator('body')).toHaveClass(new RegExp(`\\btheme-${theme.id}\\b`));
+  await dialog.getByRole('button', { name: '关闭设置' }).click();
+  await expect(dialog).toBeHidden();
+}
+
+async function expectGeneratedCoverContrast(page: Page): Promise<void> {
+  const covers = await page.locator('main [data-generated-cover]').evaluateAll(nodes => {
+    // Resolve CSS Color 4 color-mix values to 8-bit sRGB for the contrast calculation.
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d')!;
+    function toHex(color: string): string {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return '#' + [r, g, b].map(channel => channel.toString(16).padStart(2, '0')).join('');
+    }
+    return nodes.map(node => {
+      const { backgroundColor } = getComputedStyle(node);
+      const text = [...node.querySelectorAll('span')].filter(
+        child => child.childElementCount === 0 && child.textContent,
+      );
+      return {
+        background: toHex(backgroundColor),
+        foregrounds: text.map(child => toHex(getComputedStyle(child).color)),
+      };
+    });
+  });
+  expect(covers.length).toBeGreaterThan(0);
+  for (const { background, foregrounds } of covers) {
+    for (const foreground of foregrounds) {
+      expect(
+        contrastRatio(foreground, background),
+        `封面文字 ${foreground} / ${background}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+}
+
 test.describe('Five-theme pixel-level A11y gate', () => {
   for (const dynamic of [false, true]) {
     test(`has zero critical/serious axe violations across five themes with ${dynamic ? 'dynamic' : 'static'} accents`, async () => {
@@ -153,4 +212,83 @@ test.describe('Five-theme pixel-level A11y gate', () => {
       }
     });
   }
+
+  test('冷启动和多书画廊的五主题控件与生成式封面对比度', async ({}, testInfo) => {
+    test.setTimeout(180_000);
+    const handle = await launchLumiRead();
+    try {
+      const { page } = handle;
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const main = page.getByRole('main');
+      await expect(main.getByRole('heading', { name: 'LUMI READ' })).toBeVisible();
+      const findings: string[] = [];
+
+      for (const dynamic of [false, true]) {
+        for (const theme of FIVE_THEMES) {
+          await setLibraryTheme(page, theme, dynamic);
+          findings.push(
+            ...(await collectSeriousAndCritical(
+              page,
+              `冷启动 ${theme.id} dynamic=${dynamic}`,
+              'main',
+            )),
+          );
+          await expectGeneratedCoverContrast(page);
+          if (!dynamic)
+            await main.screenshot({
+              path: testInfo.outputPath(`welcome-${theme.id}.png`),
+              animations: 'disabled',
+              scale: 'css',
+            });
+        }
+      }
+
+      for (let index = 0; index < 12; index++) {
+        const format = ['md', 'txt', 'html'][index % 3];
+        const content = `出版画廊样本 ${index + 1}`;
+        const document =
+          format === 'html' ? `<html><body><h1>${content}</h1></body></html>` : content;
+        await page
+          .locator('input[type="file"][accept^=".md"]')
+          .last()
+          .setInputFiles({
+            name: `gallery-${index + 1}.${format}`,
+            mimeType: `text/${format === 'txt' ? 'plain' : format === 'md' ? 'markdown' : 'html'}`,
+            buffer: Buffer.from(document),
+          });
+        await expect(page.locator('.reader-content')).toContainText(content);
+      }
+      await page.getByRole('button', { name: '回到书架' }).click();
+      const shelf = main.getByRole('region', { name: '书架', exact: true });
+      await expect(shelf.getByRole('list', { name: '书架书籍' }).getByRole('listitem')).toHaveCount(
+        12,
+      );
+
+      for (const dynamic of [false, true]) {
+        for (const theme of FIVE_THEMES) {
+          await setLibraryTheme(page, theme, dynamic);
+          findings.push(
+            ...(await collectSeriousAndCritical(
+              page,
+              `书架 ${theme.id} dynamic=${dynamic}`,
+              'main',
+            )),
+          );
+          await expectGeneratedCoverContrast(page);
+          if (!dynamic)
+            await main.screenshot({
+              path: testInfo.outputPath(`gallery-${theme.id}.png`),
+              animations: 'disabled',
+              scale: 'css',
+            });
+        }
+      }
+      await shelf.getByRole('button', { name: '列表视图' }).click();
+      findings.push(...(await collectSeriousAndCritical(page, '书架列表', 'main')));
+      expect(findings, findings.join('\n\n')).toEqual([]);
+      await handle.assertNoRuntimeErrors();
+    } finally {
+      await handle.close();
+    }
+  });
 });

@@ -44,7 +44,8 @@ export interface UIContextType {
   sidebarWidth: number;
   setSidebarWidth: (width: number) => void;
   isSidebarOpen: boolean;
-  setIsSidebarOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  isShelfSidebarOpen?: boolean;
+  setIsSidebarOpen: (open: boolean | ((prev: boolean) => boolean), onShelf?: boolean) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
   isHelpOpen: boolean;
@@ -86,6 +87,7 @@ export type UIState = Pick<
   | 'sidebarTab'
   | 'sidebarWidth'
   | 'isSidebarOpen'
+  | 'isShelfSidebarOpen'
   | 'isSettingsOpen'
   | 'isHelpOpen'
   | 'isFullscreen'
@@ -109,6 +111,7 @@ function createUIScope() {
     sidebarTab: 'toc',
     sidebarWidth: loadSidebarWidth(),
     isSidebarOpen: true,
+    isShelfSidebarOpen: false,
     isSettingsOpen: false,
     isHelpOpen: false,
     isFullscreen: false,
@@ -162,14 +165,14 @@ function createUIScope() {
         if (import.meta.env.DEV) console.warn('无法保存侧边栏宽度', error);
       }
     },
-    setIsSidebarOpen(open) {
+    setIsSidebarOpen(open, onShelf = false) {
       const state = store.getState();
-      const next = typeof open === 'function' ? open(state.isSidebarOpen) : open;
+      const key = onShelf ? 'isShelfSidebarOpen' : 'isSidebarOpen';
+      const next = typeof open === 'function' ? open(Boolean(state[key])) : open;
       if (next && state.isZenMode) {
-        store.setState(current => ({ ...current, isSidebarOpen: true, isZenMode: false }));
-      } else {
-        set('isSidebarOpen', next);
+        setIsZenMode(false);
       }
+      set(key, next);
     },
     setIsSettingsOpen: open => set('isSettingsOpen', open),
     setIsHelpOpen: open => set('isHelpOpen', open),

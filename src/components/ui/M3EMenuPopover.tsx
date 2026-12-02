@@ -20,7 +20,7 @@ interface M3EMenuItemBase {
 }
 
 export type M3EMenuItem = M3EMenuItemBase &
-  ({ kind?: 'action' } | { kind: 'checkbox'; checked?: boolean });
+  ({ kind?: 'action' } | { kind: 'checkbox' | 'radio'; checked?: boolean });
 
 export interface M3EMenuSection {
   id: string;
@@ -33,6 +33,7 @@ export interface M3EMenuPopoverProps {
   ariaLabel: string;
   title?: string;
   icon?: ReactNode;
+  triggerContent?: ReactNode;
   hasActiveIndicator?: boolean;
   triggerClassName?: string;
   align?: PopoverAlign;
@@ -43,6 +44,7 @@ export function M3EMenuPopover({
   ariaLabel,
   title = ariaLabel,
   icon,
+  triggerContent,
   hasActiveIndicator = false,
   triggerClassName,
   align = 'end',
@@ -78,7 +80,9 @@ export function M3EMenuPopover({
         onClick={toggleMenu}
         onKeyDown={handleTriggerKeyDown}
       >
-        <span aria-hidden="true">{icon ?? <Ellipsis className="size-3.5" />}</span>
+        <span aria-hidden="true">
+          {triggerContent ?? icon ?? <Ellipsis className="size-3.5" />}
+        </span>
         {hasActiveIndicator ? (
           <span
             aria-hidden="true"
@@ -118,12 +122,21 @@ export function M3EMenuPopover({
                       </div>
                     ) : null}
                     {section.items.map(item => {
-                      const checked = item.kind === 'checkbox' ? Boolean(item.checked) : undefined;
+                      const checked =
+                        item.kind === 'checkbox' || item.kind === 'radio'
+                          ? Boolean(item.checked)
+                          : undefined;
                       return (
                         <button
                           key={item.id}
                           type="button"
-                          role={item.kind === 'checkbox' ? 'menuitemcheckbox' : 'menuitem'}
+                          role={
+                            item.kind === 'radio'
+                              ? 'menuitemradio'
+                              : item.kind === 'checkbox'
+                                ? 'menuitemcheckbox'
+                                : 'menuitem'
+                          }
                           aria-checked={checked}
                           tabIndex={-1}
                           disabled={item.disabled}

@@ -104,7 +104,7 @@ test('DropZone 支持按丛书分组视图、卷号升序、系列进度展示�
 
     const seriesSection = app.container.querySelector<HTMLElement>('[data-series-group="三体"]')!;
     assert.ok(seriesSection);
-    assert.match(seriesSection.textContent ?? '', /本系列进度 2 \/ 3 册/);
+    assert.match(seriesSection.textContent ?? '', /已读 2 \/ 3 册 · 73%/);
 
     const seriesBookButtons = Array.from(
       seriesSection.querySelectorAll<HTMLButtonElement>('ul button[aria-label^="打开《"]'),

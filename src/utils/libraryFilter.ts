@@ -3,6 +3,14 @@ import type { BookFormat, BookMetadata, ReadingStatus } from '@/types/reader';
 
 export type LibrarySort = 'recent' | 'added' | 'title' | 'author' | 'progress';
 
+export const LIBRARY_SORT_LABELS: Record<LibrarySort, string> = {
+  recent: '最近阅读',
+  added: '最近添加',
+  title: '书名',
+  author: '作者',
+  progress: '阅读进度',
+};
+
 export const READING_STATUS_LABELS: Record<ReadingStatus, string> = {
   unread: '未读',
   reading: '在读',

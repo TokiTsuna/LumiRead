@@ -2,7 +2,7 @@ import { use, useContext, useEffect, useEffectEvent } from 'react';
 import { UIContext, UIStoreContext } from '@/contexts/UIContext';
 import { TTSContext, TTSStoreContext } from '@/contexts/TTSContext';
 import { useOptionalAnnotationsActions } from '@/hooks/useAnnotations';
-import { useOptionalReaderActions } from '@/hooks/useReader';
+import { useOptionalReaderActions, useOptionalReaderSelector } from '@/hooks/useReader';
 import { printDocument } from '@/utils/printDocument';
 import { showToast } from '@/utils/toastBus';
 
@@ -22,6 +22,7 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
   const legacyUI = ui ? undefined : use(UIContext);
   const legacyTts = tts ? undefined : use(TTSContext);
   const navigateHistory = useOptionalReaderActions()?.navigateHistory;
+  const onShelf = useOptionalReaderSelector(state => !state.currentBook);
   const handleAddBookmark = useOptionalAnnotationsActions()?.handleAddBookmark;
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
@@ -108,7 +109,8 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
     // 1. Full document search hotkey: Ctrl+F / Cmd+F should always respond regardless of focused element
     if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
       e.preventDefault();
-      setIsSidebarOpen(true);
+      if (onShelf) setIsSidebarOpen(true, true);
+      else setIsSidebarOpen(true);
       setSidebarTab('search');
       requestSearchFocus();
       return;
@@ -175,7 +177,8 @@ export function useHotkeys(toggleCommandPalette?: () => void, toggleAutoScroll?:
       case 'M':
         if (!hasModifiers) {
           e.preventDefault();
-          setIsSidebarOpen(prev => !prev);
+          if (onShelf) setIsSidebarOpen(prev => !prev, true);
+          else setIsSidebarOpen(prev => !prev);
         }
         break;
       case 't':

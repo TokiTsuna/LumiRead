@@ -88,7 +88,7 @@ test.describe('Memory & Blob URL leak probe', () => {
     const handle = await launchLumiRead({ exposeGc: true });
     try {
       const { app, page } = handle;
-      await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'LUMI READ', exact: true })).toBeVisible();
 
       await installBlobTracker(page);
       const cdp = await page.context().newCDPSession(page);
@@ -114,6 +114,8 @@ test.describe('Memory & Blob URL leak probe', () => {
       };
 
       const deleteActiveBookFromLibrary = async (bookTitle: string) => {
+        const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+        if ((await toggle.getAttribute('aria-pressed')) === 'false') await toggle.click();
         await page.getByRole('tab', { name: '书架' }).click();
         const deleteBtn = page.getByRole('button', { name: `删除《${bookTitle}》` });
         await expect(deleteBtn).toBeAttached();
@@ -141,8 +143,9 @@ test.describe('Memory & Blob URL leak probe', () => {
 
         // 3. Close both books back to DropZone so no active session remains.
         await deleteActiveBookFromLibrary('guide');
+        await expect(page.getByRole('button', { name: '回到书架', exact: true })).toBeHidden();
         await deleteActiveBookFromLibrary('multi-chapter');
-        await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'LUMI READ', exact: true })).toBeVisible();
 
         if (cycle === WARMUP_CYCLES) {
           baselineHeapBytes = await collectGcAndReadHeapBytes(cdp, page);

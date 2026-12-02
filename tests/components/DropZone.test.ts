@@ -17,7 +17,7 @@ test('DropZone dragover 高亮，移入子元素不消高亮，真正离开才�
     assert.equal(zone.getAttribute('data-drag-active'), 'true');
     assert.equal(zone.classList.contains('border-m3e-primary'), true);
     assert.equal(zone.classList.contains('bg-m3e-primary-container'), true);
-    const child = zone.querySelector('h3');
+    const child = zone.parentElement?.querySelector('p');
     assert.ok(child);
     const leaveToChild = new app.window.MouseEvent('dragleave', {
       bubbles: true,
@@ -116,6 +116,10 @@ test('Electron 下点击或回车激活 DropZone 调用原生文件对话框，W
       zone.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
     );
     assert.equal(nativeCalls, 2, 'Electron 下回车激活 DropZone 必须走原生文件对话框');
+    await app.run(() =>
+      zone.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: ' ', bubbles: true })),
+    );
+    assert.equal(nativeCalls, 3, 'Electron 下空格激活 DropZone 必须走原生文件对话框');
     assert.equal(inputClick.mock.callCount(), 0);
 
     // Web 环境（无 openNativeFileDialog）回退到隐藏 file input。
@@ -125,6 +129,33 @@ test('Electron 下点击或回车激活 DropZone 调用原生文件对话框，W
   } finally {
     if (original) Object.defineProperty(app.window, 'electronAPI', original);
     else Reflect.deleteProperty(app.window, 'electronAPI');
+    await app.close();
+  }
+});
+
+test('冷启动仅展示 Saga 品牌、拖放入口和两个可打开的内置示例', async () => {
+  const app = await createAppHarness();
+  const opened: string[] = [];
+  try {
+    await app.render(
+      React.createElement(DropZone, {
+        onOpenSampleMd: () => opened.push('markdown'),
+        onOpenSampleEpub: () => opened.push('epub'),
+      }),
+    );
+    const heading = app.container.querySelector('h1');
+    assert.equal(heading?.textContent, 'LUMI READ');
+    assert.equal(heading?.firstElementChild?.getAttribute('viewBox'), '195 220 645 565');
+    assert.equal(heading?.querySelectorAll('path').length, 2);
+    assert.equal(app.container.querySelector('[aria-label="书架"]'), null);
+    assert.doesNotMatch(app.container.textContent ?? '', /离线阅读器|MHTML|本地离线保存/);
+    const samples = [
+      ...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="内置示例"] button'),
+    ];
+    assert.equal(samples.length, 2);
+    await app.run(() => samples.forEach(button => button.click()));
+    assert.deepEqual(opened, ['markdown', 'epub']);
+  } finally {
     await app.close();
   }
 });

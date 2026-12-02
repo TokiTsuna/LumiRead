@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const READING_STATS_KEY = 'lumiread:reading-stats';
+const READING_STATS_CHANGED = 'lumiread:reading-stats-changed';
 const BOOK_TIME_PREFIX = 'lumiread:reading-time:';
 const DAYS_RETAINED = 365;
 const HEATMAP_DAYS = 12 * 7;
@@ -59,9 +60,15 @@ export function recordReadingTime(startMs: number, endMs: number, storage?: Stat
   }
   try {
     (storage ?? window.localStorage).setItem(READING_STATS_KEY, JSON.stringify(stats));
+    if (!storage) window.dispatchEvent(new window.Event(READING_STATS_CHANGED));
   } catch (error) {
     console.warn('LumiRead reading stats: failed to save daily totals', error);
   }
+}
+
+export function subscribeReadingStats(onChange: () => void): () => void {
+  window.addEventListener(READING_STATS_CHANGED, onChange);
+  return () => window.removeEventListener(READING_STATS_CHANGED, onChange);
 }
 
 export function getReadingInsights(stats: ReadingStats, now = new Date()) {

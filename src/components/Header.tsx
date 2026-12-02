@@ -25,6 +25,7 @@ import {
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import { useAlwaysOnTop } from '@/hooks/useAlwaysOnTop';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
+import { useSidebarVisibility } from '@/hooks/useSidebarVisibility';
 import { shallowEqual, useStoreSelector } from '@/state/createStore';
 import {
   useCurrentBookSourceSessionId,
@@ -91,8 +92,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 function SidebarToggle() {
-  const isSidebarOpen = useUISelector(state => state.isSidebarOpen);
-  const { setIsSidebarOpen } = useUIActions();
+  const { isSidebarOpen, setIsSidebarOpen } = useSidebarVisibility();
   return (
     <button
       type="button"

@@ -573,7 +573,10 @@ function SourceReloadNotice(): React.ReactNode {
 }
 
 function isLocalDropZone(target: EventTarget): boolean {
-  return target instanceof Element && Boolean(target.closest('[data-settings-backup-drop]'));
+  return (
+    target instanceof Element &&
+    Boolean(target.closest('[data-library-drop-zone], [data-settings-backup-drop]'))
+  );
 }
 
 function ReaderLayout(): React.ReactNode {

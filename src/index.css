@@ -2,6 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+.library-open-book {
+  @apply cursor-pointer after:absolute after:inset-0 after:rounded-m3e-sm focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-m3e-primary;
+}
+
+.library-list-columns {
+  @apply grid items-center gap-2;
+  grid-template-columns: minmax(0, 1fr) 2.75rem minmax(2rem, 0.3fr);
+}
+
+@container library-shelf (min-width: 42rem) {
+  .library-continue-layout {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  }
+
+  .library-list-columns {
+    grid-template-columns: minmax(0, 1fr) 4.5rem minmax(5rem, 0.35fr) minmax(7rem, 0.4fr);
+  }
+
+  .library-list-secondary {
+    @apply block;
+  }
+}
+
 /* Maple Mono NF CN v7.9 的完整字形随包提供，许可证见 public/licenses/maple-mono.txt。
  * 正文的 Inter 和 Source Serif 4 仍由 @fontsource 提供拉丁字形，CJK 使用系统回退。
  * 两个 Viewer 在恢复初始滚动位置前会等待 document.fonts.ready。 */

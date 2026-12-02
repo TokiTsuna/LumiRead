@@ -242,8 +242,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
 
   const roundedProgress = Math.min(100, Math.max(0, Math.round(readingProgress)));
   const wordCount = mdParseResult?.wordCount ?? currentBook.wordCount;
-  let wordsForEstimate =
-    currentBook.format === 'epub' && !wordCount ? (estimatedBookWords ?? wordCount) : wordCount;
+  const totalBookWords =
+    currentBook.format === 'epub' ? estimatedBookWords || wordCount : wordCount;
+  let wordsForEstimate = totalBookWords;
   let start = 0;
   let end = 100;
   if (chapterTime && epubChapterWords?.length) {
@@ -262,8 +263,6 @@ export const BottomBar: React.FC<BottomBarProps> = ({ autoScroll }) => {
     wordsForEstimate === undefined
       ? undefined
       : estimateReadingMinutes(wordsForEstimate * remainingFraction, readingSpeed);
-  const totalBookWords =
-    currentBook.format === 'epub' && !wordCount ? (estimatedBookWords ?? wordCount) : wordCount;
   const dailyBaseline = currentBook.targetFinishDate
     ? readOrInitDailyQuotaBaseline(currentBook.id, readingProgress)
     : undefined;

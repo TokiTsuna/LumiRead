@@ -247,7 +247,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       const firstSession = await launchLumiRead({ userDataDir });
       try {
         const { page } = firstSession;
-        await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'LUMI READ', exact: true })).toBeVisible();
 
         const secondExitCode = await firstSession.spawnSecondInstance(FIXTURE_EPUB);
         expect(secondExitCode).toBe(0);
@@ -358,7 +358,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       const secondSession = await launchLumiRead({ userDataDir });
       try {
         const { page } = secondSession;
-        await expect(page.getByRole('heading', { name: /LUMI\/READ/i })).toBeVisible();
+        await expect(page.getByRole('heading', { name: '书架', exact: true })).toBeVisible();
 
         // Reopen the persisted EPUB from recent books on DropZone.
         const recentBookBtn = page.getByRole('button', { name: /multi-chapter/i }).first();

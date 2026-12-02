@@ -734,18 +734,19 @@ test('分页动作只分发给活跃 Viewer，旧注册的清理不会移除新�
   }
 });
 
-test('m 切换侧栏、F11 切换全屏', async () => {
+test('m 独立切换书架侧栏、F11 切换全屏', async () => {
   const harness = await mountHotkeysHarness();
   try {
-    assert.equal(harness.ui().isSidebarOpen, true, '初始侧栏为打开状态');
+    assert.equal(harness.ui().isShelfSidebarOpen, false, '初始书架侧栏为收起状态');
     await harness.press('m');
-    assert.equal(harness.ui().isSidebarOpen, false, 'm 必须切换侧栏');
+    assert.equal(harness.ui().isShelfSidebarOpen, true, 'm 必须展开书架侧栏');
     await harness.press('M');
-    assert.equal(harness.ui().isSidebarOpen, true, 'M 与 m 行为一致');
+    assert.equal(harness.ui().isShelfSidebarOpen, false, 'M 与 m 行为一致');
+    assert.equal(harness.ui().isSidebarOpen, true, '阅读侧栏保留原开合状态');
 
-    const beforeModifier = harness.ui().isSidebarOpen;
+    const beforeModifier = harness.ui().isShelfSidebarOpen;
     const metaM = await harness.press('m', { metaKey: true });
-    assert.equal(harness.ui().isSidebarOpen, beforeModifier, 'Cmd+M 不得切换侧栏');
+    assert.equal(harness.ui().isShelfSidebarOpen, beforeModifier, 'Cmd+M 不得切换侧栏');
     assert.equal(metaM.defaultPrevented, false);
 
     const f11 = await harness.press('F11');

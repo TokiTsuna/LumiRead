@@ -37,6 +37,7 @@ import {
 import type { ReaderViewportHandle } from '@/types/viewport';
 import { isEpubBook, isTextBook, mergeBookEdits } from '@/utils/bookMetadata';
 import { createCoverThumbnail } from '@/utils/coverThumbnail';
+import { estimateEpubBookWords } from '@/utils/readingTime';
 import { selectReaderTocItem } from '@/utils/tocNavigation';
 import { showToast } from '@/utils/toastBus';
 import { libraryWriteQueue } from '@/utils/writeQueue';
@@ -675,6 +676,18 @@ export function createBookSessionController(
       hiddenFileInputRef,
     },
     getShelfBooks: () => store.getState().books,
+    getLoadedWordCount: bookId => {
+      const active = store.getState().session.document;
+      if (!active || active.book.id !== bookId) return undefined;
+      if (active.kind === 'text') return active.result.wordCount;
+      if (active.kind === 'epub') {
+        return (
+          active.book.wordCount ??
+          estimateEpubBookWords(active.result.chapters, active.result.activeChapter, bookId)
+        );
+      }
+      return undefined;
+    },
     persistence: { flushPendingProgress: prepareBookOpen, enqueueBookSave, discardPendingProgress },
     loaderActions: loader,
     stateActions: {

@@ -30,6 +30,8 @@ const registeredTestFiles = [
   'utils/htmlUtils.test.ts',
   'utils/textMatches.test.ts',
   'utils/readingTime.test.ts',
+  'utils/bookCoverStyle.test.ts',
+  'utils/libraryMetrics.test.ts',
   'utils/readingQuota.test.ts',
   'utils/seriesGrouping.test.ts',
   'utils/readerNavigation.test.ts',
