@@ -196,45 +196,45 @@ test('设置页按弹窗宽度重排，键盘导航和实时预览在三种布�
     const appearance = tabs.getByRole('tab', { name: '外观与主题' });
     const size = dialog.getByRole('slider', { name: '字号' });
     const lineHeight = dialog.getByRole('slider', { name: '行距' });
-    const preview = dialog.getByRole('region', { name: '实时预览' });
-    const sample = preview.getByRole('region', { name: '样文' });
+    const typographyPreview = dialog.getByRole('region', { name: '实时排印预览' });
+    const appearancePreview = dialog.getByRole('region', { name: '实时外观预览' });
+    const sample = typographyPreview.getByRole('region', { name: '样文' });
 
-    await expect(tabs).toHaveAttribute('aria-orientation', 'horizontal');
-    for (const slider of [size, lineHeight]) {
-      await expect(slider).toBeInViewport({ ratio: 1 });
-      await slider.click({ trial: true });
-    }
-    expect((await preview.boundingBox())!.x).toBeGreaterThan(
+    await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
+    await expect(typographyPreview).toBeHidden();
+    const showPreview = dialog.getByRole('button', { name: '实时排印预览', exact: true });
+    await showPreview.press('Enter');
+    await expect(typographyPreview).toBeVisible();
+    expect((await typographyPreview.boundingBox())!.y).toBeLessThan((await size.boundingBox())!.y);
+    await dialog.getByRole('button', { name: '收起预览' }).press('Enter');
+    await expect(typographyPreview).toBeHidden();
+
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setSize(1200, 800);
+    });
+    await expect(typographyPreview).toBeVisible();
+    expect((await typographyPreview.boundingBox())!.x).toBeGreaterThan(
       (await lineHeight.boundingBox())!.x + (await lineHeight.boundingBox())!.width,
     );
     await dialog.getByRole('button', { name: '增大字号' }).click();
     await expect(sample.getByText(/窗边的书/)).toHaveCSS('font-size', '19px');
-    await dialog.getByLabel('字体').selectOption('serif');
+    await dialog.getByRole('button', { name: /纸质经典衬线/ }).click();
     await expect(sample.getByText(/窗边的书/)).toHaveCSS('font-family', /Source Serif 4/);
+    await expect(dialog.getByText('已自动保存', { exact: true })).toBeVisible();
 
     const widthOfSampleText = () => sample.getByText(/窗边的书/).evaluate(el => el.clientWidth);
     const originalSampleWidth = await widthOfSampleText();
     await dialog.getByRole('slider', { name: '版宽' }).press('End');
-    await expect(preview.getByText('100% 全宽')).toBeVisible();
+    await expect(typographyPreview.getByText('100% 全宽')).toBeVisible();
     expect(await widthOfSampleText()).toBeGreaterThan(originalSampleWidth);
-    await expect(preview).toBeInViewport();
+    await expect(typographyPreview).toBeInViewport();
 
-    await typography.press('ArrowRight');
-    await expect(appearance).toBeFocused();
-    await expect(preview).toBeVisible();
-    await appearance.press('ArrowLeft');
-    await expect(typography).toBeFocused();
-
-    await app.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      win.setSize(1200, 800);
-    });
-    await expect(tabs).toHaveAttribute('aria-orientation', 'vertical');
     await typography.press('ArrowDown');
     await expect(appearance).toBeFocused();
+    await expect(appearancePreview).toBeVisible();
     await appearance.press('End');
     await expect(tabs.getByRole('tab', { name: '数据与备份' })).toBeFocused();
-    await expect(preview).toBeHidden();
+    await expect(appearancePreview).toBeHidden();
     await tabs.getByRole('tab', { name: '数据与备份' }).press('Home');
 
     await app.evaluate(({ BrowserWindow }) => {
@@ -243,13 +243,32 @@ test('设置页按弹窗宽度重排，键盘导航和实时预览在三种布�
       win.webContents.setZoomFactor(1.5);
     });
     await expect(tabs).toHaveAttribute('aria-orientation', 'horizontal');
-    await expect(preview).toBeHidden();
-    const showPreview = dialog.getByRole('button', { name: '预览', exact: true });
-    await expect(showPreview).toHaveAttribute('aria-expanded', 'false');
-    await showPreview.press('Enter');
-    await expect(preview).toBeVisible();
-    await dialog.getByRole('button', { name: '收起预览' }).press('Enter');
-    await expect(preview).toBeHidden();
+    await expect(typographyPreview).toBeHidden();
+    const search = dialog.getByRole('searchbox', { name: '搜索设置' });
+    await typography.press('/');
+    await expect(search).toBeFocused();
+    await search.fill('TXT 中文直角引号');
+    await search.press('Enter');
+    await expect(dialog.getByRole('switch', { name: 'TXT 中文直角引号' })).toBeFocused();
+    await page.keyboard.press('Control+f');
+    await search.fill('老板键');
+    await search.press('Enter');
+    await expect(
+      dialog.getByText('老板键瞬隐伪装遮罩', { exact: true }).locator('..'),
+    ).toBeFocused();
+    await page.keyboard.press('Control+f');
+    await search.fill('朗读语速');
+    await page.keyboard.press('Escape');
+    await expect(tabs.getByRole('tab', { name: '快捷键指南' })).toBeFocused();
+    await tabs.getByRole('tab', { name: '快捷键指南' }).press('Home');
+
+    await tabs.getByRole('tab', { name: '语音与朗读' }).click();
+    await dialog.getByRole('button', { name: '1.25x', exact: true }).click();
+    const rate = dialog.getByRole('slider', { name: '朗读语速' });
+    await expect(rate).toHaveValue('1.25');
+    await dialog.getByRole('button', { name: '重置本页' }).click();
+    await expect(rate).toHaveValue('1');
+    await typography.click();
 
     const reset = dialog.getByRole('button', { name: '恢复默认设置' });
     await reset.press('Enter');

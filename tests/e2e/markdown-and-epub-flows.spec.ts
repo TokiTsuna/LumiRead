@@ -162,7 +162,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       const settingsDialog = page.getByRole('dialog');
       await expect(settingsDialog).toBeVisible();
       await settingsDialog.getByRole('button', { name: '双栏分页', exact: true }).click();
-      await settingsDialog.getByRole('button', { name: '完成', exact: true }).click();
+      await settingsDialog.getByRole('button', { name: '关闭设置' }).click();
       await expect(settingsDialog).toBeHidden();
 
       await expect(viewport).toHaveAttribute('data-reading-mode', 'paginated');
@@ -229,7 +229,7 @@ test.describe('Core Markdown & EPUB reading flows', () => {
       await page.getByRole('button', { name: 'Reader Settings' }).click();
       await expect(settingsDialog).toBeVisible();
       await settingsDialog.getByRole('button', { name: '连续滚动', exact: true }).click();
-      await settingsDialog.getByRole('button', { name: '完成', exact: true }).click();
+      await settingsDialog.getByRole('button', { name: '关闭设置' }).click();
       await expect(viewport).toHaveAttribute('data-reading-mode', 'scroll');
 
       await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(100);

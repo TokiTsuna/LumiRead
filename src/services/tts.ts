@@ -7,6 +7,7 @@ export interface TtsState {
   currentSentence: string;
   currentSentenceIndex: number;
   totalSentences: number;
+  sampleOffset?: number;
 }
 
 type TtsListener = (state: TtsState) => void;
@@ -331,6 +332,7 @@ export class TtsService {
       currentSentenceIndex: 0,
       totalSentences: 1,
       progress: 0,
+      sampleOffset: 0,
     });
 
     const utterance = new SpeechSynthesisUtterance(sampleText);
@@ -341,6 +343,12 @@ export class TtsService {
     utterance.pitch = this.pitch;
     const selectedVoice = this.getPreferredVoiceForText(sampleText);
     if (selectedVoice) utterance.voice = selectedVoice;
+
+    utterance.onboundary = event => {
+      if (this.currentRequestId !== reqId || sampleText.length === 0) return;
+      this.lastUtteranceActivityAt = Date.now();
+      this.updateState({ sampleOffset: Math.min(sampleText.length, Math.max(0, event.charIndex)) });
+    };
 
     utterance.onstart = () => {
       if (this.currentRequestId !== reqId) return;
@@ -597,6 +605,7 @@ export class TtsService {
       this.activeUtterance.onend = null;
       this.activeUtterance.onerror = null;
       this.activeUtterance.onstart = null;
+      this.activeUtterance.onboundary = null;
       this.activeUtterance = null;
     }
     this.stopKeepAlive();
@@ -611,6 +620,7 @@ export class TtsService {
       currentSentenceIndex: 0,
       totalSentences: 0,
       progress: 0,
+      sampleOffset: undefined,
     });
   }
 }

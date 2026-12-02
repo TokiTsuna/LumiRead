@@ -35,6 +35,7 @@ function loadSidebarWidth(): number {
 
 export interface UIContextType {
   settings: ReaderSettings;
+  settingsSaveVersion?: number;
   updateSettings: (partial: Partial<ReaderSettings>) => void;
   resetSettings: () => void;
   cycleTheme: () => void;
@@ -81,6 +82,7 @@ export interface UIContextType {
 export type UIState = Pick<
   UIContextType,
   | 'settings'
+  | 'settingsSaveVersion'
   | 'sidebarTab'
   | 'sidebarWidth'
   | 'isSidebarOpen'
@@ -103,6 +105,7 @@ export const UIStoreContext = createContext<ReturnType<typeof createUIScope> | u
 function createUIScope() {
   const store = createStore<UIState>({
     settings: DEFAULT_SETTINGS,
+    settingsSaveVersion: 0,
     sidebarTab: 'toc',
     sidebarWidth: loadSidebarWidth(),
     isSidebarOpen: true,
@@ -122,6 +125,7 @@ function createUIScope() {
   const settings = createSettingsController(
     () => store.getState().settings,
     value => set('settings', value),
+    () => set('settingsSaveVersion', (store.getState().settingsSaveVersion ?? 0) + 1),
   );
   const modals = new Map<string, { onEscape?: () => void }>();
   let activeViewport: ReaderViewportHandle | null = null;

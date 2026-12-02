@@ -1,5 +1,7 @@
-import React, { useId } from 'react';
+import { useId } from 'react';
 import { Check } from 'lucide-react';
+import { SettingsCard } from '@/components/settings/SettingsCard';
+import { SettingsChoices } from '@/components/settings/SettingsChoices';
 import { cn } from '@/components/ui/m3e';
 import { M3ESwitch } from '@/components/ui/M3ESwitch';
 import { DEFAULT_M3E_SEED } from '@/schemas/reader';
@@ -13,162 +15,192 @@ const SEED_PRESETS = [
   { label: '蜜蜡金', color: '#926915', swatch: 'bg-[#926915]' },
 ] as const;
 
-export interface SettingsAppearanceTabProps {
+interface SettingsAppearanceTabProps {
   settings: ReaderSettings;
   onUpdateSettings: (settings: Partial<ReaderSettings>) => void;
 }
 
-export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
-  settings,
-  onUpdateSettings,
-}) => {
-  const mermaidToggleLabelId = useId();
-  const codeLineNumbersToggleLabelId = useId();
-  const dynamicToggleLabelId = useId();
-  const coverToggleLabelId = useId();
+export function SettingsAppearanceTab({ settings, onUpdateSettings }: SettingsAppearanceTabProps) {
+  const id = useId();
   const dynamicEnabled = settings.m3eDynamicEnabled ?? false;
   const followCover = settings.m3eFollowCover ?? false;
   const seed = settings.m3eSeed?.toLowerCase() ?? DEFAULT_M3E_SEED;
+  const showSeed = dynamicEnabled && !followCover;
+  const switches = [
+    {
+      key: 'm3eDynamicEnabled',
+      label: '启用动态强调色',
+      checked: dynamicEnabled,
+      description: '从种子色生成界面强调色，保留原有正文纸张色彩。',
+    },
+    {
+      key: 'm3eFollowCover',
+      label: '跟随当前书籍封面取色',
+      checked: followCover,
+      disabled: !dynamicEnabled,
+    },
+    {
+      key: 'enableMermaid',
+      label: 'Mermaid 矢量图表引擎',
+      checked: settings.enableMermaid,
+      description: '自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表。',
+    },
+    {
+      key: 'showCodeLineNumbers',
+      label: '显示代码行号',
+      checked: settings.showCodeLineNumbers ?? false,
+      description: '在 Markdown 代码块左侧显示等宽行号。',
+    },
+  ] as const;
+
+  function renderSwitch(option: (typeof switches)[number]) {
+    const { key, label, checked } = option;
+    const labelId = `${id}-${key}`;
+    const description = 'description' in option ? option.description : undefined;
+    return (
+      <div
+        data-setting={key}
+        data-setting-fallback={
+          key === 'm3eDynamicEnabled' && !dynamicEnabled
+            ? 'm3eSeed'
+            : key === 'm3eFollowCover' && followCover
+              ? 'm3eSeed'
+              : undefined
+        }
+        className="flex items-center justify-between gap-3"
+      >
+        <div>
+          <span id={labelId} className="text-sm font-medium">
+            {label}
+          </span>
+          {description ? (
+            <p id={`${labelId}-help`} className="text-xs text-m3e-on-surface-variant">
+              {description}
+            </p>
+          ) : null}
+        </div>
+        <M3ESwitch
+          checked={checked}
+          disabled={'disabled' in option && option.disabled}
+          aria-labelledby={labelId}
+          aria-describedby={description ? `${labelId}-help` : undefined}
+          onCheckedChange={next => onUpdateSettings({ [key]: next })}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
-      <section className="space-y-2.5">
-        <h4 className="text-sm font-semibold">主题配色</h4>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-          {THEME_CONFIGS.map(t => {
-            const isSelected = settings.theme === t.id;
+      <SettingsCard title="主题配色" target="theme">
+        <div className="grid grid-cols-2 gap-2">
+          {THEME_CONFIGS.map(theme => {
+            const selected = settings.theme === theme.id;
             return (
               <button
-                key={t.id}
+                key={theme.id}
                 type="button"
-                aria-pressed={isSelected}
-                onClick={() => onUpdateSettings({ theme: t.id })}
+                aria-pressed={selected}
+                onClick={() => onUpdateSettings({ theme: theme.id })}
                 className={cn(
-                  'flex min-w-0 cursor-pointer items-center gap-2.5 rounded-m3e-md border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
-                  isSelected
+                  'relative min-w-0 overflow-hidden rounded-m3e-md border text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                  selected
                     ? 'border-m3e-primary bg-m3e-primary-container text-m3e-on-primary-container'
-                    : 'border-m3e-outline-variant/70 text-m3e-on-surface hover:bg-m3e-state-hover',
+                    : 'border-m3e-outline-variant bg-m3e-container-low hover:bg-m3e-state-hover',
                 )}
               >
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'flex size-8 shrink-0 items-center justify-center rounded-m3e-sm border font-serif text-xs',
-                    t.bg,
-                    t.text,
-                    t.border,
+                    `theme-${theme.id}`,
+                    'flex h-[64px] items-center justify-between gap-2 px-3',
                   )}
                 >
-                  {isSelected ? <Check className="size-4" /> : 'Aa'}
+                  <span>
+                    <span className="block font-serif text-2xl leading-none">Aa</span>
+                    <span className="mt-1 block h-0.5 w-9 max-w-full rounded-full bg-current opacity-40" />
+                    <span className="mt-1 block h-0.5 w-6 max-w-full rounded-full bg-current opacity-25" />
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    <span className="size-2.5 rounded-full bg-m3e-primary" />
+                    <span className="size-2.5 rounded-full border border-m3e-outline-variant bg-m3e-primary-container" />
+                  </span>
                 </span>
-                <span className="text-xs font-semibold">{t.name}</span>
+                <span className="block min-h-[54px] px-2.5 py-2">
+                  <span className="flex items-center justify-between gap-1 text-xs font-semibold">
+                    {theme.name}
+                    {selected ? <Check aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+                  </span>
+                  <span className="block text-[11px]">{theme.desc}</span>
+                </span>
               </button>
             );
           })}
         </div>
-      </section>
+      </SettingsCard>
 
-      <section className="space-y-3 border-t border-m3e-outline-variant/60 pt-4">
-        <h4 className="text-sm font-semibold">动态配色</h4>
-        <div className="flex items-center justify-between gap-4">
-          <span id={dynamicToggleLabelId} className="text-xs text-m3e-on-surface">
-            启用动态强调色
-          </span>
-          <M3ESwitch
-            aria-labelledby={dynamicToggleLabelId}
-            checked={dynamicEnabled}
-            onCheckedChange={m3eDynamicEnabled => onUpdateSettings({ m3eDynamicEnabled })}
-          />
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <span id={coverToggleLabelId} className="text-xs text-m3e-on-surface">
-            跟随当前书籍封面取色
-          </span>
-          <M3ESwitch
-            aria-labelledby={coverToggleLabelId}
-            checked={followCover}
-            disabled={!dynamicEnabled}
-            onCheckedChange={m3eFollowCover => onUpdateSettings({ m3eFollowCover })}
-          />
-        </div>
-        {dynamicEnabled && !followCover ? (
-          <fieldset className="space-y-2">
-            <legend className="text-xs text-m3e-on-surface">种子色</legend>
-            <div className="flex flex-wrap items-center gap-2">
-              {SEED_PRESETS.map(({ label, color, swatch }) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={seed === color}
-                  title={label}
-                  onClick={() => onUpdateSettings({ m3eSeed: color })}
-                  className={cn(
-                    'size-7 rounded-full border border-m3e-outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
-                    seed === color
-                      ? 'ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-low'
-                      : '',
-                    swatch,
-                  )}
-                />
-              ))}
-              <label className="flex items-center gap-2 text-xs text-m3e-on-surface">
-                <input
-                  type="color"
-                  value={seed}
-                  onChange={event => onUpdateSettings({ m3eSeed: event.currentTarget.value })}
-                  className="size-8 cursor-pointer rounded-m3e-sm border border-m3e-outline bg-m3e-container-low"
-                />
-                自定义种子色
-              </label>
-            </div>
-          </fieldset>
-        ) : null}
-      </section>
-
-      <section className="space-y-3 border-t border-m3e-outline-variant/60 pt-4">
-        <h4 className="text-sm font-semibold">扩展功能</h4>
-        <div className="flex items-center justify-between gap-4 py-1">
-          <div>
-            <div id={mermaidToggleLabelId} className="font-bold text-xs text-m3e-on-surface">
-              Mermaid 矢量图表引擎
-            </div>
-            <div className="text-xs text-m3e-on-surface-variant">
-              自动将 Markdown 中的 Mermaid 代码块渲染为交互式矢量图表
-            </div>
+      <SettingsCard title="M3E 动态配色">
+        {renderSwitch(switches[0])}
+        <div className="workbench-setting-divider">{renderSwitch(switches[1])}</div>
+        <div className="workbench-disclosure" data-expanded={showSeed} inert={!showSeed}>
+          <div className="min-h-0 overflow-hidden">
+            <fieldset
+              data-setting={showSeed ? 'm3eSeed' : undefined}
+              className="min-w-0 space-y-2 px-1 pb-2"
+            >
+              <legend className="text-sm font-medium">种子色</legend>
+              <div className="flex flex-wrap items-center gap-2">
+                {SEED_PRESETS.map(({ label, color, swatch }) => (
+                  <button
+                    key={color}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={seed === color}
+                    title={label}
+                    onClick={() => onUpdateSettings({ m3eSeed: color })}
+                    className={cn(
+                      'grid size-7 place-items-center rounded-full border border-m3e-outline text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary',
+                      seed === color &&
+                        'ring-2 ring-m3e-primary ring-offset-2 ring-offset-m3e-container-low',
+                      swatch,
+                    )}
+                  >
+                    {seed === color ? <Check aria-hidden="true" className="size-4" /> : null}
+                  </button>
+                ))}
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="color"
+                    aria-label="自定义种子色"
+                    value={seed}
+                    onChange={event => onUpdateSettings({ m3eSeed: event.currentTarget.value })}
+                    className="workbench-color-input size-8 cursor-pointer rounded-full border border-m3e-outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-m3e-primary"
+                  />
+                  <span className="font-mono tabular-nums">{seed.toUpperCase()}</span>
+                </label>
+              </div>
+            </fieldset>
           </div>
-          <M3ESwitch
-            checked={settings.enableMermaid}
-            onCheckedChange={next => onUpdateSettings({ enableMermaid: next })}
-            aria-labelledby={mermaidToggleLabelId}
-          />
         </div>
-        <label className="flex items-center justify-between gap-4 py-1 text-xs text-m3e-on-surface">
-          <span className="font-bold">视觉风格</span>
-          <select
+      </SettingsCard>
+
+      <SettingsCard title="扩展内容渲染">
+        {renderSwitch(switches[2])}
+        <div className="workbench-setting-divider">
+          <SettingsChoices
+            target="mermaidLook"
+            label="视觉风格"
             value={settings.mermaidLook ?? 'classic'}
-            onChange={({ currentTarget }) =>
-              onUpdateSettings({
-                mermaidLook: currentTarget.value === 'handDrawn' ? 'handDrawn' : 'classic',
-              })
-            }
-            className="rounded-m3e-sm border border-m3e-outline-variant bg-m3e-container-high px-2 py-1.5 focus-visible:outline-m3e-primary"
-          >
-            <option value="classic">经典矢量</option>
-            <option value="handDrawn">手绘草图</option>
-          </select>
-        </label>
-        <div className="flex items-center justify-between gap-4 py-1">
-          <span id={codeLineNumbersToggleLabelId} className="font-bold text-xs text-m3e-on-surface">
-            显示代码行号
-          </span>
-          <M3ESwitch
-            checked={settings.showCodeLineNumbers ?? false}
-            onCheckedChange={showCodeLineNumbers => onUpdateSettings({ showCodeLineNumbers })}
-            aria-labelledby={codeLineNumbersToggleLabelId}
+            disabled={!settings.enableMermaid}
+            options={[
+              { value: 'classic', label: '经典矢量' },
+              { value: 'handDrawn', label: '手绘草图' },
+            ]}
+            onChange={mermaidLook => onUpdateSettings({ mermaidLook })}
           />
         </div>
-      </section>
+        <div className="workbench-setting-divider">{renderSwitch(switches[3])}</div>
+      </SettingsCard>
     </div>
   );
-};
+}

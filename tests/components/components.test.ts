@@ -347,11 +347,12 @@ test('SettingsTypographyTab 的 TXT 开关有可访问名称并更新 ReaderSett
       });
     }
     await harness.render(React.createElement(Harness));
-    const disclosure = harness.container.querySelector('details')!;
-    assert.equal(disclosure.open, false);
-    await harness.run(() => disclosure.querySelector('summary')!.click());
-    assert.equal(disclosure.open, true);
-    const switches = disclosure.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    const disclosure = harness.container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    assert.equal(disclosure.getAttribute('aria-expanded'), 'false');
+    await harness.run(() => disclosure.click());
+    assert.equal(disclosure.getAttribute('aria-expanded'), 'true');
+    const content = harness.document.getElementById(disclosure.getAttribute('aria-controls')!)!;
+    const switches = content.querySelectorAll<HTMLButtonElement>('[role="switch"]');
     assert.equal(switches.length, 2);
     const [unwrap, quotes] = switches;
     assert.equal(unwrap.getAttribute('aria-checked'), 'true');
@@ -397,33 +398,27 @@ test('SettingsTypographyTab 与 TextRuleEditor 具备完整 M3E 表单样式与�
     await harness.render(React.createElement(Harness));
     assert.equal(harness.container.querySelector('[style]'), null, '排版设置控件不得包含内联样式');
 
-    const labels = Array.from(harness.container.querySelectorAll('label'));
-    const scriptLabel = labels.find(label => label.textContent?.trim() === '繁简转换')!;
-    const flowLabel = labels.find(label => label.textContent?.trim() === '书写方向')!;
-    assert.ok(scriptLabel && flowLabel);
-
-    const scriptSelect = harness.document.getElementById(
-      scriptLabel.getAttribute('for') ?? '',
-    ) as HTMLSelectElement;
-    const flowSelect = harness.document.getElementById(
-      flowLabel.getAttribute('for') ?? '',
-    ) as HTMLSelectElement;
-    assert.ok(scriptSelect && flowSelect);
-    assert.ok(scriptSelect.className.includes('rounded-m3e-md'));
-    assert.ok(flowSelect.className.includes('rounded-m3e-md'));
-
-    await harness.run(() => {
-      scriptSelect.value = 't2s';
-      scriptSelect.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
-      flowSelect.value = 'vertical-rl';
-      flowSelect.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
-    });
+    const choice = (group: string, label: string) =>
+      Array.from(
+        harness.container.querySelectorAll<HTMLButtonElement>(
+          `[role="group"][aria-label="${group}"] button`,
+        ),
+      ).find(button => button.textContent === label)!;
+    const script = choice('繁简转换', '转为简体');
+    const direction = choice('书写方向', '竖排（从右向左）');
+    assert.equal(script.getAttribute('aria-pressed'), 'false');
+    assert.equal(direction.getAttribute('aria-pressed'), 'false');
+    await harness.run(() => script.click());
+    await harness.run(() => direction.click());
+    assert.equal(script.getAttribute('aria-pressed'), 'true');
+    assert.equal(direction.getAttribute('aria-pressed'), 'true');
     assert.equal(updates[0]?.scriptConversion, 't2s');
     assert.equal(updates[1]?.writingMode, 'vertical-rl');
 
-    const disclosure = harness.container.querySelector('details')!;
-    await harness.run(() => disclosure.querySelector('summary')!.click());
-    const fieldset = disclosure.querySelector('fieldset')!;
+    const disclosure = harness.container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    await harness.run(() => disclosure.click());
+    const content = harness.document.getElementById(disclosure.getAttribute('aria-controls')!)!;
+    const fieldset = content.querySelector('fieldset')!;
     assert.ok(fieldset.className.includes('rounded-m3e-lg'));
     assert.ok(fieldset.className.includes('bg-m3e-container-low'));
 

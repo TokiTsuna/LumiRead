@@ -82,6 +82,11 @@ function replacePairedQuotes(
   });
 }
 
+export function convertCornerQuotes(text: string): string {
+  const doubleQuotes = replacePairedQuotes(text, '“', '”', '「', '」');
+  return replacePairedQuotes(doubleQuotes, '‘', '’', '『', '』');
+}
+
 /**
  * TXT 保留 Markdown 语法的字面文本，提取卷章标题，输出 MarkdownParseResult，
  * 直接接入 MarkdownViewer 的目录、搜索、TTS 与进度管线。
@@ -93,8 +98,7 @@ export function renderPlainText(
   let normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   if (options?.cjkCornerQuotes === true) {
     // 仅替换已配对的 UTF-16 字符，保留落单引号和后续搜索偏移。
-    normalized = replacePairedQuotes(normalized, '“', '”', '「', '」');
-    normalized = replacePairedQuotes(normalized, '‘', '’', '『', '』');
+    normalized = convertCornerQuotes(normalized);
   }
   const blocks: string[] = [];
   const toc: TocItem[] = [];

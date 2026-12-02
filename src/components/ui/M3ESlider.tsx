@@ -9,6 +9,7 @@ export interface M3ESliderProps {
   onChange: (value: number) => void;
   valueText?: string;
   showValueIndicator?: boolean;
+  compact?: boolean;
   disabled?: boolean;
   id?: string;
   className?: string;
@@ -37,6 +38,7 @@ export function M3ESlider({
   onChange,
   valueText,
   showValueIndicator = true,
+  compact = false,
   disabled = false,
   id,
   className,
@@ -47,7 +49,7 @@ export function M3ESlider({
   const maskId = `m3e-slider-mask-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const percent = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
   const displayText = valueText ?? String(value);
-  const discreteSteps = getDiscreteStepCount(min, max, step);
+  const discreteSteps = compact ? null : getDiscreteStepCount(min, max, step);
   const stepPositions =
     discreteSteps !== null
       ? Array.from({ length: discreteSteps + 1 }, (_, index) => ({
@@ -90,7 +92,11 @@ export function M3ESlider({
               <svg x={`${percent}%`} y="0" width="1" height="1" overflow="visible">
                 <path
                   data-slider-gap-mask="true"
-                  d="M -12 8 H 12 V 9 A 2 2 0 0 0 10 11 V 21 A 2 2 0 0 0 12 23 V 24 H -12 V 23 A 2 2 0 0 0 -10 21 V 11 A 2 2 0 0 0 -12 9 Z"
+                  d={
+                    compact
+                      ? 'M -7 10 H 7 V 22 H -7 Z'
+                      : 'M -12 8 H 12 V 9 A 2 2 0 0 0 10 11 V 21 A 2 2 0 0 0 12 23 V 24 H -12 V 23 A 2 2 0 0 0 -10 21 V 11 A 2 2 0 0 0 -12 9 Z'
+                  }
                   fill="black"
                 />
               </svg>
@@ -99,18 +105,18 @@ export function M3ESlider({
           <g mask={`url(#${maskId})`} data-slider-tracks="true">
             <rect
               data-slider-inactive-track="true"
-              y="9"
+              y={compact ? 11 : 9}
               width="100%"
-              height="14"
-              rx="7"
+              height={compact ? 10 : 14}
+              rx={compact ? 5 : 7}
               className="fill-m3e-container-highest"
             />
             <rect
               data-slider-active-track="true"
-              y="9"
+              y={compact ? 11 : 9}
               width={`${percent}%`}
-              height="14"
-              rx="7"
+              height={compact ? 10 : 14}
+              rx={compact ? 5 : 7}
               className="fill-m3e-primary"
             />
             {stepPositions !== null ? (
@@ -164,12 +170,12 @@ export function M3ESlider({
           <svg x={`${percent}%`} y="0" width="1" height="1" overflow="visible">
             <rect
               data-slider-handle="true"
-              x="-4"
-              y="4"
-              width="8"
-              height="24"
-              rx="4"
-              className="h-6 w-2 fill-m3e-primary [transform-box:fill-box] origin-center transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast group-hover/slider:scale-y-105 group-active/slider:scale-x-75"
+              x={compact ? -3 : -4}
+              y={compact ? 5 : 4}
+              width={compact ? 6 : 8}
+              height={compact ? 22 : 24}
+              rx={compact ? 3 : 4}
+              className="fill-m3e-primary [transform-box:fill-box] origin-center transition-transform duration-m3e-spatial-fast ease-m3e-spatial-fast group-hover/slider:scale-y-105 group-active/slider:scale-x-75"
             />
             {showValueIndicator ? (
               <foreignObject

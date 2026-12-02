@@ -572,6 +572,10 @@ function SourceReloadNotice(): React.ReactNode {
   );
 }
 
+function isLocalDropZone(target: EventTarget): boolean {
+  return target instanceof Element && Boolean(target.closest('[data-settings-backup-drop]'));
+}
+
 function ReaderLayout(): React.ReactNode {
   const { sessionKey, currentChapterIndex } = useReaderSelector(
     state => ({
@@ -627,12 +631,13 @@ function ReaderLayout(): React.ReactNode {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
         dragDepth.current++;
-        setDraggingBook(true);
+        setDraggingBook(!isLocalDropZone(event.target));
       }}
       onDragOverCapture={event => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
+        setDraggingBook(!isLocalDropZone(event.target));
       }}
       onDragLeaveCapture={() => {
         dragDepth.current = Math.max(0, dragDepth.current - 1);
@@ -642,7 +647,7 @@ function ReaderLayout(): React.ReactNode {
         dragDepth.current = 0;
         setDraggingBook(false);
         const files = event.dataTransfer.files;
-        if (!files.length) return;
+        if (!files.length || isLocalDropZone(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
         if (files.length > 1) showToast('一次仅支持打开一个文件，已打开第一个');

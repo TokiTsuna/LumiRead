@@ -24,6 +24,7 @@ interface SettingsController {
 export function createSettingsController(
   getSettings: () => ReaderSettings,
   setSettings: (settings: ReaderSettings) => void,
+  onSaved?: () => void,
 ): SettingsController {
   let loadStatus: 'pending' | 'ok' | 'error' = 'pending';
   let pendingPatch: Partial<ReaderSettings> | undefined;
@@ -53,6 +54,7 @@ export function createSettingsController(
         if (pendingSettings && isEqualSettings(pendingSettings, snapshot)) {
           pendingSettings = undefined;
         }
+        if (isEqualSettings(snapshot, getSettings())) onSaved?.();
       })
       .catch(error => {
         if (version === settingsWriteVersion) {

@@ -346,8 +346,8 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
       await dialog.getByRole('tab', { name: '排版与版式' }).click();
     };
     await openSettings();
-    await dialog.getByLabel('繁简转换').selectOption('s2t');
-    await dialog.getByLabel('书写方向').selectOption('vertical-rl');
+    await dialog.getByRole('button', { name: '转为繁体' }).click();
+    await dialog.getByRole('button', { name: '竖排（从右向左）' }).click();
     await dialog.getByRole('button', { name: '关闭设置' }).click();
     await expect(dialog).toBeHidden();
     await expect(content.locator('strong')).toHaveText('體');
@@ -365,7 +365,7 @@ test('竖排实际视口从右向左翻页，切换繁简时正文与搜索保�
     await search.press('Enter');
     await expect(content.locator('mark.search-highlight')).toHaveCount(2);
     await openSettings();
-    await dialog.getByLabel('繁简转换').selectOption('off');
+    await dialog.getByRole('button', { name: '保留原文' }).click();
     await dialog.getByRole('button', { name: '关闭设置' }).click();
     await expect(dialog).toBeHidden();
     await expect(content.locator('strong')).toHaveText('件');

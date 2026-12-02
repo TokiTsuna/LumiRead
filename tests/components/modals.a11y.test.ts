@@ -71,7 +71,7 @@ function focusables(panel: Element): HTMLElement[] {
     panel.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  );
+  ).filter(element => !element.closest('[hidden], [aria-hidden="true"], [inert]'));
 }
 
 function dispatchTab(dom: import('jsdom').JSDOM, target: Element, shiftKey = false): void {

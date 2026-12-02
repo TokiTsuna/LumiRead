@@ -150,17 +150,17 @@ for (const theme of ['paper', 'dark'] as const) {
           onUpdateSettings: change => changes.push(change),
         }),
       );
-      const fontLabel = Array.from(harness.container.querySelectorAll('label')).find(
-        label => label.textContent === '字体',
+      const fonts = Array.from(
+        harness.container.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="字体"] button',
+        ),
       );
-      const font = fontLabel?.control;
-      assert.ok(font instanceof harness.window.HTMLSelectElement);
-      assert.equal(font.value, 'serif');
-      assert.match(font.selectedOptions[0].text, /Source Serif 4/);
-      await harness.run(() => {
-        font.value = 'mono';
-        font.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
-      });
+      const serif = fonts.find(button => button.textContent?.includes('Source Serif 4'));
+      const mono = fonts.find(button => button.textContent?.includes('Maple Mono NF CN'));
+      assert.ok(serif && mono);
+      assert.equal(serif.getAttribute('aria-pressed'), 'true');
+      assert.equal(mono.getAttribute('aria-pressed'), 'false');
+      await harness.run(() => mono.click());
       assert.deepEqual(changes, [{ fontFamily: 'mono' }]);
       await harness.render(
         React.createElement(SettingsTypographyTab, {
@@ -168,8 +168,8 @@ for (const theme of ['paper', 'dark'] as const) {
           onUpdateSettings: change => changes.push(change),
         }),
       );
-      assert.equal(font.value, 'mono');
-      assert.match(font.selectedOptions[0].text, /Maple Mono NF CN/);
+      assert.equal(serif.getAttribute('aria-pressed'), 'false');
+      assert.equal(mono.getAttribute('aria-pressed'), 'true');
       assert.equal(harness.container.querySelector('.text-theme-paper-bg'), null);
     } finally {
       await harness.close();

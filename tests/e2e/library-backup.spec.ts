@@ -152,8 +152,23 @@ test('exports a portable library, restores it in a clean userDataDir and exports
       localStorage.setItem('lumiread:pending-settings-version', 'stale');
       localStorage.setItem('lumiread:pending-progress:stale', 'broken');
     });
-    await dialog.getByLabel('选择备份文件').setInputFiles(backupFile);
+    const transfer = await page.evaluateHandle(
+      ({ name, contents }) => {
+        const data = new DataTransfer();
+        data.items.add(new File([contents], name, { type: 'application/json' }));
+        return data;
+      },
+      { name: basename(backupFile), contents: await readFile(backupFile, 'utf8') },
+    );
+    const dropZone = dialog.locator('[data-settings-backup-drop]');
+    await dropZone.dispatchEvent('dragover', { dataTransfer: transfer });
+    await dropZone.dispatchEvent('drop', { dataTransfer: transfer });
+    await transfer.dispose();
     await expect(dialog.getByText('2 本书 · 2 条高亮 · 1 个书签 · 含设置')).toBeVisible();
+    await dialog.getByRole('button', { name: '覆盖导入', exact: true }).click();
+    await expect(dialog.getByText(/覆盖将移除备份中缺少的书籍/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '确认覆盖导入' })).toBeVisible();
+    await dialog.getByRole('button', { name: '合并导入', exact: true }).click();
     await dialog.getByRole('button', { name: '确认合并导入' }).click();
     await expect(dialog.getByText('备份已还原', { exact: true })).toBeVisible();
     const { schemaVersion: _version, exportedAt: _exportedAt, ...restoredData } = backup;
@@ -164,7 +179,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
       ),
     ).toEqual([]);
     await expect(page.locator('body')).toHaveClass(/theme-dark/);
-    await dialog.getByRole('button', { name: '完成', exact: true }).click();
+    await dialog.getByRole('button', { name: '关闭设置' }).click();
 
     await page.getByRole('tab', { name: '书架' }).click();
     await expect(page.locator('aside')).toContainText('portable-first');

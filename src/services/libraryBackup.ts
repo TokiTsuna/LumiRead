@@ -2,7 +2,7 @@ import { libraryBackupSchema, type LibraryBackup } from '@/schemas/reader';
 import type { BookMetadata } from '@/types/reader';
 
 export const MAX_LIBRARY_BACKUP_BYTES = 25 * 1024 * 1024;
-const MAX_LIBRARY_BACKUP_RECORDS = 100_000;
+export const MAX_LIBRARY_BACKUP_RECORDS = 100_000;
 export type LibraryBackupMode = 'merge' | 'replace';
 
 function checkSize(text: string): void {

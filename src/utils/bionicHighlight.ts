@@ -7,7 +7,7 @@ const WORD_RUNS =
 const LATIN_LETTERS = /\p{Script=Latin}\p{M}*/gu;
 const HAN = /^\p{Script=Han}/u;
 
-function* wordPrefixes(corpus: string): Generator<{ start: number; end: number }> {
+export function* wordPrefixes(corpus: string): Generator<{ start: number; end: number }> {
   const chinese =
     typeof Intl.Segmenter === 'function'
       ? new Intl.Segmenter('zh', { granularity: 'word' })

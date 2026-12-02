@@ -119,6 +119,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
       mermaidSwitch.getAttribute('aria-checked'),
       String(!DEFAULT_SETTINGS.enableMermaid),
     );
+    assert.equal(buttonWithText(app.document.body, '经典矢量').disabled, true);
 
     const lineNumbersSwitch = Array.from(
       app.document.body.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
@@ -130,6 +131,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.equal(lineNumbersSwitch.getAttribute('aria-checked'), 'false');
     await app.run(() => lineNumbersSwitch.click());
     assert.equal(lineNumbersSwitch.getAttribute('aria-checked'), 'true');
+    assert.equal(app.document.body.querySelectorAll('[data-preview-line-number]').length, 3);
     await app.run(() => clock.advance(250));
     await serializedWriteQueue.flush();
     assert.equal((await StorageService.getSettings()).showCodeLineNumbers, true);
@@ -137,6 +139,7 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     await app.run(() => tab('语音与朗读').click());
     assert.equal(tab('语音与朗读').getAttribute('aria-selected'), 'true');
     assert.equal(app.document.body.querySelector('[data-settings-preview="body"]'), null);
+    assert.match(app.document.body.textContent ?? '', /实时试听台/);
     assert.equal(
       sliderWithLabel(app.document.body, '朗读语速').value,
       String(DEFAULT_SETTINGS.ttsRate),
@@ -144,7 +147,9 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     await app.run(() =>
       app.document.body.querySelector<HTMLButtonElement>('[aria-label="增大朗读语速"]')!.click(),
     );
-    assert.equal(app.ui.settings.ttsRate, 1.1);
+    assert.equal(app.ui.settings.ttsRate, 1.05);
+    await app.run(() => buttonWithText(app.document.body, '1.25x').click());
+    assert.equal(sliderWithLabel(app.document.body, '朗读语速').value, '1.25');
     await app.run(() => tab('专注阅读').click());
     const focusPanel = app.document.getElementById(tab('专注阅读').getAttribute('aria-controls')!)!;
     const ruler = focusPanel.querySelector<HTMLButtonElement>('[role="switch"]')!;
@@ -157,16 +162,12 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
       focusPanel.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1].click(),
     );
     assert.equal(app.ui.settings.bionicEmphasisEnabled, true);
-    const sound = focusPanel.querySelector('select')!;
-    assert.deepEqual(
-      [...sound.options].map(option => option.value),
-      ['off', 'white', 'pink', 'brown', 'rain'],
+    assert.equal(sliderWithLabel(focusPanel, '环境音量').disabled, true);
+    await app.run(() => buttonWithText(focusPanel, '柔和雨声').click());
+    assert.equal(sliderWithLabel(focusPanel, '环境音量').disabled, false);
+    await app.run(() =>
+      focusPanel.querySelector<HTMLButtonElement>('[aria-label="增大环境音量"]')!.click(),
     );
-    await app.run(() => {
-      sound.value = 'rain';
-      sound.dispatchEvent(new app.window.Event('change', { bubbles: true }));
-      focusPanel.querySelector<HTMLButtonElement>('[aria-label="增大环境音量"]')!.click();
-    });
     assert.equal(app.ui.settings.ambientSoundType, 'rain');
     assert.equal(app.ui.settings.ambientSoundVolume, 0.26);
     await app.run(() => tab('快捷键指南').click());
@@ -174,8 +175,8 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     assert.match(app.document.body.textContent ?? '', /全局键盘快捷键/);
     const keys = Array.from(app.document.body.querySelectorAll('kbd'), key => key.textContent);
     assert.match(app.document.body.textContent ?? '', /添加当前位置书签/);
-    assert.ok(keys.includes('Ctrl + D'));
-    assert.ok(keys.includes('⌘ + D'));
+    assert.ok(keys.includes('Ctrl'));
+    assert.ok(keys.includes('D'));
     assert.ok(keys.includes('Space'));
     assert.ok(keys.includes('Page Up'));
     assert.ok(keys.includes('Page Down'));
@@ -209,7 +210,9 @@ test('SettingsModal 真实 UIProvider 支持全部 Tab、滑块修改、主题�
     );
     await serializedWriteQueue.flush();
     assert.deepEqual(await StorageService.getSettings(), DEFAULT_SETTINGS);
-    await app.run(() => buttonWithText(app.document.body, '完成').click());
+    await app.run(() =>
+      app.document.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click(),
+    );
     assert.equal(app.ui.isSettingsOpen, false);
     const overlay = app.document.querySelector('[data-modal="settings"]');
     assert.equal(overlay?.getAttribute('data-exiting'), 'true');
@@ -233,7 +236,9 @@ test('App 关闭 SettingsModal 后仍保留 120ms 的 Portal 退场', async t =>
     await dom.run(() => trigger.click());
     const overlay = dom.document.querySelector<HTMLElement>('[data-modal="settings"]');
     assert.ok(overlay);
-    await dom.run(() => buttonWithText(overlay, '完成').click());
+    await dom.run(() =>
+      overlay.querySelector<HTMLButtonElement>('[aria-label="关闭设置"]')!.click(),
+    );
     assert.equal(overlay.getAttribute('data-exiting'), 'true');
     await dom.run(() => clock.advance(119));
     assert.equal(overlay.isConnected, true);
@@ -287,6 +292,14 @@ test('设置页试听和停止更新全局 TTS Store，试听没有正文朗读�
     assert.equal(spoken.length, 1);
     assert.match(spoken[0].text, /欢迎使用 LumiRead/);
     assert.equal(app.container.querySelector('output')?.textContent, 'true:true');
+    const earlierWords = app.document.querySelectorAll('[data-sample-spoken]').length;
+    await app.run(() => {
+      spoken[0].onboundary?.call(
+        spoken[0],
+        Object.assign(new app.window.Event('boundary'), { charIndex: 12 }) as SpeechSynthesisEvent,
+      );
+    });
+    assert.ok(app.document.querySelectorAll('[data-sample-spoken]').length > earlierWords);
     await app.run(() => buttonWithText(app.document.body, '停止播放').click());
     assert.equal(app.container.querySelector('output')?.textContent, 'false:true');
   } finally {

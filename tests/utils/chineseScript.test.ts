@@ -118,13 +118,19 @@ test('App 将 scriptConversion 与 writingMode 透传到正文 Viewer 并在切�
 
     const settingsBtn = dom.container.querySelector<HTMLButtonElement>('[title="排版与阅读设置"]')!;
     await dom.run(() => settingsBtn.click());
-    const scriptSelect = Array.from(dom.document.querySelectorAll('label')).find(
-      label => label.textContent?.trim() === '繁简转换',
-    )!.control as HTMLSelectElement;
-    assert.equal(scriptSelect.value, 's2t');
+    const scriptChoices = Array.from(
+      dom.document.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="繁简转换"] button',
+      ),
+    );
+    assert.equal(
+      scriptChoices.find(button => button.textContent === '转为繁体')?.getAttribute('aria-pressed'),
+      'true',
+    );
+    const original = scriptChoices.find(button => button.textContent === '保留原文');
+    assert.ok(original);
     await dom.run(async () => {
-      scriptSelect.value = 'off';
-      scriptSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      original.click();
       await flushAsyncWork();
     });
 
