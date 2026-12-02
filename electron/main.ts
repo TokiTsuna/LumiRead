@@ -38,6 +38,7 @@ import { createPendingOpenFileQueue } from './openFileDispatcher';
 import { createBookSessions } from './bookSessions';
 import { createVaultSessions } from './vaultSessions';
 import { createDesktopLogger } from './logger';
+import { getInjectedBuildMetadata, resolveBuildInfo } from './buildInfo';
 import { getPortableRoot, resolvePortableUserDataDir } from './portableMode';
 import {
   loadWindowState,
@@ -73,12 +74,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
 const navigationPolicy = { devServerUrl, appIndexPath: path.join(__dirname, '../dist/index.html') };
 
-const portableLaunch = { env: process.env, execDir: path.dirname(app.getPath('exe')) };
-const portableDir = resolvePortableUserDataDir({
-  ...portableLaunch,
-  probeWritable(dataDir) {
-    fs.mkdirSync(dataDir, { recursive: true });
-    const probe = path.join(dataDir, `.write-test-${randomUUID()}`);
+function probeWritableDirectory(directory: string): boolean {
+  const probe = path.join(directory, `.write-test-${randomUUID()}`);
+  try {
     const fd = fs.openSync(probe, 'wx', 0o600);
     try {
       fs.writeSync(fd, 'LumiRead');
@@ -87,9 +85,22 @@ const portableDir = resolvePortableUserDataDir({
       fs.unlinkSync(probe);
     }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+const executablePath = app.getPath('exe');
+const portableLaunch = { env: process.env, execDir: path.dirname(executablePath) };
+const portableRoot = getPortableRoot(portableLaunch);
+const portableDir = resolvePortableUserDataDir({
+  ...portableLaunch,
+  probeWritable(dataDir) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    return probeWritableDirectory(dataDir);
   },
 });
-const isPortableLaunch = portableDir !== null || getPortableRoot(portableLaunch) !== null;
+const isPortableLaunch = portableDir !== null || portableRoot !== null;
 if (portableDir) {
   app.setPath('userData', portableDir);
   app.setPath('sessionData', portableDir);
@@ -473,6 +484,19 @@ function startPrimaryInstance(): void {
   process.on('unhandledRejection', error => logDesktop('主进程未处理的 Promise 错误', error));
   app.on('child-process-gone', (_event, details) => logDesktop('Electron 子进程已退出', details));
   registerNavigationPolicy();
+  ipcMain.handle('app:getBuildInfo', event => {
+    if (!isMainWindowSender(event, mainWindow)) throw new Error('Untrusted build info request');
+    return resolveBuildInfo(getInjectedBuildMetadata(), {
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      arch: process.arch,
+      electronVersion: process.versions.electron,
+      executablePath,
+      portableRoot,
+      fileExists: fs.existsSync,
+      isDirectoryWritable: probeWritableDirectory,
+    });
+  });
   createIpcHandlers({
     isTrustedSender: event => isMainWindowSender(event, mainWindow),
     getWindow: () => mainWindow,

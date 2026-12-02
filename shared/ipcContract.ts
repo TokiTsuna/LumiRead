@@ -1,3 +1,15 @@
+import type {
+  BuildInfo,
+  PostUpdateNotice,
+  PreUpdateBackupResult,
+  UpdateBranchSummary,
+  UpdateCheckResult,
+  UpdateDownloadProgress,
+  UpdaterConfig,
+  UpdaterConfigPatch,
+  UpdateStateSnapshot,
+} from './updateContract';
+
 /** ADR-0003 的离线副本上限。 */
 export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
 /** Allows 128 MiB of quoted-printable data with MIME line folding and headers. */
@@ -110,6 +122,20 @@ export interface IpcInvokeChannels {
   'shell:revealFile': { args: [target: LocalFileTarget]; result: boolean };
   'shell:openInExternalEditor': { args: [target: LocalFileTarget]; result: boolean };
   'clipboard:writePng': { args: [png: ArrayBuffer]; result: boolean };
+  'app:getBuildInfo': { args: []; result: BuildInfo };
+  'update:getConfig': { args: []; result: UpdaterConfig };
+  'update:setConfig': { args: [patch: UpdaterConfigPatch]; result: UpdaterConfig };
+  'update:setAuthToken': { args: [token: string | null]; result: UpdaterConfig };
+  'update:listBranches': { args: []; result: UpdateBranchSummary[] };
+  'update:check': { args: []; result: UpdateCheckResult };
+  'update:download': { args: []; result: UpdateStateSnapshot };
+  'update:cancelDownload': { args: []; result: void };
+  'update:savePreUpdateBackup': { args: [backupJson: string]; result: PreUpdateBackupResult };
+  'update:installAndRestart': { args: []; result: boolean };
+  'update:revealStagedAsset': { args: []; result: boolean };
+  'update:revealBackupFolder': { args: []; result: boolean };
+  'update:consumePostUpdateNotice': { args: []; result: PostUpdateNotice | null };
+  'update:readPendingBackup': { args: []; result: string | null };
 }
 
 export interface IpcSendChannels {
@@ -120,6 +146,8 @@ export interface IpcSendChannels {
 }
 
 export interface IpcPushEvents {
+  'update:stateChange': [state: UpdateStateSnapshot];
+  'update:downloadProgress': [progress: UpdateDownloadProgress];
   'window:stateChange': [isMaximized: boolean];
   'app:openFile': [payload: ElectronFilePayload];
   'source:changed': [sessionId: string];
@@ -173,4 +201,20 @@ export interface IElectronAPI {
   revealFile: Invoke<'shell:revealFile'>;
   openInExternalEditor: Invoke<'shell:openInExternalEditor'>;
   writeClipboardPng?: Invoke<'clipboard:writePng'>;
+  getBuildInfo?: Invoke<'app:getBuildInfo'>;
+  getUpdaterConfig?: Invoke<'update:getConfig'>;
+  setUpdaterConfig?: Invoke<'update:setConfig'>;
+  setUpdaterAuthToken?: Invoke<'update:setAuthToken'>;
+  listUpdateBranches?: Invoke<'update:listBranches'>;
+  checkForUpdates?: Invoke<'update:check'>;
+  downloadUpdate?: Invoke<'update:download'>;
+  cancelUpdateDownload?: Invoke<'update:cancelDownload'>;
+  savePreUpdateBackup?: Invoke<'update:savePreUpdateBackup'>;
+  installUpdateAndRestart?: Invoke<'update:installAndRestart'>;
+  revealStagedUpdateAsset?: Invoke<'update:revealStagedAsset'>;
+  revealUpdateBackupFolder?: Invoke<'update:revealBackupFolder'>;
+  consumePostUpdateNotice?: Invoke<'update:consumePostUpdateNotice'>;
+  readPendingUpdateBackup?: Invoke<'update:readPendingBackup'>;
+  onUpdateStateChange?: Subscribe<'update:stateChange'>;
+  onUpdateDownloadProgress?: Subscribe<'update:downloadProgress'>;
 }

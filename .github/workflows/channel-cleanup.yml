@@ -1,0 +1,60 @@
+name: Channel Cleanup
+
+on: delete
+
+permissions:
+  contents: read
+
+env:
+  GH_REPO: TokiTsuna/LumiRead
+  LUMIREAD_BUILD_BRANCH: ${{ github.event.ref }}
+
+jobs:
+  prepare:
+    if: github.repository == 'TokiTsuna/LumiRead' && github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      slug: ${{ steps.meta.outputs.slug }}
+      tier: ${{ steps.meta.outputs.tier }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Derive the deleted channel slug
+        id: meta
+        run: node scripts/prepare-channel-meta.mjs --branch-only
+
+  cleanup:
+    needs: prepare
+    if: needs.prepare.outputs.tier == 'other'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: publish-${{ needs.prepare.outputs.slug }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Remove deleted branch release and tag
+        id: cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/channel-release.mjs --mode cleanup
+      - name: Refresh the channel index
+        if: always() && steps.cleanup.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run channels-index.yml --ref "$DEFAULT_BRANCH"

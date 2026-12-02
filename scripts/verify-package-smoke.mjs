@@ -7,30 +7,22 @@ import { listPackage } from '@electron/asar';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 
 const platform = process.argv[2] ?? process.env.TARGET_PLATFORM;
-let binaryPath;
-let asarPath;
-
+let binaryPaths;
 if (platform === 'linux') {
-  binaryPath = path.resolve('release/linux-unpacked/lumiread');
-  asarPath = path.resolve('release/linux-unpacked/resources/app.asar');
+  binaryPaths = [path.resolve('release/linux-unpacked/lumiread')];
 } else if (platform === 'win') {
-  binaryPath = path.resolve('release/win-unpacked/LumiRead.exe');
-  asarPath = path.resolve('release/win-unpacked/resources/app.asar');
+  binaryPaths = [path.resolve('release/win-unpacked/LumiRead.exe')];
 } else if (platform === 'mac') {
-  const macDir = fs
+  binaryPaths = fs
     .readdirSync('release', { withFileTypes: true })
-    .find(entry => entry.isDirectory() && entry.name.startsWith('mac'));
-  assert.ok(macDir, 'Expected mac unpacked directory in release/');
-  binaryPath = path.resolve('release', macDir.name, 'LumiRead.app');
-  asarPath = path.join(binaryPath, 'Contents', 'Resources', 'app.asar');
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('mac'))
+    .map(entry => path.resolve('release', entry.name, 'LumiRead.app'));
+  assert.ok(binaryPaths.length > 0, 'Expected mac unpacked directories in release/');
 } else {
   throw new Error(`Unsupported target platform: ${String(platform)}`);
 }
 
-assert.ok(fs.existsSync(binaryPath), `Packaged binary missing: ${binaryPath}`);
-assert.ok(fs.existsSync(asarPath), `app.asar missing: ${asarPath}`);
-
-if (platform === 'mac') {
+function verifyMacDocumentIcons(binaryPath) {
   const contents = path.join(binaryPath, 'Contents');
   const plist = path.join(contents, 'Info.plist');
   const documentTypes = JSON.parse(
@@ -53,21 +45,31 @@ if (platform === 'mac') {
   }
 }
 
-const entries = listPackage(asarPath);
-const leakedNodeModules = entries.filter(entry => /^[\\/]?node_modules([\\/]|$)/.test(entry));
-assert.deepEqual(leakedNodeModules, [], 'app.asar must not contain production node_modules');
+for (const binaryPath of binaryPaths) {
+  const asarPath =
+    platform === 'mac'
+      ? path.join(binaryPath, 'Contents', 'Resources', 'app.asar')
+      : path.join(path.dirname(binaryPath), 'resources', 'app.asar');
+  assert.ok(fs.existsSync(binaryPath), `Packaged binary missing: ${binaryPath}`);
+  assert.ok(fs.existsSync(asarPath), `app.asar missing: ${asarPath}`);
+  if (platform === 'mac') verifyMacDocumentIcons(binaryPath);
 
-const wire = await getCurrentFuseWire(binaryPath);
-const expectedFuses = {
-  [FuseV1Options.RunAsNode]: false,
-  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
-  [FuseV1Options.EnableNodeCliInspectArguments]: false,
-  [FuseV1Options.OnlyLoadAppFromAsar]: true,
-};
-for (const [option, enabled] of Object.entries(expectedFuses)) {
-  assert.equal(wire[option], enabled ? 49 : 48, `Fuse mismatch: ${FuseV1Options[option]}`);
+  const entries = listPackage(asarPath);
+  const leakedNodeModules = entries.filter(entry => /^[\\/]?node_modules([\\/]|$)/.test(entry));
+  assert.deepEqual(leakedNodeModules, [], 'app.asar must not contain production node_modules');
+
+  const wire = await getCurrentFuseWire(binaryPath);
+  const expectedFuses = {
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  };
+  for (const [option, enabled] of Object.entries(expectedFuses)) {
+    assert.equal(wire[option], enabled ? 49 : 48, `Fuse mismatch: ${FuseV1Options[option]}`);
+  }
+
+  console.log(
+    `package-smoke OK (${binaryPath}): ${entries.length} asar entries, 0 node_modules, fuses verified`,
+  );
 }
-
-console.log(
-  `package-smoke OK (${platform}): ${entries.length} asar entries, 0 node_modules, fuses verified`,
-);

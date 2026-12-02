@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import electron from 'vite-plugin-electron';
 import path from 'path';
+import { readBuildMetadata } from './scripts/prepare-channel-meta.mjs';
 
 function devCspPlugin() {
   return {
@@ -29,6 +30,7 @@ export default defineConfig(({ command, mode }) => ({
           {
             entry: 'electron/main.ts',
             vite: {
+              define: { __LUMIREAD_BUILD_META__: JSON.stringify(readBuildMetadata()) },
               build: {
                 outDir: 'dist-electron',
                 rollupOptions: {

@@ -1,0 +1,170 @@
+name: Channel Sync
+
+on:
+  push:
+    branches: [main, dev, EXP]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: channel-sync-${{ github.ref_name }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+env:
+  GH_REPO: TokiTsuna/LumiRead
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+jobs:
+  prepare:
+    if: github.repository == 'TokiTsuna/LumiRead' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      branch: ${{ steps.meta.outputs.branch }}
+      slug: ${{ steps.meta.outputs.slug }}
+      sha: ${{ steps.meta.outputs.sha }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve channel and build metadata
+        id: meta
+        run: node scripts/prepare-channel-meta.mjs
+      - name: Refresh the index at build start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run channels-index.yml --ref "$DEFAULT_BRANCH"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win
+            os: windows-latest
+          - platform: mac
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      LUMIREAD_BUILD_BRANCH: ${{ needs.prepare.outputs.branch }}
+      LUMIREAD_BUILD_SHA: ${{ needs.prepare.outputs.sha }}
+      LUMIREAD_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+      LUMIREAD_ARTIFACT_SUFFIX: ${{ needs.prepare.outputs.slug }}-${{ needs.prepare.outputs.short_sha }}
+      LUMIREAD_ARTIFACT_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:first-screen
+      - name: Package NSIS and portable
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
+          npx --no-install electron-builder --win nsis portable --publish never \
+            '-c.nsis.artifactName=LumiRead-Setup-${version}-${env.LUMIREAD_ARTIFACT_RUN}-${env.LUMIREAD_ARTIFACT_SUFFIX}.${ext}' \
+            '-c.portable.artifactName=LumiRead-Portable-${version}-${env.LUMIREAD_ARTIFACT_RUN}-${env.LUMIREAD_ARTIFACT_SUFFIX}.${ext}'
+      - name: Package macOS DMG and ZIP for arm64 and x64
+        if: matrix.platform == 'mac'
+        run: |
+          npx --no-install electron-builder --mac dmg zip --arm64 --x64 --publish never \
+            '-c.mac.artifactName=LumiRead-${version}-${env.LUMIREAD_ARTIFACT_RUN}-${arch}-${env.LUMIREAD_ARTIFACT_SUFFIX}.${ext}'
+      - name: Verify packaged application
+        run: node scripts/verify-package-smoke.mjs ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: channel-${{ matrix.platform }}
+          path: |
+            release/LumiRead-*.exe
+            release/LumiRead-*.dmg
+            release/LumiRead-*.zip
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: publish-${{ needs.prepare.outputs.slug }}
+      cancel-in-progress: false
+      queue: max
+    env:
+      LUMIREAD_BUILD_BRANCH: ${{ needs.prepare.outputs.branch }}
+      LUMIREAD_BUILD_SHA: ${{ needs.prepare.outputs.sha }}
+      LUMIREAD_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: channel-*
+          merge-multiple: true
+          path: channel-assets
+      - name: Generate signed manifest and checksums
+        id: manifest
+        env:
+          LUMIREAD_UPDATE_SIGNING_KEY: ${{ secrets.LUMIREAD_UPDATE_SIGNING_KEY }}
+        run: >-
+          node scripts/generate-update-manifest.mjs --asset-dir channel-assets
+          --output-dir channel-metadata --require-complete --require-signature
+      - name: Publish verified channel artifacts
+        id: release
+        # Keep the metadata replacement running if a newer push cancels this workflow.
+        if: always() && steps.manifest.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LUMIREAD_UPDATE_SIGNING_KEY: ${{ secrets.LUMIREAD_UPDATE_SIGNING_KEY }}
+        run: node scripts/channel-release.mjs --mode publish
+      - name: Refresh the index after publication
+        if: always() && steps.release.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run channels-index.yml --ref "$DEFAULT_BRANCH"
+
+  refresh-after-failure:
+    needs: [prepare, build, publish]
+    if: github.repository == 'TokiTsuna/LumiRead' && github.ref_type == 'branch' && (failure() || cancelled())
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Refresh the index after a failure or cancellation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run channels-index.yml --ref "$DEFAULT_BRANCH"

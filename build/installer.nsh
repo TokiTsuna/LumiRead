@@ -7,6 +7,7 @@
 
 ; Seamless M3E paper surface matching installerSidebar & installerHeader
 !define LUMIREAD_CODENAME "Saga"
+!define LUMIREAD_INSTALL_OPTIONS "Software\LumiRead\InstallOptions"
 !define MUI_BGCOLOR "FDFBF7"
 !define MUI_TEXTCOLOR "1C1917"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
@@ -27,10 +28,18 @@
   Var hwndContextMenuCb
 !endif
 
+!macro lumiReadInstallOption OPTION VALUE
+  ReadRegStr ${VALUE} HKCU "${LUMIREAD_INSTALL_OPTIONS}" "${OPTION}"
+  ${If} ${VALUE} != "0"
+    StrCpy ${VALUE} "1"
+  ${EndIf}
+  ClearErrors
+!macroend
+
 !macro customInit
-  StrCpy $optDesktopShortcut "1"
-  StrCpy $optStartMenuShortcut "1"
-  StrCpy $optContextMenu "1"
+  !insertmacro lumiReadInstallOption "DesktopShortcut" $optDesktopShortcut
+  !insertmacro lumiReadInstallOption "StartMenuShortcut" $optStartMenuShortcut
+  !insertmacro lumiReadInstallOption "ContextMenu" $optContextMenu
 !macroend
 
 !macro customWelcomePage
@@ -185,6 +194,11 @@
   ${EndIf}
 
   System::Call 'shell32.dll::SHChangeNotify(i, i, i, i) v (0x08000000, 0, 0, 0)'
+  ${IfNot} ${Silent}
+    WriteRegStr HKCU "${LUMIREAD_INSTALL_OPTIONS}" "DesktopShortcut" "$optDesktopShortcut"
+    WriteRegStr HKCU "${LUMIREAD_INSTALL_OPTIONS}" "StartMenuShortcut" "$optStartMenuShortcut"
+    WriteRegStr HKCU "${LUMIREAD_INSTALL_OPTIONS}" "ContextMenu" "$optContextMenu"
+  ${EndIf}
 !macroend
 
 !macro customUnInstall
@@ -197,6 +211,10 @@
   !insertmacro lumiUnregisterContextMenu ".html"
   !insertmacro lumiUnregisterContextMenu ".htm"
   !insertmacro lumiUnregisterContextMenu ".mhtml"
+
+  ${IfNot} ${isUpdated}
+    DeleteRegKey HKCU "${LUMIREAD_INSTALL_OPTIONS}"
+  ${EndIf}
 
   System::Call 'shell32.dll::SHChangeNotify(i, i, i, i) v (0x08000000, 0, 0, 0)'
 !macroend

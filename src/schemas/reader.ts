@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BACKUP_SCHEMA_VERSION } from '../../shared/schemaVersions';
 
 export const DEFAULT_M3E_SEED = '#6750a4';
 export const hexColorSchema = z.string().regex(/^#[a-f\d]{6}$/i);
@@ -140,7 +141,7 @@ const readableBookMetadataSchema = bookMetadataSchema.extend({
 });
 
 export const libraryBackupSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(BACKUP_SCHEMA_VERSION),
   exportedAt: z.iso.datetime(),
   books: z.array(readableBookMetadataSchema),
   highlights: z.array(highlightSchema),

@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import {
-  type IElectronAPI,
-  type IpcInvokeChannels,
-  type IpcPushEvents,
-  type IpcSendChannels,
+import type {
+  IElectronAPI,
+  IpcInvokeChannels,
+  IpcPushEvents,
+  IpcSendChannels,
 } from '../shared/ipcContract';
 import { createOpenFileDispatcher, createTrustedDropGuard } from './openFileDispatcher';
 
@@ -77,6 +77,22 @@ const electronAPI = {
   openInExternalEditor: target => invoke('shell:openInExternalEditor', target),
   writeClipboardPng: png =>
     navigator.userActivation.isActive ? invoke('clipboard:writePng', png) : Promise.resolve(false),
+  getBuildInfo: () => invoke('app:getBuildInfo'),
+  getUpdaterConfig: () => invoke('update:getConfig'),
+  setUpdaterConfig: patch => invoke('update:setConfig', patch),
+  setUpdaterAuthToken: token => invoke('update:setAuthToken', token),
+  listUpdateBranches: () => invoke('update:listBranches'),
+  checkForUpdates: () => invoke('update:check'),
+  downloadUpdate: () => invoke('update:download'),
+  cancelUpdateDownload: () => invoke('update:cancelDownload'),
+  savePreUpdateBackup: backupJson => invoke('update:savePreUpdateBackup', backupJson),
+  installUpdateAndRestart: () => invoke('update:installAndRestart'),
+  revealStagedUpdateAsset: () => invoke('update:revealStagedAsset'),
+  revealUpdateBackupFolder: () => invoke('update:revealBackupFolder'),
+  consumePostUpdateNotice: () => invoke('update:consumePostUpdateNotice'),
+  readPendingUpdateBackup: () => invoke('update:readPendingBackup'),
+  onUpdateStateChange: callback => onPush('update:stateChange', callback),
+  onUpdateDownloadProgress: callback => onPush('update:downloadProgress', callback),
 } satisfies IElectronAPI;
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

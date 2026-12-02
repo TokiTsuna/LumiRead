@@ -16,6 +16,7 @@ import {
 } from '@/services/libraryBackup';
 import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
 import { openDB, DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
+import { BACKUP_SCHEMA_VERSION, DB_SCHEMA_VERSION } from '../../shared/schemaVersions';
 import { BookData, BookMetadata, Highlight, Bookmark, ReaderSettings } from '../types/reader';
 import {
   DEFAULT_M3E_SEED,
@@ -64,7 +65,7 @@ interface LumiReadDB extends DBSchema {
 }
 
 const DB_NAME = 'lumiread_database';
-const DB_VERSION = 3;
+const DB_VERSION = DB_SCHEMA_VERSION;
 const PENDING_SETTINGS_KEY = 'lumiread:pending-settings';
 const PENDING_SETTINGS_VERSION_KEY = 'lumiread:pending-settings-version';
 const PENDING_PROGRESS_PREFIX = 'lumiread:pending-progress:';
@@ -639,7 +640,7 @@ export const StorageService = {
       .map(portableBookMetadata);
     const bookIds = new Set(books.map(book => book.id));
     return {
-      schemaVersion: 1,
+      schemaVersion: BACKUP_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       books,
       highlights: highlights
