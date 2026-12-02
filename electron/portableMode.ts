@@ -21,6 +21,16 @@ export function getPortableRoot({
   return hasPortableFlag(path.join(execDir, 'lumiread-portable.flag')) ? execDir : null;
 }
 
+export function getPortableLauncher(env: NodeJS.ProcessEnv, root: string | null): string | null {
+  const launcher = env.PORTABLE_EXECUTABLE_FILE;
+  if (!root || !launcher || !/^[a-z]:[\\/]/i.test(launcher) || !/\.exe$/i.test(launcher))
+    return null;
+  const relative = path.win32.relative(root, launcher);
+  return relative && relative === path.win32.basename(launcher) && !relative.includes(':')
+    ? path.win32.normalize(launcher)
+    : null;
+}
+
 export function resolvePortableUserDataDir({
   probeWritable,
   ...launch

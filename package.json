@@ -114,6 +114,7 @@
       "dist-electron/**/*",
       "build/icon.ico",
       "build/icon.png",
+      "build/apply-portable.ps1",
       "!node_modules/**/*"
     ],
     "win": {

@@ -25,6 +25,12 @@ export const M3E_POPOVER_CLASSES =
 export const M3E_MENU_ITEM_CLASSES =
   'flex w-full items-center gap-2 rounded-m3e-sm px-2.5 py-1.5 text-left transition-colors enabled:cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-m3e-primary disabled:opacity-40';
 
+export const M3E_UPDATE_TONES = {
+  stable: 'bg-m3e-tertiary-container text-m3e-on-tertiary-container',
+  active: 'bg-m3e-primary-container text-m3e-on-primary-container',
+  warning: 'bg-m3e-error-container text-m3e-on-error-container',
+} as const;
+
 export type M3EButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text';
 export type M3EButtonSize = 'sm' | 'md';
 export type M3EButtonTone = 'default' | 'danger';

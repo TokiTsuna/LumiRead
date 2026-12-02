@@ -5,6 +5,7 @@ import { ReaderProvider } from './ReaderContext';
 import { ProgressProvider } from './ProgressContext';
 import { AnnotationsProvider } from './AnnotationsContext';
 import { TTSProvider } from './TTSContext';
+import { UpdateProvider } from './UpdateContext';
 
 function DynamicTheme(): null {
   useM3eDynamicTheme();
@@ -18,7 +19,9 @@ export const AppProviders: React.FC<{ children: ReactNode }> = ({ children }) =>
         <DynamicTheme />
         <ProgressProvider>
           <AnnotationsProvider>
-            <TTSProvider>{children}</TTSProvider>
+            <TTSProvider>
+              <UpdateProvider>{children}</UpdateProvider>
+            </TTSProvider>
           </AnnotationsProvider>
         </ProgressProvider>
       </ReaderProvider>

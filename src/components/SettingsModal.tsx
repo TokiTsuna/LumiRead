@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ScanLine,
   Search,
+  RefreshCw,
   Sliders,
   Type,
   Volume2,
@@ -32,12 +33,14 @@ import { SettingsSpeechTab } from '@/components/settings/SettingsSpeechTab';
 import { SettingsTypographyTab } from '@/components/settings/SettingsTypographyTab';
 import {
   getSettingsTabDefaults,
+  canShowUpdateSettings,
   searchSettings,
   type SettingsTab,
 } from '@/components/settings/settingsCatalog';
 import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { useSettingsReset } from '@/hooks/useSettingsReset';
 import { useOptionalUIActions, useUISelector } from '@/hooks/useUI';
+import { useUpdateSelector } from '@/hooks/useUpdate';
 import { isEqualSettings } from '@/schemas/reader';
 import { DEFAULT_SETTINGS } from '@/services/storage';
 import type { ReaderSettings } from '@/types/reader';
@@ -96,11 +99,24 @@ const SETTINGS_TABS: TabConfig[] = [
     description: '管理本地离线存储空间，导出或还原全库阅读数据',
     Icon: Database,
   },
+  {
+    id: 'updates',
+    label: '软件更新',
+    description: '检查版本、选择更新通道并管理网络访问',
+    Icon: RefreshCw,
+  },
 ];
+
+const WEB_SETTINGS_TABS = SETTINGS_TABS.filter(tab => tab.id !== 'updates');
 
 const SettingsAppearanceTab = lazy(() =>
   import('@/components/settings/SettingsAppearanceTab').then(module => ({
     default: module.SettingsAppearanceTab,
+  })),
+);
+const SettingsUpdatesTab = lazy(() =>
+  import('@/components/settings/SettingsUpdatesTab').then(module => ({
+    default: module.SettingsUpdatesTab,
   })),
 );
 
@@ -109,6 +125,12 @@ export function SettingsModal(props: SettingsModalProps) {
   const contextOpen = useUISelector(state => state.isSettingsOpen, undefined, false);
   const contextSettings = useUISelector(state => state.settings, undefined, DEFAULT_SETTINGS);
   const saveVersion = useUISelector(state => state.settingsSaveVersion ?? 0, undefined, 0);
+  const settingsTarget = useUISelector(state => state.settingsTarget ?? null, undefined, null);
+  const updateLocked = useUpdateSelector(
+    state => state.status === 'installing' || state.status === 'extracting',
+  );
+  const showUpdates = canShowUpdateSettings();
+  const tabs = showUpdates ? SETTINGS_TABS : WEB_SETTINGS_TABS;
   const isOpen = props.isOpen ?? contextOpen;
   const settings = props.settings ?? contextSettings;
   const onClose = props.onClose ?? (() => ui?.setIsSettingsOpen(false));
@@ -116,7 +138,8 @@ export function SettingsModal(props: SettingsModalProps) {
   const canUpdate = props.onUpdateSettings || ui?.updateSettings;
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('typography');
-  const [restoring, setRestoring] = useState(false);
+  const [restoringData, setRestoring] = useState(false);
+  const restoring = restoringData || updateLocked;
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [resetVersion, setResetVersion] = useState(0);
   const [previewExpanded, setPreviewExpanded] = useState(false);
@@ -136,6 +159,23 @@ export function SettingsModal(props: SettingsModalProps) {
   const cancelResetRef = useRef<HTMLButtonElement>(null);
   const requestedSave = useRef<number | null>(null);
   const restoreTabFocus = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen || !settingsTarget) return;
+    const timer = setTimeout(() => {
+      const requested = settingsTarget.tab;
+      if (requested && (requested !== 'updates' || showUpdates)) setActiveTab(requested);
+      setDestination(
+        (requested === 'updates' && !showUpdates) || !settingsTarget.target
+          ? undefined
+          : { target: settingsTarget.target },
+      );
+      setQuery('');
+      setSearchOpen(false);
+      ui?.clearSettingsTarget?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isOpen, settingsTarget, showUpdates, ui]);
 
   useEffect(() => {
     const layout = layoutRef.current;
@@ -178,10 +218,14 @@ export function SettingsModal(props: SettingsModalProps) {
     let timer: ReturnType<typeof setTimeout>;
     function reveal(): boolean {
       const candidates = panel?.querySelectorAll<HTMLElement>(
-        '[data-setting], [data-setting-fallback]',
+        '[data-setting], [data-setting-key], [data-setting-fallback]',
       );
       const row =
-        Array.from(candidates ?? []).find(item => item.dataset.setting === destination?.target) ??
+        Array.from(candidates ?? []).find(
+          item =>
+            item.dataset.setting === destination?.target ||
+            item.dataset.settingKey === destination?.target,
+        ) ??
         Array.from(candidates ?? []).find(item =>
           item.dataset.settingFallback?.split(' ').includes(destination?.target ?? ''),
         );
@@ -263,6 +307,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
   function resetDialogView(): void {
     selectTab('typography');
+    ui?.clearSettingsTarget?.();
     setPreviewExpanded(false);
     setShowResetDialog(false);
     setSearchOpen(false);
@@ -272,10 +317,10 @@ export function SettingsModal(props: SettingsModalProps) {
   }
 
   const tabDefaults = getSettingsTabDefaults(activeTab, settings);
-  const hasPreview = activeTab !== 'shortcuts' && activeTab !== 'data';
+  const hasPreview = activeTab !== 'shortcuts' && activeTab !== 'data' && activeTab !== 'updates';
   const hasQuery = query.trim().length > 0;
-  const results = searchSettings(query);
-  const active = SETTINGS_TABS.find(tab => tab.id === activeTab);
+  const results = searchSettings(query, showUpdates);
+  const active = tabs.find(tab => tab.id === activeTab);
   const previewTitle =
     activeTab === 'typography'
       ? '实时排印预览'
@@ -363,7 +408,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 onKeyDown={handleTabListKeyDown}
                 className="workbench-tabs"
               >
-                {SETTINGS_TABS.map(({ id, label, Icon }) => (
+                {tabs.map(({ id, label, Icon }) => (
                   <Fragment key={id}>
                     {id === 'typography' || id === 'shortcuts' ? (
                       <span
@@ -423,7 +468,7 @@ export function SettingsModal(props: SettingsModalProps) {
                         >
                           {result.label}
                           <span className="text-xs font-normal text-m3e-on-surface-variant">
-                            {SETTINGS_TABS.find(tab => tab.id === result.tab)?.label}
+                            {tabs.find(tab => tab.id === result.tab)?.label}
                           </span>
                         </button>
                       </li>
@@ -509,7 +554,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 </button>
               </div>
             </header>
-            {SETTINGS_TABS.map(({ id }) => {
+            {tabs.map(({ id }) => {
               const isActive = id === activeTab;
               return (
                 <div
@@ -593,10 +638,18 @@ export function SettingsModal(props: SettingsModalProps) {
                               />
                             ) : null}
                             {id === 'shortcuts' ? (
-                              <SettingsShortcutsTab searchTarget={destination} />
+                              <SettingsShortcutsTab
+                                searchTarget={destination}
+                                onOpenUpdates={showUpdates ? () => selectTab('updates') : undefined}
+                              />
                             ) : null}
                             {id === 'data' ? (
                               <SettingsDataTab restoring={restoring} setRestoring={setRestoring} />
+                            ) : null}
+                            {id === 'updates' && isOpen ? (
+                              <Suspense fallback={<p role="status">正在加载软件更新…</p>}>
+                                <SettingsUpdatesTab />
+                              </Suspense>
                             ) : null}
                           </div>
                         </>

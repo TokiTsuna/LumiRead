@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useUpdateSelector } from '@/hooks/useUpdate';
+import { hasNewUpdate } from '@/types/updater';
 import {
   Sidebar as SidebarIcon,
   Volume2,
@@ -143,6 +145,7 @@ function HistoryButtons({ canBack, canForward, navigateHistory }: HistoryButtons
 }
 
 const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
+  const showUpdate = useUpdateSelector(hasNewUpdate);
   const { setIsSettingsOpen, toggleFullscreen, toggleZenMode, toggleSkimMode, getViewport } =
     useUIActions();
   const { isFullscreen, isZenMode, isSkimMode } = useUISelector(
@@ -520,10 +523,18 @@ const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
               type="button"
               onClick={() => setIsSettingsOpen(true)}
               title="排版与阅读设置"
-              className={m3eConnectedSegment({ className: ICON_SEGMENT_WIDTH })}
+              className={m3eConnectedSegment({ className: cn('relative', ICON_SEGMENT_WIDTH) })}
               aria-label="Reader Settings"
+              aria-description={showUpdate ? '有可用软件更新' : undefined}
             >
               <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+              {showUpdate ? (
+                <span
+                  role="img"
+                  aria-label="有可用软件更新"
+                  className="absolute right-1 top-1 size-1.5 rounded-full bg-m3e-on-error-container ring-1 ring-m3e-error-container"
+                />
+              ) : null}
             </button>
             <M3EMenuPopover
               ariaLabel="更多操作"

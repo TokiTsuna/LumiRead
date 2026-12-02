@@ -32,7 +32,14 @@ import {
 } from '@/components/MediaLightboxModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { showToast, subscribeToast } from './utils/toastBus';
-import { DEFAULT_SETTINGS } from '@/services/storage';
+import {
+  DEFAULT_SETTINGS,
+  detectDatabaseVersionMismatch,
+  getDatabaseVersionMismatch,
+  subscribeDatabaseVersionMismatch,
+} from '@/services/storage';
+import { useUpdateSelector } from '@/hooks/useUpdate';
+import { shouldShowUpdateNotice } from '@/types/updater';
 import { shallowEqual } from '@/state/createStore';
 import { useProgressSelector } from '@/hooks/useProgress';
 import { useReadingTimer } from '@/hooks/useReadingTimer';
@@ -58,6 +65,26 @@ const ReadingInsightsModal = React.lazy(() =>
 const RsvpReaderModal = React.lazy(() =>
   import('@/components/RsvpReaderModal').then(module => ({ default: module.RsvpReaderModal })),
 );
+
+const UpdateSnackbar = React.lazy(() =>
+  import('@/components/UpdateSnackbar').then(module => ({ default: module.UpdateSnackbar })),
+);
+const DatabaseRecoveryPage = React.lazy(() =>
+  import('@/components/DatabaseRecoveryPage').then(module => ({
+    default: module.DatabaseRecoveryPage,
+  })),
+);
+
+function UpdateNoticeBoundary({ rsvpActive }: { rsvpActive: boolean }): React.ReactNode {
+  const visible = useUpdateSelector(
+    state => shouldShowUpdateNotice(state) || !!state.postUpdateNotice,
+  );
+  return visible ? (
+    <React.Suspense fallback={null}>
+      <UpdateSnackbar rsvpActive={rsvpActive} />
+    </React.Suspense>
+  ) : null;
+}
 
 interface RsvpRequest {
   sessionKey: string;
@@ -699,6 +726,7 @@ function ReaderLayout(): React.ReactNode {
       </div>
 
       <ReaderControls rsvp={rsvp} onStartRsvp={startRsvp} onCloseRsvp={() => setRsvp(null)} />
+      <UpdateNoticeBoundary rsvpActive={rsvp !== null} />
       <ReadingTimer />
       <BossKeyVeil />
 
@@ -723,6 +751,39 @@ function ReaderLayout(): React.ReactNode {
 }
 
 export const App: React.FC = () => {
+  const [databaseReady, setDatabaseReady] = React.useState(false);
+  const databaseMismatch = React.useSyncExternalStore(
+    subscribeDatabaseVersionMismatch,
+    getDatabaseVersionMismatch,
+    getDatabaseVersionMismatch,
+  );
+  React.useEffect(() => {
+    let mounted = true;
+    void detectDatabaseVersionMismatch().then(() => {
+      if (mounted) setDatabaseReady(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  if (databaseMismatch)
+    return (
+      <React.Suspense
+        fallback={
+          <p role="status" className="p-5">
+            正在加载数据库恢复…
+          </p>
+        }
+      >
+        <DatabaseRecoveryPage problem={databaseMismatch} />
+      </React.Suspense>
+    );
+  if (!databaseReady)
+    return (
+      <p role="status" className="p-5 text-m3e-on-surface">
+        正在检查本地数据库…
+      </p>
+    );
   return (
     <AppProviders>
       <ElectronBridge />

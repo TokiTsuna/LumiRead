@@ -39,7 +39,8 @@ import { createBookSessions } from './bookSessions';
 import { createVaultSessions } from './vaultSessions';
 import { createDesktopLogger } from './logger';
 import { getInjectedBuildMetadata, resolveBuildInfo } from './buildInfo';
-import { getPortableRoot, resolvePortableUserDataDir } from './portableMode';
+import { getPortableLauncher, getPortableRoot, resolvePortableUserDataDir } from './portableMode';
+import type { createUpdateRuntime } from './updateRuntime';
 import {
   loadWindowState,
   saveWindowState,
@@ -55,6 +56,7 @@ import {
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
   isMainWindowSender,
+  type UpdaterAdapter,
 } from './policy';
 
 protocol.registerSchemesAsPrivileged([
@@ -114,6 +116,7 @@ let sourceFileKey: Buffer | undefined;
 let reportedKeyFailure = false;
 let logDesktop: ReturnType<typeof createDesktopLogger> = console.error;
 let setBackground: ((color: string) => void) | undefined;
+let updateRendererGone: (() => void) | undefined;
 
 const bookSessions = createBookSessions({
   devOrigin: devServerUrl ? new URL(devServerUrl).origin : undefined,
@@ -231,10 +234,10 @@ function isMainWindowContents(contents: unknown): boolean {
   );
 }
 
-function markRendererReady(window: BrowserWindow): void {
+function markRendererReady(window: BrowserWindow): boolean {
   const contents = window.webContents;
   const frame = contents.mainFrame;
-  if (readyFrame === frame) return;
+  if (readyFrame === frame) return false;
   readyFrame = frame;
   void openFiles.setRendererReady({
     isAvailable: () =>
@@ -246,11 +249,13 @@ function markRendererReady(window: BrowserWindow): void {
       recordRecentDocument(payload.path);
     },
   });
+  return true;
 }
 
 function clearRendererReady(window: BrowserWindow): void {
   if (mainWindow !== window) return;
   readyFrame = null;
+  updateRendererGone?.();
   rendererGeneration++;
   openFiles.clearRendererReady();
   vaultSessions.clear();
@@ -484,26 +489,90 @@ function startPrimaryInstance(): void {
   process.on('unhandledRejection', error => logDesktop('主进程未处理的 Promise 错误', error));
   app.on('child-process-gone', (_event, details) => logDesktop('Electron 子进程已退出', details));
   registerNavigationPolicy();
-  ipcMain.handle('app:getBuildInfo', event => {
-    if (!isMainWindowSender(event, mainWindow)) throw new Error('Untrusted build info request');
-    return resolveBuildInfo(getInjectedBuildMetadata(), {
+  const portableLauncher =
+    process.platform === 'win32' ? getPortableLauncher(process.env, portableRoot) : null;
+  let buildInfo: ReturnType<typeof resolveBuildInfo> | undefined;
+  const getBuildInfo = () =>
+    (buildInfo ??= resolveBuildInfo(getInjectedBuildMetadata(), {
       isPackaged: app.isPackaged,
       platform: process.platform,
       arch: process.arch,
       electronVersion: process.versions.electron,
       executablePath,
       portableRoot,
+      portableLauncher,
       fileExists: fs.existsSync,
       isDirectoryWritable: probeWritableDirectory,
+    }));
+  const userData = app.getPath('userData');
+  type UpdateRuntime = ReturnType<typeof createUpdateRuntime>;
+  let runtime: UpdateRuntime | undefined;
+  let loadingUpdater: Promise<UpdateRuntime> | undefined;
+  function loadUpdater(): Promise<UpdateRuntime> {
+    loadingUpdater ??= import('./updateRuntime').then(({ createUpdateRuntime }) => {
+      runtime = createUpdateRuntime({
+        userData,
+        executablePath,
+        portableLauncher,
+        getBuildInfo,
+        onError: (message, error) => logDesktop(message, error),
+        onState(state) {
+          if (readyFrame && !readyFrame.isDestroyed())
+            sendPush(readyFrame, 'update:stateChange', state);
+        },
+        onProgress(progress) {
+          if (readyFrame && !readyFrame.isDestroyed())
+            sendPush(readyFrame, 'update:downloadProgress', progress);
+        },
+      });
+      updateRendererGone = runtime.rendererGone;
+      return runtime;
     });
-  });
+    return loadingUpdater;
+  }
+  const delegateUpdate =
+    <Args extends unknown[], Result>(
+      select: (engine: UpdateRuntime['engine']) => (...args: Args) => Result,
+    ) =>
+    async (...args: Args): Promise<Awaited<Result>> =>
+      await select((await loadUpdater()).engine)(...args);
+  const updater: UpdaterAdapter = {
+    getBuildInfo,
+    getConfig: delegateUpdate(engine => engine.getConfig),
+    setConfig: delegateUpdate(engine => engine.setConfig),
+    setAuthToken: delegateUpdate(engine => engine.setAuthToken),
+    listBranches: delegateUpdate(engine => engine.listBranches),
+    checkForUpdates: delegateUpdate(engine => engine.checkForUpdates),
+    downloadUpdate: delegateUpdate(engine => engine.downloadUpdate),
+    cancelDownload: delegateUpdate(engine => engine.cancelDownload),
+    savePreUpdateBackup: delegateUpdate(engine => engine.savePreUpdateBackup),
+    installAndRestart: delegateUpdate(engine => engine.installAndRestart),
+    revealStagedAsset: delegateUpdate(engine => engine.revealStagedAsset),
+    revealBackupFolder: delegateUpdate(engine => engine.revealBackupFolder),
+    consumePostUpdateNotice: delegateUpdate(engine => engine.consumePostUpdateNotice),
+    readPendingBackup: delegateUpdate(engine => engine.readPendingBackup),
+  };
   createIpcHandlers({
     isTrustedSender: event => isMainWindowSender(event, mainWindow),
     getWindow: () => mainWindow,
     readNativeFilePayload,
     readDroppedPayload,
     readSourcePayload,
-    rendererReady: markRendererReady,
+    updater,
+    rendererReady(window) {
+      if (!markRendererReady(window)) return;
+      const frame = readyFrame;
+      if (loadingUpdater || fs.existsSync(path.join(userData, 'updater-config.json'))) {
+        void loadUpdater()
+          .then(updates =>
+            updates.rendererReady(
+              () =>
+                frame !== null && frame === readyFrame && !frame.isDestroyed() && !frame.detached,
+            ),
+          )
+          .catch(error => logDesktop('无法启动更新引擎', error));
+      }
+    },
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
     pdfExport: {
@@ -607,7 +676,7 @@ function startPrimaryInstance(): void {
 
   void app
     .whenReady()
-    .then(() => {
+    .then(async () => {
       const desktop = session.defaultSession;
       applySessionSecurityPolicy(desktop, isMainWindowContents);
       desktop.protocol.handle(BOOK_ASSET_SCHEME, request =>
@@ -617,7 +686,12 @@ function startPrimaryInstance(): void {
           request.method,
         ),
       );
+      desktop.webRequest.onBeforeSendHeaders((details, done) => {
+        const changed = runtime?.transport.beforeSendHeaders(details.id, details.requestHeaders);
+        done(changed ? { requestHeaders: details.requestHeaders } : {});
+      });
       desktop.webRequest.onHeadersReceived((details, done) => {
+        runtime?.transport.headersReceived(details.id, details.statusCode, details.responseHeaders);
         if (
           (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') ||
           !isAllowedNavigationUrl(details.url, navigationPolicy)
@@ -637,6 +711,11 @@ function startPrimaryInstance(): void {
           },
         });
       });
+      if (fs.existsSync(path.join(userData, 'updates', 'pending-update.json'))) {
+        await loadUpdater()
+          .then(updates => updates.start())
+          .catch(error => logDesktop('无法启动更新健康检查', error));
+      }
       configureProductionMenu();
       canCreateWindow = true;
       restoreOrCreateWindow();

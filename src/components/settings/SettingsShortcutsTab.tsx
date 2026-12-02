@@ -2,11 +2,13 @@ import { Fragment, useState } from 'react';
 import { READER_SHORTCUTS } from '@/constants/shortcuts';
 import { SettingsCard } from '@/components/settings/SettingsCard';
 import { shortcutTarget } from '@/components/settings/settingsCatalog';
-import { m3eButton } from '@/components/ui/m3e';
+import { cn, m3eButton, M3E_UPDATE_TONES } from '@/components/ui/m3e';
+import { useUpdateSelector } from '@/hooks/useUpdate';
 import { codename, version } from '../../../package.json';
 
 interface SettingsShortcutsTabProps {
   searchTarget?: { target: string };
+  onOpenUpdates?: () => void;
 }
 
 const GROUPS = [
@@ -23,7 +25,8 @@ const ABOUT_TECHNOLOGIES = ['Electron', 'React 19', 'KaTeX', 'Mermaid 11.4', 'EP
 const KBD_CLASS =
   'rounded-m3e-xs border border-b-2 border-m3e-outline-variant bg-m3e-container-high px-1.5 py-0.5 font-mono text-[11px] tabular-nums';
 
-export function SettingsShortcutsTab({ searchTarget }: SettingsShortcutsTabProps) {
+export function SettingsShortcutsTab({ searchTarget, onOpenUpdates }: SettingsShortcutsTabProps) {
+  const build = useUpdateSelector(state => state.buildInfo);
   const [filter, setFilter] = useState<{ target: typeof searchTarget; group: string }>({
     target: searchTarget,
     group: '',
@@ -106,6 +109,33 @@ export function SettingsShortcutsTab({ searchTarget }: SettingsShortcutsTabProps
             <p className="font-semibold">
               LumiRead {version} “{codename}”
             </p>
+            {onOpenUpdates && build ? (
+              <p
+                className={cn(
+                  'inline-flex rounded-full px-2 py-1 text-xs font-medium',
+                  M3E_UPDATE_TONES[
+                    build.branch === 'EXP'
+                      ? 'warning'
+                      : build.branch === 'main'
+                        ? 'stable'
+                        : 'active'
+                  ],
+                )}
+              >
+                v{build.appVersion} · {build.branch} @ {build.shortSha.slice(0, 7)}
+              </p>
+            ) : null}
+            {onOpenUpdates ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={onOpenUpdates}
+                  className={m3eButton({ variant: 'outlined', size: 'sm' })}
+                >
+                  软件更新与版本通道 →
+                </button>
+              </div>
+            ) : null}
             <ul className="flex flex-wrap gap-1.5">
               {ABOUT_TECHNOLOGIES.map(technology => (
                 <li

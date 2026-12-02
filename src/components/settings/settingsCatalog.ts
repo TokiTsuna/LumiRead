@@ -60,9 +60,21 @@ const SETTINGS_SECTIONS = {
     ['exportBackup', '导出全库备份', 'backup export'],
     ['restoreBackup', '从备份文件还原', 'backup import restore 合并 覆盖'],
   ],
+  updates: [
+    ['updateStatus', '当前版本与同步状态', '软件更新 检查 版本 SHA install'],
+    ['updateBranch', '更新通道与分支选择', '软件更新 branch main dev EXP 预览'],
+    ['updateChangelog', '提交变更日志', '软件更新 commit compare changelog'],
+    ['updateAutoCheck', '启动时自动检查更新', '软件更新 自动 auto'],
+    ['updateCheckIntervalHours', '自动检查频率', '软件更新 时间 间隔 interval'],
+    ['updateMirrorBaseUrl', '网络镜像', '软件更新 mirror HTTPS GitHub 令牌 PAT'],
+  ],
 } as const;
 
 export type SettingsTab = keyof typeof SETTINGS_SECTIONS;
+
+export function canShowUpdateSettings(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.electronAPI?.checkForUpdates);
+}
 
 interface SearchEntry {
   tab: SettingsTab;
@@ -90,13 +102,18 @@ export function shortcutTarget(label: string): string {
   return `shortcut-${label}`;
 }
 
-export function searchSettings(query: string): SearchEntry[] {
+export function searchSettings(
+  query: string,
+  includeUpdates = canShowUpdateSettings(),
+): SearchEntry[] {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return [];
   const entries: SearchEntry[] = [
-    ...(Object.keys(SETTINGS_SECTIONS) as SettingsTab[]).flatMap(tab =>
-      SETTINGS_SECTIONS[tab].map(([target, label, terms]) => ({ tab, target, label, terms })),
-    ),
+    ...(Object.keys(SETTINGS_SECTIONS) as SettingsTab[])
+      .filter(tab => tab !== 'updates' || includeUpdates)
+      .flatMap(tab =>
+        SETTINGS_SECTIONS[tab].map(([target, label, terms]) => ({ tab, target, label, terms })),
+      ),
     ...READER_SHORTCUTS.map(({ label, keys }): SearchEntry => ({
       tab: 'shortcuts',
       target: shortcutTarget(label),

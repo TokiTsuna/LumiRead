@@ -2,15 +2,13 @@ import { libraryBackupSchema, type LibraryBackup } from '@/schemas/reader';
 import type { BookMetadata } from '@/types/reader';
 
 export const MAX_LIBRARY_BACKUP_BYTES = 25 * 1024 * 1024;
+export const MAX_PORTABLE_LIBRARY_BACKUP_BYTES = 100 * 1024 * 1024;
 export const MAX_LIBRARY_BACKUP_RECORDS = 100_000;
 export type LibraryBackupMode = 'merge' | 'replace';
 
-function checkSize(text: string): void {
-  if (
-    text.length > MAX_LIBRARY_BACKUP_BYTES ||
-    new TextEncoder().encode(text).byteLength > MAX_LIBRARY_BACKUP_BYTES
-  ) {
-    throw new Error('备份文件超过 25 MiB');
+function checkSize(text: string, limit: number): void {
+  if (text.length > limit || new TextEncoder().encode(text).byteLength > limit) {
+    throw new Error(`备份文件超过 ${limit / 1024 ** 2} MiB`);
   }
 }
 
@@ -25,10 +23,10 @@ function checkCount(value: unknown): void {
   }
 }
 
-export function serializeLibraryBackup(backup: LibraryBackup): string {
+export function serializeLibraryBackup(backup: LibraryBackup, portable = false): string {
   checkCount(backup);
   const json = JSON.stringify(backup);
-  checkSize(json);
+  checkSize(json, portable ? MAX_PORTABLE_LIBRARY_BACKUP_BYTES : MAX_LIBRARY_BACKUP_BYTES);
   return json;
 }
 
@@ -41,11 +39,11 @@ function uniqueIds(rows: readonly { id: string }[]): Set<string> {
   return ids;
 }
 
-export function parseLibraryBackup(raw: unknown): LibraryBackup {
+export function parseLibraryBackup(raw: unknown, portable = false): LibraryBackup {
   if (typeof raw !== 'string') checkCount(raw);
   const json = typeof raw === 'string' ? raw : JSON.stringify(raw);
   if (json === undefined) throw new Error('备份格式无效');
-  checkSize(json);
+  checkSize(json, portable ? MAX_PORTABLE_LIBRARY_BACKUP_BYTES : MAX_LIBRARY_BACKUP_BYTES);
   let value: unknown;
   try {
     value = JSON.parse(json);

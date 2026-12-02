@@ -5,15 +5,14 @@ import { SettingsChoices } from '@/components/settings/SettingsChoices';
 import { cn, m3eButton } from '@/components/ui/m3e';
 import { ReaderStoreContext } from '@/contexts/ReaderContext';
 import { UIStoreContext } from '@/contexts/UIContext';
+import { downloadLibraryBackup, useLibraryBackupExport } from '@/hooks/useLibraryBackupExport';
 import {
-  MAX_LIBRARY_BACKUP_BYTES,
+  MAX_PORTABLE_LIBRARY_BACKUP_BYTES,
   MAX_LIBRARY_BACKUP_RECORDS,
   parseLibraryBackup,
-  serializeLibraryBackup,
   type LibraryBackupMode,
 } from '@/services/libraryBackup';
 import { StorageService } from '@/services/storage';
-import { downloadText } from '@/utils/exporter';
 
 interface SettingsDataTabProps {
   restoring: boolean;
@@ -40,6 +39,7 @@ export function SettingsDataTab({
 }: SettingsDataTabProps): React.ReactNode {
   const reader = useContext(ReaderStoreContext);
   const settings = useContext(UIStoreContext)?.settings;
+  const createBackup = useLibraryBackupExport();
   const [usage, setUsage] = useState<Awaited<ReturnType<typeof StorageService.getStorageUsage>>>();
   const [preview, setPreview] = useState<BackupPreview>();
   const [mode, setMode] = useState<LibraryBackupMode>('merge');
@@ -69,14 +69,7 @@ export function SettingsDataTab({
     setError('');
     setStatus('');
     try {
-      settings?.flush();
-      await reader?.flushPendingProgress();
-      const backup = await StorageService.exportLibraryBackup();
-      downloadText(
-        serializeLibraryBackup(backup),
-        `LumiRead-备份-${backup.exportedAt.slice(0, 10)}.json`,
-        'application/json;charset=utf-8',
-      );
+      downloadLibraryBackup(await createBackup(true));
       setStatus('已导出备份');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '备份导出失败');
@@ -94,9 +87,9 @@ export function SettingsDataTab({
     setError('');
     setBusy(true);
     try {
-      if (file.size > MAX_LIBRARY_BACKUP_BYTES) throw new Error('备份文件超过 25 MiB');
+      if (file.size > MAX_PORTABLE_LIBRARY_BACKUP_BYTES) throw new Error('备份文件超过 100 MiB');
       const raw = await file.text();
-      const backup = parseLibraryBackup(raw);
+      const backup = parseLibraryBackup(raw, true);
       setMode('merge');
       setPreview({
         raw,
@@ -125,7 +118,7 @@ export function SettingsDataTab({
     try {
       resumeSettings = settings?.prepareForBackupRestore();
       resumeReader = await reader?.prepareForBackupRestore();
-      await StorageService.importLibraryBackup(preview.raw, mode);
+      await StorageService.importLibraryBackup(preview.raw, mode, undefined, true);
       setPreview(undefined);
       const refreshed = await Promise.allSettled([
         reader?.refreshAfterBackupRestore(),
@@ -185,7 +178,7 @@ export function SettingsDataTab({
               备份包含书架、阅读进度、高亮、批注、书签和设置。换设备后可重新打开原文件关联正文。
             </p>
             <p className="font-mono text-xs tabular-nums text-m3e-on-surface-variant">
-              单份备份上限 {MAX_LIBRARY_BACKUP_BYTES / 1024 ** 2} MiB /{' '}
+              单份备份上限 {MAX_PORTABLE_LIBRARY_BACKUP_BYTES / 1024 ** 2} MiB /{' '}
               {MAX_LIBRARY_BACKUP_RECORDS.toLocaleString('en-US')} 条记录
             </p>
           </div>

@@ -32,8 +32,15 @@ export function ReaderCommandPalette({
   const { handleOpenFilePicker, handleSelectBook, selectTocItem, resetReaderSession } =
     useReaderActions();
   const isZenMode = useUISelector(state => state.isZenMode);
-  const { cycleTheme, updateSettings, toggleZenMode, setIsZenMode, toggleSkimMode, getViewport } =
-    useUIActions();
+  const {
+    cycleTheme,
+    updateSettings,
+    toggleZenMode,
+    setIsZenMode,
+    toggleSkimMode,
+    getViewport,
+    openSettings,
+  } = useUIActions();
   const { setIsSidebarOpen } = useSidebarVisibility();
   const handleAddBookmark = useOptionalAnnotationsActions()?.handleAddBookmark;
   const toggleTts = useTtsActions()?.toggleTts;
@@ -50,6 +57,13 @@ export function ReaderCommandPalette({
   }
 
   command('open', '打开本地文档', handleOpenFilePicker, '打开文件', 'open file');
+  if (api?.checkForUpdates && openSettings)
+    command(
+      'software-update',
+      '检查软件更新',
+      () => openSettings('updates', 'updateStatus'),
+      '版本 分支 update',
+    );
   command('theme', '切换主题', cycleTheme, 'cycle theme');
   for (const theme of THEME_CONFIGS) {
     command(

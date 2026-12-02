@@ -11,7 +11,12 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isValidGitBranchName } from '../shared/channelSlug';
+import type { UpdaterConfigPatch } from '../shared/updateContract';
+import { isValidCheckIntervalHours, isValidCommitSha } from '../shared/updateValidators';
 import { verifySourceFileToken } from './sourceFiles';
+import { isAllowedMirrorBaseUrl } from './updatePolicy';
+import { isValidUpdateToken, MAX_UPDATE_BACKUP_BYTES } from './updateStorage';
 import { isWindowBackground } from './windowState';
 import {
   CLIPBOARD_PNG_MAX_BYTES,
@@ -260,6 +265,27 @@ export interface IpcWindow {
 type InvokeArgs<K extends keyof IpcInvokeChannels> = IpcInvokeChannels[K]['args'];
 type InvokeResult<K extends keyof IpcInvokeChannels> = IpcInvokeChannels[K]['result'];
 
+type UpdaterCall<K extends keyof IpcInvokeChannels> = (
+  ...args: InvokeArgs<K>
+) => InvokeResult<K> | Promise<InvokeResult<K>>;
+
+export interface UpdaterAdapter {
+  getBuildInfo: UpdaterCall<'app:getBuildInfo'>;
+  getConfig: UpdaterCall<'update:getConfig'>;
+  setConfig: UpdaterCall<'update:setConfig'>;
+  setAuthToken: UpdaterCall<'update:setAuthToken'>;
+  listBranches: UpdaterCall<'update:listBranches'>;
+  checkForUpdates: UpdaterCall<'update:check'>;
+  downloadUpdate: UpdaterCall<'update:download'>;
+  cancelDownload: UpdaterCall<'update:cancelDownload'>;
+  savePreUpdateBackup: UpdaterCall<'update:savePreUpdateBackup'>;
+  installAndRestart: UpdaterCall<'update:installAndRestart'>;
+  revealStagedAsset: UpdaterCall<'update:revealStagedAsset'>;
+  revealBackupFolder: UpdaterCall<'update:revealBackupFolder'>;
+  consumePostUpdateNotice: UpdaterCall<'update:consumePostUpdateNotice'>;
+  readPendingBackup: UpdaterCall<'update:readPendingBackup'>;
+}
+
 export interface IpcRegistrar {
   on(channel: keyof IpcSendChannels, listener: (event: IpcSenderEvent) => void): void;
   handle<K extends keyof IpcInvokeChannels>(
@@ -314,6 +340,7 @@ export interface IpcHandlerDependencies<W extends IpcWindow = IpcWindow> {
   showErrorBox(title: string, content: string): void;
   showOpenDialog(window: W, options: OpenDialogOptionsLike): Promise<OpenDialogResultLike>;
   pdfExport?: PdfExport<W>;
+  updater?: UpdaterAdapter;
   openExternal(...args: InvokeArgs<'shell:openExternal'>): Promise<void>;
   logError?(message: string, error: unknown): void;
   localFiles?: LocalFileActions;
@@ -693,6 +720,108 @@ function isClipboardPng(value: unknown): value is ArrayBuffer {
   return width > 0 && height > 0 && width * height <= CLIPBOARD_PNG_MAX_PIXELS;
 }
 
+function isPlainIpcObject(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+function isUpdateConfigPatch(value: unknown): value is UpdaterConfigPatch {
+  if (!isPlainIpcObject(value)) return false;
+  return Object.entries(value).every(([key, field]) => {
+    switch (key) {
+      case 'branch':
+        return field === null || isValidGitBranchName(field);
+      case 'autoCheckOnLaunch':
+        return typeof field === 'boolean';
+      case 'checkIntervalHours':
+        return isValidCheckIntervalHours(field);
+      case 'mirrorBaseUrl':
+        return field === null || isAllowedMirrorBaseUrl(field);
+      case 'mirrorMode':
+        return field === 'direct' || field === 'hybrid-assets-only' || field === 'full-mirror';
+      case 'skippedCommitSha':
+        return field === null || isValidCommitSha(field);
+      default:
+        return false;
+    }
+  });
+}
+
+function optionalUpdateOptions(args: unknown[], kind: 'check' | 'install'): boolean {
+  if (args.length > 1) return false;
+  const [value] = args;
+  if (value === undefined) return true;
+  if (!isPlainIpcObject(value)) return false;
+  return Object.entries(value).every(([key, field]) => {
+    if (key === 'localDbVersion')
+      return typeof field === 'number' && Number.isSafeInteger(field) && field >= 1;
+    if (kind === 'check' && key === 'branch') return isValidGitBranchName(field);
+    const flags = kind === 'check' ? ['forceRefresh', 'background'] : ['rollback', 'skipBackup'];
+    return flags.includes(key) && (field === undefined || typeof field === 'boolean');
+  });
+}
+
+function registerUpdaterChannels(
+  ipc: IpcRegistrar,
+  { updater, isTrustedSender }: IpcHandlerDependencies,
+): void {
+  if (!updater) return;
+  function register<K extends keyof IpcInvokeChannels>(
+    channel: K,
+    valid: (args: unknown[]) => args is InvokeArgs<K>,
+    call: UpdaterCall<K>,
+  ): void {
+    ipc.handle(channel, (event, ...args) => {
+      if (!isTrustedSender(event)) throw new Error('Untrusted updater request');
+      if (!valid(args)) throw new Error('Invalid updater request arguments');
+      return call(...args);
+    });
+  }
+  const none = (args: unknown[]): args is [] => args.length === 0;
+  register('app:getBuildInfo', none, updater.getBuildInfo);
+  register('update:getConfig', none, updater.getConfig);
+  register(
+    'update:setConfig',
+    (args): args is InvokeArgs<'update:setConfig'> =>
+      args.length === 1 && isUpdateConfigPatch(args[0]),
+    updater.setConfig,
+  );
+  register(
+    'update:setAuthToken',
+    (args): args is InvokeArgs<'update:setAuthToken'> =>
+      args.length === 1 && (args[0] === null || isValidUpdateToken(args[0])),
+    updater.setAuthToken,
+  );
+  register('update:listBranches', none, updater.listBranches);
+  register(
+    'update:check',
+    (args): args is InvokeArgs<'update:check'> => optionalUpdateOptions(args, 'check'),
+    updater.checkForUpdates,
+  );
+  register('update:download', none, updater.downloadUpdate);
+  register('update:cancelDownload', none, updater.cancelDownload);
+  register(
+    'update:savePreUpdateBackup',
+    (args): args is InvokeArgs<'update:savePreUpdateBackup'> =>
+      args.length === 1 &&
+      typeof args[0] === 'string' &&
+      args[0].length > 0 &&
+      Buffer.byteLength(args[0]) <= MAX_UPDATE_BACKUP_BYTES,
+    updater.savePreUpdateBackup,
+  );
+  register(
+    'update:installAndRestart',
+    (args): args is InvokeArgs<'update:installAndRestart'> =>
+      optionalUpdateOptions(args, 'install'),
+    updater.installAndRestart,
+  );
+  register('update:revealStagedAsset', none, updater.revealStagedAsset);
+  register('update:revealBackupFolder', none, updater.revealBackupFolder);
+  register('update:consumePostUpdateNotice', none, updater.consumePostUpdateNotice);
+  register('update:readPendingBackup', none, updater.readPendingBackup);
+}
+
 /** 集中校验 IPC 发送者和运行时参数；main.ts 只绑定 Electron 适配器。 */
 export function createIpcHandlers<W extends IpcWindow>(
   deps: IpcHandlerDependencies<W>,
@@ -706,6 +835,7 @@ export function createIpcHandlers<W extends IpcWindow>(
       registerPdfExport(ipc, deps);
       registerBookSessionChannels(ipc, deps);
       registerVaultChannels(ipc, deps);
+      registerUpdaterChannels(ipc, deps);
       ipc.handle(
         'clipboard:writePng',
         (event, png) =>

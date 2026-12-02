@@ -58,6 +58,19 @@ test('portable wrapper and unwrapped Windows copies download for manual replacem
   }
 });
 
+test('allows a writable portable wrapper with a known launcher to swap on restart', () => {
+  const portableLauncher = 'D:\\Portable\\LumiRead-Portable.exe';
+  const info = resolveBuildInfo(meta, {
+    ...winRuntime,
+    portableRoot: 'D:\\Portable',
+    portableLauncher,
+    fileExists: file => file === portableLauncher,
+    isDirectoryWritable: dir => dir === 'D:\\Portable',
+  });
+  assert.equal(info.distributionKind, 'portable');
+  assert.equal(info.installMode, 'restart-now');
+});
+
 test('macOS distinguishes mounted or translocated apps from installed copies', () => {
   const macRuntime = { ...winRuntime, platform: 'darwin', arch: 'arm64' };
   for (const mount of ['/Volumes/LumiRead', '/private/var/folders/path/AppTranslocation/id/d']) {

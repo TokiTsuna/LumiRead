@@ -38,6 +38,37 @@ export interface UpdaterConfig {
 
 export type UpdaterConfigPatch = Partial<Omit<UpdaterConfig, 'hasGitHubToken' | 'lastCheckedAt'>>;
 
+export interface UpdateCheckOptions {
+  forceRefresh?: boolean;
+  branch?: string;
+  background?: boolean;
+  localDbVersion?: number;
+}
+
+export interface UpdateInstallOptions {
+  rollback?: boolean;
+  skipBackup?: boolean;
+  localDbVersion?: number;
+}
+
+export type UpdateErrorCode =
+  | 'network'
+  | 'signature-invalid'
+  | 'invalid-metadata'
+  | 'invalid-url'
+  | 'insufficient-space'
+  | 'integrity'
+  | 'cancelled'
+  | 'storage'
+  | 'install';
+
+interface UpdateFailure {
+  status: 'error';
+  code?: UpdateErrorCode;
+  message: string;
+  retryable?: boolean;
+}
+
 interface UpdateChannel {
   branch: string;
   slug: string;
@@ -134,9 +165,9 @@ export type UpdateCheckResult =
   | { status: 'up-to-date'; ciBuild?: UpdateCiBuildInfo }
   | ({ status: 'update-available' } & UpdateChangeDetails)
   | ({ status: 'branch-switch'; zeroDownload?: boolean } & UpdateChangeDetails)
-  | { status: 'channel-deleted'; branch: string }
+  | { status: 'channel-deleted'; branch: string; fallbackBranch: 'main' }
   | { status: 'unsupported'; reason: string }
-  | { status: 'error'; message: string };
+  | UpdateFailure;
 
 export interface UpdateDownloadProgress {
   receivedBytes: number;
@@ -148,12 +179,16 @@ export type UpdateStateSnapshot =
   | { status: 'idle' | 'checking' }
   | { status: 'checked'; result: UpdateCheckResult }
   | { status: 'downloading'; target: UpdateTargetInfo; progress: UpdateDownloadProgress }
-  | { status: 'staged' | 'installing'; target: UpdateTargetInfo }
-  | { status: 'error'; message: string };
+  | { status: 'staged' | 'verifying' | 'extracting' | 'installing'; target: UpdateTargetInfo }
+  | UpdateFailure;
 
-export type PreUpdateBackupResult = { ok: true; fileName: string } | { ok: false; message: string };
+export type PreUpdateBackupResult =
+  | { ok: true; fileName: string }
+  | { ok: false; message: string; code?: 'too-large' | 'write-failed' };
 
 export interface PostUpdateNotice {
+  status: 'succeeded' | 'crash-loop-detected' | 'rolled-back';
+  rollbackAvailable?: boolean;
   previousBuild: BuildInfo;
   currentBuild: BuildInfo;
   pendingBackup: { fileName: string; createdAt: string } | null;

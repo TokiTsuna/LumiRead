@@ -188,6 +188,15 @@ test.describe('Five-theme pixel-level A11y gate', () => {
               '[role="dialog"]',
             )),
           );
+          await dialog.getByRole('tab', { name: '软件更新' }).click();
+          await expect(dialog.getByRole('switch', { name: /启动时自动检查更新/ })).toBeVisible();
+          allFindings.push(
+            ...(await collectSeriousAndCritical(
+              page,
+              `theme=${theme.id} (软件更新)`,
+              '[role="dialog"]',
+            )),
+          );
 
           // Close Settings Modal and wait for exit animation to unmount dialog.
           await dialog.getByRole('button', { name: '关闭设置' }).click();

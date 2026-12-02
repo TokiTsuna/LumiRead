@@ -1,7 +1,14 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
-import { DEFAULT_SETTINGS, StorageService } from '@/services/storage';
+import {
+  DatabaseVersionMismatchError,
+  DEFAULT_SETTINGS,
+  getDatabaseVersionMismatch,
+  probeLocalDbVersion,
+  restoreDowngradedDatabase,
+  StorageService,
+} from '@/services/storage';
 import type { LibraryBackup } from '@/schemas/reader';
 import type { BookData } from '@/types/reader';
 import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
@@ -171,6 +178,38 @@ test('Library backup finishes legacy books migration before taking its snapshot'
   assert.equal(result.books[0]?.sourceToken, undefined);
   assert.equal(result.books[0]?.coverUrl, undefined);
   assert.equal((await StorageService.getBookMeta(book.id))?.sourceToken, book.sourceToken);
+});
+
+test('a higher database raises a structured error and remains intact until a valid recovery backup is supplied', async () => {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('lumiread_database', 4);
+    request.onupgradeneeded = () => request.result.createObjectStore('newer-version');
+    request.onsuccess = () => {
+      request.result.close();
+      resolve();
+    };
+    request.onerror = () => reject(request.error);
+  });
+  assert.equal(await probeLocalDbVersion(), 4);
+  await assert.rejects(
+    StorageService.exportLibraryBackup(),
+    error =>
+      error instanceof DatabaseVersionMismatchError &&
+      error.supportedVersion === 3 &&
+      error.diskVersion === 4,
+  );
+  await assert.rejects(restoreDowngradedDatabase('{}', () => {}));
+  assert.equal(await probeLocalDbVersion(), 4);
+  await restoreDowngradedDatabase(JSON.stringify(backup()), () =>
+    assert.fail('Recovery database must not be blocked'),
+  );
+  assert.equal(getDatabaseVersionMismatch(), null);
+  assert.equal(await probeLocalDbVersion(), 3);
+  assert.equal((await StorageService.getAllBooks())[0].id, 'remote-book');
+  assert.equal(await StorageService.getBook('remote-book'), undefined);
+  assert.equal((await StorageService.getAllHighlights())[0].id, 'hl');
+  assert.equal((await StorageService.getAllBookmarks())[0].id, 'bm');
+  assert.equal((await StorageService.getSettings()).theme, 'dark');
 });
 
 test('Library backup replace rolls back every store when cancelled after issuing restore writes', async t => {

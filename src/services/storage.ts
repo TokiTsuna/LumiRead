@@ -155,6 +155,69 @@ export class StorageUnavailableError extends Error {
   }
 }
 
+export class DatabaseVersionMismatchError extends Error {
+  constructor(
+    readonly supportedVersion: number,
+    readonly diskVersion?: number,
+  ) {
+    super('本地数据库由更高版本的 LumiRead 创建');
+    this.name = 'DatabaseVersionMismatchError';
+  }
+}
+
+const DB_RECOVERY_KEY = 'lumiread:database-recovery';
+const mismatchListeners = new Set<() => void>();
+let databaseMismatch: DatabaseVersionMismatchError | null = null;
+
+export function getDatabaseVersionMismatch(): DatabaseVersionMismatchError | null {
+  return databaseMismatch;
+}
+
+export function subscribeDatabaseVersionMismatch(listener: () => void): () => void {
+  mismatchListeners.add(listener);
+  return () => mismatchListeners.delete(listener);
+}
+
+function publishDatabaseMismatch(error: DatabaseVersionMismatchError | null): void {
+  databaseMismatch = error;
+  for (const listener of mismatchListeners) listener();
+}
+
+export async function probeLocalDbVersion(): Promise<number> {
+  let clearProbeTimeout: (() => void) | undefined;
+  try {
+    const probe = globalThis.indexedDB?.databases?.();
+    if (!probe) return DB_VERSION;
+    const databases = await Promise.race([
+      probe,
+      new Promise<undefined>(resolve => {
+        const timer = setTimeout(() => resolve(undefined), 1_000);
+        clearProbeTimeout = () => clearTimeout(timer);
+      }),
+    ]);
+    return databases?.find(db => db.name === DB_NAME)?.version ?? DB_VERSION;
+  } catch {
+    return DB_VERSION;
+  } finally {
+    clearProbeTimeout?.();
+  }
+}
+
+export async function detectDatabaseVersionMismatch(): Promise<void> {
+  const version = await probeLocalDbVersion();
+  if (version > DB_VERSION) {
+    publishDatabaseMismatch(new DatabaseVersionMismatchError(DB_VERSION, version));
+    return;
+  }
+  try {
+    if (globalThis.localStorage?.getItem(DB_RECOVERY_KEY) === String(DB_VERSION)) {
+      publishDatabaseMismatch(new DatabaseVersionMismatchError(DB_VERSION));
+    }
+  } catch {
+    // Private browsing can disable localStorage while IndexedDB remains available.
+  }
+}
+
 /** B-09：首次开库的一次性超时（10s），超时后 reject StorageUnavailableError。 */
 export const OPEN_DB_TIMEOUT_MS = 10_000;
 
@@ -329,11 +392,19 @@ function openDatabaseWithTimeout(): Promise<IDBPDatabase<LumiReadDB>> {
         clearTimeout(timer);
         resolve(db);
       },
-      err => {
+      async err => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        reject(err);
+        if (err && typeof err === 'object' && 'name' in err && err.name === 'VersionError') {
+          const version = await probeLocalDbVersion();
+          const error = new DatabaseVersionMismatchError(
+            DB_VERSION,
+            version > DB_VERSION ? version : undefined,
+          );
+          publishDatabaseMismatch(error);
+          reject(error);
+        } else reject(err);
       },
     );
   });
@@ -347,6 +418,53 @@ function getDB(): Promise<IDBPDatabase<LumiReadDB>> {
     });
   }
   return dbPromise;
+}
+
+let recoveringDatabase = false;
+
+/** The recovery page validates a backup and asks for explicit confirmation before calling this. */
+export async function restoreDowngradedDatabase(
+  raw: string,
+  onBlocked: () => void,
+  portable = false,
+): Promise<void> {
+  if (!databaseMismatch || recoveringDatabase) throw new Error('当前无法重置数据库');
+  const backup = parseLibraryBackup(raw, portable);
+  recoveringDatabase = true;
+  try {
+    await Promise.all([settingsWriteQueue.flushBarrier(), libraryWriteQueue.flushBarrier()]);
+    await dbPromise?.then(database => database.close()).catch(() => {});
+    dbPromise = null;
+    try {
+      globalThis.localStorage?.setItem(DB_RECOVERY_KEY, String(DB_VERSION));
+    } catch {
+      // The validated backup remains available independently of localStorage.
+    }
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(DB_NAME);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error ?? new Error('重置数据库失败'));
+      request.onblocked = onBlocked;
+    });
+    await StorageService.importLibraryBackup(backup, 'replace', undefined, portable);
+    try {
+      const staged = globalThis.localStorage;
+      if (staged) {
+        for (let i = staged.length - 1; i >= 0; i--) {
+          const key = staged.key(i);
+          if (key?.startsWith(PENDING_PROGRESS_PREFIX)) staged.removeItem(key);
+        }
+        staged.removeItem(PENDING_SETTINGS_KEY);
+        staged.removeItem(PENDING_SETTINGS_VERSION_KEY);
+        staged.removeItem(DB_RECOVERY_KEY);
+      }
+    } catch {
+      // Restored records have already committed to IndexedDB.
+    }
+    publishDatabaseMismatch(null);
+  } finally {
+    recoveringDatabase = false;
+  }
 }
 
 const LEGACY_MIGRATION_BATCH_SIZE = 5;
@@ -657,9 +775,10 @@ export const StorageService = {
     raw: unknown,
     mode: LibraryBackupMode,
     signal?: AbortSignal,
+    portable = false,
   ): Promise<void> {
     signal?.throwIfAborted();
-    const backup = parseLibraryBackup(raw);
+    const backup = parseLibraryBackup(raw, portable);
     if (mode !== 'merge' && mode !== 'replace') throw new Error('备份恢复模式无效');
     await settingsWriteQueue.flushBarrier();
     signal?.throwIfAborted();

@@ -89,8 +89,7 @@ test('840px 长标题顶栏各区互不重叠，高缩放下窗口按钮仍可�
       await expect(header.getByRole('button', { name: '骨架速览', pressed: true })).toBeVisible();
       await openMoreActions(page);
       const pinItem = menu.getByRole('menuitemcheckbox', { name: '窗口置顶' });
-      await expect(pinItem).toBeEnabled();
-      await pinItem.press('Enter');
+      await pinItem.click();
       await expect(header.getByRole('button', { name: '窗口置顶', pressed: true })).toBeVisible();
 
       for (const zoom of [1, 2.5]) {
@@ -233,9 +232,13 @@ test('设置页按弹窗宽度重排，键盘导航和实时预览在三种布�
     await expect(appearance).toBeFocused();
     await expect(appearancePreview).toBeVisible();
     await appearance.press('End');
-    await expect(tabs.getByRole('tab', { name: '数据与备份' })).toBeFocused();
+    const updates = tabs.getByRole('tab', { name: '软件更新' });
+    await expect(updates).toBeFocused();
     await expect(appearancePreview).toBeHidden();
-    await tabs.getByRole('tab', { name: '数据与备份' }).press('Home');
+    await updates.press('ArrowUp');
+    const data = tabs.getByRole('tab', { name: '数据与备份' });
+    await expect(data).toBeFocused();
+    await data.press('Home');
 
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];

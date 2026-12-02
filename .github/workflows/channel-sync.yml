@@ -65,6 +65,7 @@ jobs:
       LUMIREAD_BUILD_BRANCH: ${{ needs.prepare.outputs.branch }}
       LUMIREAD_BUILD_SHA: ${{ needs.prepare.outputs.sha }}
       LUMIREAD_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+      LUMIREAD_UPDATE_PUBLIC_KEY: ${{ vars.LUMIREAD_UPDATE_PUBLIC_KEY }}
       LUMIREAD_ARTIFACT_SUFFIX: ${{ needs.prepare.outputs.slug }}-${{ needs.prepare.outputs.short_sha }}
       LUMIREAD_ARTIFACT_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
     steps:

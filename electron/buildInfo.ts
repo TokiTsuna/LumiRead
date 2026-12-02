@@ -20,6 +20,7 @@ interface BuildRuntime {
   electronVersion: string;
   executablePath: string;
   portableRoot: string | null;
+  portableLauncher?: string | null;
   fileExists: (file: string) => boolean;
   isDirectoryWritable: (dir: string) => boolean;
 }
@@ -49,7 +50,15 @@ function classifyDistribution(runtime: BuildRuntime): Distribution {
       runtime.portableRoot !== null ||
       !runtime.fileExists(path.win32.join(installDir, 'Uninstall LumiRead.exe'))
     ) {
-      return { distributionKind: 'portable', installMode: 'manual-reveal' };
+      const launcher = runtime.portableLauncher;
+      const canSwap =
+        launcher &&
+        runtime.fileExists(launcher) &&
+        runtime.isDirectoryWritable(path.win32.dirname(launcher));
+      return {
+        distributionKind: 'portable',
+        installMode: canSwap ? 'restart-now' : 'manual-reveal',
+      };
     }
     return {
       distributionKind: 'nsis',
@@ -61,7 +70,7 @@ function classifyDistribution(runtime: BuildRuntime): Distribution {
     if (executable.startsWith('/Volumes/') || executable.includes('/AppTranslocation/')) {
       return { distributionKind: 'mac-dmg', installMode: 'manual-dmg' };
     }
-    const bundle = /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
+    const bundle = getMacAppBundle(executable);
     const writable =
       bundle !== undefined && runtime.isDirectoryWritable(path.posix.dirname(bundle));
     return { distributionKind: 'mac-zip', installMode: writable ? 'restart-now' : 'manual-dmg' };
@@ -71,6 +80,10 @@ function classifyDistribution(runtime: BuildRuntime): Distribution {
     installMode: 'manual-reveal',
     selfUpdateDisabledReason: 'unsupported-platform',
   };
+}
+
+export function getMacAppBundle(executable: string): string | undefined {
+  return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
 export function resolveBuildInfo(meta: BuildMetadata, runtime: BuildRuntime): BuildInfo {

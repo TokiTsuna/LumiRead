@@ -30,10 +30,18 @@ export default defineConfig(({ command, mode }) => ({
           {
             entry: 'electron/main.ts',
             vite: {
-              define: { __LUMIREAD_BUILD_META__: JSON.stringify(readBuildMetadata()) },
+              define: {
+                __LUMIREAD_BUILD_META__: JSON.stringify(readBuildMetadata()),
+                __LUMIREAD_UPDATE_PUBLIC_KEY__: JSON.stringify(
+                  process.env.LUMIREAD_UPDATE_PUBLIC_KEY?.trim() ?? '',
+                ),
+              },
               build: {
                 outDir: 'dist-electron',
+                emptyOutDir: command === 'build',
                 rollupOptions: {
+                  // Keep the synchronous main bundle at main.js so the budget measures the entry code.
+                  preserveEntrySignatures: false,
                   onwarn(warning, defaultWarn) {
                     if (warning.code === 'UNKNOWN_OPTION' && warning.message.includes('platform')) {
                       return;

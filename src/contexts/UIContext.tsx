@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS } from '@/services/storage';
 import { createStore, useStoreSelector } from '@/state/createStore';
 import type { ReaderSettings, SidebarTab, TextSelectionData, ThemeMode } from '@/types/reader';
 import type { ReaderViewportHandle } from '@/types/viewport';
+import type { SettingsTab } from '@/components/settings/settingsCatalog';
 import { replayM3eTokens } from '@/utils/m3eThemeOverrides';
 
 export { nextThemeInCycle } from '@/controllers/settingsController';
@@ -48,6 +49,9 @@ export interface UIContextType {
   setIsSidebarOpen: (open: boolean | ((prev: boolean) => boolean), onShelf?: boolean) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
+  settingsTarget?: { tab?: SettingsTab; target?: string };
+  openSettings?: (tab?: SettingsTab, target?: string) => void;
+  clearSettingsTarget?: () => void;
   isHelpOpen: boolean;
   setIsHelpOpen: (open: boolean) => void;
   isFullscreen: boolean;
@@ -89,6 +93,7 @@ export type UIState = Pick<
   | 'isSidebarOpen'
   | 'isShelfSidebarOpen'
   | 'isSettingsOpen'
+  | 'settingsTarget'
   | 'isHelpOpen'
   | 'isFullscreen'
   | 'isZenMode'
@@ -175,6 +180,13 @@ function createUIScope() {
       set(key, next);
     },
     setIsSettingsOpen: open => set('isSettingsOpen', open),
+    openSettings: (tab, target) =>
+      store.setState(state => ({
+        ...state,
+        isSettingsOpen: true,
+        settingsTarget: tab || target ? { tab, target } : undefined,
+      })),
+    clearSettingsTarget: () => set('settingsTarget', undefined),
     setIsHelpOpen: open => set('isHelpOpen', open),
     setIsFullscreen: full =>
       set('isFullscreen', typeof full === 'function' ? full(store.getState().isFullscreen) : full),

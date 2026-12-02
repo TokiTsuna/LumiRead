@@ -3,8 +3,10 @@ import type {
   PostUpdateNotice,
   PreUpdateBackupResult,
   UpdateBranchSummary,
+  UpdateCheckOptions,
   UpdateCheckResult,
   UpdateDownloadProgress,
+  UpdateInstallOptions,
   UpdaterConfig,
   UpdaterConfigPatch,
   UpdateStateSnapshot,
@@ -127,11 +129,11 @@ export interface IpcInvokeChannels {
   'update:setConfig': { args: [patch: UpdaterConfigPatch]; result: UpdaterConfig };
   'update:setAuthToken': { args: [token: string | null]; result: UpdaterConfig };
   'update:listBranches': { args: []; result: UpdateBranchSummary[] };
-  'update:check': { args: []; result: UpdateCheckResult };
+  'update:check': { args: [options?: UpdateCheckOptions]; result: UpdateCheckResult };
   'update:download': { args: []; result: UpdateStateSnapshot };
   'update:cancelDownload': { args: []; result: void };
   'update:savePreUpdateBackup': { args: [backupJson: string]; result: PreUpdateBackupResult };
-  'update:installAndRestart': { args: []; result: boolean };
+  'update:installAndRestart': { args: [options?: UpdateInstallOptions]; result: boolean };
   'update:revealStagedAsset': { args: []; result: boolean };
   'update:revealBackupFolder': { args: []; result: boolean };
   'update:consumePostUpdateNotice': { args: []; result: PostUpdateNotice | null };
