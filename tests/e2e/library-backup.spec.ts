@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import type { LibraryBackup } from '../../src/schemas/reader';
@@ -37,12 +36,34 @@ async function openBackupTab(page: Page) {
   return dialog;
 }
 
-async function saveNextDownload(handle: LumiReadAppHandle, path: string): Promise<void> {
+async function saveNextDownload(
+  handle: LumiReadAppHandle,
+  path: string,
+): Promise<() => Promise<void>> {
   await handle.app.evaluate(({ BrowserWindow }, savePath) => {
-    BrowserWindow.getAllWindows()[0].webContents.session.once('will-download', (_event, item) => {
+    const session = BrowserWindow.getAllWindows()[0].webContents.session;
+    const download = { state: 'pending' };
+    Object.assign(session, { lumiReadTestDownload: download });
+    session.once('will-download', (_event, item) => {
+      item.once('done', (_event, state) => {
+        download.state = state;
+      });
       item.setSavePath(savePath);
     });
   }, path);
+  return async () => {
+    await expect
+      .poll(() =>
+        handle.app.evaluate(({ BrowserWindow }) => {
+          const session = BrowserWindow.getAllWindows()[0].webContents
+            .session as Electron.Session & {
+            lumiReadTestDownload: { state: string };
+          };
+          return session.lumiReadTestDownload.state;
+        }),
+      )
+      .toBe('completed');
+  };
 }
 
 async function readStoredLibrary(page: Page) {
@@ -93,6 +114,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
   ]);
 
   let backup: LibraryBackup;
+  let backupContents: string;
   const source = await launchLumiRead({ filePath: firstBook });
   try {
     const { page } = source;
@@ -118,10 +140,11 @@ test('exports a portable library, restores it in a clean userDataDir and exports
     await dialog.getByRole('tab', { name: '外观与主题' }).click();
     await dialog.getByRole('button', { name: /暗夜深空/ }).click();
     await dialog.getByRole('tab', { name: '数据与备份' }).click();
-    await saveNextDownload(source, backupFile);
+    const waitForBackup = await saveNextDownload(source, backupFile);
     await dialog.getByRole('button', { name: '导出全库备份' }).click();
-    await expect.poll(() => existsSync(backupFile)).toBe(true);
-    backup = JSON.parse(await readFile(backupFile, 'utf8'));
+    await waitForBackup();
+    backupContents = await readFile(backupFile, 'utf8');
+    backup = JSON.parse(backupContents);
     expect(backup.books).toHaveLength(2);
     expect(backup.highlights.map(row => row.note)).toEqual(
       expect.arrayContaining([firstNote, secondNote]),
@@ -158,7 +181,7 @@ test('exports a portable library, restores it in a clean userDataDir and exports
         data.items.add(new File([contents], name, { type: 'application/json' }));
         return data;
       },
-      { name: basename(backupFile), contents: await readFile(backupFile, 'utf8') },
+      { name: basename(backupFile), contents: backupContents },
     );
     const dropZone = dialog.locator('[data-settings-backup-drop]');
     await dropZone.dispatchEvent('dragover', { dataTransfer: transfer });
@@ -196,9 +219,9 @@ test('exports a portable library, restores it in a clean userDataDir and exports
     const exportDialog = page.getByRole('dialog', { name: '导出高亮与批注' });
     await expect(exportDialog.getByLabel('导出范围')).toHaveValue('library');
     await exportDialog.getByLabel('导出格式').selectOption('json');
-    await saveNextDownload(destination, notesFile);
+    const waitForNotes = await saveNextDownload(destination, notesFile);
     await exportDialog.getByRole('button', { name: '下载', exact: true }).click();
-    await expect.poll(() => existsSync(notesFile)).toBe(true);
+    await waitForNotes();
     const notes = JSON.parse(await readFile(notesFile, 'utf8'));
     expect(notes.books).toEqual(
       expect.arrayContaining([
