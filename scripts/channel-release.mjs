@@ -4,6 +4,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { isValidGitBranchName } from '../shared/channelSlug.ts';
 import { UPDATE_REPOSITORY } from '../shared/updateContract.ts';
@@ -76,7 +77,7 @@ function releaseTitle(branch) {
   return `LumiRead channel ${branch}`;
 }
 
-function getDraftOrRelease(tag, title, target) {
+async function getDraftOrRelease(tag, title, target) {
   const release = listReleases().find(entry => entry.tag_name === tag);
   if (release) {
     if (release.name !== title || release.immutable || !release.prerelease) {
@@ -96,9 +97,13 @@ function getDraftOrRelease(tag, title, target) {
     '--prerelease',
     '--latest=false',
   ]);
-  const draft = listReleases().find(entry => entry.tag_name === tag);
-  if (!draft) throw new Error(`Draft release ${tag} is missing`);
-  return draft;
+  // GitHub may acknowledge creation before it returns the draft in the release list.
+  for (const delay of [0, 300, 800, 1600, 3200]) {
+    if (delay) await wait(delay);
+    const draft = listReleases().find(entry => entry.tag_name === tag && entry.draft);
+    if (draft) return draft;
+  }
+  throw new Error(`Draft release ${tag} is missing`);
 }
 
 function publishDraft(release) {
@@ -260,7 +265,7 @@ async function publishChannel(assetDir, outputDir, key) {
     return;
   }
   const tag = `channel-${slug}`;
-  const release = getDraftOrRelease(tag, releaseTitle(branch), commitSha);
+  const release = await getDraftOrRelease(tag, releaseTitle(branch), commitSha);
   const assets = listAssets(release);
   const previous = readSignedManifest(assets, publicKey)?.manifest;
   const previousTagSha = getTagSha(tag);
@@ -359,7 +364,7 @@ function collectBranchSummaries(key) {
 
 async function publishIndex(outputDir, key) {
   generateChannelsIndex(collectBranchSummaries(key), outputDir, key);
-  const release = getDraftOrRelease(
+  const release = await getDraftOrRelease(
     'channels-index',
     'LumiRead update channels',
     process.env.GITHUB_SHA,
