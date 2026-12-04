@@ -60,6 +60,7 @@ LumiRead/
 - **ADR-0001 已废弃**：统一 `ReaderDocument` + `ReaderViewer` 方案未落地，仅作历史记录。
 - **ADR-0003 已接受**：Electron 本地大文件保存带凭证的来源引用；EPUB 使用按需章节/资源会话，保留 v3 数据库与浏览器离线副本兼容。
 - **ADR-0004 已接受**：Electron 通过作用域会话提供本地 Markdown 图片与磁盘 EPUB 条目，保留沙箱、共享 EPUB 解析及浏览器回退。
+- **ADR-0005 已接受**：Electron 联网扩展采用内置可插拔模块与声明式配置包，由主进程统一授权、保管凭证和控制外连，默认离线。
 - TXT 与 HTML/MHTML 通过各自按需加载的解析器接入 `MarkdownViewer` 的大纲、搜索、高亮与 TTS；EPUB 保留独立 Viewer。
 
 ## 工程化约定
