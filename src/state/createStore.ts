@@ -6,6 +6,8 @@ export interface Store<S> {
   subscribe(listener: () => void): () => void;
 }
 
+type StoreReader<S> = Pick<Store<S>, 'getState' | 'subscribe'>;
+
 export function createStore<S>(initial: S): Store<S> {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -40,7 +42,7 @@ function createCommittedSelection<T>() {
 }
 
 function selectSnapshot<S, T>(
-  store: Store<S>,
+  store: StoreReader<S>,
   selector: (state: S) => T,
   equal: (a: T, b: T) => boolean,
   getCommitted: () => { value: T } | undefined,
@@ -58,7 +60,7 @@ function selectSnapshot<S, T>(
 }
 
 export function useStoreSelector<S, T>(
-  store: Store<S> | undefined,
+  store: StoreReader<S> | undefined,
   selector: (state: S) => T,
   equal: (a: T, b: T) => boolean = Object.is,
   getFallback: () => T = missingStore,

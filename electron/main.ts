@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   BOOK_ASSET_SCHEME,
+  PLUGIN_IPC_CHANNELS,
   type ElectronFilePayload,
   type FileContentPayload,
   type IpcPushEvents,
@@ -41,6 +42,7 @@ import { createDesktopLogger } from './logger';
 import { getInjectedBuildMetadata, resolveBuildInfo } from './buildInfo';
 import { getPortableLauncher, getPortableRoot, resolvePortableUserDataDir } from './portableMode';
 import type { createUpdateRuntime } from './updateRuntime';
+import type { createPluginRuntime } from './network/runtime';
 import {
   loadWindowState,
   saveWindowState,
@@ -52,12 +54,23 @@ import {
   createIpcHandlers,
   desktopContentSecurityPolicy,
   getErrorMessage,
+  isAllowedDesktopRequest,
   isAllowedSourcePath,
   isAllowedExternalUrl,
   isAllowedNavigationUrl,
   isMainWindowSender,
+  isReadyPluginSender,
   type UpdaterAdapter,
 } from './policy';
+
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.on('session-created', created => {
+  // Electron can initialize Hunspell independently of BrowserWindow's spellcheck setting.
+  created.setSpellCheckerDictionaryDownloadURL?.('file:///lumiread-disabled-dictionaries/');
+  created.setSpellCheckerEnabled?.(false);
+  created.setSpellCheckerLanguages?.([]);
+});
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -256,11 +269,14 @@ function clearRendererReady(window: BrowserWindow): void {
   if (mainWindow !== window) return;
   readyFrame = null;
   updateRendererGone?.();
+  abortPluginRequests?.();
   rendererGeneration++;
   openFiles.clearRendererReady();
   vaultSessions.clear();
   void bookSessions.clear().catch(error => logDesktop('关闭本地会话失败', error));
 }
+
+let abortPluginRequests: (() => void) | undefined;
 
 function restoreOrCreateWindow(): void {
   if (!canCreateWindow) return;
@@ -377,6 +393,7 @@ function createWindow(): void {
     backgroundColor: restored.backgroundColor,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
+      spellcheck: false,
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
@@ -505,6 +522,38 @@ function startPrimaryInstance(): void {
       isDirectoryWritable: probeWritableDirectory,
     }));
   const userData = app.getPath('userData');
+  let loadingPlugins: ReturnType<typeof createPluginRuntime> | undefined;
+  for (const channel of PLUGIN_IPC_CHANNELS) {
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      const window = mainWindow;
+      const frame = event.senderFrame;
+      const generation = rendererGeneration;
+      const current = () =>
+        generation === rendererGeneration &&
+        frame !== null &&
+        !frame.isDestroyed() &&
+        !frame.detached &&
+        isReadyPluginSender({ sender: event.sender, senderFrame: frame }, mainWindow, readyFrame) &&
+        isAllowedNavigationUrl(frame.url, navigationPolicy);
+      if (!window || !current()) return { ok: false, code: 'denied' };
+      try {
+        loadingPlugins ??= import('./network/runtime')
+          .then(async ({ createPluginRuntime }) => {
+            const plugins = await createPluginRuntime({ userData });
+            abortPluginRequests = plugins.abortAll;
+            return plugins;
+          })
+          .catch((error: unknown) => {
+            loadingPlugins = undefined;
+            throw error;
+          });
+        return await (await loadingPlugins).handle(channel, args, window, current);
+      } catch {
+        logDesktop('插件策略初始化失败');
+        return { ok: false, code: 'storage-error' };
+      }
+    });
+  }
   type UpdateRuntime = ReturnType<typeof createUpdateRuntime>;
   let runtime: UpdateRuntime | undefined;
   let loadingUpdater: Promise<UpdateRuntime> | undefined;
@@ -679,6 +728,9 @@ function startPrimaryInstance(): void {
     .then(async () => {
       const desktop = session.defaultSession;
       applySessionSecurityPolicy(desktop, isMainWindowContents);
+      desktop.webRequest.onBeforeRequest((details, done) =>
+        done({ cancel: !isAllowedDesktopRequest(details.url, devServerUrl) }),
+      );
       desktop.protocol.handle(BOOK_ASSET_SCHEME, request =>
         bookSessions.handleAsset(
           request.url,
@@ -686,12 +738,7 @@ function startPrimaryInstance(): void {
           request.method,
         ),
       );
-      desktop.webRequest.onBeforeSendHeaders((details, done) => {
-        const changed = runtime?.transport.beforeSendHeaders(details.id, details.requestHeaders);
-        done(changed ? { requestHeaders: details.requestHeaders } : {});
-      });
       desktop.webRequest.onHeadersReceived((details, done) => {
-        runtime?.transport.headersReceived(details.id, details.statusCode, details.responseHeaders);
         if (
           (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') ||
           !isAllowedNavigationUrl(details.url, navigationPolicy)

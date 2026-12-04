@@ -136,7 +136,7 @@ export function createHighlightActions(options: HighlightActionsOptions) {
         ? epubParseResult.chapters[currentChapterIndex]?.href
         : undefined;
     let newHighlight: Highlight = {
-      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: crypto.randomUUID(),
       bookId,
       text: textToHighlight,
       color,

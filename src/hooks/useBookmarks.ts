@@ -131,7 +131,7 @@ export function useBookmarks({
     const title = chapterTitle || `书签 - ${Math.round(currentProgress)}%`;
 
     const newBookmark: Bookmark = {
-      id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: crypto.randomUUID(),
       bookId,
       title,
       chapterTitle,

@@ -60,6 +60,14 @@ const SETTINGS_SECTIONS = {
     ['exportBackup', '导出全库备份', 'backup export'],
     ['restoreBackup', '从备份文件还原', 'backup import restore 合并 覆盖'],
   ],
+  extensions: [
+    ['pluginList', '插件', '扩展 plugin'],
+    ['networkEnabled', '联网', '扩展 网络 network'],
+    ['networkDisclaimer', '免责声明', '联网 同意 consent'],
+    ['pluginCredentials', '凭证', '联网 密钥 API Key'],
+    ['pluginImport', '导入配置', '联网 配置包 JSON YAML'],
+    ['networkAudit', '外连审计', '联网 审计 日志 audit'],
+  ],
   updates: [
     ['updateStatus', '当前版本与同步状态', '软件更新 检查 版本 SHA install'],
     ['updateBranch', '更新通道与分支选择', '软件更新 branch main dev EXP 预览'],
@@ -91,6 +99,7 @@ export function getSettingsTabDefaults(
   tab: SettingsTab,
   settings: ReaderSettings,
 ): Partial<ReaderSettings> {
+  if (tab === 'extensions') return {};
   const patch: Partial<ReaderSettings> = {};
   for (const [target] of SETTINGS_SECTIONS[tab]) {
     if (isSettingsField(target)) Object.assign(patch, { [target]: DEFAULT_SETTINGS[target] });

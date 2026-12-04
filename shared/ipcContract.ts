@@ -11,6 +11,34 @@ import type {
   UpdaterConfigPatch,
   UpdateStateSnapshot,
 } from './updateContract';
+import type { PluginResult } from './pluginManifest';
+import type {
+  PluginAuditEntry,
+  PluginConfig,
+  PluginPolicySnapshot,
+  SecretMeta,
+  SecretTarget,
+} from './pluginPolicyContract';
+
+export const PLUGIN_IPC_CHANNELS = [
+  'plugins:getState',
+  'plugins:acceptDisclaimerAndEnable',
+  'plugins:setNetworkEnabled',
+  'plugins:setPluginEnabled',
+  'plugins:updatePluginConfig',
+  'plugins:revokeDisclaimer',
+  'plugins:clearPluginData',
+  'plugins:getAuditLog',
+  'secrets:set',
+  'secrets:delete',
+  'secrets:has',
+  'secrets:listMeta',
+] as const;
+export type PluginIpcChannel = (typeof PLUGIN_IPC_CHANNELS)[number];
+type PolicyChange = { revision: number };
+type InstanceChange = PolicyChange & { pluginId: string };
+type CredentialChange = PolicyChange & { target: SecretTarget };
+type PolicyResult = PluginResult<PluginPolicySnapshot>;
 
 /** ADR-0003 的离线副本上限。 */
 export const LOCAL_BOOK_CACHE_LIMIT_BYTES = 10 * 1024 * 1024;
@@ -96,6 +124,30 @@ export type LocalFileTarget =
   { kind: 'source'; path: string; token: string } | { kind: 'session'; sessionId: string };
 
 export interface IpcInvokeChannels {
+  'plugins:getState': { args: []; result: PolicyResult };
+  'plugins:acceptDisclaimerAndEnable': {
+    args: [change: PolicyChange & { version: number; hash: string }];
+    result: PolicyResult;
+  };
+  'plugins:setNetworkEnabled': {
+    args: [change: PolicyChange & { enabled: boolean }];
+    result: PolicyResult;
+  };
+  'plugins:setPluginEnabled': {
+    args: [change: InstanceChange & { enabled: boolean }];
+    result: PolicyResult;
+  };
+  'plugins:updatePluginConfig': {
+    args: [change: InstanceChange & { config: PluginConfig }];
+    result: PolicyResult;
+  };
+  'plugins:revokeDisclaimer': { args: [change: PolicyChange]; result: PolicyResult };
+  'plugins:clearPluginData': { args: [change: InstanceChange]; result: PolicyResult };
+  'plugins:getAuditLog': { args: []; result: PluginResult<PluginAuditEntry[]> };
+  'secrets:set': { args: [change: CredentialChange]; result: PluginResult<SecretMeta> };
+  'secrets:delete': { args: [change: CredentialChange]; result: PluginResult<void> };
+  'secrets:has': { args: [target: SecretTarget]; result: PluginResult<boolean> };
+  'secrets:listMeta': { args: [pluginId: string]; result: PluginResult<SecretMeta[]> };
   'window:isMaximized': { args: []; result: boolean };
   'window:setAlwaysOnTop': { args: [pinned: boolean]; result: boolean };
   'window:isAlwaysOnTop': { args: []; result: boolean };
@@ -170,6 +222,22 @@ type Subscribe<K extends keyof IpcPushEvents> = (
 ) => () => void;
 
 export interface IElectronAPI {
+  plugins?: {
+    getState: Invoke<'plugins:getState'>;
+    acceptDisclaimerAndEnable: Invoke<'plugins:acceptDisclaimerAndEnable'>;
+    setNetworkEnabled: Invoke<'plugins:setNetworkEnabled'>;
+    setPluginEnabled: Invoke<'plugins:setPluginEnabled'>;
+    updatePluginConfig: Invoke<'plugins:updatePluginConfig'>;
+    revokeDisclaimer: Invoke<'plugins:revokeDisclaimer'>;
+    clearPluginData: Invoke<'plugins:clearPluginData'>;
+    getAuditLog: Invoke<'plugins:getAuditLog'>;
+  };
+  secrets?: {
+    set: Invoke<'secrets:set'>;
+    delete: Invoke<'secrets:delete'>;
+    has: Invoke<'secrets:has'>;
+    listMeta: Invoke<'secrets:listMeta'>;
+  };
   isElectron: true;
   platform: string;
   minimizeWindow: Send<'window:minimize'>;

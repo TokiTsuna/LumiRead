@@ -72,6 +72,41 @@ function installUtteranceStub(): () => void {
   };
 }
 
+test('Desktop TTS refuses a network voice and never falls back to an unverified default', () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { electronAPI: { isElectron: true } },
+  });
+  const restore = installUtteranceStub();
+  const remote = {
+    name: 'Remote',
+    voiceURI: 'remote',
+    lang: 'en-US',
+    default: true,
+    localService: false,
+  };
+  const local = { ...remote, name: 'Local', voiceURI: 'local', localService: true };
+  let voices = [remote];
+  const engine = createFakeEngine({ getVoices: () => voices });
+  const service = new TtsService({ engine });
+  try {
+    service.setVoice(remote);
+    service.speakSample('Text');
+    service.startReading('Text.');
+    assert.equal(engine.speakCalls.length, 0);
+    assert.deepEqual(service.getVoices(), []);
+    voices = [remote, local];
+    service.speakSample('Text');
+    assert.equal(engine.speakCalls[0]?.voice, local);
+  } finally {
+    service.stop();
+    restore();
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
 test('没有语音列表订阅时，首次朗读仍使用延迟加载的指定发音人', () => {
   const restore = installUtteranceStub();
   const voice = {

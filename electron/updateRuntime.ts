@@ -1,4 +1,4 @@
-import { app, dialog, net, safeStorage, shell } from 'electron';
+import { app, dialog, net, safeStorage, session, shell } from 'electron';
 import path from 'node:path';
 import type {
   BuildInfo,
@@ -25,7 +25,16 @@ export function createUpdateRuntime(options: UpdateRuntimeOptions) {
   const { userData, executablePath, portableLauncher, getBuildInfo, onState, onProgress, onError } =
     options;
   const storage = createUpdateStorage(userData, safeStorage, process.platform);
-  const transport = createUpdateTransport((url, init) => net.fetch(url, init));
+  const updates = session.fromPartition('lumiread-updates-ephemeral', { cache: false });
+  const transport = createUpdateTransport((url, init) => updates.fetch(url, init));
+  updates.webRequest.onBeforeSendHeaders((details, done) => {
+    const changed = transport.beforeSendHeaders(details.id, details.requestHeaders);
+    done(changed ? { requestHeaders: details.requestHeaders } : {});
+  });
+  updates.webRequest.onHeadersReceived((details, done) => {
+    transport.headersReceived(details.id, details.statusCode, details.responseHeaders);
+    done({});
+  });
   const installer = createUpdateInstaller({
     storage,
     getBuildInfo,

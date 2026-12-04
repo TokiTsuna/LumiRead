@@ -11,6 +11,7 @@ import {
 } from '@/services/storage';
 import type { LibraryBackup } from '@/schemas/reader';
 import type { BookData } from '@/types/reader';
+import { serializeLibraryBackup } from '@/services/libraryBackup';
 import { libraryWriteQueue, settingsWriteQueue } from '@/utils/writeQueue';
 
 const book: BookData = {
@@ -62,26 +63,46 @@ beforeEach(async () => {
   });
 });
 
-test('Library backup exports metadata, Highlight, Bookmark and settings without source credentials or payloads', async () => {
+test('Library backup exports reading data without device paths, plugin policy or credentials', async () => {
   await StorageService.saveBook(book);
   const { highlights, bookmarks } = backup();
   await StorageService.saveHighlight({ ...highlights[0], bookId: book.id });
   await StorageService.saveBookmark({ ...bookmarks[0], bookId: book.id });
-  await StorageService.saveSettings({ ...DEFAULT_SETTINGS, fontSize: 25 });
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    fontSize: 25,
+    pluginPolicy: { networkEnabled: true },
+    serviceSecrets: { token: 'plugin-credential' },
+  };
+  await StorageService.saveSettings(settings);
   const result = await StorageService.exportLibraryBackup();
   assert.equal(result.schemaVersion, 1);
   assert.ok(Number.isFinite(Date.parse(result.exportedAt)));
   assert.deepEqual(
     result.books,
     [await StorageService.getBookMeta(book.id)].map(meta => {
-      const { sourceToken: _token, ...portable } = meta!;
+      const { sourceToken: _token, sourcePath: _path, ...portable } = meta!;
       return portable;
     }),
   );
   assert.equal('rawContent' in result.books[0], false);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /pluginPolicy|serviceSecrets|plugin-credential|portable\.md/,
+  );
   assert.equal(result.highlights[0]?.text, 'Quote');
   assert.equal(result.bookmarks[0]?.title, 'Mark');
   assert.equal(result.settings?.fontSize, 25);
+});
+
+test('Serializing a backup strips legacy paths and unrecognized plugin data from every section', () => {
+  const input = { ...backup(), plugins: { networkEnabled: true }, secrets: { key: 'plugin-key' } };
+  const json = serializeLibraryBackup(input);
+  assert.doesNotMatch(
+    json,
+    /sourcePath|sourceToken|rawContent|plugin-key|networkEnabled|"plugins"|"secrets"/,
+  );
+  assert.match(json, /"readingProgress":55/);
 });
 
 test('Library backup merge remaps Highlight and Bookmark by contentFingerprint and keeps local source credentials', async () => {
@@ -128,6 +149,7 @@ test('Library backup replace waits for two write queues, prunes orphan payloads 
   assert.equal(await StorageService.getBook('remote-book'), undefined);
   const restored = await StorageService.getBookMeta('remote-book');
   assert.equal(restored?.sourceToken, undefined);
+  assert.equal(restored?.sourcePath, undefined);
   assert.equal(restored?.coverUrl, undefined);
   assert.deepEqual(await StorageService.getSettings(), { ...DEFAULT_SETTINGS, theme: 'dark' });
 });

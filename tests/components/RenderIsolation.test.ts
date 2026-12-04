@@ -79,7 +79,15 @@ function mockPlayback(t: TestContext): TtsService {
     engine: {
       speaking: true,
       pending: false,
-      getVoices: () => [],
+      getVoices: () => [
+        {
+          name: 'Offline',
+          voiceURI: 'offline',
+          lang: 'en-US',
+          default: true,
+          localService: true,
+        },
+      ],
       speak() {},
       cancel() {},
       pause() {},

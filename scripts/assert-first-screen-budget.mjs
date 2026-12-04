@@ -7,7 +7,7 @@ const DIST = resolve('dist');
 const ORIGIN = 'https://lumiread.invalid';
 const LIMITS = { jsGzip: 350_000, jsRaw: 1_100_000, cssGzip: 30_000, mainRaw: 950_000 };
 const LAZY_CHUNK =
-  /cjk-script|chineseScript|diagram|math|mermaid|katex|syntax-|epub|encoding|yaml|sample|markdown-engine|markdownParser|textParser|html-archive|renderHtmlArchive|htmlArchiveMime|parse5|m3e-color|m3eDynamicTheme|SettingsAppearanceTab|SettingsUpdatesTab|UpdateBranchSafetyModal/i;
+  /cjk-script|chineseScript|diagram|math|mermaid|katex|syntax-|epub|encoding|yaml|sample|markdown-engine|markdownParser|textParser|html-archive|renderHtmlArchive|htmlArchiveMime|parse5|m3e-color|m3eDynamicTheme|SettingsAppearanceTab|SettingsUpdatesTab|UpdateBranchSafetyModal|plugin-|SettingsExtensionsTab|NetworkDisclaimerModal/i;
 
 function localAsset(href) {
   const url = new URL(href, `${ORIGIN}/`);

@@ -236,6 +236,9 @@ test('设置页按弹窗宽度重排，键盘导航和实时预览在三种布�
     await expect(updates).toBeFocused();
     await expect(appearancePreview).toBeHidden();
     await updates.press('ArrowUp');
+    const extensions = tabs.getByRole('tab', { name: '扩展与联网' });
+    await expect(extensions).toBeFocused();
+    await extensions.press('ArrowUp');
     const data = tabs.getByRole('tab', { name: '数据与备份' });
     await expect(data).toBeFocused();
     await data.press('Home');

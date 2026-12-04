@@ -4,14 +4,38 @@ import type {
   IpcInvokeChannels,
   IpcPushEvents,
   IpcSendChannels,
+  PluginIpcChannel,
 } from '../shared/ipcContract';
+import type { PluginResult } from '../shared/pluginManifest';
 import { createOpenFileDispatcher, createTrustedDropGuard } from './openFileDispatcher';
+
+// WebRTC sockets do not pass through Session.webRequest.
+contextBridge.executeInMainWorld({
+  func: () => {
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+      Object.defineProperty(globalThis, name, {
+        value: undefined,
+        configurable: false,
+        writable: false,
+      });
+    }
+  },
+});
 
 function invoke<K extends keyof IpcInvokeChannels>(
   channel: K,
   ...args: IpcInvokeChannels[K]['args']
 ): Promise<IpcInvokeChannels[K]['result']> {
   return ipcRenderer.invoke(channel, ...args);
+}
+
+function withActivation<K extends PluginIpcChannel>(
+  channel: K,
+  ...args: IpcInvokeChannels[K]['args']
+): Promise<IpcInvokeChannels[K]['result'] | Extract<PluginResult<never>, { ok: false }>> {
+  return navigator.userActivation.isActive
+    ? invoke(channel, ...args)
+    : Promise.resolve({ ok: false, code: 'denied' });
 }
 
 function send<K extends keyof IpcSendChannels>(channel: K, ...args: IpcSendChannels[K]): void {
@@ -36,6 +60,23 @@ const trustedDrop = createTrustedDropGuard(file => webUtils.getPathForFile(file)
 window.addEventListener('drop', trustedDrop.capture, true);
 
 const electronAPI = {
+  plugins: {
+    getState: () => invoke('plugins:getState'),
+    acceptDisclaimerAndEnable: change =>
+      withActivation('plugins:acceptDisclaimerAndEnable', change),
+    setNetworkEnabled: change => withActivation('plugins:setNetworkEnabled', change),
+    setPluginEnabled: change => withActivation('plugins:setPluginEnabled', change),
+    updatePluginConfig: change => withActivation('plugins:updatePluginConfig', change),
+    revokeDisclaimer: change => withActivation('plugins:revokeDisclaimer', change),
+    clearPluginData: change => withActivation('plugins:clearPluginData', change),
+    getAuditLog: () => invoke('plugins:getAuditLog'),
+  },
+  secrets: {
+    set: change => withActivation('secrets:set', change),
+    delete: change => withActivation('secrets:delete', change),
+    has: target => invoke('secrets:has', target),
+    listMeta: pluginId => invoke('secrets:listMeta', pluginId),
+  },
   isElectron: true,
   platform: process.platform,
   minimizeWindow: () => send('window:minimize'),

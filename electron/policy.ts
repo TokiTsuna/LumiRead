@@ -224,6 +224,24 @@ export function isAllowedNavigationUrl(
   }
 }
 
+export function isAllowedDesktopRequest(requestUrl: string, devServerUrl?: string): boolean {
+  const url = URL.parse(requestUrl);
+  if (!url || url.username || url.password) return false;
+  if (url.protocol === 'file:') {
+    return url.hostname === '' && !/^\/(?:\/|%2f|%5c)/i.test(url.pathname);
+  }
+  if (url.protocol === 'data:' || url.protocol === 'lumiread-asset:') return true;
+  const dev = devServerUrl ? URL.parse(devServerUrl) : null;
+  if (url.protocol === 'blob:') return url.origin === 'null' || url.origin === dev?.origin;
+  if (!dev) return false;
+  if (url.origin === dev.origin) return true;
+  return (
+    (url.protocol === 'ws:' || url.protocol === 'wss:') &&
+    url.protocol === (dev.protocol === 'https:' ? 'wss:' : 'ws:') &&
+    url.host === dev.host
+  );
+}
+
 // ---------------------------------------------------------------------------
 // IPC handlers (electron/main.ts binds real Electron APIs into this factory)
 // ---------------------------------------------------------------------------
@@ -248,6 +266,14 @@ export function isMainWindowSender(event: IpcSenderEvent, window: SenderWindow |
     event.senderFrame != null &&
     event.senderFrame === window.webContents.mainFrame
   );
+}
+
+export function isReadyPluginSender(
+  event: IpcSenderEvent,
+  window: SenderWindow | null,
+  readyFrame: unknown,
+): boolean {
+  return event.senderFrame === readyFrame && isMainWindowSender(event, window);
 }
 
 /** Window surface used by the window-control IPC channels. */

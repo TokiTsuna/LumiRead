@@ -19,8 +19,9 @@ export interface UseReaderTextSelectionOptions {
 }
 
 const MARKDOWN_EXCLUDED_ENDPOINT_SELECTOR =
-  'pre, code, svg, style, script, .code-block-wrapper, .lumi-mermaid-container';
-const EPUB_EXCLUDED_ENDPOINT_SELECTOR = 'pre, code, svg, style, script';
+  'pre, code, svg, style, script, .code-block-wrapper, .lumi-mermaid-container, [data-lumi-decoration="true"]';
+const EPUB_EXCLUDED_ENDPOINT_SELECTOR =
+  'pre, code, svg, style, script, [data-lumi-decoration="true"]';
 
 /** `\s+` normalization shared by the selection text and the DOM corpus (B-11). */
 function normalizeSelectionWhitespace(value: string): string {

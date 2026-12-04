@@ -255,7 +255,8 @@ export class TtsService {
 
   public getVoices(): SpeechSynthesisVoice[] {
     if (!this.synth) return [];
-    const list = this.synth.getVoices();
+    const voices = this.synth.getVoices();
+    const list = this.requiresLocalVoice() ? voices.filter(voice => voice.localService) : voices;
     // If a desired voice was requested earlier before voices were loaded, re-attempt matching
     if (this.desiredVoiceName && list.length > 0) {
       const match = list.find(
@@ -292,11 +293,15 @@ export class TtsService {
     return this.voice;
   }
 
+  private requiresLocalVoice(): boolean {
+    return typeof window !== 'undefined' && window.electronAPI?.isElectron === true;
+  }
+
   private getPreferredVoiceForText(text: string): SpeechSynthesisVoice | null {
-    if (this.voice) return this.voice;
+    if (this.voice && (!this.requiresLocalVoice() || this.voice.localService)) return this.voice;
     const voices = this.getVoices();
     const loadedVoice = this.getCurrentVoice();
-    if (loadedVoice) return loadedVoice;
+    if (loadedVoice && (!this.requiresLocalVoice() || loadedVoice.localService)) return loadedVoice;
     if (voices.length === 0) return null;
 
     const hasChinese = /[\u4e00-\u9fa5]/.test(text);
@@ -318,6 +323,8 @@ export class TtsService {
   public speakSample(sampleText: string = '欢迎使用 LumiRead，这是一段语音朗读试听效果。') {
     if (!this.synth) return;
     this.stop();
+    const selectedVoice = this.getPreferredVoiceForText(sampleText);
+    if (!selectedVoice && this.requiresLocalVoice()) return;
 
     this.isSampleMode = true;
     this.sentences = [sampleText];
@@ -341,7 +348,6 @@ export class TtsService {
     this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
-    const selectedVoice = this.getPreferredVoiceForText(sampleText);
     if (selectedVoice) utterance.voice = selectedVoice;
 
     utterance.onboundary = event => {
@@ -475,6 +481,11 @@ export class TtsService {
     this.synth.cancel();
     this.currentSentenceIndex = index;
     const text = this.sentences[index];
+    const selectedVoice = this.getPreferredVoiceForText(text);
+    if (!selectedVoice && this.requiresLocalVoice()) {
+      this.stop();
+      return;
+    }
     const progress = Math.round((index / this.sentences.length) * 100);
 
     this.updateState({
@@ -493,7 +504,6 @@ export class TtsService {
     this.lastUtteranceActivityAt = Date.now();
     utterance.rate = this.rate;
     utterance.pitch = this.pitch;
-    const selectedVoice = this.getPreferredVoiceForText(text);
     if (selectedVoice) utterance.voice = selectedVoice;
 
     utterance.onstart = () => {

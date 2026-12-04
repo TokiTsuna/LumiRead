@@ -100,6 +100,12 @@ const SETTINGS_TABS: TabConfig[] = [
     Icon: Database,
   },
   {
+    id: 'extensions',
+    label: '扩展与联网',
+    description: '管理插件、联网授权与外连审计',
+    Icon: Sliders,
+  },
+  {
     id: 'updates',
     label: '软件更新',
     description: '检查版本、选择更新通道并管理网络访问',
@@ -117,6 +123,11 @@ const SettingsAppearanceTab = lazy(() =>
 const SettingsUpdatesTab = lazy(() =>
   import('@/components/settings/SettingsUpdatesTab').then(module => ({
     default: module.SettingsUpdatesTab,
+  })),
+);
+const SettingsExtensionsTab = lazy(() =>
+  import('@/components/settings/SettingsExtensionsTab').then(module => ({
+    default: module.SettingsExtensionsTab,
   })),
 );
 
@@ -317,7 +328,11 @@ export function SettingsModal(props: SettingsModalProps) {
   }
 
   const tabDefaults = getSettingsTabDefaults(activeTab, settings);
-  const hasPreview = activeTab !== 'shortcuts' && activeTab !== 'data' && activeTab !== 'updates';
+  const hasPreview =
+    activeTab !== 'shortcuts' &&
+    activeTab !== 'data' &&
+    activeTab !== 'extensions' &&
+    activeTab !== 'updates';
   const hasQuery = query.trim().length > 0;
   const results = searchSettings(query, showUpdates);
   const active = tabs.find(tab => tab.id === activeTab);
@@ -645,6 +660,16 @@ export function SettingsModal(props: SettingsModalProps) {
                             ) : null}
                             {id === 'data' ? (
                               <SettingsDataTab restoring={restoring} setRestoring={setRestoring} />
+                            ) : null}
+                            {id === 'extensions' && isOpen ? (
+                              <Suspense fallback={<p role="status">正在加载扩展设置…</p>}>
+                                <SettingsExtensionsTab
+                                  onOpenBackup={() => {
+                                    setActiveTab('data');
+                                    setDestination({ target: 'exportBackup' });
+                                  }}
+                                />
+                              </Suspense>
                             ) : null}
                             {id === 'updates' && isOpen ? (
                               <Suspense fallback={<p role="status">正在加载软件更新…</p>}>

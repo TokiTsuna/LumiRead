@@ -241,7 +241,15 @@ test('[B-36] SettingsModal 具备 dialog 语义、初始焦点、Tab 首尾循�
     const tabButtons = Array.from(panel.querySelectorAll('[role=tablist] [role=tab]'));
     assert.deepEqual(
       tabButtons.map(button => button.textContent?.trim()),
-      ['排版与版式', '外观与主题', '语音与朗读', '专注阅读', '快捷键指南', '数据与备份'],
+      [
+        '排版与版式',
+        '外观与主题',
+        '语音与朗读',
+        '专注阅读',
+        '快捷键指南',
+        '数据与备份',
+        '扩展与联网',
+      ],
     );
     const activeTabButton = tabButtons.find(b => b.getAttribute('aria-selected') === 'true');
     assert.ok(activeTabButton, '当前 tab 必须是唯一选中的 tab');

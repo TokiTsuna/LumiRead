@@ -4,6 +4,42 @@ import electron from 'vite-plugin-electron';
 import path from 'path';
 import { readBuildMetadata } from './scripts/prepare-channel-meta.mjs';
 
+const LAZY_CHUNK = /plugin-|SettingsExtensionsTab|NetworkDisclaimerModal/i;
+
+function isDesktopPluginModule(id: string): boolean {
+  return id.replace(/\\/g, '/').includes('/electron/network/');
+}
+
+function pluginChunkBoundary() {
+  return {
+    name: 'plugin-chunk-boundary',
+    apply: 'build' as const,
+    generateBundle: {
+      order: 'post' as const,
+      handler(_options: unknown, bundle: import('rollup').OutputBundle) {
+        const visited = new Set<string>();
+        function assertEager(filename: string): void {
+          if (visited.has(filename)) return;
+          visited.add(filename);
+          if (LAZY_CHUNK.test(path.basename(filename))) {
+            throw new Error(`Plugin chunk is statically loaded: ${filename}`);
+          }
+          const asset = bundle[filename];
+          if (asset?.type === 'chunk') {
+            if (asset.moduleIds.some(isDesktopPluginModule)) {
+              throw new Error(`Desktop plugin code is statically loaded: ${filename}`);
+            }
+            asset.imports.forEach(assertEager);
+          }
+        }
+        for (const asset of Object.values(bundle)) {
+          if (asset.type === 'chunk' && asset.isEntry) assertEager(asset.fileName);
+        }
+      },
+    },
+  };
+}
+
 function devCspPlugin() {
   return {
     name: 'dev-csp-plugin',
@@ -24,12 +60,14 @@ export default defineConfig(({ command, mode }) => ({
   // Vite's web dev server and vite-node do not start an Electron process.
   plugins: [
     devCspPlugin(),
+    pluginChunkBoundary(),
     react(),
     ...(command === 'build' || mode === 'electron'
       ? electron([
           {
             entry: 'electron/main.ts',
             vite: {
+              plugins: [pluginChunkBoundary()],
               define: {
                 __LUMIREAD_BUILD_META__: JSON.stringify(readBuildMetadata()),
                 __LUMIREAD_UPDATE_PUBLIC_KEY__: JSON.stringify(
@@ -42,6 +80,13 @@ export default defineConfig(({ command, mode }) => ({
                 rollupOptions: {
                   // Keep the synchronous main bundle at main.js so the budget measures the entry code.
                   preserveEntrySignatures: false,
+                  output: {
+                    chunkFileNames(chunk) {
+                      return chunk.moduleIds.some(isDesktopPluginModule)
+                        ? 'plugin-[name]-[hash].js'
+                        : '[name]-[hash].js';
+                    },
+                  },
                   onwarn(warning, defaultWarn) {
                     if (warning.code === 'UNKNOWN_OPTION' && warning.message.includes('platform')) {
                       return;

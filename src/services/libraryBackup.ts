@@ -25,7 +25,8 @@ function checkCount(value: unknown): void {
 
 export function serializeLibraryBackup(backup: LibraryBackup, portable = false): string {
   checkCount(backup);
-  const json = JSON.stringify(backup);
+  const normalized = libraryBackupSchema.parse(backup);
+  const json = JSON.stringify({ ...normalized, books: normalized.books.map(portableBookMetadata) });
   checkSize(json, portable ? MAX_PORTABLE_LIBRARY_BACKUP_BYTES : MAX_LIBRARY_BACKUP_BYTES);
   return json;
 }
@@ -68,7 +69,7 @@ export function parseLibraryBackup(raw: unknown, portable = false): LibraryBacku
 }
 
 export function portableBookMetadata(book: BookMetadata): BookMetadata {
-  const { sourceToken: _sourceToken, coverUrl, ...metadata } = book;
+  const { sourceToken: _sourceToken, sourcePath: _sourcePath, coverUrl, ...metadata } = book;
   return coverUrl && !/^blob:/i.test(coverUrl) ? { ...metadata, coverUrl } : metadata;
 }
 
