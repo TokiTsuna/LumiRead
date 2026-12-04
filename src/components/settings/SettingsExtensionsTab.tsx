@@ -3,7 +3,8 @@ import { ModalShell } from '@/components/ModalShell';
 import { SettingsCard } from '@/components/settings/SettingsCard';
 import { M3ESwitch } from '@/components/ui/M3ESwitch';
 import { m3eButton } from '@/components/ui/m3e';
-import { pluginRegistry } from '@/plugins/registry';
+import { applyPluginPolicy, finishPluginCleanup } from '@/plugins/plugin-runtime';
+import { PluginConnectionSettings } from '@/plugins/plugin-connection-settings';
 import {
   BUILT_IN_PLUGIN_MANIFESTS,
   type DataEgressKind,
@@ -12,7 +13,11 @@ import {
   type PluginResult,
   type PrivacyTier,
 } from '../../../shared/pluginManifest';
-import type { PluginAuditEntry, PluginPolicySnapshot } from '../../../shared/pluginPolicyContract';
+import type {
+  PluginAuditEntry,
+  PluginImportPreview,
+  PluginPolicySnapshot,
+} from '../../../shared/pluginPolicyContract';
 import './plugin-settings.css';
 
 interface SettingsExtensionsTabProps {
@@ -33,9 +38,14 @@ const privacyLabels: Record<PrivacyTier, string> = {
 };
 const egressLabels: Record<DataEgressKind, string> = {
   selectionText: '选中文字',
+  selectionContext: '选区前后正文',
+  chapterText: '当前章节正文',
   ttsSegment: '朗读片段',
   highlightText: '高亮内容',
   annotationNote: '批注',
+  bookTitle: '书名',
+  author: '作者',
+  pageUrl: '网页地址',
   sourceQuery: '查询内容',
   sourceItemId: '书源条目',
   languageTag: '语言',
@@ -74,6 +84,7 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
   const [showAudit, setShowAudit] = useState(false);
   const [audit, setAudit] = useState<PluginAuditEntry[]>();
   const [auditError, setAuditError] = useState('');
+  const [preview, setPreview] = useState<PluginImportPreview>();
   const switchLabel = useId();
   const confirmationTitle = useId();
   const confirmationDescription = useId();
@@ -81,12 +92,15 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
 
   function apply(next: PluginPolicySnapshot): void {
     setSnapshot(previous => (!previous || previous.revision <= next.revision ? next : previous));
-    void pluginRegistry.sync(next);
+    void applyPluginPolicy(next);
   }
 
   useEffect(() => {
     if (!api) return;
     let current = true;
+    const unsubscribe = api.onState?.(snapshot => {
+      if (current) apply(snapshot);
+    });
     void api
       .getState()
       .then(result => {
@@ -99,6 +113,7 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
       });
     return () => {
       current = false;
+      unsubscribe?.();
     };
   }, [api]);
 
@@ -158,15 +173,45 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
       change.kind === 'revoke'
         ? () => api.revokeDisclaimer({ revision })
         : change.kind === 'clear'
-          ? () => api.clearPluginData({ revision, pluginId: change.pluginId })
+          ? async () => {
+              const result = await api.clearPluginData({ revision, pluginId: change.pluginId });
+              if (!result.ok || !result.value.plugins[change.pluginId]?.pendingCleanup)
+                return result;
+              apply(result.value);
+              return finishPluginCleanup(result.value, change.pluginId);
+            }
           : () => api.setPluginEnabled({ revision, pluginId: change.pluginId, enabled: false });
     void submit(action, () => setConfirmation(undefined));
+  }
+
+  async function previewImport(): Promise<void> {
+    if (!api || !snapshot || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError('');
+    setPreview(undefined);
+    try {
+      const result = await api.previewImport({ revision: snapshot.revision });
+      if (result.ok) setPreview(result.value);
+      else if (result.code !== 'aborted') setError(errorLabels[result.code]);
+    } catch {
+      setError(errorLabels.unavailable);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
   }
 
   function renderPlugin(plugin: PluginPermissionManifest): ReactElement {
     const grant = snapshot?.plugins[plugin.pluginId];
     const comingSoon = plugin.status === 'coming-soon';
     const network = plugin.networkScope.tier !== 'local-only';
+    const fixedOrigin =
+      plugin.networkScope.tier === 'fixed-remote'
+        ? plugin.networkScope.origins[0]
+        : 'origin' in plugin.networkScope
+          ? plugin.networkScope.origin
+          : undefined;
     return (
       <SettingsCard key={plugin.pluginId} title={plugin.displayName}>
         <div className="flex flex-wrap justify-between gap-2">
@@ -185,19 +230,24 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
           <dl className="space-y-1 text-xs text-m3e-on-surface-variant">
             <div>
               <dt>服务地址</dt>
-              <dd>{grant?.config.origin ?? '待配置'}</dd>
+              <dd>{grant?.config.origin ?? fixedOrigin ?? '待配置'}</dd>
             </div>
             <div>
               <dt>允许外发</dt>
-              <dd>{plugin.dataEgress.map(field => egressLabels[field]).join('、')}</dd>
+              <dd>
+                {plugin.dataEgress.map(field => egressLabels[field]).join('、') || '无阅读数据'}
+              </dd>
             </div>
-            {plugin.credentialNamespace ? (
-              <div>
-                <dt>凭证</dt>
-                <dd>{comingSoon ? '尚未开放录入' : '在服务设置中管理'}</dd>
-              </div>
-            ) : null}
           </dl>
+        ) : null}
+        {snapshot && !comingSoon ? (
+          <PluginConnectionSettings
+            manifest={plugin}
+            grant={grant}
+            snapshot={snapshot}
+            pending={pending}
+            submit={action => void submit(action)}
+          />
         ) : null}
         {api && snapshot && (!comingSoon || grant?.pendingCleanup) ? (
           <div className="flex flex-wrap gap-2">
@@ -208,7 +258,8 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
                   pending ||
                   (network &&
                     !grant?.enabled &&
-                    (!snapshot.networkEnabled || !grant?.config.origin))
+                    (!snapshot.networkEnabled || !(grant?.config.origin ?? fixedOrigin))) ||
+                  (!network && !grant?.enabled && !grant?.config.vaultPath)
                 }
                 className={SUBTLE_BUTTON}
                 onClick={() => {
@@ -384,11 +435,65 @@ export function SettingsExtensionsTab({ onOpenBackup }: SettingsExtensionsTabPro
         </div>
         <div className="space-y-3" data-setting="pluginCredentials">
           <h3 className="text-sm font-semibold">联网插件</h3>
-          {NETWORK_PLUGINS.map(renderPlugin)}
+          {[...NETWORK_PLUGINS, ...(snapshot?.importedManifests ?? [])].map(renderPlugin)}
         </div>
       </div>
       <SettingsCard title="导入配置" target="pluginImport">
-        <p>声明式配置包导入将在后续版本开放。</p>
+        <button
+          type="button"
+          className={SUBTLE_BUTTON}
+          disabled={pending || !snapshot}
+          onClick={() => void previewImport()}
+        >
+          选择 JSON 配置包
+        </button>
+        {preview && snapshot ? (
+          <div className="space-y-2 rounded-m3e-md border border-m3e-primary p-3">
+            <p className="font-semibold">
+              {preview.manifest.displayName} · {preview.manifest.version}
+            </p>
+            <dl>
+              <dt>目标 Origin</dt>
+              <dd className="break-all font-semibold">{preview.config.origin}</dd>
+              <dt>发送字段</dt>
+              <dd className="font-semibold">
+                {preview.manifest.dataEgress.map(field => egressLabels[field]).join('、') ||
+                  '无阅读数据'}
+              </dd>
+              <dt>凭证槽</dt>
+              <dd>{preview.manifest.credentialSlots?.join('、') ?? '无'}</dd>
+              {preview.jsonFields ? (
+                <>
+                  <dt>JSON 请求字段</dt>
+                  <dd className="font-semibold">{preview.jsonFields.join('、')}</dd>
+                </>
+              ) : null}
+            </dl>
+            <p>导入后默认停用，凭证需单独录入。</p>
+            <button
+              type="button"
+              className={SUBTLE_BUTTON}
+              disabled={pending}
+              onClick={() => {
+                void submit(
+                  () =>
+                    api.confirmImport({ revision: snapshot.revision, receipt: preview.receipt }),
+                  () => setPreview(undefined),
+                );
+              }}
+            >
+              确认导入
+            </button>
+            <button
+              type="button"
+              className={SUBTLE_BUTTON}
+              disabled={pending}
+              onClick={() => setPreview(undefined)}
+            >
+              取消
+            </button>
+          </div>
+        ) : null}
       </SettingsCard>
       {disclaimer ? (
         <Suspense fallback={<p role="status">正在加载免责声明…</p>}>

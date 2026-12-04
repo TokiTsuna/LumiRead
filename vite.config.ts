@@ -4,10 +4,16 @@ import electron from 'vite-plugin-electron';
 import path from 'path';
 import { readBuildMetadata } from './scripts/prepare-channel-meta.mjs';
 
-const LAZY_CHUNK = /plugin-|SettingsExtensionsTab|NetworkDisclaimerModal/i;
+const LAZY_CHUNK = /plugin-|pluginDb|SettingsExtensionsTab|NetworkDisclaimerModal/i;
 
 function isDesktopPluginModule(id: string): boolean {
   return id.replace(/\\/g, '/').includes('/electron/network/');
+}
+
+function isLazyPluginModule(id: string): boolean {
+  return (
+    isDesktopPluginModule(id) || /\/src\/plugins\/(?!registry\.ts$)/.test(id.replace(/\\/g, '/'))
+  );
 }
 
 function pluginChunkBoundary() {
@@ -26,8 +32,8 @@ function pluginChunkBoundary() {
           }
           const asset = bundle[filename];
           if (asset?.type === 'chunk') {
-            if (asset.moduleIds.some(isDesktopPluginModule)) {
-              throw new Error(`Desktop plugin code is statically loaded: ${filename}`);
+            if (asset.moduleIds.some(isLazyPluginModule)) {
+              throw new Error(`Plugin code is statically loaded: ${filename}`);
             }
             asset.imports.forEach(assertEager);
           }

@@ -47,6 +47,7 @@ import {
 } from '@/utils/localFileActions';
 import { pdfExportLabel, printDocument } from '@/utils/printDocument';
 import { showToast } from '@/utils/toastBus';
+import { usePluginSlot } from '@/plugins/registry';
 
 interface HistoryButtonsProps {
   canBack: boolean;
@@ -56,6 +57,7 @@ interface HistoryButtonsProps {
 
 interface HeaderProps {
   onStartRsvp?: () => void;
+  onOpenPluginPanel?: (id: string) => void;
 }
 
 const GROUP_CLASS = m3eConnectedGroup('h-8');
@@ -144,7 +146,8 @@ function HistoryButtons({ canBack, canForward, navigateHistory }: HistoryButtons
   );
 }
 
-const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
+const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp, onOpenPluginPanel }) => {
+  const pluginItems = usePluginSlot('headerMenu');
   const showUpdate = useUpdateSelector(hasNewUpdate);
   const { setIsSettingsOpen, toggleFullscreen, toggleZenMode, toggleSkimMode, getViewport } =
     useUIActions();
@@ -234,6 +237,15 @@ const HeaderComponent: React.FC<HeaderProps> = ({ onStartRsvp }) => {
   const readingItems: M3EMenuItem[] = [];
   const fileItems: M3EMenuItem[] = [];
   if (currentBook) {
+    if (onOpenPluginPanel) {
+      readingItems.push(
+        ...pluginItems.map(({ item }) => ({
+          id: item.id,
+          label: item.label,
+          onSelect: () => onOpenPluginPanel(item.id),
+        })),
+      );
+    }
     readingItems.push({
       id: 'skim-mode',
       label: '骨架速览',

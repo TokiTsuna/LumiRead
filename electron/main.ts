@@ -523,6 +523,27 @@ function startPrimaryInstance(): void {
     }));
   const userData = app.getPath('userData');
   let loadingPlugins: ReturnType<typeof createPluginRuntime> | undefined;
+  function loadPlugins(): ReturnType<typeof createPluginRuntime> {
+    return (loadingPlugins ??= import('./network/runtime')
+      .then(async ({ createPluginRuntime }) => {
+        const plugins = await createPluginRuntime({
+          userData,
+          version: app.getVersion(),
+          getSourceKey: getSourceFileKey,
+          publish(state) {
+            if (readyFrame && !readyFrame.isDestroyed() && !readyFrame.detached) {
+              sendPush(readyFrame, 'plugins:state', state);
+            }
+          },
+        });
+        abortPluginRequests = plugins.abortAll;
+        return plugins;
+      })
+      .catch((error: unknown) => {
+        loadingPlugins = undefined;
+        throw error;
+      }));
+  }
   for (const channel of PLUGIN_IPC_CHANNELS) {
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       const window = mainWindow;
@@ -537,17 +558,11 @@ function startPrimaryInstance(): void {
         isAllowedNavigationUrl(frame.url, navigationPolicy);
       if (!window || !current()) return { ok: false, code: 'denied' };
       try {
-        loadingPlugins ??= import('./network/runtime')
-          .then(async ({ createPluginRuntime }) => {
-            const plugins = await createPluginRuntime({ userData });
-            abortPluginRequests = plugins.abortAll;
-            return plugins;
-          })
-          .catch((error: unknown) => {
-            loadingPlugins = undefined;
-            throw error;
-          });
-        return await (await loadingPlugins).handle(channel, args, window, current);
+        return await (
+          await loadPlugins()
+        ).handle(channel, args, window, current, (id, text) => {
+          if (frame && current()) sendPush(frame, 'plugins:text', id, text);
+        });
       } catch {
         logDesktop('插件策略初始化失败');
         return { ok: false, code: 'storage-error' };
@@ -611,6 +626,15 @@ function startPrimaryInstance(): void {
     rendererReady(window) {
       if (!markRendererReady(window)) return;
       const frame = readyFrame;
+      if (loadingPlugins || fs.existsSync(path.join(userData, 'plugins-policy.json'))) {
+        void loadPlugins()
+          .then(plugins => {
+            if (frame && frame === readyFrame && !frame.isDestroyed() && !frame.detached) {
+              sendPush(frame, 'plugins:state', plugins.getState());
+            }
+          })
+          .catch(() => logDesktop('插件策略初始化失败'));
+      }
       if (loadingUpdater || fs.existsSync(path.join(userData, 'updater-config.json'))) {
         void loadUpdater()
           .then(updates =>

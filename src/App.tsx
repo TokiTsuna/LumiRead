@@ -11,6 +11,7 @@ import { useTtsSelector } from '@/hooks/useTTS';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
 import { useAnnotationsActions, useAnnotationsSelector } from '@/hooks/useAnnotations';
 import { Header } from './components/Header';
+import { usePluginSlot } from '@/plugins/registry';
 import { Sidebar } from './components/Sidebar';
 import { MarkdownViewer } from './components/MarkdownViewer';
 import { EpubViewer } from './components/EpubViewer';
@@ -244,9 +245,15 @@ interface ReaderControlsProps {
   rsvp: RsvpRequest | null;
   onStartRsvp: () => void;
   onCloseRsvp: () => void;
+  onOpenPluginPanel: (id: string) => void;
 }
 
-function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps): React.ReactNode {
+function ReaderControls({
+  rsvp,
+  onStartRsvp,
+  onCloseRsvp,
+  onOpenPluginPanel,
+}: ReaderControlsProps): React.ReactNode {
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [exportNotesOpen, setExportNotesOpen] = React.useState(false);
   const [insightsOpen, setInsightsOpen] = React.useState(false);
@@ -294,6 +301,7 @@ function ReaderControls({ rsvp, onStartRsvp, onCloseRsvp }: ReaderControlsProps)
               onExportNotes={() => setExportNotesOpen(true)}
               onStartRsvp={onStartRsvp}
               onOpenInsights={() => setInsightsOpen(true)}
+              onOpenPluginPanel={onOpenPluginPanel}
             />
           </React.Suspense>
         </ErrorBoundary>
@@ -624,6 +632,11 @@ function ReaderLayout(): React.ReactNode {
   const dragDepth = React.useRef(0);
   const [draggingBook, setDraggingBook] = React.useState(false);
   const [rsvp, setRsvp] = React.useState<RsvpRequest | null>(null);
+  const [inspectorId, setInspectorId] = React.useState<string>();
+  const inspectors = usePluginSlot('inspectorPanels');
+  const inspector = inspectors.find(({ item }) => item.id === inspectorId);
+  const Inspector = inspector?.item.Panel;
+  if (inspectorId && !inspector) setInspectorId(undefined);
   if (
     rsvp &&
     (rsvp.sessionKey !== sessionKey ||
@@ -699,7 +712,7 @@ function ReaderLayout(): React.ReactNode {
         </div>
       ) : null}
       <WidgetBoundary label="顶栏" resetKey={sessionKey} onReturnToShelf={returnToShelf}>
-        <Header onStartRsvp={startRsvp} />
+        <Header onStartRsvp={startRsvp} onOpenPluginPanel={setInspectorId} />
       </WidgetBoundary>
 
       <div className="reader-print-shell flex flex-1 overflow-hidden relative">
@@ -723,9 +736,39 @@ function ReaderLayout(): React.ReactNode {
           <SearchStepperBar />
           <ToastBoundary />
         </main>
+        {Inspector && inspector ? (
+          <WidgetBoundary
+            label={inspector.item.label}
+            resetKey={`${sessionKey}:${inspector.generation}`}
+            onReturnToShelf={returnToShelf}
+          >
+            <aside
+              aria-label={inspector.item.label}
+              data-print-hide
+              className="absolute inset-y-0 right-0 z-40 w-80 max-w-full overflow-auto border-l border-m3e-outline-variant bg-m3e-container-low p-4 shadow-m3e-3"
+            >
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <h2 className="font-semibold">{inspector.item.label}</h2>
+                <button
+                  type="button"
+                  className="shrink-0 text-sm"
+                  onClick={() => setInspectorId(undefined)}
+                >
+                  收起
+                </button>
+              </div>
+              <Inspector key={`${sessionKey}:${inspector.generation}`} result={null} />
+            </aside>
+          </WidgetBoundary>
+        ) : null}
       </div>
 
-      <ReaderControls rsvp={rsvp} onStartRsvp={startRsvp} onCloseRsvp={() => setRsvp(null)} />
+      <ReaderControls
+        rsvp={rsvp}
+        onStartRsvp={startRsvp}
+        onCloseRsvp={() => setRsvp(null)}
+        onOpenPluginPanel={setInspectorId}
+      />
       <UpdateNoticeBoundary rsvpActive={rsvp !== null} />
       <ReadingTimer />
       <BossKeyVeil />

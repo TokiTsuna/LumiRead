@@ -14,6 +14,14 @@ import type {
   PluginPolicySnapshot,
 } from '../../shared/pluginPolicyContract';
 import { readPrivateFile, writePrivateFile } from './privateFile';
+import {
+  endpointPath,
+  modelSchema,
+  packageConfig,
+  packageManifest,
+  typeBPackageSchema,
+} from './typeB';
+import type { PluginPackage } from '../../shared/pluginPolicyContract';
 
 export const pluginIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const revisionSchema = z.int().nonnegative();
@@ -26,6 +34,22 @@ export const configSchema = z.strictObject({
       const url = URL.parse(value);
       return url?.origin === value && (url.protocol === 'http:' || url.protocol === 'https:');
     })
+    .optional(),
+  path: endpointPath.optional(),
+  provider: z.enum(['openai', 'claude', 'gemini', 'ollama']).optional(),
+  model: modelSchema.optional(),
+  deck: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional(),
+  webhookMode: z.enum(['json', 'private-json', 'flomo']).optional(),
+  vaultPath: z.string().min(1).max(4096).optional(),
+  vaultToken: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
 const capabilitySchema = z.enum([
@@ -49,6 +73,7 @@ const grantSchema = z.strictObject({
     })
     .optional(),
   pendingCleanup: z.literal(true).optional(),
+  package: typeBPackageSchema.optional(),
 });
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -57,7 +82,13 @@ const policySchema = z.strictObject({
   disclaimer: z
     .strictObject({ version: revisionSchema, hash: hashSchema, acceptedAt: z.iso.datetime() })
     .nullable(),
-  plugins: z.record(pluginIdSchema, grantSchema),
+  plugins: z
+    .record(pluginIdSchema, grantSchema)
+    .refine(plugins =>
+      Object.entries(plugins).every(
+        ([id, grant]) => Boolean(grant.package) === /^import-[a-f0-9]{32}$/.test(id),
+      ),
+    ),
 });
 type Policy = z.infer<typeof policySchema>;
 
@@ -72,6 +103,12 @@ export function isManifestOrigin(manifest: PluginPermissionManifest, origin: str
   try {
     const url = new URL(origin);
     if (url.origin !== origin) return false;
+    if (
+      'origin' in manifest.networkScope &&
+      manifest.networkScope.origin !== undefined &&
+      manifest.networkScope.origin !== origin
+    )
+      return false;
     switch (manifest.networkScope.tier) {
       case 'local-only':
         return false;
@@ -120,6 +157,16 @@ export async function createPluginPolicyStore(
   } catch {
     storageIssue = true;
   }
+  for (const [id, grant] of Object.entries(policy.plugins)) {
+    if (grant.package && /^import-[a-f0-9]{32}$/.test(id)) {
+      manifestHashes.set(
+        id,
+        await hashPluginContent(
+          JSON.stringify([packageManifest(id, grant.package), grant.package]),
+        ),
+      );
+    }
+  }
 
   function getState(): PluginPolicySnapshot {
     const disclaimerCurrent =
@@ -127,6 +174,7 @@ export async function createPluginPolicyStore(
       policy.disclaimer.hash === currentHash;
     const plugins = structuredClone(policy.plugins);
     for (const [id, grant] of Object.entries(plugins)) {
+      delete grant.config.vaultToken;
       if (
         grant.enabled &&
         (findManifest(id)?.status !== 'available' ||
@@ -143,6 +191,9 @@ export async function createPluginPolicyStore(
       currentDisclaimerHash: currentHash,
       plugins,
       storageIssue,
+      importedManifests: Object.entries(policy.plugins).flatMap(([id, grant]) =>
+        grant.package && manifestHashes.has(id) ? [packageManifest(id, grant.package)] : [],
+      ),
     };
   }
 
@@ -171,7 +222,16 @@ export async function createPluginPolicyStore(
   }
 
   function findManifest(pluginId: string): PluginPermissionManifest | undefined {
-    return manifests.find(manifest => manifest.pluginId === pluginId);
+    const builtIn = manifests.find(manifest => manifest.pluginId === pluginId);
+    const definition = Object.hasOwn(policy.plugins, pluginId)
+      ? policy.plugins[pluginId].package
+      : undefined;
+    return (
+      builtIn ??
+      (definition && manifestHashes.has(pluginId)
+        ? packageManifest(pluginId, definition)
+        : undefined)
+    );
   }
 
   function setGrant(expected: number, pluginId: string, grant: PluginGrant): PluginPolicySnapshot {
@@ -187,6 +247,7 @@ export async function createPluginPolicyStore(
           ...policy.plugins,
           [pluginId]: {
             ...grant,
+            package: policy.plugins[pluginId]?.package,
             approval: grant.approval && {
               ...grant.approval,
               capabilities: [...grant.approval.capabilities],
@@ -224,9 +285,37 @@ export async function createPluginPolicyStore(
     getState,
     checkRevision,
     findManifest,
+    getGrant: (id: string): PluginGrant | undefined =>
+      Object.hasOwn(policy.plugins, id) ? policy.plugins[id] : undefined,
     manifestHash: (pluginId: string) => manifestHashes.get(pluginId),
     enable,
     setGrant,
+    async importPackage(
+      expected: number,
+      id: string,
+      definition: PluginPackage,
+    ): Promise<PluginPolicySnapshot> {
+      const hash = await hashPluginContent(
+        JSON.stringify([packageManifest(id, definition), definition]),
+      );
+      checkRevision(expected);
+      if (!/^import-[a-f0-9]{32}$/.test(id) || Object.hasOwn(policy.plugins, id)) {
+        throw new PluginPolicyError('invalid-input');
+      }
+      manifestHashes.set(id, hash);
+      try {
+        return commit({
+          ...policy,
+          plugins: {
+            ...policy.plugins,
+            [id]: { enabled: false, config: packageConfig(definition), package: definition },
+          },
+        });
+      } catch (error) {
+        manifestHashes.delete(id);
+        throw error;
+      }
+    },
     accept(expected: number, version: number, hash: string): PluginPolicySnapshot {
       checkRevision(expected);
       if (version !== CURRENT_DISCLAIMER_VERSION || hash !== currentHash) {
@@ -252,7 +341,10 @@ export async function createPluginPolicyStore(
       if (!policy.plugins[pluginId]?.pendingCleanup) throw new PluginPolicyError('denied');
       const plugins = { ...policy.plugins };
       delete plugins[pluginId];
-      return commit({ ...policy, plugins }, true);
+      const result = commit({ ...policy, plugins }, true);
+      if (!manifests.some(manifest => manifest.pluginId === pluginId))
+        manifestHashes.delete(pluginId);
+      return result;
     },
   };
 }

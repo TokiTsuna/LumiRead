@@ -50,6 +50,7 @@ interface SelectionCorpusPosition {
   corpus: string;
   startOffset: number;
   selectedCorpus: string;
+  readContext?: TextSelectionData['readContext'];
 }
 
 function resolveSelectionPosition(
@@ -66,6 +67,13 @@ function resolveSelectionPosition(
       corpus: layer.index.corpus.slice(0, resolved.endOffset),
       startOffset: resolved.startOffset + leadingWs,
       selectedCorpus: resolved.text,
+      readContext: () => ({
+        before: layer.index.corpus.slice(
+          Math.max(0, resolved.startOffset - 500),
+          resolved.startOffset,
+        ),
+        after: layer.index.corpus.slice(resolved.endOffset, resolved.endOffset + 500),
+      }),
     };
   }
 
@@ -184,6 +192,7 @@ export function useReaderTextSelection({
       let occurrenceIndex = 0;
       let startOffset = 0;
       let endOffset = 0;
+      let readContext: TextSelectionData['readContext'];
       try {
         const position = resolveSelectionPosition(
           range,
@@ -224,6 +233,7 @@ export function useReaderTextSelection({
         occurrenceIndex = occurrence;
         startOffset = position.startOffset;
         endOffset = startOffset + selectedText.length;
+        readContext = position.readContext;
       } catch (err) {
         console.warn('Failed to calculate selection occurrence index:', err);
       }
@@ -234,6 +244,7 @@ export function useReaderTextSelection({
         text: selectedText,
         ...(sourceText ? { sourceText } : {}),
         rect,
+        ...(readContext ? { readContext } : {}),
         ...(format === 'markdown' ? { targetId } : { chapterHref: latest.chapterHref }),
         occurrenceIndex,
         range: {

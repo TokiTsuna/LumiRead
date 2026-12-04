@@ -61,14 +61,23 @@ async function getLibraryExportGroups(
   });
 }
 
+export async function getHighlightExportGroups({
+  scope,
+  current,
+  filtered,
+}: Pick<HighlightsExportRequest, 'scope' | 'current' | 'filtered'>): Promise<
+  HighlightExportGroup[]
+> {
+  return scope === 'library'
+    ? await getLibraryExportGroups(current)
+    : current
+      ? [{ ...current, highlights: scope === 'filtered' ? filtered : current.highlights }]
+      : [];
+}
+
 export async function exportHighlights(request: HighlightsExportRequest): Promise<boolean> {
-  const { format, scope, action, current, filtered } = request;
-  const groups =
-    scope === 'library'
-      ? await getLibraryExportGroups(current)
-      : current
-        ? [{ ...current, highlights: scope === 'filtered' ? filtered : current.highlights }]
-        : [];
+  const { format, scope, action } = request;
+  const groups = await getHighlightExportGroups(request);
   if (!groups.some(group => group.highlights.length > 0)) return false;
   const formatter = exportFormatters[format];
   const text = formatter.format({ groups, exportedAt: new Date() });

@@ -7,7 +7,14 @@ import type {
   PluginResponse,
   PluginResult,
 } from '../../shared/pluginManifest';
-import type { PluginPolicySnapshot, SecretMeta } from '../../shared/pluginPolicyContract';
+import type {
+  PluginConfig,
+  PluginDispatchResponse,
+  PluginPolicySnapshot,
+  PluginPushItem,
+  SecretMeta,
+} from '../../shared/pluginPolicyContract';
+import type { TextSelectionData } from '@/types/reader';
 
 export type PluginDisposer = () => void | Promise<void>;
 export type PluginAvailability =
@@ -24,6 +31,22 @@ export interface PluginAction {
   readonly id: string;
   readonly label: string;
   readonly operationId: string;
+  readonly config?: PluginConfig;
+  readonly SelectionPanel?: ComponentType<PluginSelectionProps>;
+  readonly request?: (
+    input: PluginRequest['input'],
+    signal?: AbortSignal,
+  ) => Promise<PluginResult<PluginResponse>>;
+  readonly push?: (
+    items: readonly PluginPushItem[],
+  ) => Promise<PluginResult<PluginDispatchResponse>>;
+}
+
+export interface PluginSelectionProps {
+  readonly selection: TextSelectionData;
+  readonly anchor: HTMLElement;
+  readonly onClose: () => void;
+  readonly onSave: (note: string) => Promise<boolean | void> | boolean | void;
 }
 
 export interface PluginSlots {
@@ -45,9 +68,15 @@ export interface PluginSlots {
 export interface LumiPluginHost {
   readonly pluginId: string;
   readonly signal: AbortSignal;
+  readonly config: PluginConfig;
   readonly disposables: { add(dispose: PluginDisposer): void };
   readonly network: {
-    request(call: PluginRequest, signal?: AbortSignal): Promise<PluginResult<PluginResponse>>;
+    request(
+      call: PluginRequest,
+      signal?: AbortSignal,
+      onText?: (text: string) => void,
+    ): Promise<PluginResult<PluginResponse>>;
+    push(items: readonly PluginPushItem[]): Promise<PluginResult<PluginDispatchResponse>>;
   };
   register<K extends PluginCapability>(slot: K, item: PluginSlots[K]): PluginDisposer;
 }
@@ -81,31 +110,39 @@ interface PluginRegistryState {
   readonly slots: Slots;
 }
 
-interface PluginLoader {
+export interface PluginLoader {
   readonly manifest: PluginPermissionManifest;
   load(): Promise<LumiPluginModule>;
 }
 
-interface RegistryOptions {
+export interface RegistryOptions {
   readonly request?: (
     pluginId: string,
     generation: number,
     revision: number,
     call: PluginRequest,
     signal: AbortSignal,
+    onText?: (text: string) => void,
   ) => Promise<PluginResult<PluginResponse>>;
+  readonly push?: (
+    pluginId: string,
+    revision: number,
+    items: readonly PluginPushItem[],
+    signal: AbortSignal,
+  ) => Promise<PluginResult<PluginDispatchResponse>>;
   readonly restoreFocus?: () => void;
   readonly reportError?: (pluginId: string, error: unknown) => void;
 }
 
 interface PluginRegistry {
   readonly store: Pick<Store<PluginRegistryState>, 'getState' | 'subscribe'>;
-  sync(snapshot: PluginPolicySnapshot): Promise<void>;
+  sync(snapshot: PluginPolicySnapshot, loaders?: readonly PluginLoader[]): Promise<void>;
   stopAll(): Promise<void>;
 }
 
 interface Instance {
   readonly generation: number;
+  readonly config: PluginConfig;
   readonly controller: AbortController;
   readonly disposers: PluginDisposer[];
   slots: Slots;
@@ -159,7 +196,7 @@ function availability(loader: PluginLoader, snapshot: PluginPolicySnapshot): Plu
 }
 
 export function createPluginRegistry(
-  loaders: readonly PluginLoader[] = [],
+  initialLoaders: readonly PluginLoader[] = [],
   options: RegistryOptions = {},
 ): PluginRegistry {
   const store = createStore<PluginRegistryState>({
@@ -169,6 +206,7 @@ export function createPluginRegistry(
   });
   const instances = new Map<string, Instance>();
   const staleCleanups = new Map<string, Promise<void>>();
+  let loaders = initialLoaders;
   let generation = 0;
 
   function mergedSlots(): Slots {
@@ -227,6 +265,7 @@ export function createPluginRegistry(
     return {
       pluginId,
       signal,
+      config: instance.config,
       disposables: {
         add(dispose) {
           if (current()) instance.disposers.push(dispose);
@@ -234,7 +273,7 @@ export function createPluginRegistry(
         },
       },
       network: {
-        async request(call, callerSignal) {
+        async request(call, callerSignal, onText) {
           if (!current() || callerSignal?.aborted) return { ok: false, code: 'aborted' };
           const revision = store.getState().policyRevision;
           if (
@@ -252,10 +291,25 @@ export function createPluginRegistry(
             revision,
             call,
             combined,
+            onText,
           );
           return combined.aborted || revision !== store.getState().policyRevision
             ? { ok: false, code: 'aborted' }
             : result;
+        },
+        async push(items) {
+          const revision = store.getState().policyRevision;
+          if (
+            !current() ||
+            !instance.published ||
+            revision === null ||
+            !options.push ||
+            !manifest.requiredCapabilities.includes('highlightPushTargets')
+          ) {
+            return { ok: false, code: 'aborted' };
+          }
+          // Keep partial receipts even if a disable cancels the remaining batch.
+          return options.push(pluginId, revision, items, signal);
         },
       },
       register(slot, item) {
@@ -280,7 +334,11 @@ export function createPluginRegistry(
     };
   }
 
-  async function activate(loader: PluginLoader, revision: number): Promise<void> {
+  async function activate(
+    loader: PluginLoader,
+    revision: number,
+    config: PluginConfig,
+  ): Promise<void> {
     const { manifest } = loader;
     const { pluginId } = manifest;
     const teardown = staleCleanups.get(pluginId);
@@ -288,6 +346,7 @@ export function createPluginRegistry(
     if (store.getState().policyRevision !== revision || instances.has(pluginId)) return;
     const instance: Instance = {
       generation: ++generation,
+      config,
       controller: new AbortController(),
       disposers: [],
       slots: EMPTY_SLOTS,
@@ -314,9 +373,10 @@ export function createPluginRegistry(
 
   return {
     store: { getState: store.getState, subscribe: store.subscribe },
-    async sync(snapshot): Promise<void> {
+    async sync(snapshot, nextLoaders): Promise<void> {
       const previous = store.getState();
       if (previous.policyRevision !== null && snapshot.revision <= previous.policyRevision) return;
+      if (nextLoaders) loaders = nextLoaders;
       const plugins = loaders.map((loader): PluginRegistryEntry => {
         const entry = previous.plugins.find(
           item => item.manifest.pluginId === loader.manifest.pluginId,
@@ -329,12 +389,21 @@ export function createPluginRegistry(
         };
       });
       store.setState(state => ({ ...state, policyRevision: snapshot.revision, plugins }));
+      for (const [id, running] of instances) {
+        if (!loaders.some(loader => loader.manifest.pluginId === id)) void stop(id, running);
+      }
       await Promise.all(
         loaders.map(async (loader, index) => {
           const id = loader.manifest.pluginId;
-          const instance = instances.get(id);
+          let instance = instances.get(id);
+          const config = snapshot.plugins[id]?.config ?? {};
           if (plugins[index].availability === 'available') {
-            if (!instance) await activate(loader, snapshot.revision);
+            if (instance && JSON.stringify(instance.config) !== JSON.stringify(config)) {
+              const previous = instance;
+              instance = undefined;
+              await stop(id, previous);
+            }
+            if (!instance) await activate(loader, snapshot.revision, config);
           } else if (instance) await stop(id, instance);
         }),
       );
@@ -346,7 +415,26 @@ export function createPluginRegistry(
   };
 }
 
-export const pluginRegistry = createPluginRegistry();
+let desktopOptions: RegistryOptions = {};
+
+export function configureDesktopPlugins(options: RegistryOptions): void {
+  desktopOptions = options;
+}
+
+export const pluginRegistry = createPluginRegistry([], {
+  request: (...args) =>
+    desktopOptions.request?.(...args) ?? Promise.resolve({ ok: false, code: 'unavailable' }),
+  push: (...args) =>
+    desktopOptions.push?.(...args) ?? Promise.resolve({ ok: false, code: 'unavailable' }),
+  restoreFocus: () => {
+    const focused = document.activeElement;
+    requestAnimationFrame(() => {
+      if (focused && !focused.isConnected && document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[data-library-home-focus], main button')?.focus();
+      }
+    });
+  },
+});
 
 export function usePluginSlot<K extends PluginCapability>(
   slot: K,

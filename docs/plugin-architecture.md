@@ -354,9 +354,37 @@ L1/L2 都使用同目录独占临时文件，权限 `0o600`，写入并同步后
 
 ## 6. Type B 声明式配置包
 
+### P1 桌面版 JSON 格式
+
+在「扩展与联网」中选择本地 JSON 文件，核对目标 Origin 和发送字段后确认导入。每次导入创建一个独立的停用实例。启用后，AI 实例使用自己的凭证槽。JSON Webhook 实例只将显式选用的字段发送到该包声明的 HTTPS Origin。
+
+```json
+{
+  "schemaVersion": 1,
+  "packageId": "reading-notes",
+  "version": "1.0.0",
+  "displayName": "阅读笔记 Webhook",
+  "adapterId": "webhook",
+  "origin": "https://example.com",
+  "options": {
+    "path": "/webhook/reading-notes",
+    "fields": {
+      "content": "{{text}}",
+      "note": "{{note}}",
+      "title": "{{bookTitle}}",
+      "author": "{{author}}"
+    }
+  }
+}
+```
+
+AI 端点预设使用同样的包元数据，将 `adapterId` 改为 `ai`，并在 `options` 中填写 `provider` 和 `model`。协议值为 `openai`、`claude`、`gemini` 或 `ollama`。OpenAI 兼容服务和 Ollama 可填写可选的 `path` 覆盖默认的 `/v1/chat/completions`。Ollama 使用 IP 字面量回环 Origin，例如 `http://127.0.0.1:11434`。
+
+内置 JSON Webhook 可使用通用 JSON、私密 Webhook URL 或 flomo 模式。私密模式在主进程凭证窗口录入完整 URL，路径与查询串沿用该实例的 Origin 绑定。网页归档使用已批准的 HTTPS Origin，只抓取同源静态图片。
+
 ### 6.1 Zod Schema 与语义校验
 
-P1 只接受 UTF-8 JSON 或 YAML 单文档，上限 128 KiB，解析深度不超过 16。解析器拒绝重复键、YAML 标签、自定义类型、锚点、别名、多文档、合并键及原型污染键。先限量读取，再解析为 JSON 兼容数据，然后在主进程执行 `safeParse`。以下为 v1 草案。适配器 ID 仍须查受审内置注册表。
+P1 本地导入接受 UTF-8 JSON 单文档，上限 128 KiB，解析深度不超过 16。解析器拒绝重复键、原型污染键和未知字段。主进程先限量读取，再按适配器执行 Zod 校验。以下为通用配置包的 v1 设计草案，桌面版 P1 采用上一节列出的 AI 与 Webhook 预设。
 
 ```ts
 import { z } from 'zod';

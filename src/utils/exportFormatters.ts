@@ -1,5 +1,12 @@
 import type { BookMetadata, EpubChapter, Highlight } from '@/types/reader';
 import { matchEpubHref } from '@/utils/epubPaths';
+import {
+  escapeMarkdownText,
+  formatObsidianHighlight,
+  quoteMarkdownText,
+} from '../../shared/exportMarkdown';
+
+export { escapeMarkdownText } from '../../shared/exportMarkdown';
 
 export interface HighlightExportGroup {
   book: Pick<BookMetadata, 'id' | 'title' | 'author' | 'format'>;
@@ -15,25 +22,6 @@ export interface HighlightExportInput {
 // Persisted colors are a closed union, but legacy/dirty data can carry anything;
 // anything outside the whitelist must not become a heading suffix.
 const HIGHLIGHT_COLORS = new Set<Highlight['color']>(['yellow', 'green', 'blue', 'pink', 'purple']);
-
-/**
- * Escape free-form metadata (book title/author) so it cannot inject Markdown
- * structure into the exported note. Multi-line EPUB metadata stays on one line.
- */
-export function escapeMarkdownText(text: string): string {
-  if (!text) return '';
-  return text
-    .replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ')
-    .replace(/&/g, '&amp;')
-    .replace(/[\\\x60*_[\]{}()<>#+\-.!|~=]/g, '\\$&');
-}
-
-function quoteMarkdownText(text: string, prefix = ''): string {
-  return text
-    .split(/\r\n?|\n|\u2028|\u2029/)
-    .map(line => `> ${prefix}${escapeMarkdownText(line)}`)
-    .join('\n');
-}
 
 function orderedHighlights({ chapters = [], highlights }: HighlightExportGroup) {
   const orderedChapters = [...chapters].sort((a, b) => a.order - b.order);
@@ -101,19 +89,9 @@ function formatObsidian({ groups, exportedAt }: HighlightExportInput): string {
     '',
   ];
   const sections = groups.map(group => {
-    const quotes = orderedHighlights(group).map(({ highlight, chapter }) => {
-      const color = HIGHLIGHT_COLORS.has(highlight.color) ? highlight.color : 'yellow';
-      const location = chapter?.title || highlight.chapterHref;
-      return [
-        '> [!quote]',
-        quoteMarkdownText(highlight.text),
-        ...(highlight.note ? ['>', quoteMarkdownText(highlight.note, '✍️ ')] : []),
-        '',
-        [location && escapeMarkdownText(location), '#highlight/' + color]
-          .filter(Boolean)
-          .join(' · '),
-      ].join('\n');
-    });
+    const quotes = orderedHighlights(group).map(({ highlight, chapter }) =>
+      formatObsidianHighlight({ ...highlight, chapter: chapter?.title || highlight.chapterHref }),
+    );
     const author = group.book.author ? escapeMarkdownText(group.book.author) : '';
     return ['## ' + escapeMarkdownText(group.book.title), author, ...quotes]
       .filter(Boolean)

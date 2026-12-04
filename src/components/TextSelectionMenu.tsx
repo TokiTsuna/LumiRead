@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Edit3, Copy, Volume2, X, Check, Gauge } from 'lucide-react';
+import { Edit3, Copy, Volume2, X, Check, Gauge, Sparkles } from 'lucide-react';
 import { cn, m3eButton, m3eIconButton } from '@/components/ui/m3e';
 import { Highlight, TextSelectionData } from '../types/reader';
 import { useUIActions, useUISelector } from '@/hooks/useUI';
@@ -7,6 +7,7 @@ import { useAnnotationsActions } from '@/hooks/useAnnotations';
 import { useTtsActions } from '@/hooks/useTTS';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { showToast } from '../utils/toastBus';
+import { usePluginSlot } from '@/plugins/registry';
 
 interface TextSelectionMenuProps {
   selection?: TextSelectionData | null;
@@ -34,8 +35,6 @@ export interface MenuPosition {
 
 /** 工具栏与选区间距 / 与视口边缘的最小留白（px）。 */
 const MENU_GAP = 8;
-/** 工具栏基准宽度（与既有居中算法保持一致）。 */
-const MENU_WIDTH = 260;
 
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
@@ -98,7 +97,13 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   const [selectedColor, setSelectedColor] = useState<Highlight['color']>('yellow');
   const [isCopied, setIsCopied] = useState(false);
   // B-15：批注弹层开合会改变工具栏高度，量一次后重新计算 top，避免被视口裁掉。
-  const [menuHeight, setMenuHeight] = useState(0);
+  const [menuSize, setMenuSize] = useState({ width: 0, height: 0 });
+  const actions = usePluginSlot('selectionActions');
+  const [pluginAction, setPluginAction] = useState<{
+    id: string;
+    selection: TextSelectionData;
+    anchor: HTMLElement;
+  }>();
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -110,6 +115,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     setNoteText('');
     setSelectedColor('yellow');
     setIsCopied(false);
+    setPluginAction(undefined);
   }
 
   useEffect(() => {
@@ -124,9 +130,18 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
     if (!selection) return;
     const menu = menuRef.current;
     if (!menu) return;
-    const next = menu.getBoundingClientRect().height;
-    setMenuHeight(prev => (Math.abs(prev - next) > 0.5 ? next : prev));
-  }, [selection, isNoteInputOpen]);
+    const measure = () => {
+      const { width, height } = menu.getBoundingClientRect();
+      setMenuSize(prev =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(menu);
+    return () => observer?.disconnect();
+  }, [selection, isNoteInputOpen, actions]);
 
   // B-15/C-47：工具栏打开时把焦点移入首个按钮，键盘用户可立即操作。
   useEffect(() => {
@@ -184,14 +199,19 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
   if (!selection) return null;
 
   const { rect, text } = selection;
+  const selectionPanel =
+    pluginAction?.selection === selection
+      ? actions.find(({ item }) => item.id === pluginAction.id)
+      : undefined;
+  const SelectionPanel = selectionPanel?.item.SelectionPanel;
 
   // Viewport-relative positioning for position: fixed (no window.scrollY accumulation).
   const { top, left } = computeMenuPosition(
     rect,
     window.innerWidth,
     window.innerHeight,
-    MENU_WIDTH + (props.onStartRsvp ? 32 : 0),
-    menuHeight,
+    menuSize.width,
+    menuSize.height,
   );
 
   const colors: { id: Highlight['color']; bg: string }[] = [
@@ -258,7 +278,7 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
       onClick={e => e.stopPropagation()}
       onKeyDown={handleMenuKeyDown}
     >
-      <div className="flex items-center gap-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-high/95 px-2.5 py-1.5 text-xs text-m3e-on-surface shadow-m3e-3 backdrop-blur-md">
+      <div className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-1 rounded-full border border-m3e-outline-variant/75 bg-m3e-container-high/95 px-2.5 py-1.5 text-xs text-m3e-on-surface shadow-m3e-3 backdrop-blur-md">
         {/* Colors */}
         <div className="flex items-center gap-1.5 pr-2 border-r border-m3e-outline-variant/60">
           {colors.map(c => (
@@ -337,6 +357,28 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
           </button>
         ) : null}
 
+        {actions.map(({ item }) =>
+          item.SelectionPanel ? (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              aria-label={item.label}
+              aria-haspopup="dialog"
+              className={m3eIconButton({
+                variant: 'standard',
+                size: 'sm',
+                className: 'size-7 p-1',
+              })}
+              onClick={event =>
+                setPluginAction({ id: item.id, selection, anchor: event.currentTarget })
+              }
+            >
+              <Sparkles aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null,
+        )}
+
         {/* Close toolbar */}
         <button
           type="button"
@@ -348,6 +390,19 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = props => {
           <X aria-hidden="true" className="size-3.5" />
         </button>
       </div>
+      {SelectionPanel && pluginAction ? (
+        <SelectionPanel
+          key={selectionPanel?.generation}
+          selection={selection}
+          anchor={pluginAction.anchor}
+          onClose={() => setPluginAction(undefined)}
+          onSave={async note => {
+            const success = await onAddHighlight('yellow', note, selection);
+            if (success !== false) onClose();
+            return success;
+          }}
+        />
+      ) : null}
 
       {/* Note input popup */}
       {isNoteInputOpen && (

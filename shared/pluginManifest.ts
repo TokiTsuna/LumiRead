@@ -8,7 +8,12 @@ export type DataEgressKind =
   | 'annotationNote'
   | 'sourceQuery'
   | 'sourceItemId'
-  | 'languageTag';
+  | 'languageTag'
+  | 'selectionContext'
+  | 'chapterText'
+  | 'bookTitle'
+  | 'author'
+  | 'pageUrl';
 
 export type PluginCapability =
   | 'selectionActions'
@@ -22,7 +27,10 @@ export type PluginCapability =
   | 'aboutActions';
 
 export type NetworkScope =
-  | { readonly tier: 'local-only' | 'local-loopback' | 'user-configured-remote' }
+  | {
+      readonly tier: 'local-only' | 'local-loopback' | 'user-configured-remote';
+      readonly origin?: string;
+    }
   | { readonly tier: 'fixed-remote'; readonly origins: readonly string[] };
 
 export interface PluginOperation {
@@ -72,6 +80,8 @@ export type PluginResponse =
   | { readonly kind: 'audio'; readonly mime: string; readonly bytes: ArrayBuffer }
   | { readonly kind: 'sources'; readonly items: readonly { id: string; title: string }[] }
   | { readonly kind: 'staged-book'; readonly receiptId: string }
+  | { readonly kind: 'web-archive'; readonly mhtml: string; readonly title: string }
+  | { readonly kind: 'release'; readonly tag: string; readonly notes: string; readonly url: string }
   | { readonly kind: 'ack' };
 
 const planned = {
@@ -81,6 +91,62 @@ const planned = {
   operations: [],
 } as const;
 const customRemote = { tier: 'user-configured-remote' } as const;
+
+export const PUSH_FIELDS = ['highlightText', 'annotationNote', 'bookTitle', 'author'] as const;
+export const AI_FIELDS = ['selectionText', 'selectionContext', 'chapterText'] as const;
+const fixed = (origin: string): NetworkScope => ({ tier: 'fixed-remote', origins: [origin] });
+
+export function pluginManifest(
+  pluginId: string,
+  displayName: string,
+  networkScope: NetworkScope,
+  operations: readonly PluginOperation[],
+  creditor?: string,
+  extraCapabilities: readonly PluginCapability[] = [],
+): PluginPermissionManifest {
+  return {
+    manifestVersion: 1,
+    pluginId,
+    displayName,
+    version: '1.0.0',
+    status: 'available',
+    networkScope,
+    dataEgress: [...new Set(operations.flatMap(operation => operation.dataEgress))],
+    credentialNamespace: creditor ? pluginId : null,
+    credentialSlots: creditor ? [creditor] : undefined,
+    maxResponseBytes: Math.max(...operations.map(operation => operation.maxResponseBytes)),
+    requiredCapabilities: [
+      ...new Set([...operations.map(operation => operation.capability), ...extraCapabilities]),
+    ],
+    operations,
+  };
+}
+
+export const pushOperation: PluginOperation = {
+  id: 'push',
+  capability: 'highlightPushTargets',
+  dataEgress: PUSH_FIELDS,
+  maxRequestBytes: 32 * 1024,
+  maxResponseBytes: 256 * 1024,
+};
+
+export const aiOperations: readonly PluginOperation[] = [
+  {
+    id: 'explain',
+    capability: 'selectionActions',
+    dataEgress: ['selectionText', 'selectionContext'],
+    maxRequestBytes: 32 * 1024,
+    maxResponseBytes: 512 * 1024,
+  },
+  {
+    id: 'summarize',
+    capability: 'inspectorPanels',
+    dataEgress: ['chapterText'],
+    maxRequestBytes: 128 * 1024,
+    maxResponseBytes: 512 * 1024,
+  },
+];
+export const AI_CAPABILITIES = ['commands', 'headerMenu'] as const;
 
 export const BUILT_IN_PLUGIN_MANIFESTS: readonly PluginPermissionManifest[] = [
   {
@@ -103,16 +169,59 @@ export const BUILT_IN_PLUGIN_MANIFESTS: readonly PluginPermissionManifest[] = [
     maxResponseBytes: 8 * 1024 * 1024,
     requiredCapabilities: ['ttsBackends'],
   },
-  {
-    ...planned,
-    pluginId: 'highlight-push',
-    displayName: '高亮与批注推送',
-    networkScope: customRemote,
-    dataEgress: ['highlightText', 'annotationNote'],
-    credentialNamespace: 'highlight-push',
-    maxResponseBytes: 256 * 1024,
-    requiredCapabilities: ['highlightPushTargets'],
-  },
+  pluginManifest('highlight-push-obsidian', '推送到 Obsidian', { tier: 'local-only' }, [
+    { ...pushOperation, dataEgress: [], maxResponseBytes: 0 },
+  ]),
+  pluginManifest(
+    'highlight-push-anki',
+    '推送到 Anki',
+    {
+      tier: 'local-loopback',
+      origin: 'http://127.0.0.1:8765',
+    },
+    [{ ...pushOperation, dataEgress: ['highlightText', 'annotationNote', 'bookTitle'] }],
+  ),
+  pluginManifest(
+    'highlight-push-readwise',
+    '推送到 Readwise',
+    fixed('https://readwise.io'),
+    [pushOperation],
+    'token',
+  ),
+  pluginManifest(
+    'highlight-push',
+    '推送到 JSON Webhook',
+    customRemote,
+    [pushOperation],
+    'webhook-url',
+  ),
+  pluginManifest('ai-assistant', 'AI 助手', customRemote, aiOperations, 'api-key', AI_CAPABILITIES),
+  pluginManifest(
+    'ai-assistant-ollama',
+    'AI 助手 · Ollama',
+    { tier: 'local-loopback' },
+    aiOperations,
+    undefined,
+    AI_CAPABILITIES,
+  ),
+  pluginManifest('web-clipper', '归档网页', customRemote, [
+    {
+      id: 'clip',
+      capability: 'shelfImportActions',
+      dataEgress: ['pageUrl'],
+      maxRequestBytes: 12 * 1024,
+      maxResponseBytes: 8 * 1024 * 1024,
+    },
+  ]),
+  pluginManifest('update-checker', '检查 GitHub Releases', fixed('https://api.github.com'), [
+    {
+      id: 'check',
+      capability: 'aboutActions',
+      dataEgress: [],
+      maxRequestBytes: 1024,
+      maxResponseBytes: 1024 * 1024,
+    },
+  ]),
   {
     ...planned,
     pluginId: 'remote-source',

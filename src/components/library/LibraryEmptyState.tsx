@@ -4,6 +4,7 @@ import { BookCover } from '@/components/BookCover';
 import { LumiSagaLogo } from '@/components/library/LumiSagaLogo';
 import { cn, m3eButton } from '@/components/ui/m3e';
 import { showToast } from '@/utils/toastBus';
+import { useShelfImportActions } from '@/hooks/useShelfImportActions';
 
 interface LibraryEmptyStateProps {
   onOpenFile: () => void;
@@ -19,6 +20,7 @@ export function LibraryEmptyState({
   onOpenSampleEpub,
 }: LibraryEmptyStateProps): ReactElement {
   const [isDragOver, setIsDragOver] = useState(false);
+  const shelfImports = useShelfImportActions();
   const hintId = useId();
   const actionId = useId();
 
@@ -133,6 +135,18 @@ export function LibraryEmptyState({
           </span>
         </div>
       </div>
+      {shelfImports.items.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className={m3eButton({ variant: 'tonal' })}
+          aria-haspopup="dialog"
+          onClick={item.onSelect}
+        >
+          {item.label}
+        </button>
+      ))}
+      {shelfImports.dialog}
       <section aria-label="内置示例" className="space-y-3">
         <h2 className="text-sm font-medium text-m3e-on-surface-variant">或从内置示例开始体验</h2>
         <div className="grid grid-cols-2 gap-3">

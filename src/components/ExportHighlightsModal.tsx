@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { lazy, Suspense, useId, useState } from 'react';
 import { Copy, Download, X } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
 import { m3eButton, m3eIconButton } from '@/components/ui/m3e';
@@ -8,6 +8,11 @@ import { shallowEqual } from '@/state/createStore';
 import type { Highlight } from '@/types/reader';
 import { exportFormatters, type HighlightExportFormat } from '@/utils/exportFormatters';
 import { showToast } from '@/utils/toastBus';
+import { usePluginSlot } from '@/plugins/registry';
+
+const PluginPushPanel = lazy(() =>
+  import('@/plugins/plugin-push-panel').then(module => ({ default: module.PluginPushPanel })),
+);
 
 interface ExportHighlightsModalProps {
   highlights: readonly Highlight[];
@@ -38,6 +43,9 @@ export function ExportHighlightsModal({
   const [scope, setScope] = useState(initialScope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const targets = usePluginSlot('highlightPushTargets');
+  const [targetId, setTargetId] = useState<string>();
+  const target = targets.find(entry => entry.item.id === targetId);
   const empty = scope === 'book' ? !highlights.length : scope === 'filtered' && !filtered.length;
 
   async function runExport(action: 'download' | 'copy'): Promise<void> {
@@ -159,6 +167,34 @@ export function ExportHighlightsModal({
           <Download aria-hidden="true" className="size-3.5" /> 下载
         </button>
       </div>
+      {target ? (
+        <Suspense fallback={<p role="status">正在加载推送设置…</p>}>
+          <PluginPushPanel
+            key={`${target.generation}:${scope}`}
+            action={target.item}
+            selection={{
+              scope,
+              filtered,
+              current: currentBook ? { book: currentBook, highlights, chapters } : undefined,
+            }}
+            onClose={() => setTargetId(undefined)}
+          />
+        </Suspense>
+      ) : targets.length ? (
+        <div className="flex flex-wrap gap-2 px-6 pb-5">
+          {targets.map(({ item }) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={busy || empty}
+              className={m3eButton({ variant: 'tonal', size: 'sm' })}
+              onClick={() => setTargetId(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </ModalShell>
   );
 }

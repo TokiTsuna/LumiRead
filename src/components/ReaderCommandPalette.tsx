@@ -11,12 +11,14 @@ import { shallowEqual } from '@/state/createStore';
 import { THEME_CONFIGS, type TocItem } from '@/types/reader';
 import { pdfExportLabel, printDocument } from '@/utils/printDocument';
 import { showToast } from '@/utils/toastBus';
+import { usePluginSlot } from '@/plugins/registry';
 
 interface ReaderCommandPaletteProps {
   onClose: () => void;
   onExportNotes: () => void;
   onStartRsvp: () => void;
   onOpenInsights: () => void;
+  onOpenPluginPanel?: (id: string) => void;
 }
 
 export function ReaderCommandPalette({
@@ -24,7 +26,9 @@ export function ReaderCommandPalette({
   onExportNotes,
   onStartRsvp,
   onOpenInsights,
+  onOpenPluginPanel,
 }: ReaderCommandPaletteProps): ReactNode {
+  const pluginCommands = usePluginSlot('commands');
   const { books, toc, currentBook } = useReaderSelector(
     state => ({ books: state.books, toc: state.toc, currentBook: state.currentBook }),
     shallowEqual,
@@ -100,6 +104,10 @@ export function ReaderCommandPalette({
     command('always-on-top', '切换窗口置顶', () => toggleAlwaysOnTop(api), 'always on top', 'pin');
   }
   if (currentBook) {
+    if (onOpenPluginPanel) {
+      for (const { item } of pluginCommands)
+        command(item.id, item.label, () => onOpenPluginPanel(item.id), 'AI summary');
+    }
     command(
       'shelf',
       '回到书架',

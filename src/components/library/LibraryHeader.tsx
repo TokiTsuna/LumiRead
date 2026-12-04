@@ -8,6 +8,7 @@ import {
   subscribeReadingStats,
 } from '@/services/readingStats';
 import type { ReadingStatusCounts } from '@/utils/libraryMetrics';
+import { useShelfImportActions } from '@/hooks/useShelfImportActions';
 
 interface LibraryHeaderProps {
   counts: ReadingStatusCounts;
@@ -36,6 +37,7 @@ export function LibraryHeader({
   onOpenVault,
 }: LibraryHeaderProps): ReactElement {
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const shelfImports = useShelfImportActions();
   const streak = useSyncExternalStore(subscribeReadingStats, getReadingStreak, () => 0);
 
   return (
@@ -82,6 +84,7 @@ export function LibraryHeader({
         size="md"
         className="[&_button]:motion-reduce:active:scale-100"
         items={[
+          ...shelfImports.items,
           {
             id: 'sample-md',
             label: '打开 Markdown 示例',
@@ -106,6 +109,7 @@ export function LibraryHeader({
             : []),
         ]}
       />
+      {shelfImports.dialog}
       {insightsOpen ? (
         <Suspense fallback={null}>
           <ReadingInsightsModal onClose={() => setInsightsOpen(false)} />

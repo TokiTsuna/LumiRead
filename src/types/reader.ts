@@ -121,6 +121,7 @@ export interface TextSelectionData {
   chapterHref?: string;
   occurrenceIndex?: number;
   range?: HighlightRange;
+  readContext?: () => { before: string; after: string };
 }
 
 export interface SearchMatch {

@@ -13,6 +13,9 @@ import type {
 } from './updateContract';
 import type { PluginResult } from './pluginManifest';
 import type {
+  PluginDispatch,
+  PluginDispatchResponse,
+  PluginImportPreview,
   PluginAuditEntry,
   PluginConfig,
   PluginPolicySnapshot,
@@ -29,6 +32,12 @@ export const PLUGIN_IPC_CHANNELS = [
   'plugins:revokeDisclaimer',
   'plugins:clearPluginData',
   'plugins:getAuditLog',
+  'plugins:execute',
+  'plugins:cancel',
+  'plugins:chooseVault',
+  'plugins:finishCleanup',
+  'plugins:previewImport',
+  'plugins:confirmImport',
   'secrets:set',
   'secrets:delete',
   'secrets:has',
@@ -144,6 +153,21 @@ export interface IpcInvokeChannels {
   'plugins:revokeDisclaimer': { args: [change: PolicyChange]; result: PolicyResult };
   'plugins:clearPluginData': { args: [change: InstanceChange]; result: PolicyResult };
   'plugins:getAuditLog': { args: []; result: PluginResult<PluginAuditEntry[]> };
+  'plugins:execute': {
+    args: [change: PluginDispatch];
+    result: PluginResult<PluginDispatchResponse>;
+  };
+  'plugins:cancel': { args: [requestId: string]; result: PluginResult<void> };
+  'plugins:chooseVault': { args: [change: InstanceChange]; result: PolicyResult };
+  'plugins:finishCleanup': { args: [change: InstanceChange]; result: PolicyResult };
+  'plugins:previewImport': {
+    args: [change: PolicyChange];
+    result: PluginResult<PluginImportPreview>;
+  };
+  'plugins:confirmImport': {
+    args: [change: PolicyChange & { receipt: string }];
+    result: PolicyResult;
+  };
   'secrets:set': { args: [change: CredentialChange]; result: PluginResult<SecretMeta> };
   'secrets:delete': { args: [change: CredentialChange]; result: PluginResult<void> };
   'secrets:has': { args: [target: SecretTarget]; result: PluginResult<boolean> };
@@ -200,6 +224,8 @@ export interface IpcSendChannels {
 }
 
 export interface IpcPushEvents {
+  'plugins:state': [state: PluginPolicySnapshot];
+  'plugins:text': [requestId: string, text: string];
   'update:stateChange': [state: UpdateStateSnapshot];
   'update:downloadProgress': [progress: UpdateDownloadProgress];
   'window:stateChange': [isMaximized: boolean];
@@ -231,6 +257,14 @@ export interface IElectronAPI {
     revokeDisclaimer: Invoke<'plugins:revokeDisclaimer'>;
     clearPluginData: Invoke<'plugins:clearPluginData'>;
     getAuditLog: Invoke<'plugins:getAuditLog'>;
+    execute: Invoke<'plugins:execute'>;
+    cancel: Invoke<'plugins:cancel'>;
+    chooseVault: Invoke<'plugins:chooseVault'>;
+    finishCleanup: Invoke<'plugins:finishCleanup'>;
+    previewImport: Invoke<'plugins:previewImport'>;
+    confirmImport: Invoke<'plugins:confirmImport'>;
+    onState: (callback: (...args: IpcPushEvents['plugins:state']) => void) => () => void;
+    onText: (callback: (...args: IpcPushEvents['plugins:text']) => void) => () => void;
   };
   secrets?: {
     set: Invoke<'secrets:set'>;

@@ -1,10 +1,17 @@
-import { Fragment, useState } from 'react';
+import { Fragment, lazy, Suspense, useState } from 'react';
 import { READER_SHORTCUTS } from '@/constants/shortcuts';
 import { SettingsCard } from '@/components/settings/SettingsCard';
 import { shortcutTarget } from '@/components/settings/settingsCatalog';
 import { cn, m3eButton, M3E_UPDATE_TONES } from '@/components/ui/m3e';
 import { useUpdateSelector } from '@/hooks/useUpdate';
 import { codename, version } from '../../../package.json';
+import { usePluginSlot } from '@/plugins/registry';
+
+const PluginUpdateChecker = lazy(() =>
+  import('@/plugins/plugin-update-checker').then(module => ({
+    default: module.PluginUpdateChecker,
+  })),
+);
 
 interface SettingsShortcutsTabProps {
   searchTarget?: { target: string };
@@ -27,6 +34,7 @@ const KBD_CLASS =
 
 export function SettingsShortcutsTab({ searchTarget, onOpenUpdates }: SettingsShortcutsTabProps) {
   const build = useUpdateSelector(state => state.buildInfo);
+  const aboutActions = usePluginSlot('aboutActions');
   const [filter, setFilter] = useState<{ target: typeof searchTarget; group: string }>({
     target: searchTarget,
     group: '',
@@ -150,6 +158,11 @@ export function SettingsShortcutsTab({ searchTarget, onOpenUpdates }: SettingsSh
               基于 Electron + React 19 + TypeScript + Tailwind CSS 构建，集成了 KaTeX、Mermaid 11.4
               与 EPUB 2/3 解析引擎的轻量级现代化桌面阅读器。
             </p>
+            {aboutActions.map(({ item, generation }) => (
+              <Suspense key={`${item.id}:${generation}`} fallback={null}>
+                <PluginUpdateChecker action={item} />
+              </Suspense>
+            ))}
           </div>
         </div>
       </SettingsCard>
